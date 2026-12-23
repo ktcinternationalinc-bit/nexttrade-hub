@@ -1446,13 +1446,15 @@ function HubApp() {
     return () => clearInterval(pollReminders);
   }, []);
 
+  // v55.83-AIH — a team message put off with "Remind me later" is quiet too, until its box comes back (per person, on this page only)
+  const annPutOff = useRef({});
   // Announcement alarm for unacknowledged messages — plays on new AND replays every poll
   useEffect(() => {
     if (!announcements.length || !userProfile) return;
     const myId = userProfile?.id;
     const active = announcements.filter(a => a.active !== false && (!a.target_user || a.target_user === myId));
     const myAcks = new Set(announcementAcks.filter(a => a.user_id === myId).map(a => a.announcement_id));
-    const unacked = active.filter(a => !myAcks.has(a.id));
+    const unacked = active.filter(a => !myAcks.has(a.id) && !(Number(annPutOff.current[myId + '|' + a.id]) > Date.now()));
     if (unacked.length > 0) {
       const hasUrgent = unacked.some(a => a.priority === 'urgent');
       playAlarmSound(hasUrgent);
@@ -6185,6 +6187,7 @@ function HubApp() {
       <TeamMessagePopup
         messages={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)}
         acks={announcementAcks} teamUsers={teamUsers} myId={userProfile?.id}
+        onPutOff={(id, until) => { annPutOff.current[userProfile?.id + '|' + id] = until; }}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
         onAcknowledge={async (a) => {
           const myId = userProfile?.id;

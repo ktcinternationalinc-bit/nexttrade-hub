@@ -2,6 +2,7 @@
 // (/api/reminders/dispatch): an alert nobody opened in 2 hours goes to the next person, new bills wait to be checked, a ticket went
 // past its due date. Each thing is rung about ONCE: before a phone rings, one line is added to hub_alert_marks, and the database
 // refuses the same line twice (two jobs running at the same moment cannot both ring).
+// Between 8 PM and 8 AM Eastern nothing here rings: an alert that is still waiting then is passed on at 8 AM.
 // Nothing runs while no rule is saved (one small read, and it stops). It never throws, never waits longer than WATCH_WAIT_MS, and
 // changes no wire, ticket, bill or question. The people are worked out here from the Hub's own records.
 // SWC-safe: var + string concatenation only.
@@ -13,7 +14,9 @@ import { readRules, mayGet, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
 import { taskAlerts } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
-export var WATCH_WAIT_MS = 9000;   // the job answers after this long at the latest
+// both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
+export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest
+export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 
 async function ask(q) { try { var r = await q; return r || { error: { message: 'no answer' } }; } catch (e) { return { error: e || { message: 'error' } }; } }
@@ -36,7 +39,7 @@ async function namesOf(db, ids) {
 }
 
 // 1 · "If nobody opens it in 2 hours". Answers how many alerts were passed on.
-async function passOn(db, rules, env, now) {
+async function passOn(db, rules, env, now, late) {
   var withNext = Object.keys(rules).filter(function (k) { return rules[k].on && rules[k].next.length && rules[k].next_since; });
   if (!withNext.length) { return 0; }
   var r = await ask(db.from(ALERT_LOG).select(ALERT_LOG_COLS + ', actor_id').eq('kind', 'rang').gte('at', new Date(now - PASS_WITHIN_MS).toISOString()).order('at', { ascending: false }).limit(500));
@@ -51,13 +54,13 @@ async function passOn(db, rules, env, now) {
   if (!due.length) { return 0; }
   due = await stillWaiting(db, due);
   var passed = 0;
-  for (var i = 0; i < due.length; i++) {
+  for (var i = 0; i < due.length && !late(); i++) {
     var p = due[i];
     var rule = rules[p.what]; var row = alertRow(p.what);
     var may = await mayGet(db, p.what, rule.next);
     if (!row || !may) { continue; } // not known: looked at again in 10 minutes
     var to = rule.next.filter(function (id) { return may[id] === true && p.got.indexOf(id) === -1 && id !== p.actor && id !== p.never && (!p.only || p.only.indexOf(id) !== -1); });
-    if (!to.length) { continue; }
+    if (!to.length || late()) { continue; }
     if (!(await claim(db, passMark(p), 'pass', p.subject, to))) { continue; }
     var push = passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, url: p.last.url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') });
     await ringPeople(db, to, push, env, { actorId: p.actor });
@@ -98,9 +101,16 @@ async function stillWaiting(db, due) {
     var qa = await ask(db.from(ASK_TABLE).select('order_id, asked_by').in('order_id', asked).is('answer', null).is('closed_at', null).limit(100));
     if (!qa.error && Array.isArray(qa.data)) { qa.data.forEach(function (x) { if (x) { askedBy[String(Number(x.order_id))] = x.asked_by || ''; } }); }
   }
+  // the bills were all checked without the alert being opened: nothing waits any more
+  var bills = null;
+  if (due.some(function (p) { return p.what === 'bill_check'; })) {
+    var vb = await ask(db.from('vendor_bills').select('id, disputed').eq('record_status', 'active').eq('validation_status', 'pending').limit(200));
+    if (!vb.error && Array.isArray(vb.data)) { bills = vb.data.filter(function (x) { return x && x.disputed !== true; }).length; }
+  }
   var out = [];
   due.forEach(function (p, i) {
     if (settled[i].done_at) { return; }
+    if (p.what === 'bill_check' && !bills) { return; } // none left, or it could not be read
     var closes = alertCloses(p.what); var id = p.subject.replace(/^[A-Z]{2,6}:/, '');
     if (closes === 'sign') {
       var w = facts.wires.filter(function (x) { return x && String(x.id).toLowerCase() === id; })[0];
@@ -129,7 +139,7 @@ async function stillWaiting(db, due) {
 }
 
 // 2 · "A bill waits to be checked": the bills added since the last alert, together, at most once in 2 hours. Answers how many bills.
-async function newBills(db, rule, env, now) {
+async function newBills(db, rule, env, now, tooLate) {
   if (!rule || !rule.on || !rule.on_since) { return 0; }
   var last = await ask(db.from(MARKS_TABLE).select('mark, at').eq('what', 'bill_check').order('at', { ascending: false }).limit(1));
   if (last.error || !Array.isArray(last.data)) { return 0; }
@@ -147,14 +157,14 @@ async function newBills(db, rule, env, now) {
   // a person who added every one of these bills is not told about them, unless nobody else is on the list
   var others = got.people.filter(function (id) { return fresh.some(function (x) { return x.created_by !== id; }); });
   var to = others.length ? others : got.people;
-  if (!to.length) { return 0; }
+  if (!to.length || tooLate()) { return 0; }
   if (!(await claim(db, billsMark(new Date(from).toISOString()), 'bill_check', 'BILLS:check', to, until))) { return 0; }
   await ringPeople(db, to, billsPush(fresh.length), env, {});
   return fresh.length;
 }
 
 // 3 · "A ticket goes past its due date": once per ticket and due date. Answers how many tickets.
-async function lateTickets(db, rule, env, now) {
+async function lateTickets(db, rule, env, now, tooLate) {
   if (!rule || !rule.on || !rule.on_since) { return 0; }
   var today = etDateStr(new Date(now)); var since = etDateStr(new Date(rule.on_since));
   var r = await ask(db.from('tickets').select('id, ticket_number, status, priority, due_date, assigned_to, additional_assignees, created_by, is_private, is_confidential').lt('due_date', today).gte('due_date', since).neq('status', 'Closed').order('due_date', { ascending: false }).limit(200));
@@ -173,13 +183,13 @@ async function lateTickets(db, rule, env, now) {
   var who = await namesOf(db, all);
   if (!who.ok) { return 0; }
   var n = 0;
-  for (var i = 0; i < late.length; i++) {
+  for (var i = 0; i < late.length && !tooLate(); i++) {
     var t = late[i];
     var own = ticketPeople(t, null, 'assigned').filter(function (id) { return who.active[id]; });
     if (!own.length) { own = ticketPeople({ created_by: t.created_by }, null, 'reply').filter(function (id) { return who.active[id]; }); } // nobody active has it: the person who opened it
     var got = whoGets('ticket_late', rule, own, { may: may });
     var to = t.is_confidential === true ? own : got.people;
-    if (!to.length) { continue; }
+    if (!to.length || tooLate()) { continue; }
     if (!(await claim(db, lateMark(t.id, t.due_date), 'ticket_late', 'TKT:' + String(t.id).toLowerCase(), to))) { continue; }
     await ringPeople(db, to, ticketLatePush(t), env, {});
     n++;
@@ -188,20 +198,24 @@ async function lateTickets(db, rule, env, now) {
 }
 
 // The whole look. Answers { ok, note, passed, bills, late } (and tasks, when a task alert is on) and never throws.
-export async function watchAlerts(db, env, nowMs) {
+// beganMs = when the job began (Date.now()); nothing new is begun more than WATCH_START_MS after it.
+export async function watchAlerts(db, env, nowMs, beganMs) {
   var out = { ok: true, note: '', passed: 0, bills: 0, late: 0 };
   try {
     if (!pushKeys(env).ready) { out.note = 'no_keys'; return out; } // no phone can ring: nothing is written down as rung
     var now = Number(nowMs) || Date.now();
+    var began = Number(beganMs) || Date.now();
+    var tooLate = function () { return Date.now() - began >= WATCH_START_MS; };
+    if (tooLate()) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
     var saved = await readRules(db);
     if (!saved.known) { out.note = saved.missing ? 'not_ready' : 'read'; return out; }
     if (!Object.keys(saved.rules).length) { out.note = 'no_rules'; return out; }
-    var day = inTheDay(etHour(new Date(now)));
+    if (!inTheDay(etHour(new Date(now)))) { out.note = 'night'; return out; } // no phone rings at night
     var done = await Promise.all([
-      passOn(db, saved.rules, env, now).catch(function () { return 0; }),
-      day ? newBills(db, saved.rules.bill_check, env, now).catch(function () { return 0; }) : 0,
-      day ? lateTickets(db, saved.rules.ticket_late, env, now).catch(function () { return 0; }) : 0,
-      day ? taskAlerts(db, saved.rules, env, now, claim).catch(function () { return 0; }) : 0,
+      passOn(db, saved.rules, env, now, tooLate).catch(function () { return 0; }),
+      newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
+      lateTickets(db, saved.rules.ticket_late, env, now, tooLate).catch(function () { return 0; }),
+      taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
     ]);
     out.passed = done[0]; out.bills = done[1]; out.late = done[2];
     if (done[3]) { out.tasks = done[3]; }
@@ -209,11 +223,13 @@ export async function watchAlerts(db, env, nowMs) {
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }
 // The same, for the job: it waits at most WATCH_WAIT_MS and never throws, so the reminders are never held up or lost.
-export function watchAlertsSoon(db, env, waitMs, nowMs) {
+export function watchAlertsSoon(db, env, waitMs, nowMs, beganMs) {
+  var left = Math.max(1000, (Number(waitMs) > 0 ? Number(waitMs) : WATCH_WAIT_MS) - (Number(beganMs) > 0 ? Date.now() - Number(beganMs) : 0));
+  if (Number(waitMs) > 0 && !beganMs) { left = Number(waitMs); }
   return new Promise(function (resolve) {
     var settled = false;
     var end = function (v) { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
-    var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, Number(waitMs) > 0 ? Number(waitMs) : WATCH_WAIT_MS);
-    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs); }).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
+    var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, left);
+    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs, beganMs); }).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
   });
 }

@@ -30,7 +30,7 @@ async function opensOrders(db,ids) {
   return new Set(list.filter(Boolean));
 }
 
-export async function taskAlerts(db,rules,env,now,claim) {
+export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
   const on=taskKinds.filter(k=>rules[k]?.on && rules[k].on_since);
   if(!on.length) return 0;
   const work=await openWork(db,[],[],now);
@@ -53,6 +53,7 @@ export async function taskAlerts(db,rules,env,now,claim) {
   for(const kind of on) may[kind]=rules[kind].people ? await mayGet(db,kind,rules[kind].people) : {};
   let count=0;
   for(const {kind,item,mark} of fresh) {
+    if(tooLate()) break;                                                  // the rest rings 10 minutes later
     if(!may[kind]) continue;
     const own=item.team.filter(id=>here.has(id)), base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;
     const to=whoGets(kind,rules[kind],base,{may:may[kind]}).people;

@@ -291,6 +291,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
       <section data-am="rules" style={BOX}>
         <h2 style={H2}>1 · Who gets which alert</h2>
         <p style={SUB}>Press × to take a name off, or + add to put one on. Every tap is saved, and it works from the next alert on.</p>
+        <p data-am="hours" style={SUB}>Passing on after 2 hours, bills to check and late tickets only ring from 8 AM to 8 PM Eastern. What waits at night goes out at 8 AM.</p>
         <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>مين يوصله كل تنبيه: × تشيل اسم، و + تزود اسم.</p>
         <Err text={viewError} />
         {!view && !viewError ? <p style={SUB}>Loading…</p> : null}

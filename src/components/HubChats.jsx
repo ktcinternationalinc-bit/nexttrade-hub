@@ -13,7 +13,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
-  newestLine, lineTicks, tickWords, chatsWithNew, lookEvery, isHere, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend } from '../lib/chats';
+  newestLine, lineTicks, tickWords, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend } from '../lib/chats';
 
 var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', mine: '#1c2530', theirs: '#11161d' };
@@ -82,6 +82,14 @@ export function useChats() {
   return { ready: box.ready === true, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN };
 }
 
+// The Hub on an iPhone Home Screen is drawn under the clock. Room at the top of the panel, so that CLOSE can be pressed there: only
+// when the Hub runs as that app and fills the whole screen. Everywhere else what the phone itself asks for (usually nothing).
+export function topRoom(nav, win) {
+  var full = false;
+  try { full = !!nav && nav.standalone === true && !!win && !!win.screen && win.innerHeight >= win.screen.height - 1; } catch (e) { full = false; }
+  return full ? 'max(env(safe-area-inset-top, 0px), 54px)' : 'env(safe-area-inset-top, 0px)';
+}
+
 function Block({ color, children, mark }) {
   return <span data-hub-chats={mark || 'block'} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' })}>{children}</span>;
 }
@@ -97,12 +105,13 @@ function Btn({ mark, onClick, disabled, gold, red, children, ar, flex }) {
   );
 }
 
-// The tab on the right edge of every screen. count = conversations with something new.
-export function ChatsTab({ count, onClick }) {
+// The tab on the right edge of every screen. count = conversations with something new; notSent = a message of mine did not go out.
+export function ChatsTab({ count, notSent, onClick }) {
   var n = Number(count) || 0;
   return (
-    <button type="button" data-hub-chats="tab" onClick={onClick} aria-label={'Messages' + (n ? ', ' + n + ' new' : '')} title="Messages"
+    <button type="button" data-hub-chats="tab" onClick={onClick} aria-label={'Messages' + (n ? ', ' + n + ' new' : '') + (notSent ? ', a message was not sent' : '')} title={notSent ? 'A message was not sent: press here' : 'Messages'}
       style={{ position: 'fixed', right: 0, top: '42%', zIndex: 45, background: '#000000', color: C.text, border: '1px solid ' + C.gold, borderRight: 0, borderRadius: 0, padding: '10px 6px', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, fontFamily: SANS }}>
+      {notSent ? <span data-hub-chats="tab-not-sent" style={{ background: C.amber, color: '#000000', font: '800 13px ' + SANS, minWidth: 20, padding: '2px 4px', textAlign: 'center' }}>!</span> : null}
       {n > 0 ? <span data-hub-chats="tab-new" style={{ background: C.red, color: '#000000', font: '800 12px ' + SANS, minWidth: 20, padding: '2px 4px', textAlign: 'center' }}>{n > 99 ? '99+' : n}</span> : null}
       <span style={{ writingMode: 'vertical-rl', font: '700 11px ' + SANS, letterSpacing: '.18em', color: n > 0 ? C.gold : C.text }}>MESSAGES</span>
     </button>
@@ -262,17 +271,30 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [note, setNote] = useState('');
   var [picked, setPicked] = useState({});
   var [newText, setNewText] = useState('');
-  var live = useRef({ id: null, token: 0, timer: null, lastOk: 0, lastNew: 0, lastHere: 0, looking: 0, input: 0 }); // looking = the round of the look on its way (0 = none)
+  var live = useRef({ id: null, token: 0, timer: null, lastOk: 0, lastNew: 0, lastHere: 0, looking: 0, input: 0, cameAt: 0, opened: false, opening: 0 }); // looking = the round of the look on its way (0 = none); cameAt = when the newest line of somebody else came in; opened = it was read in full; opening = since when its first reading is on its way (0 = not)
   var sendTry = useRef(null);  // { what, key, at } of the last Send whose answer did not come: the same words again carry the same key (keyForSend)
   var startTry = useRef(null);
   var endRef = useRef(null);
   var working = useRef(false); // one send / start / close at a time, also for two presses in the same instant
   var carry = useRef(null); // a line typed in a closed conversation that belongs in the same people's open one: it is carried over
+  // what could not be sent while another screen was showing: { conversation id (or 'new'): { text, error, note, tried } }. It never goes into
+  // the box of another conversation; Messages says so on top, and opening that conversation puts the words back in its own box.
+  var unsent = useRef({});
+  var [, setUnsentN] = useState(0);
+  function keepUnsent(id, u) { var o = unsent.current[id]; unsent.current[id] = o ? Object.assign({}, u, { text: wordsBack(u.text, o.text), tried: o.tried || u.tried }) : u; setUnsentN(function (k) { return k + 1; }); }
+  // what is typed in a conversation and not sent stays with it when another one is opened (on this page only, never saved)
+  var drafts = useRef({});
+  var nowRef = useRef({}); // what the screen shows right now, for an answer that comes later
+  nowRef.current = { text: text, error: error, thread: thread };
+  function takeUnsent(id) { var u = unsent.current[id] || null; if (u) { delete unsent.current[id]; setUnsentN(function (k) { return k + 1; }); } return u; }
+  var viewRef = useRef(view);
+  viewRef.current = view;
   var callRef = useRef(call);
   callRef.current = call;
   var person = useRef(null); // who the store was last filled for
 
-  useEffect(function () { setMounted(true); }, []);
+  var room = useRef('env(safe-area-inset-top, 0px)');
+  useEffect(function () { room.current = topRoom(typeof navigator === 'undefined' ? null : navigator, typeof window === 'undefined' ? null : window); setMounted(true); }, []);
 
   // who is signed in: the store gets the page's door; signing out forgets everything
   useEffect(function () {
@@ -283,7 +305,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (!signedIn || !myId || (before && before !== myId)) {
       stopLooking(); forgetChats();
       setThread(null); setView('list'); setText(''); setNewText(''); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false);
-      carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null;
+      carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {};
     }
     if (!signedIn || !myId) { return undefined; }
     box.call = function (b) { return callRef.current(b); };
@@ -301,11 +323,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     .map(function (u) { return { id: String(u.id).toLowerCase(), name: String(u.name).trim() }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
 
   // "it is no longer on my screen": the Hub is told once, so that the next line rings my phone again (never waits for an answer)
-  function tellLeft(id) {
+  function tellLeft(id, hiding) {
     var L = live.current;
     if (!id || !L.lastHere) { return; }
     L.lastHere = 0;
-    try { Promise.resolve(callRef.current({ action: 'leave', id: id })).catch(function () { /* the 30 seconds run out by themselves */ }); } catch (e) { /* same */ }
+    var bye = { action: 'leave', id: id };
+    if (L.shown > 0 && isHere(true, L.input, Date.now()) && (touchedSince(L.input, L.cameAt) || (hiding && putAway(L.input, L.cameAt, Date.now())))) { bye.read = L.shown; } // what I saw is read; what came after I walked off is not, and rings my phone
+    try { Promise.resolve(callRef.current(bye)).catch(function () { /* the 30 seconds run out by themselves */ }); } catch (e) { /* same */ }
   }
   function stopLooking() {
     var L = live.current;
@@ -325,6 +349,20 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       return { id: id, chat: j.chat || base.chat, members: j.members || base.members, lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
     });
   }
+  function theirNewest(lines) { return newestLine((lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() !== String(myId || '').toLowerCase(); })); }
+  // my own line with these words, newer than the one that showed when it was sent (its id says so), or nothing
+  function myLine(lines, body, after) { return (lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() === String(myId || '').toLowerCase() && String(l.body || '') === body && Number(l.id) > (Number(after) || 0); })[0] || null; }
+  // a Send whose answer was lost, and the Hub shows that very line after all: it WAS sent. The words leave the box, so it is not
+  // sent twice, and the same words typed later are a new line.
+  function sentAfterAll(id, lines) {
+    var lost = sendTry.current;
+    if (working.current || !lost) { return; } // nothing is waiting, or it is still on its way
+    var came = lost.what.indexOf(id + '|') === 0 ? myLine(lines, lost.what.substring(id.length + 1), lost.after) : null;
+    if (!came) { return; }
+    sendTry.current = null;
+    setText(function (now) { var b = String(came.body || ''); return cleanLine(now) === b ? '' : now.indexOf(b + '\n') === 0 ? now.substring(b.length + 1) : now; });
+    setError('');
+  }
   function schedule(id, token, soon) {
     var L = live.current;
     if (L.timer) { clearTimeout(L.timer); }
@@ -335,6 +373,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var L = live.current;
     if (L.token !== token || L.id !== id) { return; }
     if (!visible()) { schedule(id, token); return; } // a hidden tab does not ask
+    // it was never read in full (the first try failed, or never got an answer): try that again, not only its newest lines
+    if (!L.opened) { if (!L.opening || Date.now() - L.opening >= CHAT_OPEN_WAIT_MS) { openThread(id, true); } else { waitForOpen(id, token); } return; }
     if (L.looking === token) { schedule(id, token); return; }
     var now = Date.now();
     if (L.lastOk && now - L.lastOk > CHAT_RELOAD_AFTER_MS) { openThread(id, true); return; } // it was away: read it afresh
@@ -347,7 +387,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var body = { action: 'look', id: id, here: here };
     if (L.got > 0) { body.after = L.got; } // only the lines after the newest one a look or the opening brought (my own line just sent does not count: somebody's line may sit before it)
     var upTo = Number(readUpTo) || L.shown || 0;
-    if (upTo > 0 && atScreen) { body.read = upTo; }
+    if (upTo > 0 && atScreen && touchedSince(L.input, L.cameAt)) { body.read = upTo; } // a line that came after the last touch waits for the next one
     Promise.resolve().then(function () { return callRef.current(body); }).then(function (j) {
       if (L.looking === token) { L.looking = 0; }
       if (L.token !== token || L.id !== id) { return; }
@@ -356,14 +396,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       var cameIn = !!(j && j.ok && atScreen && newestLine(j.lines || []) > (body.read || 0) && newestLine(j.lines || []) > upTo);
       if (j && j.ok) {
         if (here) { L.lastHere = now; }
+        if (theirNewest(j.lines) > (L.got || 0)) { L.cameAt = Date.now(); }
         if (newestLine(j.lines || []) > (L.got || 0)) { L.got = newestLine(j.lines || []); }
-        // a Send whose answer was lost, and the Hub shows that very line after all: it WAS sent. The words leave the box, so it is
-        // not sent twice, and the same words typed later are a new line.
-        var lost = sendTry.current;
-        if (lost && !working.current) {
-          var came = (j.lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() === String(myId || '').toLowerCase() && lost.what === id + '|' + String(l.body || ''); })[0];
-          if (came) { sendTry.current = null; setText(function (now) { return cleanLine(now) === String(came.body || '') ? '' : now; }); setError(''); }
-        }
+        sentAfterAll(id, j.lines);
         takeAnswer(id, j, false);
         // what was new in the list is read now: the number on the Messages tab follows at once, not half a minute later
         if (body.read && (box.list || []).some(function (r) { return r && r.id === id && r.fresh > 0; })) { loadMyChats(true); }
@@ -373,42 +408,55 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       schedule(id, token, cameIn);
     }).catch(function () { if (L.looking === token) { L.looking = 0; } if (L.token === token && L.id === id) { schedule(id, token); } });
   }
+  function waitForOpen(id, token) { var L = live.current; if (L.timer) { clearTimeout(L.timer); } L.timer = setTimeout(function () { look(id, token); }, CHAT_OPEN_WAIT_MS); }
   // open one conversation on the screen (quiet = it is already showing: no "reading" state)
   function openThread(id, quiet) {
     var L = live.current;
     if (L.timer) { clearTimeout(L.timer); L.timer = null; }
     if (L.id && L.id !== id) { tellLeft(L.id); } // another conversation was showing
     var sameAsBefore = (L.id || L.last) === id; // the conversation that showed last: what is typed in its box stays
-    L.token++; L.id = id; L.last = id; L.looking = 0; L.lastHere = 0; L.shown = 0; L.got = 0;
-    if (!quiet) { L.input = Date.now(); } // the person just opened it: they are at the screen
+    var hadUpTo = quiet ? (L.shown || 0) : 0;
+    var from = L.last; var left = nowRef.current;
+    if (!quiet && from && from !== id && cleanLine(left.text)) { // what was typed in the one before stays with it; words that could not be sent also say so
+      if (left.error && sendTry.current && sendTry.current.what.indexOf(from + '|') === 0) { keepUnsent(from, { text: left.text, error: left.error, tried: sendTry.current }); } else { drafts.current[from] = left.text; }
+    }
+    L.token++; L.id = id; L.last = id; L.looking = 0; L.lastHere = 0; L.shown = 0; L.got = 0; L.opened = false; L.opening = Date.now();
+    if (!quiet) { L.input = Date.now(); L.cameAt = 0; } // the person just opened it: they are at the screen
     var token = L.token;
+    waitForOpen(id, token);
     if (!quiet) {
+      var draft = drafts.current[id] || ''; delete drafts.current[id];
       var c = carry.current; carry.current = null;
-      setThread({ id: id, chat: null, members: [], lines: [], about: null, more: false, loading: true }); setText(function (old) { return c ? c.text : (sameAsBefore ? old : ''); }); setError(''); setNote(c ? c.note : ''); setPending('');
+      var u = takeUnsent(id); // words that could not be sent while another conversation was showing: back in their own box
+      if (u && u.tried) { sendTry.current = u.tried; }
+      setThread({ id: id, chat: null, members: [], lines: [], about: null, more: false, loading: true }); setText(function (old) { var kept = sameAsBefore ? old : draft; var all = u ? wordsBack(kept, u.text) : kept; return c ? wordsBack(all, c.text) : all; }); setError(u ? u.error || '' : ''); setNote(c ? c.note : u ? u.note || '' : ''); setPending('');
     }
     setView('thread');
     Promise.resolve().then(function () { return callRef.current({ action: 'open', id: id }); }).then(function (j) {
       if (L.token !== token || L.id !== id) { return; }
+      L.opening = 0;
       if (!j || !j.ok) {
         if (j && j.why === 'not_ready') { stopLooking(); closeChatsPanel(); loadMyChats(true); return; } // conversations are switched off: nothing to show, nothing to keep asking
-        if (j && j.why === 'not_yours') { setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); return; }
+        if (j && j.why === 'not_yours') { if (L.timer) { clearTimeout(L.timer); L.timer = null; } setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); return; }
         setThread(function (old) { return old && old.id === id && !old.loading ? old : { id: id, failed: true, chat: null, members: [], lines: [], about: null, more: false }; });
         schedule(id, token);
         return;
       }
-      L.lastNew = Date.now();
+      L.lastNew = Date.now(); L.opened = true;
+      if (quiet && theirNewest(j.lines) > hadUpTo) { L.cameAt = Date.now(); }
       takeAnswer(id, j, true);
+      sentAfterAll(id, j.lines);
       if (onShown) { try { onShown(id); } catch (e) { /* the page's own business */ } }
       L.shown = newestLine(j.lines || []);
       L.got = L.shown;
       look(id, token, L.shown);
-    }).catch(function () { if (L.token === token && L.id === id) { setThread(function (old) { return old && old.id === id && !old.loading ? old : { id: id, failed: true, chat: null, members: [], lines: [], about: null, more: false }; }); schedule(id, token); } });
+    }).catch(function () { if (L.token === token && L.id === id) { L.opening = 0; setThread(function (old) { return old && old.id === id && !old.loading ? old : { id: id, failed: true, chat: null, members: [], lines: [], about: null, more: false }; }); schedule(id, token); } });
   }
 
   // the store asks for a conversation (an alert, the list) or for the list
   useEffect(function () {
     if (!s.panel) { stopLooking(); return; }
-    if (s.want && live.current.id === s.want && !carry.current) { setView('thread'); return; } // it already shows: what is typed stays
+    if (s.want && live.current.id === s.want && !carry.current && !unsent.current[s.want]) { setView('thread'); return; } // it already shows: what is typed stays
     if (s.want) { openThread(s.want, false); } else { stopLooking(); setView('list'); loadMyChats(true); }
   }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -440,7 +488,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     };
     var hidden = function () {
       var L = live.current;
-      if (!visible()) { tellLeft(L.id); return; }
+      if (!visible()) { tellLeft(L.id, true); return; }
+      L.input = Date.now(); // the person brought the Hub back in front of them
       if (L.id && L.looking !== L.token) { if (L.timer) { clearTimeout(L.timer); L.timer = null; } look(L.id, L.token); } // back in sight: look at once
     };
     var kinds = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
@@ -451,14 +500,28 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
 
   if (!signedIn || !myId || !s.ready) { return null; }
 
+  // words that did not go out: in the box when their conversation shows, else kept for it
+  var putBack = function (id, u) {
+    if (live.current.id !== id) { keepUnsent(id, u); return; }
+    setText(function (now) { return wordsBack(now, u.text); }); setError(u.error || ''); setNote(u.note || '');
+  };
   var send = function () {
     var body = cleanLine(text);
     if (!body || busy || working.current || !thread || !thread.id) { return; }
     var id = thread.id;
     working.current = true;
     // the same words sent again in the same conversation (the answer was lost) carry the same key: the Hub saves them once
-    sendTry.current = keyForSend(sendTry.current, id + '|' + body, Date.now());
-    var key = sendTry.current.key;
+    var before = sendTry.current;
+    var tried = keyForSend(before, id + '|' + body, Date.now());
+    tried.after = before && before.key === tried.key ? before.after : newestLine(thread.lines); // the line, if it was saved after all, is newer than this one
+    sendTry.current = tried;
+    var key = tried.key;
+    // it did not go through: the words go back in the box of THIS conversation, never of another one that was opened meanwhile
+    var notSent = function (why) {
+      var shows = nowRef.current.thread;
+      if (shows && shows.id === id && myLine(shows.lines, body, tried.after)) { sendTry.current = null; return; } // it was sent after all: it already shows in the conversation
+      putBack(id, { text: body, error: why, tried: tried });
+    };
     setBusy(true); setError(''); setNote(''); setPending(body); setText('');
     Promise.resolve().then(function () { return callRef.current({ action: 'say', id: id, text: body, key: key }); }).then(function (j) {
       working.current = false; setBusy(false); setPending('');
@@ -470,10 +533,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         loadMyChats(true);
         return;
       }
-      setText(function (now) { return now ? now : body; }); // what was typed comes back into the box
-      if (j && j.why === 'other_open' && j.other) { carry.current = { text: body, note: 'You already have an open conversation with the same people. It is opened here: press Send to put your line in it.' }; openChatHere(j.other); return; }
-      setError((j && j.error) || 'Your line could not be sent. Try again.');
-    }).catch(function () { working.current = false; setBusy(false); setPending(''); setText(function (now) { return now ? now : body; }); setError('Your line could not be sent. Check the internet connection and try again.'); });
+      if (j && j.why === 'other_open' && j.other) {
+        var there = 'You already have an open conversation with the same people. It is opened here: press Send to put your line in it.';
+        if (live.current.id === id) { carry.current = { text: body, note: there }; openChatHere(j.other); } else { putBack(String(j.other).toLowerCase(), { text: body, error: '', note: there }); }
+        return;
+      }
+      notSent((j && j.error) || 'Your line could not be sent. Try again.');
+    }).catch(function () { working.current = false; setBusy(false); setPending(''); notSent('Your line could not be sent. Check the internet connection and try again.'); });
   };
   var closeIt = function () {
     if (!thread || !thread.id || busy || working.current) { return; }
@@ -483,8 +549,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     Promise.resolve().then(function () { return callRef.current({ action: 'close', id: id }); }).then(function (j) {
       working.current = false; setBusy(false);
       if (j && j.ok) { if (live.current.id === id) { look(id, live.current.token); } loadMyChats(true); return; }
-      setError((j && j.error) || 'The conversation could not be closed. Try again.');
-    }).catch(function () { working.current = false; setBusy(false); setError('The conversation could not be closed. Check the internet connection and try again.'); });
+      if (live.current.id === id) { setError((j && j.error) || 'The conversation could not be closed. Try again.'); }
+    }).catch(function () { working.current = false; setBusy(false); if (live.current.id === id) { setError('The conversation could not be closed. Check the internet connection and try again.'); } });
   };
   var earlier = function () {
     if (!thread || !thread.id || !thread.lines.length) { return; }
@@ -500,16 +566,21 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     working.current = true;
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());
     var startKey = startTry.current.key;
+    var onNewView = function () { return box.panel && viewRef.current === 'new'; };
+    var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent('new', { text: body, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
     Promise.resolve().then(function () { return callRef.current({ action: 'start', people: ids, text: body, key: startKey }); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok && j.id) { startTry.current = null; setPicked({}); setNewText(''); loadMyChats(true); openChatHere(j.id); return; }
-      setError((j && j.error) || 'The conversation could not be started. Try again.');
-    }).catch(function () { working.current = false; setBusy(false); setError('The conversation could not be started. Check the internet connection and try again.'); });
+      if (j && j.ok && j.id) { startTry.current = null; setPicked({}); setNewText(''); loadMyChats(true); if (onNewView()) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
+      notStarted((j && j.error) || 'The conversation could not be started. Try again.');
+    }).catch(function () { working.current = false; setBusy(false); notStarted('The conversation could not be started. Check the internet connection and try again.'); });
   };
+  var openNew = function () { var u = takeUnsent('new'); setError(u ? u.error : ''); setView('new'); stopLooking(); };
   var toList = function () { openChatsPanel(); setError(''); setNote(''); };
 
   var count = chatsWithNew(s.list);
+  var lostId = Object.keys(unsent.current)[0] || null;
+  var lostRow = lostId ? (s.list || []).filter(function (r) { return r && r.id === lostId; })[0] : null;
   var touch = typeof window !== 'undefined' && ('ontouchstart' in window);
   var inner = null;
   if (s.panel) {
@@ -532,11 +603,11 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       }
     } else {
       bodyView = <ChatListView rows={s.list} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} known={box.list !== null} onOpen={openChatHere}
-        onNew={function () { setError(''); setView('new'); stopLooking(); }} />;
+        onNew={openNew} />;
     }
     inner = (
       <div data-hub-chats="panel" role="dialog" aria-modal="false" aria-label="Messages"
-        style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(440px, 100vw)', zIndex: 950, background: C.panel, color: C.text, borderLeft: '1px solid ' + C.gold, display: 'flex', flexDirection: 'column', boxShadow: '-18px 0 60px rgba(0,0,0,0.6)', fontFamily: SANS }}>
+        style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(440px, 100vw)', zIndex: 950, background: C.panel, color: C.text, borderLeft: '1px solid ' + C.gold, display: 'flex', flexDirection: 'column', boxShadow: '-18px 0 60px rgba(0,0,0,0.6)', paddingTop: room.current, paddingBottom: 'env(safe-area-inset-bottom, 0px)', fontFamily: SANS }}>
         <div style={{ background: C.gold, color: '#000000', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? ' · ' + count + ' new' : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
           <button type="button" data-hub-chats="close-panel" onClick={closeChatsPanel} aria-label="Close Messages" style={{ background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '5px 10px', font: '700 12px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>CLOSE ✕</button>
@@ -546,13 +617,20 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           The owner of the company can read messages sent in the Hub.{' '}
           <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>صاحب الشركة يقدر يقرا الرسائل المكتوبة في الهَب.</span>
         </div>
+        {lostId ? (
+          <div data-hub-chats="not-sent" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 14px', background: C.amber, color: '#000000', font: '600 13px/1.4 ' + SANS }}>
+            <span dir="auto">{lostId === 'new' ? 'Your new conversation was not started.' : 'Your message to ' + (lostRow ? chatTitle(lostRow, myId, nameOf) : 'another conversation') + ' was not sent.'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>رسالتك ما اتبعتتش.</span></span>
+            <button type="button" data-hub-chats="not-sent-open" onClick={function () { if (lostId === 'new') { openNew(); } else { openChatHere(lostId); } }}
+              style={{ flex: '0 0 auto', background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '8px 12px', minHeight: 40, font: '700 12px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase', cursor: 'pointer' }}>Open it</button>
+          </div>
+        ) : null}
         {bodyView}
       </div>
     );
   }
   var all = (
     <div data-hub-chats="host">
-      {!s.panel ? <ChatsTab count={count} onClick={openChatsPanel} /> : null}
+      {!s.panel ? <ChatsTab count={count} notSent={!!lostId} onClick={openChatsPanel} /> : null}
       {inner}
     </div>
   );

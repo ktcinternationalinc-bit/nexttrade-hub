@@ -346,6 +346,39 @@ function makeDb(o) {
   r = await CS.sayInChat(db, DANA, chat.id, 'Right after he closed it', ENV, T0 + 17000);
   check('one second later Dana writes: Sam\'s phone rings (he is not looking any more)', r.ok && sent.length === 1 && db.rings(SAM).length === 2 && db.rings(SAM)[1].data.line === r.line.id);
   check('writing does not count as "on my screen" for the writer', db.member(chat.id, DANA).seen_at === null);
+  // leaving with a line that nobody read (it came while the conversation was on his screen, so his phone was kept quiet)
+  var lv = makeDb(); var lc = await CS.startChat(lv, DANA, [SAM], 'the first line', null, ENV, T0 + 17000);
+  await CS.lookChat(lv, SAM, lc.id, lc.line.id, true, T0 + 18000); sent = [];
+  var quiet = await CS.sayInChat(lv, DANA, lc.id, 'Written just as he walked off', ENV, T0 + 19000);
+  check('it is on his screen: his phone stays quiet', quiet.ok && sent.length === 0);
+  var ringsBefore = lv.rings(SAM).length;
+  var gone = await CS.leaveChat(lv, SAM, lc.id, lc.line.id, ENV, T0 + 20000);
+  check('he leaves without having read it: his own phone rings for it now, with who wrote and never what', gone.ok && sent.length === 1 && lv.rings(SAM).length === ringsBefore + 1 && lv.rings(SAM)[ringsBefore].data.line === quiet.line.id && lv.rings(SAM)[ringsBefore].data.title === 'KTC Hub · message from Dana' && JSON.stringify(lv.rings(SAM)).indexOf('walked off') < 0);
+  check('it is not called read, and Dana sees that his phone took it', lv.member(lc.id, SAM).read_line_id === lc.line.id && CH.lineTicks(quiet.line, lv.tables.hub_chat_members.filter(function (m) { return m.chat_id === lc.id; }), DANA).state === 'phone');
+  await CS.leaveChat(lv, SAM, lc.id, lc.line.id, ENV, T0 + 21000);
+  check('leaving again does not ring again', sent.length === 1);
+  await CS.lookChat(lv, SAM, lc.id, quiet.line.id, true, T0 + 22000); sent = [];
+  var q2 = await CS.sayInChat(lv, DANA, lc.id, 'He sees this one', ENV, T0 + 23000);
+  await CS.leaveChat(lv, SAM, lc.id, q2.line.id, ENV, T0 + 24000);
+  check('he saw it and closes: it is read, and nothing rings', sent.length === 0 && lv.member(lc.id, SAM).read_line_id === q2.line.id && lv.member(lc.id, SAM).seen_at === null);
+  await CS.leaveChat(lv, SAM, lc.id, 999999, ENV, T0 + 25000); await CS.leaveChat(lv, SAM, lc.id, 'abc', ENV, T0 + 25000);
+  check('leaving never reads further than what was written, and junk changes nothing', lv.member(lc.id, SAM).read_line_id === q2.line.id);
+  await CS.leaveChat(lv, DANA, lc.id, 0, ENV, T0 + 26000);
+  check('my own unread lines never ring me', sent.length === 0);
+
+  // somebody who left the company
+  var ex = makeDb(); sent = [];
+  var g1 = await CS.startChat(ex, DANA, [SAM, BOSS], 'for both', null, ENV, T0);
+  ex.tables.users.filter(function (u) { return u.id === SAM; })[0].active = false; sent = [];
+  ex.tables.hub_chat_members.forEach(function (m) { m.read_line_id = g1.line.id; });
+  var g2 = await CS.sayInChat(ex, DANA, g1.id, 'Sam has left meanwhile', ENV, T0 + 60000);
+  check('a person who is no longer active is not rung; the others are', g2.ok && ex.rings(SAM).length === 1 && ex.rings(BOSS).length === 2 && sent.length === 1);
+  ex.tables.users.filter(function (u) { return u.id === BOSS; })[0].active = false; sent = []; var linesBefore = ex.tables.hub_chat_lines.length;
+  var g3 = await CS.sayInChat(ex, DANA, g1.id, 'anybody?', ENV, T0 + 120000);
+  check('nobody else in it is active: the line is refused and nothing is written', g3.ok === false && g3.why === 'nobody_left' && ex.tables.hub_chat_lines.length === linesBefore && sent.length === 0);
+  ex.failOn['users:select'] = true; ex.tables.hub_chat_members.forEach(function (m) { m.read_line_id = 999; m.seen_at = null; m.rang_line_id = 0; });
+  var g4 = await CS.sayInChat(ex, DANA, g1.id, 'the list of people cannot be read', ENV, T0 + 180000);
+  check('the list of people cannot be read: the line is taken and rings (an alert is not lost to a read that failed)', g4.ok && ex.rings(BOSS).length === 3);
   check('a person who is not in a conversation cannot "leave" it either', (await CS.leaveChat(db, LEE, chat.id)).why === 'not_yours' && (await CS.leaveChat(db, SAM, 'junk')).why === 'not_yours');
 
   // a person who is not in it
@@ -501,7 +534,7 @@ function makeDb(o) {
   check('every call needs the sign-in', /var who = await requireSignedIn\(req\);\n  if \(who\.error\) \{ return guardFail\(who\); \}/.test(route));
   check('a sign-in with no Hub person gets nothing', route.indexOf("if (!who.userId) { return answer({ ok: false, error: 'This sign-in has no Hub person, so it has no conversations.' }, 403); }") > 0);
   check('the person is the signed-in person, never an id from the screen', route.indexOf('var me = who.userId;') > 0 && route.indexOf('body.userId') < 0 && route.indexOf('body.user_id') < 0 && route.indexOf('body.person') < 0 && !/body\.me\b/.test(route) && !/body\.(who|from|as|actor)\b/.test(route));
-  check('each action hands that person to the server code', ['myChats(db, me)', 'openChat(db, me, body.id, body.before)', 'lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after)', 'leaveChat(db, me, body.id)', 'sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key })',
+  check('each action hands that person to the server code', ['myChats(db, me)', 'openChat(db, me, body.id, body.before)', 'lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after)', 'leaveChat(db, me, body.id, body.read, process.env, Date.now())', 'sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key })',
     'startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key })', 'replyToMessage(db, me, body.message, body.text, process.env, Date.now(), body.key)', 'closeChat(db, me, body.id, Date.now())'].every(function (s) { return route.indexOf(s) > 0; }));
   check('a conversation that is not yours answers "not found"', /not_yours: \['That conversation is not one of yours\.', 404\]/.test(route));
   check('answers are never kept by a browser or a proxy', route.indexOf("'Cache-Control': 'private, no-store'") > 0 && route.indexOf("export var dynamic = 'force-dynamic';") > 0);
@@ -686,9 +719,9 @@ function makeDb(o) {
   check('conversations switched off while one is asked for: the panel closes and nothing keeps asking', (hcText.match(/j\.why === 'not_ready'\) \{ stopLooking\(\); closeChatsPanel\(\); loadMyChats\(true\); return; \}/g) || []).length === 2);
   check('"switched on" is only what the Hub itself answered', hcText.indexOf("if (j && j.ok && j.ready === false) { box.ready = false;") > 0 && hcText.indexOf('if (j && j.ok && Array.isArray(j.list)) { box.ready = true;') > 0 && HC.chatsAreReady() === false);
   check('a hidden tab does not ask for new lines, and what is not on a visible screen is not marked read', hcText.indexOf('if (!visible()) { schedule(id, token); return; } // a hidden tab does not ask') > 0);
-  check('what shows is marked read, and the phone kept quiet, only while the person is at the screen', hcText.indexOf('var atScreen = isHere(true, L.input, now);') > 0 && hcText.indexOf('var here = atScreen && now - L.lastHere >= CHAT_HERE_MS;') > 0 && hcText.indexOf('if (upTo > 0 && atScreen) { body.read = upTo; }') > 0);
-  check('closing the conversation, opening another, the Hub going out of sight or walking away tells the Hub "no longer on my screen"', hcText.indexOf("callRef.current({ action: 'leave', id: id })") > 0 && hcText.indexOf('tellLeft(L.id);\n    if (L.id) { L.last = L.id; }\n    L.id = null;') > 0 && hcText.indexOf('if (L.id && L.id !== id) { tellLeft(L.id); }') > 0 && hcText.indexOf('if (!visible()) { tellLeft(L.id); return; }') > 0 && hcText.indexOf('if (!atScreen) { tellLeft(id); }') > 0);
-  check('two presses in the same instant send once: Send, Start, Close conversation, and Reply on a team message', (hcText.match(/\|\| working\.current/g) || []).length === 3 && (hcText.match(/working\.current = true;/g) || []).length === 3 && (hcText.match(/working\.current = false;/g) || []).length === 7 && hcText.indexOf('carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null;') > 0 &&
+  check('what shows is marked read, and the phone kept quiet, only while the person is at the screen (and a line that came after the last touch waits for the next one)', hcText.indexOf('var atScreen = isHere(true, L.input, now);') > 0 && hcText.indexOf('var here = atScreen && now - L.lastHere >= CHAT_HERE_MS;') > 0 && hcText.indexOf('if (upTo > 0 && atScreen && touchedSince(L.input, L.cameAt)) { body.read = upTo; }') > 0);
+  check('closing the conversation, opening another, the Hub going out of sight or walking away tells the Hub "no longer on my screen"', hcText.indexOf("var bye = { action: 'leave', id: id };") > 0 && hcText.indexOf('callRef.current(bye)') > 0 && hcText.indexOf('tellLeft(L.id);\n    if (L.id) { L.last = L.id; }\n    L.id = null;') > 0 && hcText.indexOf('if (L.id && L.id !== id) { tellLeft(L.id); }') > 0 && hcText.indexOf('if (!visible()) { tellLeft(L.id, true); return; }') > 0 && hcText.indexOf('if (!atScreen) { tellLeft(id); }') > 0);
+  check('two presses in the same instant send once: Send, Start, Close conversation, and Reply on a team message', (hcText.match(/\|\| working\.current/g) || []).length === 3 && (hcText.match(/working\.current = true;/g) || []).length === 3 && (hcText.match(/working\.current = false;/g) || []).length === 7 && hcText.indexOf('carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {};') > 0 &&
     (rd('src/components/TeamMessagePopup.jsx').match(/\|\| working\.current/g) || []).length === 2 && (rd('src/components/TeamMessagePopup.jsx').match(/finally \{ working\.current = false; setBusy\(false\); \}/g) || []).length === 2);
   check('only the time of the last key, tap or mouse move is kept, nothing of what was typed', hcText.indexOf("var kinds = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];") > 0 && hcText.indexOf('L.input = now;') > 0 && !/touched = function \(e\)/.test(hcText));
   check('the list is read every 30 seconds only while the Hub shows', hcText.indexOf("if ((typeof document === 'undefined' || document.visibilityState === 'visible') && chatsListDue(Date.now())) { loadMyChats(false); } }, CHAT_LIST_MS);") > 0 && CH.CHAT_LIST_MS === 30000);
@@ -700,9 +733,9 @@ function makeDb(o) {
   check('one look at a time, also across opening it again', hcText.indexOf('if (L.looking === token) { schedule(id, token); return; }') > 0 && hcText.indexOf('L.looking = token;') > 0 && (hcText.match(/if \(L\.looking === token\) \{ L\.looking = 0; \}/g) || []).length === 2 && !/L\.looking = (true|false)/.test(hcText));
   check('the look asks only for lines after the newest one the Hub gave (never after my own line just sent)', hcText.indexOf('if (L.got > 0) { body.after = L.got; }') > 0 && hcText.indexOf("if (j && j.ok && j.more) { openThread(id, true); return; }") > 0 && !/body\.after = L\.shown/.test(hcText));
   check('every send carries one key; the same words sent again after a lost answer carry the same one', hcText.indexOf("callRef.current({ action: 'say', id: id, text: body, key: key })") > 0 && hcText.indexOf("callRef.current({ action: 'start', people: ids, text: body, key: startKey })") > 0 &&
-    hcText.indexOf("sendTry.current = keyForSend(sendTry.current, id + '|' + body, Date.now());") > 0 && hcText.indexOf("startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());") > 0 && hcText.indexOf("c({ action: 'reply', message: messageId, text: text, key: key })") > 0);
+    hcText.indexOf("var tried = keyForSend(before, id + '|' + body, Date.now());") > 0 && hcText.indexOf('sendTry.current = tried;') > 0 && hcText.indexOf("startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());") > 0 && hcText.indexOf("c({ action: 'reply', message: messageId, text: text, key: key })") > 0);
   check('the panel sits under the alert boxes (they come on top of it); the tab sits under the Hub\'s own windows', /zIndex: 950/.test(hcText) && /zIndex: 45,/.test(hcText) && !/zIndex: 940/.test(hcText) && rd('src/components/PhoneAlerts.jsx').indexOf('zIndex: 990') > 0);
-  check('Escape closes the panel; what is typed in a conversation stays while it is the one that showed last', hcText.indexOf("var esc = function (e) { if (e && e.key === 'Escape') { closeChatsPanel(); } };") > 0 && hcText.indexOf('setText(function (old) { return c ? c.text : (sameAsBefore ? old : \'\'); });') > 0);
+  check('Escape closes the panel; what is typed in a conversation stays with that conversation', hcText.indexOf("var esc = function (e) { if (e && e.key === 'Escape') { closeChatsPanel(); } };") > 0 && hcText.indexOf("var kept = sameAsBefore ? old : draft; var all = u ? wordsBack(kept, u.text) : kept; return c ? wordsBack(all, c.text) : all; });") > 0);
   check('it never talks to the database itself', hcText.indexOf('supabase') < 0 && hcText.indexOf('.from(') < 0 && hcText.indexOf('dbInsert') < 0);
   check('nothing is kept on the device', hcText.indexOf('localStorage') < 0 && hcText.indexOf('sessionStorage') < 0);
 
@@ -764,7 +797,7 @@ function makeDb(o) {
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
   check('it says that the owner can read, in English and Arabic, and promises nobody a private talk', /owner of the company can read messages sent in the Hub/.test(top) && /صاحب الشركة يقدر يقرا/.test(top) && !/only the two of you|private|nobody else/i.test(top));
   var panelSrc = rd('src/components/HubChats.jsx');
-  check('the panel itself says so above every view (list, new, conversation)', /data-hub-chats="owner-line"[\s\S]{0,400}The owner of the company can read messages sent in the Hub\.[\s\S]{0,300}صاحب الشركة[\s\S]{0,120}<\/div>\n        \{bodyView\}/.test(panelSrc.split('\r\n').join('\n')));
+  check('the panel itself says so above every view (list, new, conversation)', /data-hub-chats="owner-line"[\s\S]{0,400}The owner of the company can read messages sent in the Hub\.[\s\S]{0,300}صاحب الشركة[\s\S]{0,120}<\/div>\n        \{lostId \? \([\s\S]{0,1600}\) : null\}\n        \{bodyView\}/.test(panelSrc.split('\r\n').join('\n')));
   check('the earlier builds are still listed', ["version: 'v55.83-AIG'", "version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));
   var runner = rd('scripts/run-accounting-bank-regression.js');
   check('this test is in the runner list', runner.indexOf("{ f: 'test-conversations.js', label: 'new'") > 0);
