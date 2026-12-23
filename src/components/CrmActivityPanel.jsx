@@ -9,6 +9,9 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { fmtET } from '../lib/et-time';
 import { CRM_PERIODS, CRM_DEFAULT_PERIOD, periodStart, addedIn, describeChange, visibleUpdates } from '../lib/crm-history';
+import { hubFetch } from '../lib/hub-fetch';
+import { hubPersonId, crmAuthorName } from '../lib/crm-people-ids';
+import { filterActiveUsers } from '../lib/active-users';
 
 var INK = '#0f172a'; var SUB = '#334155'; var MUTED = '#64748b';
 var SQL_MSG = 'Run sql/v55-83-RJ-crm-added-updated.sql in Supabase to record every update (dates added already show).';
@@ -23,11 +26,36 @@ async function pageRows(mk) {
   }
   return { data: acc, error: null };
 }
-function nameOf(users, id) { var u = (users || []).find(function (x) { return x.id === id; }); return u ? (u.name || u.email) : null; }
+// Keep one lookup for the open CRM tab. Never reuse it across signed-in profiles.
+export var CrmPeopleContext = React.createContext({});
+export function usePeopleMap(viewerId) {
+  var state = useState(null); var result = state[0]; var setResult = state[1];
+  useEffect(function () {
+    var alive = true;
+    setResult(null);
+    if (!viewerId) { return; }
+    hubFetch('/api/crm/people-ids', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (alive) { setResult({ viewerId: viewerId, map: (j && j.ok && j.map) || null }); }
+    }, function () {
+      if (alive) { setResult({ viewerId: viewerId, map: null }); }
+    });
+    return function () { alive = false; };
+  }, [viewerId]);
+  return result && result.viewerId === viewerId ? result : { pending: true };
+}
+function nameOf(users, id) { var u = (users || []).find(function (x) { return x.id === id; }); return u ? u.name : null; }
+function PeopleStatus(props) {
+  if (props.people.map) { return null; }
+  return <div role="status" className="mb-2 text-[12px]" style={{ color: SUB }}>{props.people.pending ? 'Checking authors…' : 'Some authors could not be verified. Person filters may be incomplete. Reopen CRM to retry.'}</div>;
+}
 function clientLabel(c, lang) { return c ? ((lang === 'en' && c.name_en) ? c.name_en : (c.name || c.name_en || '—')) : '—'; }
 
 export default function CrmActivityPanel(props) {
   var customers = props.customers || []; var users = props.users || []; var lang = props.lang;
+  var people = React.useContext(CrmPeopleContext);
+  function personId(id) { return hubPersonId(people.map, id); }
   var s1 = useState(CRM_DEFAULT_PERIOD); var period = s1[0]; var setPeriod = s1[1];
   var s2 = useState('added'); var view = s2[0]; var setView = s2[1];
   var s3 = useState('all'); var who = s3[0]; var setWho = s3[1];
@@ -52,19 +80,19 @@ export default function CrmActivityPanel(props) {
 
   var byId = {}; customers.forEach(function (c) { byId[String(c.id)] = c; });
   var ctxFor = function (c) { return { userName: function (id) { return nameOf(users, id); }, canSeeContact: props.canSeeContact ? props.canSeeContact(c) : true }; };
-  var added = addedIn(customers, start).filter(function (c) { return who === 'all' || c.created_by === who; });
+  var added = addedIn(customers, start).filter(function (c) { return who === 'all' || c.created_by === who || personId(c.created_by) === who; });
   var unknownDates = customers.filter(function (c) { return !c.created_at; }).length;
-  var upd = visibleUpdates(hist || [], Object.keys(byId), props.isAdmin === true).map(function (r) { return { kind: r.action, at: r.changed_at, by: r.changed_by, cid: r.customer_id, name: r.customer_name, row: r }; });
+  var upd = visibleUpdates(hist || [], Object.keys(byId), props.isAdmin === true).map(function (r) { return { kind: r.action, at: r.changed_at, by: personId(r.changed_by), cid: r.customer_id, name: r.customer_name, row: r }; });
   if (withNotes) {
     notes.forEach(function (n) {
       if (!byId[String(n.customer_id)]) { return; }
       if (/^📊 Pipeline stage changed/.test(n.note_text || '')) { return; } // the stage change itself is already a line
-      upd.push({ kind: 'note', at: n.created_at, by: n.created_by, cid: n.customer_id, note: n.note_text });
+      upd.push({ kind: 'note', at: n.created_at, by: personId(n.created_by), cid: n.customer_id, note: n.note_text });
     });
   }
   upd = upd.filter(function (u) { return who === 'all' || u.by === who; }).sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
   var updClients = {}; upd.forEach(function (u) { updClients[u.cid] = true; });
-  var people = users.filter(function (u) { return u.active !== false; });
+  var options = filterActiveUsers(users).filter(function (u) { return u.id && u.name; });
   var pLabel = (CRM_PERIODS.filter(function (p) { return p.key === period; })[0] || {}).label;
 
   return <div className="nt-paper rounded-2xl p-4 mb-4" style={{ border: '1px solid #cbd5e1' }}>
@@ -85,9 +113,10 @@ export default function CrmActivityPanel(props) {
         <div className="flex-1" />
         <label className="text-[12px] font-bold" style={{ color: SUB }}>{view === 'added' ? 'Added by ' : 'Updated by '}
           <select value={who} onChange={function (e) { setWho(e.target.value); }} className="px-2 py-1 rounded-lg border text-[12px] nt-light" style={{ color: INK, background: '#ffffff' }}>
-            <option value="all">anyone</option>{people.map(function (u) { return <option key={u.id} value={u.id}>{u.name || u.email}</option>; })}</select></label>
+            <option value="all">anyone</option>{options.map(function (u) { return <option key={u.id} value={u.id}>{u.name}</option>; })}</select></label>
         {view === 'updated' && <label className="flex items-center gap-1 text-[12px] font-bold" style={{ color: SUB }}><input type="checkbox" checked={withNotes} onChange={function (e) { setWithNotes(e.target.checked); }} /> include notes</label>}
       </div>
+      <PeopleStatus people={people} />
       {err && <div className="rounded-lg p-2 mb-2 text-[12px] font-bold" style={{ background: '#fef3c7', border: '1px solid #fcd34d', color: '#78350f' }}>{err}</div>}
 
       {view === 'added' ? <div className="overflow-auto rounded-lg" style={{ maxHeight: 360, border: '1px solid #e2e8f0' }}><table className="w-full text-[12px]">
@@ -97,7 +126,7 @@ export default function CrmActivityPanel(props) {
             return <tr key={c.id} onClick={function () { if (props.onOpen) { props.onOpen(c); } }} style={{ borderTop: '1px solid #f1f5f9', cursor: 'pointer' }}>
               <td className="px-2 py-1.5 whitespace-nowrap font-bold">{fmtET(c.created_at, 'datetime')}</td>
               <td className="px-2 py-1.5 font-extrabold" style={{ color: '#1d4ed8' }}>{clientLabel(c, lang)}</td>
-              <td className="px-2 py-1.5">{nameOf(users, c.created_by) || <span style={{ color: MUTED }}>not recorded</span>}</td>
+              <td className="px-2 py-1.5">{crmAuthorName(users, people.map, c.created_by)}</td>
               <td className="px-2 py-1.5">{nameOf(users, c.assigned_rep) || <span style={{ color: MUTED }}>—</span>}</td>
               <td className="px-2 py-1.5">{c.pipeline_stage || 'lead'}</td>
             </tr>;
@@ -118,7 +147,7 @@ export default function CrmActivityPanel(props) {
             return <tr key={i} onClick={function () { if (c && props.onOpen) { props.onOpen(c); } }} style={{ borderTop: '1px solid #f1f5f9', cursor: c ? 'pointer' : 'default', verticalAlign: 'top' }}>
               <td className="px-2 py-1.5 whitespace-nowrap font-bold">{fmtET(u.at, 'datetime')}</td>
               <td className="px-2 py-1.5 font-extrabold" style={{ color: c ? '#1d4ed8' : SUB }}>{c ? clientLabel(c, lang) : (u.name || '—')}</td>
-              <td className="px-2 py-1.5">{nameOf(users, u.by) || <span style={{ color: MUTED }}>system</span>}</td>
+              <td className="px-2 py-1.5">{crmAuthorName(users, null, u.by)}</td>
               <td className="px-2 py-1.5">{what}</td>
             </tr>;
           })}
@@ -131,6 +160,8 @@ export default function CrmActivityPanel(props) {
 // One client's full record: when it was added and by whom, and every update with its date.
 export function CrmClientHistory(props) {
   var c = props.client; var users = props.users || [];
+  var people = React.useContext(CrmPeopleContext);
+  function author(id) { return crmAuthorName(users, people.map, id); }
   var s1 = useState(null); var rows = s1[0]; var setRows = s1[1];
   var s2 = useState(true); var open = s2[0]; var setOpen = s2[1];
   var s3 = useState(''); var err = s3[0]; var setErr = s3[1];
@@ -146,10 +177,15 @@ export function CrmClientHistory(props) {
   if (!c) { return null; }
   var ctx = { userName: function (id) { return nameOf(users, id); }, canSeeContact: props.canSeeContact ? props.canSeeContact(c) : true };
   var updates = (rows || []).filter(function (r) { return r.action === 'updated'; });
+  var latest = updates[0];
+  var useLatest = latest && (!c.updated_at || Date.parse(latest.changed_at) >= Date.parse(c.updated_at));
+  var updatedAt = useLatest ? latest.changed_at : c.updated_at;
+  var updatedBy = useLatest ? latest.changed_by : c.updated_by;
   return <div className="nt-paper rounded-xl p-3 mb-3" style={{ border: '1px solid #cbd5e1' }}>
+    <PeopleStatus people={people} />
     <div className="flex gap-3 flex-wrap items-center text-[12px]" style={{ color: INK }}>
-      <span><b>📅 Added:</b> {c.created_at ? fmtET(c.created_at, 'datetime') : <span style={{ color: MUTED }}>date not recorded</span>}{' · by '}<b>{nameOf(users, c.created_by) || 'not recorded'}</b></span>
-      <span><b>✏ Last updated:</b> {c.updated_at ? fmtET(c.updated_at, 'datetime') + (nameOf(users, c.updated_by) ? ' · by ' + nameOf(users, c.updated_by) : '') : (updates[0] ? fmtET(updates[0].changed_at, 'datetime') + (nameOf(users, updates[0].changed_by) ? ' · by ' + nameOf(users, updates[0].changed_by) : '') : 'never')}</span>
+      <span><b>📅 Added:</b> {c.created_at ? fmtET(c.created_at, 'datetime') : <span style={{ color: MUTED }}>date not recorded</span>}{' · by '}<b>{author(c.created_by)}</b></span>
+      <span><b>✏ Last updated:</b> {updatedAt ? fmtET(updatedAt, 'datetime') + ' · by ' + author(updatedBy) : 'never'}</span>
       <div className="flex-1" />
       <button onClick={function () { setOpen(!open); }} className="text-[12px] font-extrabold" style={{ color: '#1d4ed8' }}>{(open ? '▾ ' : '▸ ') + 'History (' + updates.length + ' update' + (updates.length === 1 ? '' : 's') + ')'}</button>
     </div>
@@ -161,7 +197,7 @@ export function CrmClientHistory(props) {
             var ch = r.changes || {};
             return <tr key={r.id} style={{ borderTop: '1px solid #f1f5f9', verticalAlign: 'top' }}>
               <td className="px-2 py-1.5 whitespace-nowrap font-bold">{fmtET(r.changed_at, 'datetime')}</td>
-              <td className="px-2 py-1.5 whitespace-nowrap">{nameOf(users, r.changed_by) || <span style={{ color: MUTED }}>system</span>}</td>
+              <td className="px-2 py-1.5 whitespace-nowrap">{author(r.changed_by)}</td>
               <td className="px-2 py-1.5">{r.action === 'created' ? <b style={{ color: '#065f46' }}>➕ Client added</b> : Object.keys(ch).map(function (k) { return <div key={k}>{describeChange(k, ch[k] && ch[k].from, ch[k] && ch[k].to, ctx)}</div>; })}</td>
             </tr>;
           })}
