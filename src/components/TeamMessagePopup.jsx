@@ -16,7 +16,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
-import { cleanLine, CHAT_LINE_MAX, keyForSend } from '../lib/chats';
+import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
 import { useChats, replyToTeamMessage } from './HubChats';
 
 var C = { bg: '#000000', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
@@ -129,7 +129,7 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   // the reply goes to the sender as a conversation; then the message is acknowledged the usual way
   var replyTry = useRef(null); // { what, key, at }: the same reply sent again after a lost answer carries the same key, so the Hub saves it once
   var sendReply = onReply || async function (m, words) {
-    replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now());
+    replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now(), CHAT_KEPT_KEY_MS);
     var r = await replyToTeamMessage(m.id, words, replyTry.current.key);
     if (!r || !r.ok) { throw new Error((r && r.error) || REPLY_FAILED); }
     replyTry.current = null;

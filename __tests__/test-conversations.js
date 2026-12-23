@@ -485,6 +485,42 @@ function makeDb(o) {
   check('the server code has no delete at all, and never updates a line', src.indexOf('.delete(') < 0 && !/from\(CHAT_LINES\)\.update/.test(src) && !/from\(CHAT_LINES\)\.upsert/.test(src));
   check('every call first checks the Hub\'s own record that this person is in the conversation', (src.match(/await myChat\(db, me, chatId\)/g) || []).length === 5 && /return \{ chat: chat && isMember\(chat, me\) \? chat : null, error: null \};/.test(src));
 
+  // written without having seen what came before it (found by the second developer's review, 23 Dec): it is not called read
+  var un = makeDb(); r = await CS.startChat(un, DANA, [SAM], 'first', null, ENV, T0); var uc = r.id;
+  var su = await CS.sayInChat(un, SAM, uc, 'Sam wrote this, Dana never saw it', ENV, T0 + 1000);
+  r = await CS.startChat(un, DANA, [SAM], 'a new conversation with Sam', null, ENV, T0 + 2000);
+  var ticksOfSam = function () { return CH.lineTicks(su.line, un.tables.hub_chat_members.filter(function (m) { return m.chat_id === uc; }), SAM).state; };
+  check('starting a conversation that exists already: a line she never saw stays unread, and Sam does not see "opened"', r.ok && r.existed && un.member(uc, DANA).read_line_id < su.line.id && ticksOfSam() !== 'opened', [un.member(uc, DANA).read_line_id, su.line.id, ticksOfSam()]);
+  list = await CS.myChats(un, DANA);
+  check('and her list still says there is something new', list.list[0].fresh === 1, list.list[0]);
+  r = await CS.sayInChat(un, DANA, uc, 'one more', ENV, T0 + 3000, { seen: su.line.id - 1 });
+  check('a line written while his line had not reached her screen yet: the same', r.ok && un.member(uc, DANA).read_line_id < su.line.id);
+  r = await CS.sayInChat(un, DANA, uc, 'now I saw it', ENV, T0 + 4000, { seen: su.line.id });
+  check('written with his line on her screen: read, and so is her own line', un.member(uc, DANA).read_line_id === r.line.id && ticksOfSam() === 'opened', [un.member(uc, DANA).read_line_id, r.line.id, ticksOfSam()]);
+  var ps = await CS.sayInChat(un, SAM, uc, 'Sam again', ENV, T0 + 5000);
+  r = await CS.sayInChat(un, DANA, uc, 'junk seen', ENV, T0 + 6000, { seen: 'abc' });
+  check('junk in place of a line number reads nothing', un.member(uc, DANA).read_line_id < ps.line.id);
+
+  // the newest line of a conversation could not be noted: the lists would miss it
+  var nl = makeDb(); nl.failOn['hub_chats:update'] = true; sent = [];
+  r = await CS.startChat(nl, DANA, [SAM], 'first line', null, ENV, T0, { key: 'kkkkkkkkkkkkkkkk' });
+  check('it is not called sent when the lists could not be told', r.ok === false && r.why === 'unlisted' && nl.tables.hub_chat_lines.length === 1, r);
+  delete nl.failOn['hub_chats:update'];
+  r = await CS.startChat(nl, DANA, [SAM], 'first line', null, ENV, T0 + 1000, { key: 'kkkkkkkkkkkkkkkk' });
+  var la = await CS.myChats(nl, DANA), lb = await CS.myChats(nl, SAM);
+  check('the same send again: saved once, noted now, and the conversation is in both lists', r.ok && nl.tables.hub_chat_lines.length === 1 && nl.tables.hub_chats[0].last_line_id === r.line.id && la.list.length === 1 && lb.list.length === 1 && lb.list[0].fresh === 1, [r.ok, la.list.length, lb.list.length]);
+  var once = makeDb(); var tries = 0; once.onCall = function (t, op) { if (t === 'hub_chats' && op === 'update') { tries++; once.failOn['hub_chats:update'] = tries === 1; } };
+  r = await CS.startChat(once, DANA, [SAM], 'first line', null, ENV, T0);
+  check('one failure is tried again at once: nobody notices', r.ok && once.tables.hub_chats[0].last_line_id === r.line.id, [r.ok, tries]);
+  var lost = makeDb(); lost.failOn['hub_chats:update'] = true; await CS.startChat(lost, DANA, [SAM], 'never sent again', null, ENV, T0); delete lost.failOn['hub_chats:update'];
+  lb = await CS.myChats(lost, SAM);
+  check('nobody presses Send again: the next reading of a list notes it, and Sam sees it', lb.list.length === 1 && lb.list[0].fresh === 1 && lost.tables.hub_chats[0].last_line_id > 0, lb.list);
+  lost.failOn['hub_chats:update'] = true; r = await CS.sayInChat(lost, DANA, lost.tables.hub_chats[0].id, 'the second', ENV, T0 + 5000); delete lost.failOn['hub_chats:update'];
+  var hl = await CS.lookChat(lost, SAM, lost.tables.hub_chats[0].id, 0, false, T0 + 6000, 0); var newestSaved = lost.tables.hub_chat_lines[lost.tables.hub_chat_lines.length - 1].id;
+  check('in a conversation that shows: the next look notes it', r.why === 'unlisted' && hl.ok && lost.tables.hub_chats[0].last_line_id === newestSaved, [lost.tables.hub_chats[0].last_line_id, newestSaved]);
+  var bare = makeDb(); bare.failOn['hub_chat_lines:insert'] = true; await CS.startChat(bare, DANA, [SAM], 'x', null, ENV, T0); delete bare.failOn['hub_chat_lines:insert'];
+  check('a conversation whose first line was never saved stays out of the list', (await CS.myChats(bare, SAM)).list.length === 0);
+
   // a member line that could not be saved at the start is added later
   var heal = makeDb(); heal.failOn['hub_chat_members:upsert'] = true;
   r = await CS.startChat(heal, DANA, [SAM], 'first', null, ENV, T0);
@@ -534,7 +570,7 @@ function makeDb(o) {
   check('every call needs the sign-in', /var who = await requireSignedIn\(req\);\n  if \(who\.error\) \{ return guardFail\(who\); \}/.test(route));
   check('a sign-in with no Hub person gets nothing', route.indexOf("if (!who.userId) { return answer({ ok: false, error: 'This sign-in has no Hub person, so it has no conversations.' }, 403); }") > 0);
   check('the person is the signed-in person, never an id from the screen', route.indexOf('var me = who.userId;') > 0 && route.indexOf('body.userId') < 0 && route.indexOf('body.user_id') < 0 && route.indexOf('body.person') < 0 && !/body\.me\b/.test(route) && !/body\.(who|from|as|actor)\b/.test(route));
-  check('each action hands that person to the server code', ['myChats(db, me)', 'openChat(db, me, body.id, body.before)', 'lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after)', 'leaveChat(db, me, body.id, body.read, process.env, Date.now())', 'sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key })',
+  check('each action hands that person to the server code', ['myChats(db, me)', 'openChat(db, me, body.id, body.before)', 'lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after)', 'leaveChat(db, me, body.id, body.read, process.env, Date.now())', 'sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen })',
     'startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key })', 'replyToMessage(db, me, body.message, body.text, process.env, Date.now(), body.key)', 'closeChat(db, me, body.id, Date.now())'].every(function (s) { return route.indexOf(s) > 0; }));
   check('a conversation that is not yours answers "not found"', /not_yours: \['That conversation is not one of yours\.', 404\]/.test(route));
   check('answers are never kept by a browser or a proxy', route.indexOf("'Cache-Control': 'private, no-store'") > 0 && route.indexOf("export var dynamic = 'force-dynamic';") > 0);
@@ -727,13 +763,13 @@ function makeDb(o) {
   check('the list is read every 30 seconds only while the Hub shows', hcText.indexOf("if ((typeof document === 'undefined' || document.visibilityState === 'visible') && chatsListDue(Date.now())) { loadMyChats(false); } }, CHAT_LIST_MS);") > 0 && CH.CHAT_LIST_MS === 30000);
   check('while the Hub says conversations are switched off it is asked only every ten minutes', HC.chatsListDue(Date.now()) === true && hcText.indexOf('export function chatsListDue(nowMs) { return !(box.ready === false && Number(nowMs) - box.at < CHAT_OFF_RECHECK_MS); }') > 0 && CH.CHAT_OFF_RECHECK_MS === 600000 &&
     hcText.indexOf("if (j && j.ok && j.ready === false) { box.ready = false; box.list = []; box.at = Date.now(); tell(); return box.list; }") > 0);
-  check('signing out forgets everything, and so does another person signing in on the same page', hcText.indexOf('if (!signedIn || !myId || (before && before !== myId)) {\n      stopLooking(); forgetChats();\n      setThread(null); setView(\'list\'); setText(\'\'); setNewText(\'\'); setPicked({}); setPending(\'\'); setError(\'\'); setNote(\'\'); setBusy(false);') > 0 &&
+  check('signing out forgets everything, and so does another person signing in on the same page', hcText.indexOf('if (!signedIn || !myId || (before && before !== myId)) {\n      stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();\n      setThread(null); setView(\'list\'); setText(\'\'); setNewText(\'\'); setPicked({}); setPending(\'\'); setError(\'\'); setNote(\'\'); setBusy(false);') > 0 &&
     hcText.indexOf('if (box.call !== c || box.seq !== mine) { return null; } // somebody else is signed in now: this answer is not theirs') > 0);
   check('a read asked for "now" while one is on its way is not dropped: it runs right after', hcText.indexOf('if (box.busy) { if (force) { box.again = true; } return box.busy; }') > 0 && hcText.indexOf('if (box.again) { box.again = false; return loadMyChats(true); }') > 0);
-  check('one look at a time, also across opening it again', hcText.indexOf('if (L.looking === token) { schedule(id, token); return; }') > 0 && hcText.indexOf('L.looking = token;') > 0 && (hcText.match(/if \(L\.looking === token\) \{ L\.looking = 0; \}/g) || []).length === 2 && !/L\.looking = (true|false)/.test(hcText));
+  check('one look at a time, also across opening it again', hcText.indexOf('if (L.looking === token) { openThread(id, true); return; }') > 0 && (hcText.match(/looking !== (L|live\.current)\.token/g) || []).length === 4 && hcText.indexOf('L.looking = token;') > 0 && (hcText.match(/if \(L\.looking === token\) \{ L\.looking = 0;/g) || []).length === 2 && !/L\.looking = (true|false)/.test(hcText));
   check('the look asks only for lines after the newest one the Hub gave (never after my own line just sent)', hcText.indexOf('if (L.got > 0) { body.after = L.got; }') > 0 && hcText.indexOf("if (j && j.ok && j.more) { openThread(id, true); return; }") > 0 && !/body\.after = L\.shown/.test(hcText));
-  check('every send carries one key; the same words sent again after a lost answer carry the same one', hcText.indexOf("callRef.current({ action: 'say', id: id, text: body, key: key })") > 0 && hcText.indexOf("callRef.current({ action: 'start', people: ids, text: body, key: startKey })") > 0 &&
-    hcText.indexOf("var tried = keyForSend(before, id + '|' + body, Date.now());") > 0 && hcText.indexOf('sendTry.current = tried;') > 0 && hcText.indexOf("startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());") > 0 && hcText.indexOf("c({ action: 'reply', message: messageId, text: text, key: key })") > 0);
+  check('every send carries one key; the same words sent again after a lost answer carry the same one', hcText.indexOf("callRef.current({ action: 'say', id: id, text: body, key: key, seen: live.current.id === id ? seenUpTo() : 0 })") > 0 && hcText.indexOf("callRef.current({ action: 'start', people: ids, text: body, key: startKey })") > 0 &&
+    hcText.indexOf("var tried = keyForSend(before, id + '|' + body, Date.now());") > 0 && hcText.indexOf('sendTry.current = tried;') > 0 && hcText.indexOf("startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now(), CHAT_KEPT_KEY_MS);") > 0 && hcText.indexOf("c({ action: 'reply', message: messageId, text: text, key: key })") > 0);
   check('the panel sits under the alert boxes (they come on top of it); the tab sits under the Hub\'s own windows', /zIndex: 950/.test(hcText) && /zIndex: 45,/.test(hcText) && !/zIndex: 940/.test(hcText) && rd('src/components/PhoneAlerts.jsx').indexOf('zIndex: 990') > 0);
   check('Escape closes the panel; what is typed in a conversation stays with that conversation', hcText.indexOf("var esc = function (e) { if (e && e.key === 'Escape') { closeChatsPanel(); } };") > 0 && hcText.indexOf("var kept = sameAsBefore ? old : draft; var all = u ? wordsBack(kept, u.text) : kept; return c ? wordsBack(all, c.text) : all; });") > 0);
   check('it never talks to the database itself', hcText.indexOf('supabase') < 0 && hcText.indexOf('.from(') < 0 && hcText.indexOf('dbInsert') < 0);
@@ -755,7 +791,7 @@ function makeDb(o) {
   check('before the buttons are armed nothing can be pressed', /data-team-popup="reply" disabled=""/.test(card({ armed: false, replyText: 'x' })) && /data-team-popup="remind" disabled=""/.test(card({ armed: false })));
   var tmText = rd('src/components/TeamMessagePopup.jsx');
   check('the reply goes to the sender first; then the message is acknowledged the usual way', /var r = await replyToTeamMessage\(m\.id, words, replyTry\.current\.key\);\n    if \(!r \|\| !r\.ok\) \{ throw new Error\(\(r && r\.error\) \|\| REPLY_FAILED\); \}\n    replyTry\.current = null;\n    try \{ await onAcknowledge\(m\); \}/.test(tmText) &&
-    tmText.indexOf("replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now());") > 0);
+    tmText.indexOf("replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now(), CHAT_KEPT_KEY_MS);") > 0);
   check('a reply that was sent is never offered again, even when the acknowledgement failed', tmText.indexOf('if (e && e.sent) { setReplyText(\'\'); }') > 0 && TM.REPLY_SENT_NOT_ACKED.indexOf('Your reply was sent.') === 0);
   check('the Reply box shows only when the Hub says conversations are on', tmText.indexOf('var mayReply = canReply === undefined ? chatStore.ready : !!canReply;') > 0);
   check('a message put off waits; the others still show', tmText.indexOf('var list = all.filter(function (m) { return !!m && !(Number(later[m.id]) > nowMs); });') > 0);
