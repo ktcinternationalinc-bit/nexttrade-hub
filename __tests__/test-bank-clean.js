@@ -93,7 +93,7 @@ var OL = require(path.join(root, 'src/lib/bank-one-link.js'));
 
 // BankTab's own states, in source order (names read from the source, so the seeds follow the code)
 var TB = R('src/components/BankTab.jsx');
-var stateNames = []; var reS = /const \[(\w+), set\w+\] = useState\(/g; var mS;
+var stateNames = []; var reS = /const \[(\w+),\s*set\w+\]\s*=\s*useState\(/g; var mS;
 var body0 = TB.indexOf('export default function BankTab'); var reBody = TB.substring(body0);
 while ((mS = reS.exec(reBody))) { stateNames.push(mS[1]); }
 
@@ -101,7 +101,7 @@ function render(opts) {
   var D = seedData(); var X = dupData(); opts = opts || {};
   activeCompany = opts.company || KTC;
   // the screen's query already asks for this company's lines only (eq wave_business_id), so the seed does the same
-  var seeds = { connections: D.conns, plaidAccts: D.accts, transactions: D.txns.filter(function (t) { return t.wave_business_id === activeCompany; }), invoices: D.invoices, bizRegistry: D.registry, siloSel: activeCompany,
+  var seeds = { importOpen: !!opts.importOpen, allConnections: D.conns, allAccounts: D.accts, transactions: D.txns.filter(function (t) { return t.wave_business_id === activeCompany; }), invoices: D.invoices, bizRegistry: D.registry, siloSel: activeCompany,
     plaidEnv: opts.plaidEnv || 'production', plaidStatus: { env: opts.plaidEnv || 'production', hasKeys: true },
     dupInfo: { loaded: true, groups: 10, pairsOnly: true, parked: 0, removed: 3 }, linkDupInfo: { banks: 1, needs: 1, error: null },
     hkOpen: !!opts.open, hkTopic: opts.open ? { dup_lines: true, removed_lines: true, dup_links: true, old_lines: true, import: false, backfill: true } : {} };
@@ -152,6 +152,8 @@ check('1: the real Bank screen renders with fake seeded data', html.indexOf('CRA
 // header
 var head = html.substring(0, html.indexOf('data-testid="bank-sign-ins"'));
 check('2: header — "Bank" title, the Company picker, a gold "Sync all banks" and "+ Connect bank"', />Bank<\/h2>/.test(head) && />Company<\/label>/.test(head) && /Sync all banks<\/button>/.test(head) && /\+ Connect bank\s*<\/button>/.test(head) && /background:#f5b800[^"]*"[^>]*>Sync all banks/.test(head), head.substring(0, 1200));
+check('2b: the header offers Import transactions next to Connect bank', /\+ Connect bank[\s\S]*?>Import transactions<\/button>/.test(head));
+check('2c: one multi-file transaction picker opens from the header', (render({ importOpen: true }).match(/type="file" multiple=""/g) || []).length === 1);
 check('3: one grey line says how syncing works, with the newest pull of this company\'s live links ("today …")', /The Hub pulls new bank lines by itself every 2 hours\. Last pull: <b[^>]*>today \d{1,2}:\d{2}\s?[AP]M ET<\/b>\. Press Sync all banks to pull now\./.test(html), (/The Hub pulls[^]{0,200}/.exec(html) || [''])[0]);
 // nothing about duplicates outside Housekeeping
 var outside = visibleText(withoutBlock(html, 'data-testid="bank-housekeeping"'));
@@ -200,11 +202,11 @@ var rtm = render({ company: RTM });
 check('14: the RTM_BOOKS view still renders: RTM accounts, no duplicate-lines check (hidden for RTM as before), no SiloBanner', rtm.indexOf('CRASH') !== 0 && /RTM bank accounts/.test(rtm) && /RTM OPERATING/.test(rtm) && !/Duplicate bank lines/.test(rtm) && !/Current Accounting Silo/.test(rtm) && /1 needs a look/.test(rtm) && /RTM FUNDING DEPOSIT/.test(rtm), rtm.substring(0, 400));
 // gates and requests that must not change
 check('15: Sync all = the same sync request for each live card of this company, one after another; the request body is unchanged',
-  /const syncTargets = activeCards\.map\(function \(card\) \{ return card\.primary; \}\)\.filter\(function \(c\) \{ return c && isLive\(c\) && !supersededConnIds\[c\.id\]/.test(TB) && /const r = await syncTransactions\(c\.id, 0, false, true\);/.test(TB) && /const body = \{ connection_id: connId \};/.test(TB) && /for \(let i = 0; i < targets\.length; i\+\+\)/.test(TB));
+  /const syncTargets = bankOnly \? extraLinks\.filter\(isLive\) : activeCards\.map\(function \(card\) \{ return card\.primary; \}\)\.filter\(function \(c\) \{ return c && isLive\(c\) && !supersededConnIds\[c\.id\]/.test(TB) && /const r = await syncTransactions\(c\.id, 0, false, true\);/.test(TB) && /const body = \{ connection_id: connId \};/.test(TB) && /for \(let i = 0; i < targets\.length; i\+\+\)/.test(TB));
 check('16: permission gates kept — links (canManageLinks), statement import (super admin or bank.connections), re-pull (canViewAllAccounts), other companies (canViewAllAccounts), private (super admin)',
-  /\{canManageLinks && renderTopic\('dup_links'/.test(TB) && /canUse=\{isSuperAdmin \|\| !!\(modulePerms && modulePerms\['bank\.connections'\] === true\)\}/.test(TB) && /\{canViewAllAccounts && \(\s*<button onClick=\{\(\) => \{ var s = backfillStartDate\(\)/.test(TB) && /activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo\.length > 0/.test(TB) && /\{isSuperAdmin && <button type="button" onClick=\{function \(\) \{ togglePrivate\(a\); \}\}/.test(TB) && /\{siloSel !== 'RTM_BOOKS' && <DuplicateCheckPanel /.test(TB));
+  /\{canManageLinks && renderTopic\('dup_links'/.test(TB) && /const canImportStatement = isSuperAdmin \|\| !!\(modulePerms && modulePerms\['bank\.connections'\] === true\)/.test(TB) && /canUse=\{canImportStatement\}/.test(TB) && /\{canViewAllAccounts && \(\s*<button onClick=\{\(\) => \{ var s = backfillStartDate\(\)/.test(TB) && /activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo\.length > 0/.test(TB) && /\{isSuperAdmin && <button type="button" onClick=\{function \(\) \{ togglePrivate\(a\); \}\}/.test(TB) && /\{siloSel !== 'RTM_BOOKS' && <DuplicateCheckPanel /.test(TB));
 var staff = render({ role: 'staff', perms: {} });
-check('16b: someone without bank.connections sees no Duplicate bank links topic, no statement import, no Manage', staff.indexOf('CRASH') !== 0 && !/Duplicate bank links/.test(staff) && !/Import a bank statement/.test(staff) && !/>Manage</.test(staff));
+check('16b: someone without bank.connections sees no Duplicate bank links topic, no statement import, no Manage', staff.indexOf('CRASH') !== 0 && !/Duplicate bank links/.test(staff) && !/Import a bank statement|Import transactions/.test(staff) && !/>Manage</.test(staff));
 // other screens keep the light duplicate panel
 var light = RS.renderToStaticMarkup(React.createElement(DP, { userProfile: { id: 'u' } }));
 check('17: the duplicate panel on All Transactions / Expense rules is unchanged (light, its own "Check for duplicates" button)', /🔍 Check for duplicates/.test(light) && /background:#ffffff;color:#0f172a/.test(light) && !/Housekeeping/.test(light));
