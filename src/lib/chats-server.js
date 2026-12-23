@@ -14,7 +14,7 @@ import { ringPeople } from './phone-alerts-server';
 import { cleanKey, CHAT_COUNTED, CHAT_COUNT_MAX } from './chats';
 import { isActiveUser } from './active-users';
 
-export var CHAT_BLANK_CHECKED = 3;   // conversations without a newest line that one reading of the list looks into, at most
+var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
 
 function lineNo(v) { var n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; }
@@ -84,21 +84,25 @@ export async function myChats(db, me) {
   }
   var chats = (both[0].data || []).concat(both[1].data || []).filter(function (c) { return c && isMember(c, me); });
   if (!chats.length) { return { ok: true, ready: true, list: [] }; }
-  // a conversation without a newest line: its first line was never saved (it stays out of the list), or saved and not noted (noted now)
-  var blank = chats.filter(function (c) { return !c.closed_at && !lineNo(c.last_line_id); }).slice(0, CHAT_BLANK_CHECKED);
-  if (blank.length) {
-    var firsts = await Promise.all(blank.map(function (c) { return ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', c.id).eq('kind', 'text').order('id', { ascending: false }).limit(1)); }));
-    var healed = await Promise.all(blank.map(function (c, i) { return firsts[i].error ? c : healNewest(db, c, firsts[i].data); }));
-    chats = chats.map(function (c) { var at = blank.indexOf(c); return at === -1 ? c : healed[at]; });
-  }
   var ids = chats.map(function (c) { return c.id; });
-  var lastIds = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
-  var two = await Promise.all([
+  // Three small reads: how far I have read, the newest line each conversation names, and every line newer than that one. The third is
+  // empty unless noting a line failed when it was written; the lines themselves decide, and what is behind is noted right on the way.
+  var named = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
+  var asks = [
     ask(db.from(CHAT_MEMBERS).select('chat_id, person_id, read_line_id, read_at').eq('person_id', me).in('chat_id', ids).limit(200)),
-    lastIds.length ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', lastIds).limit(200)) : Promise.resolve({ data: [] }),
-  ]);
-  if (two[0].error || two[1].error) { return { ok: false, ready: true, list: [] }; }
-  var mine = two[0].data || [];
+    named.length ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', named).limit(200)) : { data: [] },
+  ];
+  for (var g = 0; g < chats.length; g += ASKED_TOGETHER) {
+    asks.push(ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('kind', 'text').or(chats.slice(g, g + ASKED_TOGETHER).map(function (c) {
+      return 'and(chat_id.eq.' + c.id + ',id.gt.' + lineNo(c.last_line_id) + ')';
+    }).join(',')).order('id', { ascending: false }).limit(200)));
+  }
+  var got = await Promise.all(asks);
+  if (got[0].error || got[1].error) { return { ok: false, ready: true, list: [] }; }
+  var newer = []; got.slice(2).forEach(function (r) { newer = newer.concat(r.data || []); }); // could not be read: as the conversations say
+  if (newer.length) { chats = await Promise.all(chats.map(function (c) { return healNewest(db, c, newer.filter(function (l) { return l && String(l.chat_id) === String(c.id); })); })); }
+  var lastLines = (got[1].data || []).concat(newer);
+  var mine = got[0].data || [];
   var readOf = {};
   mine.forEach(function (m) { readOf[String(m.chat_id)] = lineNo(m.read_line_id); });
   // the conversations with a line newer than what I read: count the lines of others there
@@ -116,7 +120,7 @@ export async function myChats(db, me) {
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  return { ok: true, ready: true, list: chatRows(chats, mine, two[1].data || [], fresh, me) };
+  return { ok: true, ready: true, list: chatRows(chats, mine, lastLines, fresh, me) };
 }
 
 // Open one conversation: who is in it, how far each has read, its newest lines (or the ones before a line, for "earlier lines"),
@@ -193,7 +197,7 @@ async function teamOf(db, ids) {
 async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
   var out = { people: 0, devices: 0, delivered: 0, ready: false };
   try {
-    var to = whoToRing(members, me, nowMs);
+    var to = whoToRing((members || []).filter(function (m) { return m && lineNo(m.read_line_id) < lineNo(line.id); }), me, nowMs); // never for a line they have read already (the same send again, later)
     if (!to.length) { return out; }
     var team = (f && f.team) || await teamOf(db, [me].concat(to));
     if (team.known) { to = to.filter(function (p) { return team.active[p] === true; }); }
@@ -237,12 +241,14 @@ async function noteNewest(db, chatId, line, nowIso) {
   }
   return false;
 }
-// lines = what was just read of this conversation: a newest line that was never noted is noted now
+// lines = what was just read of this conversation: a newest line that was never noted is noted now. The answer goes by the lines, also
+// when noting fails once more (then the next reading tries again).
 async function healNewest(db, chat, lines) {
   var top = null;
   (lines || []).forEach(function (l) { if (l && l.kind === 'text' && lineNo(l.id) > lineNo(top && top.id)) { top = l; } });
   if (!top || lineNo(top.id) <= lineNo(chat.last_line_id)) { return chat; }
-  return (await noteNewest(db, chat.id, top, new Date().toISOString())) ? Object.assign({}, chat, { last_line_id: lineNo(top.id), last_line_at: top.at || chat.last_line_at }) : chat;
+  await noteNewest(db, chat.id, top, new Date().toISOString());
+  return Object.assign({}, chat, { last_line_id: lineNo(top.id), last_line_at: top.at || chat.last_line_at });
 }
 // After writing: how far the writer has read. Their own line counts only when nothing of somebody else sits unseen before it (seen =
 // the newest line that was on their screen): a line they never saw stays unread, and its sender does not see "opened".

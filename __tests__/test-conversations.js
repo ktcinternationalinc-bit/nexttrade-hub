@@ -91,6 +91,7 @@ function makeDb(o) {
         if (f[0] === 'gte') { return cmp(v, f[2]) >= 0; }
         if (f[0] === 'lte') { return cmp(v, f[2]) <= 0; }
         if (f[0] === 'is') { return v === null || v === undefined; }
+        if (f[0] === 'or') { return f[1].some(function (all) { return all.every(function (x) { return x[1] === 'gt' ? cmp(r[x[0]], x[2]) > 0 : same(r[x[0]], x[2]); }); }); }
         if (f[0] === 'notnull') { return v !== null && v !== undefined; }
         if (f[0] === 'contains') { return Array.isArray(v) && f[2].every(function (x) { return v.some(function (y) { return same(x, y); }); }); }
         return true;
@@ -163,6 +164,13 @@ function makeDb(o) {
       is: function (c, v) { q.filters.push(['is', c, v]); return api; },
       not: function (c, op, v) { q.filters.push(op === 'is' && v === null ? ['notnull', c] : ['odd', c]); return api; },
       contains: function (c, v) { q.filters.push(['contains', c, v]); return api; },
+      // only the one shape the Hub uses: and(column.eq.x,column.gt.n),and(...); anything else stops the test
+      or: function (s) {
+        q.filters.push(['or', String(s).split(/,(?=and\()/).map(function (g) {
+          var m = g.match(/^and\(([a-z_]+)\.eq\.([0-9a-f-]{36}),([a-z_]+)\.gt\.([0-9]+)\)$/); if (!m) { throw new Error('or(): ' + g); }
+          return [[m[1], 'eq', m[2]], [m[3], 'gt', Number(m[4])]];
+        })]); return api;
+      },
       order: function (c, x) { q.ord = { col: c, asc: !(x && x.ascending === false) }; return api; },
       limit: function (n) { q.lim = n; return api; },
       then: function (res, rej) { return Promise.resolve().then(run).then(res, rej); },
@@ -376,7 +384,7 @@ function makeDb(o) {
   ex.tables.users.filter(function (u) { return u.id === BOSS; })[0].active = false; sent = []; var linesBefore = ex.tables.hub_chat_lines.length;
   var g3 = await CS.sayInChat(ex, DANA, g1.id, 'anybody?', ENV, T0 + 120000);
   check('nobody else in it is active: the line is refused and nothing is written', g3.ok === false && g3.why === 'nobody_left' && ex.tables.hub_chat_lines.length === linesBefore && sent.length === 0);
-  ex.failOn['users:select'] = true; ex.tables.hub_chat_members.forEach(function (m) { m.read_line_id = 999; m.seen_at = null; m.rang_line_id = 0; });
+  ex.failOn['users:select'] = true; ex.tables.hub_chat_members.forEach(function (m) { m.read_line_id = ex.lineId; m.seen_at = null; m.rang_line_id = 0; });
   var g4 = await CS.sayInChat(ex, DANA, g1.id, 'the list of people cannot be read', ENV, T0 + 180000);
   check('the list of people cannot be read: the line is taken and rings (an alert is not lost to a read that failed)', g4.ok && ex.rings(BOSS).length === 3);
   check('a person who is not in a conversation cannot "leave" it either', (await CS.leaveChat(db, LEE, chat.id)).why === 'not_yours' && (await CS.leaveChat(db, SAM, 'junk')).why === 'not_yours');
@@ -520,6 +528,27 @@ function makeDb(o) {
   check('in a conversation that shows: the next look notes it', r.why === 'unlisted' && hl.ok && lost.tables.hub_chats[0].last_line_id === newestSaved, [lost.tables.hub_chats[0].last_line_id, newestSaved]);
   var bare = makeDb(); bare.failOn['hub_chat_lines:insert'] = true; await CS.startChat(bare, DANA, [SAM], 'x', null, ENV, T0); delete bare.failOn['hub_chat_lines:insert'];
   check('a conversation whose first line was never saved stays out of the list', (await CS.myChats(bare, SAM)).list.length === 0);
+  // many empty ones in front of it, and a note that is behind without being empty
+  var many = makeDb(); many.failOn['hub_chats:update'] = true; await CS.startChat(many, DANA, [SAM], 'saved, not noted', null, ENV, T0); delete many.failOn['hub_chats:update'];
+  many.failOn['hub_chat_lines:insert'] = true; for (var mi = 0; mi < 5; mi++) { many.clock = T0 + 60000 * (mi + 1); await CS.startChat(many, DANA, [SAM, [LEE, KIM, BOSS][mi % 3]].concat(mi > 2 ? [[KIM, BOSS][mi - 3]] : []), 'x', null, ENV, T0 + 60000 * (mi + 1)); } delete many.failOn['hub_chat_lines:insert'];
+  lb = await CS.myChats(many, SAM);
+  check('five newer conversations without a line do not hide the one whose line was saved', many.tables.hub_chats.length === 6 && lb.list.length === 1 && lb.list[0].fresh === 1, [many.tables.hub_chats.length, lb.list.length]);
+  var behind = makeDb(); r = await CS.startChat(behind, DANA, [SAM], 'line 1', null, ENV, T0); var bid = r.id; await CS.lookChat(behind, SAM, bid, r.line.id, false, T0 + 1000, 0);
+  behind.failOn['hub_chats:update'] = true; var b2 = await CS.sayInChat(behind, DANA, bid, 'line 2', ENV, T0 + 2000); var stuck = await CS.myChats(behind, SAM); delete behind.failOn['hub_chats:update'];
+  lb = await CS.myChats(behind, SAM); var top2 = behind.tables.hub_chat_lines[behind.tables.hub_chat_lines.length - 1].id;
+  check('Sam had read line 1, and line 2 was saved but not noted: his list says 1 new, with line 2, also while the note still fails', b2.why === 'unlisted' && stuck.list[0].fresh === 1 && stuck.list[0].last.text === 'line 2' && lb.list[0].fresh === 1 && behind.tables.hub_chats[0].last_line_id === top2, [stuck.list[0], lb.list[0]]);
+  // one very busy conversation does not hide a line that was not noted in a quiet one
+  var busy = makeDb(); r = await CS.startChat(busy, KIM, [SAM], 'quiet 1', null, ENV, T0); var quiet = r.id; busy.failOn['hub_chats:update'] = true; await CS.sayInChat(busy, KIM, quiet, 'quiet 2', ENV, T0 + 1000); delete busy.failOn['hub_chats:update'];
+  r = await CS.startChat(busy, DANA, [SAM], 'busy', null, ENV, T0 + 2000); for (mi = 0; mi < 260; mi++) { busy.tables.hub_chat_lines.push({ id: ++busy.lineId, chat_id: r.id, person_id: DANA, kind: 'text', body: 'b' + mi, at: iso(T0 + 3000 + mi) }); } busy.tables.hub_chats[1].last_line_id = busy.lineId;
+  lb = await CS.myChats(busy, SAM);
+  check('260 lines written in another conversation since: the quiet one still says 2 new, with its newest line', lb.list.length === 2 && lb.list.some(function (x) { return x.id === quiet && x.fresh === 2 && x.last.text === 'quiet 2'; }), lb.list);
+  behind.calls = []; await CS.myChats(behind, SAM);
+  check('nothing is written by a list when nothing is behind, and it stays a handful of small reads', behind.calls.every(function (c) { return c.op === 'select'; }) && behind.calls.length <= 6, behind.calls.map(function (c) { return c.table + ':' + c.op; }));
+  // the same send again, after it was read: no second ring
+  var ag = makeDb(); ag.failOn['hub_chats:update'] = true; await CS.startChat(ag, DANA, [SAM], 'once', null, ENV, T0, { key: 'aaaaaaaaaaaaaaaa' }); delete ag.failOn['hub_chats:update'];
+  var agId = ag.tables.hub_chats[0].id; await CS.lookChat(ag, SAM, agId, ag.tables.hub_chat_lines[0].id, false, T0 + 60000, 0); var before2 = ag.rings(SAM).length;
+  r = await CS.startChat(ag, DANA, [SAM], 'once', null, ENV, T0 + 600000, { key: 'aaaaaaaaaaaaaaaa' });
+  check('the same send again after Sam has read it: his phone does not ring a second time', r.ok && before2 === 1 && ag.rings(SAM).length === 1 && ag.tables.hub_chat_lines.length === 1, [r.ok, before2, ag.rings(SAM).length]);
 
   // a member line that could not be saved at the start is added later
   var heal = makeDb(); heal.failOn['hub_chat_members:upsert'] = true;
