@@ -24,7 +24,8 @@ export function pushKeys(env) {
 }
 
 // send one payload to a list of saved devices and write the result on each line
-export async function ringDevices(db, subs, payload, k) {
+export async function ringDevices(db, subs, alert, k) {
+  var payload = Object.assign({}, alert); delete payload.inside; // v55.83-AIP — the owner's own words never leave the Hub: no phone company gets them, no lock screen shows them
   var text = JSON.stringify(payload);
   // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
   // the information that I need". For an iPhone or iPad the same alert also says which page it opens, so the phone itself goes there.

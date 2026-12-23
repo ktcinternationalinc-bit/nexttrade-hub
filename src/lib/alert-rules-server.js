@@ -65,9 +65,10 @@ export function canGet(needs, ctx) {
   return false;
 }
 // Which of these people can get this alert now: { id: true }, or null when that could not be read.
-export async function mayGet(db, kind, ids) {
-  var row = alertRow(kind); var list = idList(ids);
-  if (!row) { return null; }
+export async function mayGet(db, kind, ids) { var row = alertRow(kind); return row ? mayHave(db, row.needs, ids) : null; }
+// v55.83-AIP — the same for the owner's own alerts: needs = what the alert opens (see canGet).
+export async function mayHave(db, needs, ids) {
+  var list = idList(ids);
   if (!list.length) { return {}; }
   var u = await ask(db.from('users').select('id, active').in('id', list).limit(100));
   if (u.error || !Array.isArray(u.data)) { return null; }
@@ -75,7 +76,7 @@ export async function mayGet(db, kind, ids) {
   var ctxs = await Promise.all(active.map(function (id) { return loadUserPermissions(db, id).then(function (c) { return { id: id, ctx: c }; }, function () { return { id: id, ctx: null }; }); }));
   if (ctxs.some(function (x) { return !x.ctx || (x.ctx.readError && x.ctx.isSuperAdmin !== true); })) { return null; }
   var out = {};
-  ctxs.forEach(function (x) { if (canGet(row.needs, x.ctx)) { out[x.id] = true; } });
+  ctxs.forEach(function (x) { if (canGet(needs, x.ctx)) { out[x.id] = true; } });
   return out;
 }
 
@@ -108,7 +109,7 @@ export async function ticketCopies(db, kind, ticket, actorId, own) {
 
 // ── The screen's first box.
 // Everybody active with what they can be put on: { ok, people: [{ id, name, can: { sign, invoice, bills, ticket } }] } (names sorted).
-async function teamWithRights(db) {
+export async function teamWithRights(db) {
   var u = await ask(db.from('users').select('id, name, role, active').limit(500));
   if (u.error || !Array.isArray(u.data)) { return { ok: false, people: [], all: {} }; }
   var all = {}; u.data.forEach(function (x) { if (x && x.id) { all[x.id] = { name: String(x.name || '').trim() || 'No name', active: x.active !== false, role: x.role }; } });
@@ -116,7 +117,7 @@ async function teamWithRights(db) {
   var ctxs = await Promise.all(active.map(function (x) { return loadUserPermissions(db, x.id).then(function (c) { return c; }, function () { return null; }); }));
   if (ctxs.some(function (c) { return !c || (c.readError && c.isSuperAdmin !== true); })) { return { ok: false, people: [], all: all }; }
   var people = active.map(function (x, i) {
-    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]), work: canGet('work', ctxs[i]) }, top: x.role === 'super_admin' };
+    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]), work: canGet('work', ctxs[i]), orders: canGet('orders', ctxs[i]) }, top: x.role === 'super_admin' };
   });
   people.sort(function (a, b) { return a.name.localeCompare(b.name); });
   return { ok: true, people: people, all: all };

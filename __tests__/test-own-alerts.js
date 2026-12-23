@@ -1,0 +1,261 @@
+// The owner's own alerts (Set-up → Alerts & messages, box 1) — v55.83-AIP. Max 23 Dec 2026: "I should be able to create alerts and
+// messages myself. The rules."
+// PROVES, on the REAL files with a pretend database and pretend phones (no network, no live data, invented people and numbers):
+//   1. the form: what may be saved, and every wrong shape refused;
+//   2. the facts of an order: the order queue, the T&E and the boxes after loading, and "not known" is never "not done";
+//   3. his four order rules, hour by hour, Sundays, and the bill and calendar alerts;
+//   4. ringing from the real 10-minute job: once per order, new ones only, the old ones only when he says so, quiet at night and on
+//      Sunday, his own words never on the phone;
+//   5. passing on after his own number of hours, never when it was opened or the work is done;
+//   6. saving: who may be on it, two windows, nothing changed or deleted; the list of changes;
+//   7. without the new table every other alert goes on; the door is the owner's only;
+//   8. deliberate breaks: every wrong version of this code must be caught.
+//   node __tests__/test-own-alerts.js
+const fs=require('fs'), path=require('path'), crypto=require('crypto'), Module=require('module');
+require('sucrase/register');
+const ROOT=path.join(__dirname,'..'), rd=f=>fs.readFileSync(path.join(ROOT,f),'utf8').replace(/\r\n/g,'\n');
+let pass=0, fail=0, finished=false; process.exitCode=1;
+process.on('exit',()=>{ if(!finished) console.log('TEST STOPPED BEFORE ITS END'); });
+const check=(name,ok,info)=>{ if(ok) pass++; else { fail++; console.log('  ✗ '+name+(info!==undefined ? '  → '+JSON.stringify(info).slice(0,700) : '')); } };
+const same=(name,a,b)=>check(name,JSON.stringify(a)===JSON.stringify(b),{got:a,want:b});
+
+const O=require('../src/lib/own-alerts'), S=require('../src/lib/own-alerts-server'), W=require('../src/lib/alert-watch-server'), F=require('../src/lib/work-order-facts');
+const P=require('../src/lib/phone-alerts'), WP=require('../src/lib/web-push-lite'), AM=require('../src/lib/all-messages');
+const uid=c=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
+const [BOSS,DANA,SAM,LEE,KIM,REX,GONE]=['f','a','b','c','d','e','9'].map(uid);
+const HOUR=3600000, et=(date,clock)=>Date.parse(date+'T'+clock+':00-05:00'), iso=ms=>new Date(ms).toISOString();
+let NOW=et('2026-12-23','15:00'); Date.now=()=>NOW;   // a Wednesday
+
+// ── a pretend database: it answers like the real one, and it keeps what the SQL script keeps (add and read only, one line per version)
+const VIEWS={hub_own_alerts_now:['hub_own_alerts','alert','version'],hub_alert_rules_now:['hub_alert_rules','kind','id']};
+function database(t) {
+  const db={t,gone:[],broken:[],wrong:[],log:[],from(name) {
+    const tests=[], sorts=[]; let top=1e6, from=0, adding=null, one=false, bad=false;
+    const run=()=>{
+      db.log.push(name+(adding ? ':insert' : ''));
+      const real=VIEWS[name]?.[0]||name;
+      if(db.gone.includes(real)) return {data:null,error:{code:'PGRST205',message:"Could not find the table 'public."+name+"' in the schema cache"}};
+      if(db.broken.includes(name)) return {data:null,error:{message:'pretend fault'}};
+      if(bad && name==='hub_push_subscriptions') return {data:null,error:null};   // the Hub notes on each phone when an alert last arrived, as always
+      if(bad) { db.wrong.push(name); return {data:null,error:{code:'42501',message:'permission denied'}}; }
+      if(!t[real]) return {data:null,error:{code:'42P01',message:'relation "'+name+'" does not exist'}};
+      if(adding) {
+        for(const x of [].concat(adding)) {
+          const key={hub_alert_marks:['mark'],hub_own_alerts:['alert','version']}[name];
+          if(key && t[name].some(r=>key.every(k=>String(r[k])===String(x[k])))) return {data:null,error:{code:'23505',message:'duplicate key'}};
+          t[name].push({id:t[name].length+1,at:iso(NOW),changed_at:iso(NOW),...structuredClone(x)});
+        }
+        return {data:null,error:null};
+      }
+      let rows=t[real];
+      if(VIEWS[name]) { const [,k,v]=VIEWS[name]; rows=rows.filter(r=>!rows.some(x=>x[k]===r[k] && Number(x[v])>Number(r[v]))); }
+      rows=rows.filter(r=>tests.every(f=>f(r)));
+      for(const [k,up] of [...sorts].reverse()) rows=[...rows].sort((a,b)=>(a[k]>b[k] ? 1 : a[k]<b[k] ? -1 : 0)*(up ? 1 : -1));
+      rows=structuredClone(rows.slice(from,from+top));
+      return {data:one ? rows[0]??null : rows,error:null};
+    };
+    const val=(r,k)=>k.split(/->>?/).reduce((v,p)=>v==null ? v : v[p],r), big=v=>typeof v==='string' && /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : v;
+    const q={select:()=>q,insert(x){adding=x;return q},update(){bad=true;return q},delete(){bad=true;return q},upsert(){bad=true;return q},abortSignal:()=>q,
+      eq(k,v){tests.push(r=>String(val(r,k))===String(v));return q},neq(k,v){tests.push(r=>val(r,k)!=null && String(val(r,k))!==String(v));return q},
+      in(k,l){tests.push(r=>l.some(x=>String(x)===String(val(r,k))));return q},is(k){tests.push(r=>val(r,k)==null);return q},
+      gte(k,v){tests.push(r=>val(r,k)!=null && big(val(r,k))>=big(v));return q},gt(k,v){tests.push(r=>val(r,k)!=null && big(val(r,k))>big(v));return q},
+      lte(k,v){tests.push(r=>val(r,k)!=null && big(val(r,k))<=big(v));return q},lt(k,v){tests.push(r=>val(r,k)!=null && big(val(r,k))<big(v));return q},
+      or(){tests.push(r=>r.voided!==true);return q},not(k,op,v){const p=String(v).replace(/%/g,'');tests.push(r=>!String(val(r,k)).startsWith(p));return q},
+      order(k,o){sorts.push([k,o?.ascending!==false]);return q},range(a,b){from=a;top=b-a+1;return q},limit(n){top=n;return q},maybeSingle(){one=true;return q},single(){one=true;return q},
+      then(ok,no){return Promise.resolve().then(run).then(ok,no)}};
+    return q;
+  },rpc:async()=>({data:null,error:{message:'not here'}})};
+  return db;
+}
+const jwk=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});
+const ENV={HUB_PUSH_PRIVATE_KEY:jwk.d,HUB_PUSH_PUBLIC_KEY:WP.b64u(Buffer.concat([Buffer.from([4]),WP.fromB64u(jwk.x),WP.fromB64u(jwk.y)]))};
+const phones=[]; WP.sendWebPush=async(sub,text)=>{ phones.push({to:sub.endpoint.split('/').pop(),text:String(text)}); return {ok:true,status:201}; };
+const names={[BOSS]:'Boss',[DANA]:'Dana',[SAM]:'Sam',[LEE]:'Lee',[KIM]:'Kim',[REX]:'Rex',[GONE]:'Left'};
+// Boss is the owner; Rex is a super admin too; Dana, Sam and Lee open orders; Kim opens bills only; Left is not active any more
+function hub() {
+  const give=(id,...l)=>l.map(module_name=>({user_id:id,module_name,has_access:true})), device=id=>({id:'dev-'+names[id],user_id:id,endpoint:'https://push.example/'+names[id],p256dh:'x',auth:'y',active:true,device_label:'iPhone'});
+  return database({
+    users:Object.keys(names).map(id=>({id,name:names[id],role:[BOSS,REX].includes(id) ? 'super_admin' : 'team',active:id!==GONE,created_at:'2026-01-01T00:00:00Z'})),
+    module_permissions:[...[DANA,SAM,LEE].flatMap(id=>give(id,'accounting.view','orders.monitor')),...give(KIM,'accounting.view','bills.manage')],
+    hub_owner:[{person_id:BOSS}],hub_push_subscriptions:[BOSS,DANA,SAM,LEE,KIM].map(device),hub_loop_events:[],hub_alert_marks:[],hub_alert_rules:[],hub_own_alerts:[],
+    work_order_facts_32:[],work_delivery_24:[],warehouse_reference_index_24:[],accounting_invoices:[],order_alerts:[],vendor_bills:[],accounting_audit_log:[],tickets:[],
+    ticket_comments:[],wire_packages:[],preload_invoice_asks_1:[],preload_invoice_drafts_27:[]});
+}
+const fact=(db,order,name,date,clock,value)=>db.t.work_order_facts_32.push({id:db.t.work_order_facts_32.length+1,order_id:String(order),fact:name,seen_at:iso(et(date,clock)),value:String(value)});
+// the first look at an order: its box was empty then, so what comes later was seen as it was typed
+const seen=(db,order,date='2026-12-15')=>{ for(const [f,v] of [['stage','preload'],['load',''],['left',''],['sip',''],['ship','']]) fact(db,order,f,date,'09:00',v); };
+const LOAD={when:'load_date',not:'in_process',hours:12,pass:2,words:'',sooner:true}, QUEUE={when:'load_date',not:'queue',hours:1,pass:2,words:''};
+const BOXES={when:'shipped',not:'boxes',hours:24,pass:2,words:''}, SENT={when:'shipped',not:'docs',hours:48,pass:2,words:''};
+const alert=(db,rule,{on=true,people=[DANA,SAM],next=[LEE],since=et('2026-12-16','09:00')}={},key='own_'+String(db.t.hub_own_alerts.length+1).padStart(6,'a'))=>{
+  const r=O.checkOwnRule(rule); if(r.error) throw Error(r.error);
+  db.t.hub_own_alerts.push({id:db.t.hub_own_alerts.length+1,alert:key,version:1,is_on:on,put_away:false,rule:r.rule,people,next_people:next,on_since:on ? iso(since) : null,next_since:on && next.length ? iso(since) : null,changed_by:BOSS,changed_at:iso(since)});
+  return key;
+};
+const at=async(db,date,clock,mod=W)=>{ NOW=et(date,clock); phones.length=0; const out=await mod.watchAlerts(db,ENV,NOW,NOW); return {out,to:[...new Set(phones.map(p=>p.to))].sort().join(),n:phones.length}; };
+const rang=db=>db.t.hub_loop_events.filter(e=>e.kind==='rang');
+
+async function run(sv=S,watch=W) {
+  const bad=[], ok=(name,x,info)=>{ if(!x) bad.push(name+(info===undefined ? '' : ' '+JSON.stringify(info).slice(0,300))); };
+  // ── ringing, from the real 10-minute job
+  let db=hub(); seen(db,41); alert(db,{...LOAD,words:'Call the blue warehouse door'}); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00');
+  let r=await at(db,'2026-12-21','20:30',watch); ok('nothing before the 12 hours',r.n===0,r);
+  r=await at(db,'2026-12-21','21:30',watch); ok('late at 9 PM: no phone at night',r.n===0 && !rang(db).length,r);
+  r=await at(db,'2026-12-22','08:05',watch); ok('it rings in the morning, both people',r.to==='Dana,Sam' && r.out.own===1,r);
+  ok('the phone never gets his own words',phones.length===2 && phones.every(p=>!/blue|warehouse door|inside/.test(p.text)),phones[0]);
+  ok('the Hub shows them',rang(db).length===2 && rang(db).every(e=>/Call the blue warehouse door/.test(e.data.body) && e.data.url==='/?order=41' && e.subject.startsWith('OWN:own_') && !/blue/.test(e.data.title+e.data.push)),rang(db)[0]);
+  r=await at(db,'2026-12-22','08:15',watch); ok('the same order never rings twice',r.n===0,r);
+  r=await at(db,'2026-12-22','10:00',watch); ok('not passed on before 2 hours',r.n===0,r);
+  r=await at(db,'2026-12-22','10:10',watch); ok('nobody opened it: Lee after 2 hours',r.to==='Lee' && r.out.passed===1,r);
+  ok('and it says so, his words still off the phone',/Nobody opened this alert in 2 hours/.test(phones[0]?.text||'') && !/blue/.test(phones[0]?.text||'') && /blue/.test(rang(db).at(-1).data.body),phones[0]);
+  r=await at(db,'2026-12-22','10:30',watch); ok('passed on once',r.n===0,r);
+  // opened, or done meanwhile
+  db=hub(); seen(db,41); const k=alert(db,LOAD); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); await at(db,'2026-12-22','08:05',watch);
+  db.t.hub_loop_events.push({id:90,kind:'opened',subject:'OWN:'+k+':o41',person_id:DANA,actor_id:DANA,at:iso(et('2026-12-22','09:00')),data:{what:k}}); r=await at(db,'2026-12-22','10:20',watch); ok('one of them opened it: nobody else hears it',r.n===0,r);
+  db=hub(); seen(db,41); alert(db,LOAD); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); await at(db,'2026-12-22','08:05',watch); fact(db,41,'sip','2026-12-22','09:00',iso(et('2026-12-22','09:00'))); fact(db,41,'stage','2026-12-22','09:00','shipping_in_process');
+  r=await at(db,'2026-12-22','10:20',watch); ok('done meanwhile: not passed on',r.n===0,r);
+  db=hub(); seen(db,41); alert(db,{...LOAD,pass:5}); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); await at(db,'2026-12-22','08:05',watch);
+  r=await at(db,'2026-12-22','12:30',watch); ok('his own hours: not after 4',r.n===0,r); r=await at(db,'2026-12-22','13:10',watch); ok('but after 5, and it says 5',r.to==='Lee' && /in 5 hours/.test(phones[0].text),r);
+  // new ones only, unless he says so
+  db=hub(); seen(db,41); fact(db,41,'load','2026-12-16','09:00','2026-12-24 08:00'); alert(db,LOAD,{since:et('2026-12-21','09:00')}); r=await at(db,'2026-12-21','10:00',watch); ok('late before it was switched on: quiet',r.n===0,r);
+  db=hub(); seen(db,41); fact(db,41,'load','2026-12-16','09:00','2026-12-24 08:00'); alert(db,{...LOAD,old:true},{since:et('2026-12-21','09:00')}); r=await at(db,'2026-12-21','10:00',watch); ok('unless he asked for the old ones too',r.to==='Dana,Sam',r);
+  // Sunday
+  db=hub(); seen(db,41); alert(db,LOAD); fact(db,41,'load','2026-12-19','19:00','2026-12-24 08:00'); r=await at(db,'2026-12-20','12:00',watch); ok('Sunday is quiet',r.n===0,r);
+  r=await at(db,'2026-12-21','08:05',watch); ok('Saturday 7 PM + 12 working hours is Monday 7 AM',r.to==='Dana,Sam',r);
+  db=hub(); seen(db,41); alert(db,{...LOAD,sunday:true}); fact(db,41,'load','2026-12-19','19:00','2026-12-24 08:00'); r=await at(db,'2026-12-20','08:05',watch); ok('Sundays count when he says so',r.to==='Dana,Sam',r);
+  // OFF, nobody left, a person who lost the right
+  db=hub(); seen(db,41); alert(db,LOAD,{on:false}); alert(db,QUEUE); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); r=await at(db,'2026-12-22','09:00',watch); ok('OFF: nothing',r.n===0,r);
+  db=hub(); seen(db,41); alert(db,LOAD,{people:[KIM,SAM]}); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); r=await at(db,'2026-12-22','09:00',watch); ok('who cannot open orders is skipped',r.to==='Sam',r);
+  db=hub(); seen(db,41); alert(db,LOAD,{people:[KIM,GONE]}); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); r=await at(db,'2026-12-22','09:00',watch); ok('nobody left on it: the owner hears it',r.to==='Boss',r);
+  db=hub(); seen(db,41); alert(db,LOAD,{next:[KIM]}); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); await at(db,'2026-12-22','08:05',watch); r=await at(db,'2026-12-22','10:20',watch); ok('never passed on to a closed door',r.n===0,r);
+  // the reminder
+  db=hub(); alert(db,{when:'weekly',day:1,hour:9,pass:2,words:'Send me the open orders list'},{people:[KIM],next:[]}); r=await at(db,'2026-12-21','08:50',watch); ok('Monday 8:50: not yet',r.n===0,r); r=await at(db,'2026-12-21','09:05',watch);
+  ok('Monday 9: it rings, the words are in the Hub only',r.to==='Kim' && !/open orders/.test(phones[0].text) && rang(db)[0].data.body==='Send me the open orders list',r); r=await at(db,'2026-12-21','11:00',watch); ok('once that day',r.n===0,r);
+  r=await at(db,'2026-12-22','09:05',watch); ok('not on Tuesday',r.n===0,r); r=await at(db,'2026-12-28','09:05',watch); ok('again next Monday',r.to==='Kim',r);
+  // the table is not there, or it cannot be read
+  db=hub(); db.gone=['hub_own_alerts']; r=await at(db,'2026-12-22','09:00',watch); ok('no table: the job goes on',r.out.ok!==false && r.n===0,r.out);
+  db=hub(); db.t.hub_alert_rules.push({id:1,kind:'ticket_late',is_on:true,people:null,next_people:[],on_since:iso(et('2026-12-10','09:00')),next_since:null,replaces:0,changed_by:BOSS,changed_at:iso(0)}); db.broken=['hub_own_alerts_now'];
+  db.t.tickets.push({id:uid('1'),ticket_number:'TKT-0412',status:'Open',priority:'Normal',due_date:'2026-12-21',assigned_to:DANA,additional_assignees:'[]',created_by:SAM,is_private:false,is_confidential:false});
+  r=await at(db,'2026-12-22','09:00',watch); ok('cannot be read: the other alerts still ring',r.out.late===1,r);
+  db=hub(); seen(db,41); alert(db,LOAD); fact(db,41,'load','2026-12-21','09:00','2026-12-24 08:00'); db.broken=['work_order_facts_32']; r=await at(db,'2026-12-22','09:00',watch); ok('orders cannot be read: nothing rings, nothing is marked',r.n===0 && !db.t.hub_alert_marks.length && r.out.ok!==false,r);
+  db.broken=[]; r=await at(db,'2026-12-22','09:10',watch); ok('and it rings 10 minutes later',r.n===2,r);
+  // many at once
+  db=hub(); alert(db,LOAD,{next:[]}); for(let i=100;i<130;i++) { seen(db,i); fact(db,i,'load','2026-12-21','09:00','2026-12-24 08:00'); } r=await at(db,'2026-12-22','09:00',watch); ok('20 in one run',r.out.own===20,r.out); r=await at(db,'2026-12-22','09:10',watch); ok('the rest 10 minutes later',r.out.own===10,r.out);
+  ok('nothing was changed or deleted in the database',!db.wrong.length,db.wrong);
+
+  // ── his four rules, on the clock
+  const items=(rule,d,now)=>sv.ownFacts(d,[rule]).then(f=>sv.ownItems('own_preview',O.checkOwnRule(rule).rule,f,now)), late=(l,now)=>l.filter(i=>i.by<=now).map(i=>i.ref).join();
+  db=hub(); const now=et('2026-12-23','15:00');
+  seen(db,51); fact(db,51,'load','2026-12-22','10:00','2026-12-22 14:00');                      // loads the same afternoon
+  let l=await items(LOAD,db,now); ok('the loading hour comes before the 12 hours',l.length===1 && l[0].by===et('2026-12-22','14:00'),l); l=await items({...LOAD,sooner:false},db,now); ok('unless he took that off',l[0].by===et('2026-12-22','22:00'),l);
+  db=hub(); for(const n of [61,62,63,64,65]) { seen(db,n); fact(db,n,'load','2026-12-22','10:00','2026-12-24 08:00'); }
+  fact(db,61,'queue','2026-12-15','09:00','0'); fact(db,62,'queue','2026-12-15','09:00','0'); fact(db,62,'queue','2026-12-22','10:30','4'); fact(db,64,'queue','2026-12-15','09:00','0'); fact(db,64,'ship','2026-12-23','09:00',iso(et('2026-12-23','09:00'))); fact(db,64,'sip','2026-12-23','08:00',iso(et('2026-12-23','08:00'))); fact(db,64,'stage','2026-12-23','09:00','shipped'); fact(db,64,'shipday','2026-12-23','09:00','2026-12-23');
+  fact(db,65,'queue','2026-12-15','09:00','2'); fact(db,65,'queue','2026-12-22','12:00','0');
+  l=await items(QUEUE,db,now); ok('queue: 61 has nothing in it, 65 was emptied; 62 is in, 64 left, 63 is not known',late(l,now).split(',').sort().join()==='o61,o65',l);
+  db=hub(); const ship=(n,day,clock,boxes,te)=>{ seen(db,n); fact(db,n,'load','2026-12-16','09:00','2026-12-17 08:00'); fact(db,n,'sip','2026-12-16','10:00',iso(et('2026-12-16','10:00'))); fact(db,n,'ship',day,clock,iso(et(day,clock))); fact(db,n,'stage',day,clock,'shipped'); fact(db,n,'shipday',day,clock,day); if(boxes!=null) fact(db,n,'orange',day,clock,boxes); if(te!=null) fact(db,n,'te',day,clock,te); };
+  ship(71,'2026-12-22','09:00',2,1); ship(72,'2026-12-22','09:00',0,0); ship(73,'2026-12-22','09:00','x','x'); ship(74,'2026-12-23','09:00',2,1); ship(75,'2026-12-22','09:00'); ship(76,'2026-12-22','09:00',1,0); ship(77,'2026-12-22','09:00',3,1); fact(db,77,'orange','2026-12-22','18:00',0); fact(db,77,'te','2026-12-22','18:00',0);
+  l=await items(BOXES,db,now); ok('boxes 24 hours after shipping: 71 and 76; not known is never late; 74 has time',late(l,now).split(',').sort().join()==='o71,o76',l.map(i=>[i.ref,iso(i.by)]));
+  l=await items({...BOXES,not:'te'},db,now); ok('only the T&E: 71',late(l,now)==='o71',l.map(i=>i.ref));
+  l=await items(SENT,db,now); ok('48 hours for the invoice: nobody is late yet',late(l,now)==='' && l.length>0,l.map(i=>[i.ref,iso(i.by)])); ok('and all of them the day after, Christmas counts',late(l,et('2026-12-24','09:01')).split(',').length>=6,l.map(i=>[i.ref,iso(i.by)]));
+
+  // ── the calendar
+  const rem=(rule,date,clock)=>sv.ownItems('own_preview',O.checkOwnRule({pass:2,words:'abc',hour:9,...rule}).rule,{orders:[],bills:[]},et(date,clock)).length;
+  ok('every day but Sunday',rem({when:'workday'},'2026-12-19','10:00')===1 && rem({when:'workday'},'2026-12-20','10:00')===0); ok('the 20th is a Sunday: on Monday',rem({when:'monthly',day:20},'2026-12-20','10:00')===0 && rem({when:'monthly',day:20},'2026-12-21','10:00')===1 && rem({when:'monthly',day:20},'2026-12-22','10:00')===0);
+  ok('one time',rem({when:'once',date:'2026-12-27'},'2026-12-27','10:00')===1 && rem({when:'once',date:'2026-12-27'},'2026-12-28','10:00')===0 && !sv.quiet({when:'once'},et('2026-12-27','10:00')) && sv.quiet({when:'workday'},et('2026-12-27','10:00')));
+
+  // ── saving
+  db=hub(); NOW=now; const send=c=>sv.saveOwn(db,BOSS,{alert:'',was:0,on:true,away:false,rule:LOAD,people:[DANA,SAM],next:[LEE],...c},NOW);
+  let x=await send({}); ok('saved',x.ok && /^own_[a-z0-9]{8}$/.test(x.alert) && db.t.hub_own_alerts.length===1,x); const key=x.alert, first=db.t.hub_own_alerts[0].on_since;
+  x=await send({people:[KIM]}); ok('a person who cannot open orders is refused',!x.ok && x.status===400 && /cannot open orders/.test(x.error),x); x=await send({people:[GONE]}); ok('and one who left',!x.ok,x);
+  x=await send({rule:{when:'bill_in',not:'bill_validated',hours:24,pass:2,words:''},people:[KIM],next:[]}); ok('bills: Kim may',x.ok,x); x=await send({alert:'own_nothere1',was:1}); ok('an alert that is not there',x.status===404,x);
+  NOW+=HOUR; x=await send({alert:key,was:1,rule:{...LOAD,hours:18}}); let line=db.t.hub_own_alerts.at(-1); ok('other hours: a new line, still ON since the first time',x.ok && line.version===2 && line.on_since===first && line.rule.hours===18,line);
+  x=await send({alert:key,was:1}); ok('an older window is told to look again',x.status===409 && x.stale,x);
+  x=await send({alert:key,was:2,rule:QUEUE}); line=db.t.hub_own_alerts.at(-1); ok('another question starts from now',x.ok && line.on_since===iso(NOW),line); x=await send({alert:key,was:3,on:false,away:true}); ok('put away',x.ok && db.t.hub_own_alerts.at(-1).put_away===true,x);
+  ok('nothing was changed or deleted',!db.wrong.length && db.t.hub_own_alerts.length===5,db.wrong);
+  for(let i=1;i<=12;i++) { seen(db,200+i); fact(db,200+i,'load','2026-12-16','09:00','2026-12-17 08:00'); }
+  x=await send({rule:{...LOAD,old:true}}); ok('12 old ones at once: refused',!x.ok && /12 alerts at once/.test(x.error),x); x=await send({rule:{when:'once',date:'2026-12-22',hour:9,pass:2,words:'abc'},people:[KIM],next:[]}); ok('a date that is over: refused',!x.ok && /date is over/.test(x.error),x);
+  for(let i=0;i<39;i++) alert(db,LOAD,{},'own_full'+String(i).padStart(3,'0')); x=await send({}); ok('no more than 40',!x.ok && /40 alerts/.test(x.error),x);
+  db=hub(); db.gone=['hub_own_alerts']; x=await sv.saveOwn(db,BOSS,{alert:'',was:0,on:true,rule:LOAD,people:[DANA],next:[]},NOW); ok('no table: refused in plain words',x.status===503 && /not there yet/.test(x.error),x);
+
+  // ── the screen's data and the changes
+  db=hub(); NOW=now; seen(db,41); fact(db,41,'load','2026-12-16','09:00','2026-12-17 08:00'); alert(db,LOAD,{people:[DANA,GONE]}); alert(db,QUEUE,{on:false}); let v=await sv.ownView(db,NOW);
+  ok('each alert says what is late now',v.ok && v.rows[0].now.n===1 && v.rows[0].now.list[0].url==='/?order=41' && v.rows[0].cannot.join()===GONE,v.rows); ok('and what the Hub is not told',v.blind.join()==='queue,boxes,te',v.blind); ok('who may be picked',v.may.orders.length===5 && v.may.bills.length===3 && !v.may.orders.includes(KIM),v.may);
+  fact(db,41,'queue','2026-12-23','09:00','0'); v=await sv.ownView(db,NOW); ok('told about the queue: not blind any more',v.blind.join()==='boxes,te',v.blind);
+  db.broken=['work_order_facts_32']; v=await sv.ownView(db,NOW); ok('orders cannot be read: the alerts still show',v.ok && v.unread && v.rows.length===2 && v.rows[0].now===null,v); db.broken=[];
+  x=await sv.tryOwn(db,QUEUE,NOW); ok('try: one is late, before it is saved',x.ok && x.now.n===1 && x.blind===false,x); x=await sv.tryOwn(db,{when:'load_date'},NOW); ok('try: half a rule is refused',!x.ok && x.status===400,x);
+  db=hub(); x=await sv.saveOwn(db,BOSS,{alert:'',was:0,on:true,rule:LOAD,people:[DANA],next:[LEE]},NOW); await sv.saveOwn(db,BOSS,{alert:x.alert,was:1,on:false,rule:{...LOAD,pass:3,words:'Hurry'},people:[DANA,SAM],next:[]},NOW); const c=await sv.ownChanges(db);
+  ok('the changes in words, newest first',c.ok && c.list.length===2 && /switched OFF/.test(c.list[0].words) && /your words: “Hurry”/.test(c.list[0].words) && /goes on after 3 hours/.test(c.list[0].words) && /added Sam/.test(c.list[0].words) && /next person: took off Lee/.test(c.list[0].words) && /made, ON · goes to Dana · then to Lee/.test(c.list[1].words) && c.list[0].by==='Boss',c.list);
+  return bad;
+}
+
+// a wrong version of some files: every file that needs them gets the wrong ones too
+function wrong(changes) {
+  const load=Module._load, made=new Map(), keep=['web-push-lite'];
+  const file=(name,from)=>name.startsWith('.') ? path.resolve(path.dirname(from),name).replace(/(\.js)?$/,'.js') : null;
+  const need=f=>{
+    if(made.has(f)) return made.get(f).exports;
+    const m=new Module(f); m.filename=f; m.paths=Module._nodeModulePaths(path.dirname(f)); made.set(f,m);
+    let s=fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n'); const edits=changes[path.basename(f,'.js')]||[];
+    for(const [a,b] of edits) { if(s.split(a).length!==2) throw Error('break not found once in '+path.basename(f)+': '+a.slice(0,70)); s=s.split(a).join(b); }
+    m.require=n=>{ const g=file(n,f); return g && fs.existsSync(g) && !keep.includes(path.basename(g,'.js')) ? need(g) : load(n.startsWith('.') ? g : n,m,false); };
+    m._compile(require('sucrase').transform(s,{transforms:['imports']}).code,f); return m.exports;
+  };
+  const lib=n=>need(path.join(ROOT,'src/lib',n+'.js'));
+  return [lib('own-alerts-server'),lib('alert-watch-server')];
+}
+const BREAKS=[
+  ['the phone gets his own words','phone-alerts-server',"delete payload.inside;",""],
+  ['a second ring for the same order','own-alerts',"':' + item.ref + (rule.not","':' + item.ref + Date.now() + (rule.not"],
+  ['old ones ring without being asked','own-alerts-server',"(i.by>=at(a.on_since) || a.rule.old===true)","true"],
+  ['OFF alerts ring','own-alerts-server',"list.filter(a=>a.on && a.on_since && ","list.filter(a=>","q.eq('is_on',true)","q"],   // it is blocked in two places
+  ['Sunday rings','own-alerts-server',"isSunday(etDay(now)) && !(rule.sunday","false && !(rule.sunday"],
+  ['his hours for the next person are ignored','own-alerts-server',"pass_ms:a.rule.pass*3600000","pass_ms:7200000"],
+  ['passed on although it is done','alert-watch-server',"if (/^OWN:/.test(p.subject) && !(ownOpen && ownOpen(p.subject))) { return; }",""],
+  ['rings a person who cannot open it','own-alerts-server',"let to=a.people.filter(id=>can[id]);","let to=a.people;"],
+  ['"not known" counts as an empty queue','own-alerts-server',"if(!order.queue?.length) return null;","if(!order.queue?.length) return {...order,inProcess:null};"],
+  ['the queue still matters after it left','own-alerts-server',"times=[hit?.at,left].filter(m=>m!=null)","times=[hit?.at].filter(m=>m!=null)"],
+  ['the T&E rule looks at all boxes','own-alerts-server',"{...order,orange:order.te}","order"],
+  ['two windows both save','own-alerts-server',"if((prev?.version||0)!==(Number(change.was)||0))","if(false)"],
+  ['anybody may be put on it','own-alerts-server',"if(fresh.some(id=>!may[id]))","if(false)"],
+  ['a changed number starts it again','own-alerts',"var goesOn = !!(prev && prev.on","var goesOn = !!(false && prev.on"],
+  ['a flood of old ones','own-alerts-server',"if(seen.now.n>OWN_OLD_MAX)","if(false)"],
+  ['a fault in his alerts stops the others','alert-watch-server',"var own = await readOwn(db);","var own = await readOwn(db); if (!own.known) { return out; }"],
+  ['marked as rung although the orders were not read','own-alerts-server',"  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const found","  await claim(db,'own:x:y','own_x','OWN:x',[]);\n  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const found"],
+];
+
+(async()=>{
+  // 1 · the form
+  const good=(n,r)=>{ const c=O.checkOwnRule(r); check('allowed: '+n,!c.error,c); return c.rule; }, no=(n,r)=>check('refused: '+n,!!O.checkOwnRule(r).error,O.checkOwnRule(r));
+  same('what does not belong is dropped',good('load date',{...LOAD,day:3,extra:'x',sunday:false}),{when:'load_date',pass:2,words:'',not:'in_process',hours:12,sooner:true});
+  same('words are cleaned',good('words',{...SENT,words:'  a <b>\n c '}).words,'a b c');
+  for(const w of O.WHENS) for(const n of w.not||[]) good(w.key+' / '+n,{when:w.key,not:n,hours:5,pass:2,words:''});
+  [['nothing',null],['a list',[]],['an unknown start',{...LOAD,when:'moon'}],['a "not done" of another start',{...LOAD,not:'docs'}],['no hours',{...LOAD,hours:NaN}],['0 hours',{...LOAD,hours:0}],['half an hour',{...LOAD,hours:1.5}],['hours as text',{...LOAD,hours:'12'}],['too many hours',{...LOAD,hours:721}],
+    ['0 hours to the next',{...LOAD,pass:0}],['too many words',{...LOAD,words:'x'.repeat(161)}],['a reminder with no words',{when:'workday',hour:9,pass:2,words:''}],['a reminder at 3 AM',{when:'workday',hour:3,pass:2,words:'abc'}],['the 31st',{when:'monthly',day:31,hour:9,pass:2,words:'abc'}],['30 February',{when:'once',date:'2026-02-30',hour:9,pass:2,words:'abc'}]].forEach(([n,r])=>no(n,r));
+  check('0 hours is fine at the loading hour',!O.checkOwnRule({when:'loading',not:'shipped',hours:0,pass:2,words:''}).error);
+  const whole=c=>O.checkOwn({on:true,rule:LOAD,people:[DANA],next:[],...c});
+  check('people: nobody, twice, not a person, also next',!whole({people:[]}).ok && !whole({people:[DANA,DANA]}).ok && !whole({people:['x']}).ok && !whole({next:[DANA]}).ok && !whole({on:'yes'}).ok && !whole({away:true}).ok && whole({}).ok);
+  check('a broken saved line is no alert',O.ownOf({alert:'own_aaaaaa',is_on:true,rule:{when:'moon'}})===null && O.ownOf({alert:'wire_sign_1',is_on:true,rule:LOAD})===null && O.ownOf(null)===null);
+  check('names of alerts',/^own_[a-z0-9]{8}$/.test(O.newOwnKey(()=>0)) && /^own_[a-z0-9]{8}$/.test(O.newOwnKey(()=>0.999999)) && O.isOwnKind('own_abcdefgh') && !O.isOwnKind('wire_sign_1') && !O.isOwnKind('own_'));
+  same('in words',O.ownWords(LOAD),{title:'Load date, not in Shipping In Process',under:'12 hours after the load date is typed, or at the loading hour if that comes first. Sundays do not count.'});
+  same('a reminder in words',O.ownWords({when:'monthly',day:2,hour:12,words:'Pay the rent list'}),{title:'Reminder: “Pay the rent list”',under:'Every month on the 2nd (a Sunday moves to Monday), 12:00 PM'});
+
+  // 2 · the facts of an order, from the Warehouse list
+  const open=(items,more)=>({source:'warehouse',items,unknown:[],...more}), item=(stage,key)=>({stage,key,label:key});
+  const both=o=>({te:F.teValue(o),boxes:F.orangeValue(o)}); same('T&E and seal blank after shipping',both(open([item('post_loading_documentation','cbp_form_7501_number'),item('post_loading_documentation','seal_number'),item('shipped','customer_email_all_paper_work')])),{te:'1',boxes:'2'});
+  same('all filled',both(open([item('end_stage','final_payment')])),{te:'0',boxes:'0'}); same('the Hub guesses only: not known',both(open([],{source:'hub'})),{te:'x',boxes:'x'}); same('one box not visible: the boxes are not known, the T&E is',both(open([],{unknown:[item('shipped','seal_number')]})),{te:'0',boxes:'x'}); same('T&E not visible',F.teValue(open([],{unknown:[item('shipped','cbp_form_7501_number')]})),'x'); same('nothing sent',both(null),{te:'x',boxes:'x'});
+  const feed=q=>F.orderFacts({generated_at:'2026-12-23T18:00:00Z',feed:{status_history:[],requirements:[]},orders:[{order:{id:41,status:'preload',release_number:'1002-41',...q}}]})[0].facts;
+  check('the order queue number, only when it is sent',feed({queue_lines:0}).queue==='0' && feed({queue_lines:3}).queue==='3' && !('queue' in feed({})) && !('queue' in feed({queue_lines:null})) && !('queue' in feed({queue_lines:'3'})) && !('te' in feed({})));
+
+  // 3 to 7 · everything above, on the real files
+  const bad=await run(); check('the real files pass every step',!bad.length,bad); bad.forEach(b=>console.log('     · '+b));
+  const p=O.ownPush('own_aaaaaa',{...LOAD,words:'private'},{ref:'o41',label:'Order 1002-41',url:'/?order=41',start:et('2026-12-22','09:00'),by:0}); same('the words of an alert',[p.title,p.body,p.url,P.alertSubject(p)],['KTC Hub · Order 1002-41: not in Shipping In Process','Its load date is in since Tue, Dec 22, 9:00 AM. Open it to finish it.','/?order=41','OWN:own_aaaaaa:o41']);
+  const w=AM.autoItem([{id:5,at:iso(NOW),subject:'OWN:own_aaaaaa:o41',person_id:DANA,actor_id:null,data:{...p,what:'own_aaaaaa',hours:3,via:'passed'}}],[],null); check('in "every message" it is named and says its hours',w.title==='Order 1002-41: not in Shipping In Process' && w.detail.what==='your own alert' && w.detail.hours===3,w);
+  same('the other alerts still say 2 hours',P.passedPush({kind:'wire_sign_1',id:uid('1'),title:'t',body:'b',url:'/?wire='+uid('1')}).body,'Nobody opened this alert in 2 hours. b');
+  const route=rd('src/app/api/alerts-messages/route.js'); const door=route.indexOf('ownerCheck('); check('the owner check stands before every action',door>0 && ["'own_try'","'own_save'","'own_changes'"].every(a=>route.indexOf("action === "+a)>route.lastIndexOf('ownerCheck(')),door);
+  const sql=rd('sql/v55-83-AIP-own-alerts.sql').replace(/--[^\n]*/g,''); check('the script adds, and touches nothing that is there',!/\b(DROP TABLE|ALTER TABLE public\.(?!hub_own_alerts)|UPDATE public|DELETE FROM|INSERT INTO|TRUNCATE public)\b/.test(sql) && /REVOKE ALL ON public\.hub_own_alerts FROM PUBLIC, anon, authenticated, service_role/.test(sql) && /GRANT SELECT, INSERT ON public\.hub_own_alerts TO service_role/.test(sql));
+  const mine=['src/lib/own-alerts.js','src/lib/own-alerts-server.js','src/components/OwnAlerts.jsx','src/components/alerts-ui.jsx','sql/v55-83-AIP-own-alerts.sql'].map(rd).join('\n'); check('no real names, numbers or accounts in the public files',!/yasmeen|yasmin|haitham|hatham|haytham|aman\b|kandil|tamer|@[a-z]+\.com|1002-\d|1001-\d/i.test(mine),(mine.match(/yasmeen|yasmin|haitham|hatham|haytham|aman\b|kandil|tamer|@[a-z]+\.com|1002-\d|1001-\d/i)||[])[0]);
+
+  // 8 · deliberate breaks
+  for(const [name,file,a,b,c,d] of BREAKS) { let found; try { found=await run(...wrong({[file]:c ? [[a,b],[c,d]] : [[a,b]]})); } catch(error) { found=/break not found/.test(error.message) ? [] : ['stopped: '+error.message]; if(!found.length) console.log('     · '+error.message); } check('caught: '+name,found.length>0); }
+  const clean=await run(...wrong({})); check('and the unbroken copy passes, so the breaks are what was caught',!clean.length,clean);
+  finished=true; process.exitCode=fail ? 1 : 0; console.log((fail ? '✗ ' : '✓ ')+pass+' passed, '+fail+' failed');
+})().catch(e=>{ console.log('STOPPED:',e); process.exitCode=1; });

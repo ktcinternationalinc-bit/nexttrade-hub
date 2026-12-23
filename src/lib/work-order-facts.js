@@ -5,7 +5,7 @@ import { localTime } from './work-shipping-deadline';
 
 const preload=stageRank('preload'), inProcess=stageRank('shipping_in_process'), shipped=stageRank('shipped');
 const paperwork=['customer_email_all_paper_work','final_doc_submitted_to_ff','pre_shipping_docs','ktc_report_sent','obelete_report_updated','obsolete_report','ktc_invoice_created'];
-export const factNames=['stage','load','deposit','orange','left','sip','ship','shipday','ended'];
+export const factNames=['stage','load','deposit','orange','left','sip','ship','shipday','ended','queue','te'];
 
 // The first time the order crossed into this stage or a later one. A reopened order gives no answer.
 function crossing(history,rank,now) {
@@ -42,6 +42,15 @@ export function orangeValue(open) {
   return open.unknown?.some(mine) ? 'x' : String(open.items.filter(mine).length);
 }
 
+// For the owner's own alerts (own-alerts.js): is the 7512 T&E number still open? The other boxes are counted by orangeValue. 'x' = the Hub cannot see it.
+export function teValue(open) {
+  if(!open || open.source==='hub') return 'x';
+  const te=i=>i.key==='cbp_form_7501_number';
+  return open.items.some(te) ? '1' : open.unknown?.some(te) ? 'x' : '0';
+}
+// Lines of this order in the Warehouse order queue. Only when the Warehouse sends the number: without it nothing is written down.
+const queueLines=o=>Number.isInteger(o.queue_lines) && o.queue_lines>=0 ? {queue:String(o.queue_lines)} : {};
+
 export function orderFacts(all) {
   const now=Date.parse(all.generated_at), feed=all.feed, out=[];
   if(!Number.isFinite(now) || !Array.isArray(feed?.status_history) || !Array.isArray(feed.requirements)) return out;
@@ -70,7 +79,8 @@ export function orderFacts(all) {
     out.push({id,facts:{
       stage:o.status,load:loadValue(latest.get(id+'/shipping_in_process')),deposit:depositValue(latest.get(id+'/preload')),
       left:moment(preload,rank>=preload),sip:moment(inProcess,rank>=inProcess),ship:moment(shipped,rank>=shipped),
-      shipday:rank>=shipped ? day : '',ended:'',orange:rank>=shipped ? orangeValue(ev.open_by_stage) : ''
+      shipday:rank>=shipped ? day : '',ended:'',orange:rank>=shipped ? orangeValue(ev.open_by_stage) : '',
+      ...(rank>=shipped ? {te:teValue(ev.open_by_stage)} : {}),...queueLines(o)
     }});
   }
   return out;

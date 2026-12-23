@@ -317,7 +317,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   console.log('\n4. The 10-minute job');
   var quiet = hub(); quiet.calls = [];
   var w0 = await AW.watchAlerts(quiet, ENV, T0);
-  check('nothing saved: one small read and it stops', w0.note === 'no_rules' && quiet.calls.length === 1 && !quiet.writes.length, quiet.calls);
+  check('nothing saved: two small reads (the rules, the owner\'s own alerts since AIP) and it stops', w0.note === 'no_rules' && quiet.calls.map(function (c) { return c.table + ' ' + c.lim; }).join() === 'hub_alert_rules_now 50,hub_own_alerts_now 40' && !quiet.writes.length, quiet.calls);
   check('no tables: it stops the same way', (await AW.watchAlerts(hub({ missing: true }), ENV, T0)).note === 'not_ready');
   // Dana's question to Boss was rung at T0 - 2h05; nobody opened it; Rex is next
   var passHub = function (agoMin, o) {

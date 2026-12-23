@@ -143,7 +143,7 @@ export function autoItem(group, events, settled) {
   else if (n) { status = st(n + ' of ' + to.length + ' opened', 'amber'); waiting = false; }
   else { status = st('Not opened', 'red', top.at); waiting = true; }
   return { key: 'auto:' + num(top.id), kind: 'auto', ms: ms(top.at), at: top.at, from: null, to: to, people: uniq(to.concat([top.actor_id])), title: autoTitle(top),
-    detail: { what: AUTO_WORDS[what] || '', via: d.via === 'passed' || d.via === 'copy' ? d.via : '' }, status: status, waiting: waiting };
+    detail: { what: AUTO_WORDS[what] || (/^own_/.test(what) ? 'your own alert' : ''), hours: Number(d.hours) || 2, via: d.via === 'passed' || d.via === 'copy' ? d.via : '' }, status: status, waiting: waiting };
 }
 
 // Does this line belong in what is asked for? q = { kind, person, waiting }

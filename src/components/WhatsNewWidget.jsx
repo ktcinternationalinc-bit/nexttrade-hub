@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIP', date: '2026-12-23', label: 'New alerts for work that is still not done', items: [
+    'The owner of the company can now make alerts himself: when something happens (a load date is typed, an order ships, a bill is entered) and something is still not done after some hours, the Hub tells the people he picked. When nobody opens it, it goes on to the next person.',
+    'If you get one, press it: it opens that order. Finish the work and it does not go on to anybody else.',
+    'He can also set a reminder in his own words, for example every Monday at 9:00 AM. These alerts ring from 8 AM to 8 PM Eastern. The phone shows the order number and what is not done, never a customer or an amount.',
+    'جديد: صاحب الشركة يقدر يعمل تنبيه بنفسه: لو حصلت حاجة ولسه في شغل ناقص بعد كام ساعة، التنبيه يوصل للناس اللي اختارها. لو وصلك تنبيه، اضغط عليه وهيفتحلك الأوردر، وخلّص الشغل.',
+    { superAdminOnly: true, text: 'For the owner only: left menu → Set-up → Alerts & messages → 1 · Your own alerts → + New alert. Before you save, it shows which orders are late right now; those are sent only when you tick that. You can change, switch off or take out an alert at any time, and Show the changes says who changed what.' },
+    { superAdminOnly: true, text: 'How. One new add-only table, hub_own_alerts (sql/v55-83-AIP-own-alerts.sql); nothing that was there is changed. The clocks are the ones of Tasks and rules. “Nothing in the order queue” starts by itself when the Warehouse sends the number of order queue lines (orders[].queue_lines).' }
+  ] },
   { version: 'v55.83-AIM', date: '2026-12-23', label: 'Work grades: one Quality grade, clear tasks with deadlines, and report cards', items: [
     'From December 14, 2026 the work grade has four parts: Attendance 35%, Productivity 30%, Efficiency 10% and Quality 25%. Quality takes the place of the separate timeliness, quality and accuracy grades. Periods that end before December 14 keep the old rules.',
     'Tickets: an open ticket updated that day gets 100. Updated within the last two workdays gets 85. Every silent workday after that costs 25 points, and every workday past the due date costs 20. Without a due date the time is 1 workday for Critical, 3 for High, 5 for Medium and 10 for Low.',

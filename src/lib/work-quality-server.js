@@ -174,14 +174,14 @@ function reached(facts,name,stage) {
   const at=exact??seen?.at??null;
   return {at,unseen:exact==null && !!seen && !seen.proven,back,last:back.length ? back.at(-1)[1] : at};
 }
-export function buildOrder(id,facts,delivery,release,invoiced) {
+export function buildOrder(id,facts,delivery,release,invoiced) {   // queue and te are for the owner's own alerts only
   const last=name=>facts[name]?.at(-1)?.value||'';
   const papers=delivery && !delivery.invalidated ? time(delivery.first_yes) : null;
   const yes=delivery?.doc_value==='yes';
   const steps={left:reached(facts,'left','preload'),inProcess:reached(facts,'sip','shipping_in_process'),shipped:reached(facts,'ship','shipped')};
   return {
     id,release,label:release ? 'Order '+release : 'Order #'+id,
-    load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),
+    load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),queue:facts.queue,te:facts.te,
     left:steps.left.at,inProcess:steps.inProcess.at,shipped:steps.shipped.at,unseen:Object.keys(steps).filter(k=>steps[k].unseen),
     back:Object.fromEntries(Object.entries(steps).map(([k,s])=>[k,s.back])),sent:steps.shipped.last,shippedDay:last('shipday')||null,invoiced,
     papers,papersNotNeeded:delivery?.doc_value==='na',papersUnproven:yes && papers==null,
@@ -194,7 +194,7 @@ export function withWarnings(load,warnings) {
     .map(w=>({at:Date.parse(w.first_seen_at),value:w.scheduled.slice(0,16)})).sort((a,b)=>a.at-b.at);
   return [...early,...(load||[])].filter((s,i,all)=>!i || s.value!==all[i-1].value);
 }
-async function orderFacts(db) {
+export async function orderFacts(db) {
   const [rows,delivery,index,invoices,warnings]=await once('orders',()=>Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
     readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_value,invalidated').order('order_id')),
@@ -253,7 +253,7 @@ async function moneyFacts(db,orders,releaseOf) {
   });
 }
 const billLog=db=>once('bill log',()=>readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',['bill_validated','bill_validation_reopened']).gte('at','2026-11-01').order('at').order('id')));
-async function billFacts(db) {
+export async function billFacts(db) {
   const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status')
     .eq('record_status','active').gte('created_at',ordersSince).order('id'))),billLog(db)]);
   const proofs=new Map(rows.map(r=>[String(r.id),[]]));
@@ -356,7 +356,7 @@ export function dueDays(rule,today) {
 // facts = {orders, money, bills, rates, wires, presses, works, blind}, rows = the daily counts of the grade.
 // works(person,date,sunday) = scheduled that day. blind = the people whose Warehouse work could not be read.
 // Every piece of work of one rule: {line,label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
-function ruleItems(task,rule,facts,rows,now) {
+export function ruleItems(task,rule,facts,rows,now) {
   const today=etDay(now), out=[], none={start:null,due:null,done:null};
   const here=facts.works ? date=>rule.people.some(p=>facts.works(p.id,date,rule.sunday)) : ()=>true;
   const add=(ref,label,item,scores,more)=>out.push({line:lineKey(task.task,ref),label,start:item.start,due:item.due,done:item.done,scores,...more});
