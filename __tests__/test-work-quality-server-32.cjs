@@ -203,11 +203,15 @@ if(require.main!==module) return;
   const miss=[[0],1], none=[[],0];
   assert.deepEqual(await box({doc_state:'overdue',doc_value:null}),miss); assert.deepEqual(await box({doc_state:'review',doc_value:'no'}),miss,'it says No');
   assert.deepEqual([await box(null),await box({doc_state:'review',doc_value:null}),await box({doc_state:null,doc_value:null}),await box({doc_state:'unverified',doc_value:null})],[none,none,none,none],'no record, a box the Warehouse does not send, or no answer to rely on');
-  assert.deepEqual(await box({doc_state:'unverified',doc_value:null},{others:[other]}),miss,'the Warehouse does send this box: it is empty'); assert.deepEqual(await box(null,{others:[other]}),none);
+  // What another order shows, today or days ago, is no proof for this one. First the real observation of an order without a shipping history, from a Warehouse that does not send the box.
+  const {deliveryFacts24}=require('../src/lib/order-delivery-24'), blind=deliveryFacts24({id:41,status:'shipped',shipped_date:'2026-12-23'},{capabilities:{requirement_columns:[]},post_loading_documentation:{}},[],now).client_docs;
+  assert.deepEqual([blind.state,blind.value],['unverified',null]); const same={doc_state:blind.state,doc_value:blind.value}, newest=[lastSeen];
+  for(const others of [[],[other],[{...other,shipped_at:et('2026-12-24','09:00'),seen_at:et('2026-12-25','09:00')}],[{...other,doc_state:'overdue'}]]) { assert.deepEqual(await box(same,{others,looks:newest}),none); assert.deepEqual(await box(same,{others}),none); assert.deepEqual(await box(null,{others}),none); }
+  assert.deepEqual(await box({doc_state:'unverified',doc_value:'no'},{looks:newest}),miss,'the hour is not sure, but this box says No');
   assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{looks:later}),none,'the last look missed this record'); assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{looks:[lastSeen]}),miss);
   assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{ended:true}),none,'the order left the list');
   assert.deepEqual([(await box({doc_state:'late',doc_value:'yes',first_yes:et('2026-12-26','14:30')},{looks:later}))[0].length,(await box({doc_state:'na',doc_value:'na'},{looks:later}))[0].length],[1,1],'done stays done');
-  assert.equal(papersSeen(null,{}),false);
+  assert.equal(papersSeen(null,null),false);
   // The Warehouse did not answer: a task on Warehouse work calls nobody late. With an answer it does.
   const scans=world(); scans.work_task_rules_32.push({id:6,task:'own_scans',version:1,effective:'2026-12-14',rule:{...base,name:'Scan the yard',starts:'workday',done:'work',kinds:['scan_in'],people:share([BEN,100])}});
   const scanDays=async (more,blind)=>(await qualityFacts(database(scans),people,[...rows,...more],now,blind)).people[BEN].items.filter(i=>i.task==='own_scans').map(i=>i.days[0].slice(0,2)), seen=[{person:BEN,date:'2026-12-22',kind:'scan_in',n:4}];

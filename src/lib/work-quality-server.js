@@ -200,12 +200,12 @@ async function lastLook(db) {
   if(error || !Array.isArray(data)) throw error || Error('Unreadable');
   return time(data[0]?.seen_at);
 }
-// Did the Hub see the box "Customer Email and all paperwork completed" of this order, with an answer or empty? Only then can an empty box
-// be a miss. sent = the Warehouse sends this box at all: then no answer is an empty box, also when the hour of shipping is not sure
-// (unverified). A record that missed the last look may be over by now.
-export function papersSeen(delivery,{sent,look}) {
+// Did the Hub see the box "Customer Email and all paperwork completed" of this very order, with an answer or empty? Only then can an empty
+// box be a miss. "unverified" without an answer proves nothing: the hour of shipping is not sure, or the Warehouse does not send the box,
+// and the record does not say which. What other orders show is no proof for this one. A record that missed the last look may be over by now.
+export function papersSeen(delivery,look) {
   if(!delivery || (look!=null && time(delivery.seen_at)<look)) return false;
-  return ['yes','no','na'].includes(delivery.doc_value) || ['pending','overdue'].includes(delivery.doc_state) || (sent && delivery.doc_state==='unverified');
+  return ['yes','no','na'].includes(delivery.doc_value) || ['pending','overdue'].includes(delivery.doc_state);
 }
 async function orderFacts(db) {
   const [look,rows,delivery,index,invoices,warnings]=await once('orders',async ()=>[await lastLook(db),...await Promise.all([
@@ -232,11 +232,10 @@ async function orderFacts(db) {
     if(!facts.has(id)) facts.set(id,{});
     (facts.get(id)[r.fact]??=[]).push({at:Date.parse(r.seen_at),value:r.value});
   }
-  const sent=delivery.some(d=>d.doc_state==='pending' || d.doc_state==='overdue');
   const orders=[...facts].map(([id,f])=>{
     const release=String(releases.get(id)||'').trim().slice(0,24), warned=warnings.filter(w=>String(w.order_id)===id);
     return {...buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null),
-      papersUnseen:!papersSeen(papers.get(id),{sent,look})};
+      papersUnseen:!papersSeen(papers.get(id),look)};
   });
   return {orders,releaseOf};
 }
