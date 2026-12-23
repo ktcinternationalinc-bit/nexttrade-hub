@@ -541,6 +541,11 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? ' · ' + count + ' new' : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
           <button type="button" data-hub-chats="close-panel" onClick={closeChatsPanel} aria-label="Close Messages" style={{ background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '5px 10px', font: '700 12px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>CLOSE ✕</button>
         </div>
+        {/* Max, 23 Dec 2026: the owner reads every message sent in the Hub. Everybody who writes here is told so, on every view. */}
+        <div data-hub-chats="owner-line" style={{ padding: '6px 14px', borderBottom: '1px solid ' + C.line, font: '400 12px/1.45 ' + SANS, color: C.sub }}>
+          The owner of the company can read messages sent in the Hub.{' '}
+          <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>صاحب الشركة يقدر يقرا الرسائل المكتوبة في الهَب.</span>
+        </div>
         {bodyView}
       </div>
     );
