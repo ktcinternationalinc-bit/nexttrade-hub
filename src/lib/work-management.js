@@ -1,6 +1,8 @@
 import { rounded } from './work-grades';
 
-const measures = { attendance:40, productivity:35, timely:25 };
+const earlier = { attendance:40, productivity:35, timely:25 };
+// Timeliness is part of the one Quality grade from December 23, 2026.
+const current = { attendance:40, productivity:35, quality:25 };
 const bounded = n => Math.min(100,Math.max(0,n));
 
 // The server supplies the one manager and permitted team IDs for this report.
@@ -9,6 +11,7 @@ export function addManagement(rows,management) {
   if(!management?.id || !Array.isArray(management.team)) return rows;
   const manager=rows.find(p=>p.id===management.id);
   if(!manager) return rows;
+  const measures=manager.weights && !Object.hasOwn(manager.weights,'timely') ? current : earlier;
   const team=new Set(management.team.filter(id=>id && id!==manager.id));
   const members=new Map();
   for(const row of rows) {

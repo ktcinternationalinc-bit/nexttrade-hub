@@ -3,6 +3,7 @@ import { warehouseFeedConfig, feedIdentityProblem } from './warehouse-feed-confi
 import { readDifficulty } from './work-difficulty';
 import { evidence, labels, peerBenchmarks, teamMeans, efficiencyBenchmarks } from './work-grades';
 import { todayET } from './et-time';
+import { qualityFacts } from './work-quality-server';
 
 function addressKey(email) {
   return email && createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
@@ -29,6 +30,23 @@ async function hubDays(db,from,to,ids) {
     if(result.error || !Array.isArray(result.data)) throw Error('Daily counts unavailable');
     all.push(...result.data);
     if(result.data.length<500) return all;
+  }
+}
+
+// One Quality grade from December 23, 2026. If a record cannot be read, nobody gets points off for it: the grade says so instead.
+// Before its tables exist nothing is added here and every grade works as before.
+async function qualityScope(db,profile,members,rows,ids) {
+  try {
+    if(!members) throw Error('Counts or calendar unavailable');
+    const all=await qualityFacts(db,members,rows);
+    if(!all) return {};
+    const owner=profile.role==='super_admin';
+    const people=Object.fromEntries(Object.entries(all.people).filter(([id])=>ids.has(id)).map(([id,q])=>[id,
+      owner ? q : {...q,ratings:q.ratings.map(({date,points})=>({date,points}))}]));
+    return {quality:{people,...(owner ? {tasks:all.tasks,events:all.events,watched:all.watched} : {})}};
+  } catch(error) {
+    console.warn('Quality facts unavailable',error?.code ?? error?.name);
+    return {qualityFailed:true};
   }
 }
 
@@ -74,7 +92,7 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
   const historyReady=!history?.error && Array.isArray(history?.data);
   const benchmarks=historyReady ? peerBenchmarks(history.data,rows,incomplete,ids) : [];
   const efficiency=historyReady ? efficiencyBenchmarks(history.data,rows,incomplete,ids,ratings) : {};
-  return {rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
+  return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
     ...(profile.role==='super_admin'?{team:people.filter(u=>u.role!=='super_admin' && u.role!=='accountant').map(u=>u.id)}:{}),
     history:ratings,means:teamMeans(rows,incomplete,ratings,ids),
     warehouse:!!w,hub:!!h,historyReady,benchmarks,efficiency,fullTeam:profile.role==='super_admin'};

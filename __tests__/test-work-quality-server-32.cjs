@@ -1,0 +1,168 @@
+// Reading and saving for the Quality grade, on a small in-memory copy of the tables. Invented people only.
+const assert=require('node:assert/strict');
+const Module=require('node:module');
+require('sucrase/register');
+
+// A minimal stand-in for the database client: the same calls, the same answers.
+function database(tables,{fail=[],rpc={}}={}) {
+  const get=(row,path)=>path.split(/->>?/).reduce((v,k)=>v==null ? v : v[k],row);
+  return {tables,from(name) {
+    const tests=[]; let single=false, top=null, sorts=[], range=null, adding=null;
+    const run=()=>{
+      if(fail.includes(name)) return {data:null,error:{code:'XX000'}};
+      if(!tables[name]) return {data:null,error:{code:'PGRST205'}};
+      if(adding) {
+        const keys={work_task_rules_32:['task','version'],work_day_ratings_32:['person','day','version'],work_mistakes_32:['event','version']}[name];
+        if(tables[name].some(r=>keys.every(k=>String(r[k])===String(adding[k])))) return {data:null,error:{code:'23505'}};
+        tables[name].push({id:tables[name].length+1,effective:adding.effective??'2026-12-29',created_at:'2026-12-29T15:00:00Z',...adding});
+        return {data:null,error:null};
+      }
+      let rows=tables[name].filter(r=>tests.every(t=>t(r)));
+      for(const [key,up] of sorts.reverse()) rows=[...rows].sort((a,b)=>(a[key]>b[key]?1:a[key]<b[key]?-1:0)*(up?1:-1));
+      if(range) rows=rows.slice(range[0],range[1]+1);
+      if(top) rows=rows.slice(0,top);
+      return {data:single ? rows[0]??null : structuredClone(rows),error:null};
+    };
+    const q={select(){return q},insert(row){adding=row;return q},
+      eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
+      in(k,list){tests.push(r=>list.includes(get(r,k)));return q},or(){tests.push(r=>r.voided!==true);return q},
+      order(k,o){sorts.push([k,o?.ascending!==false]);return q},range(a,b){range=[a,b];return q},limit(n){top=n;return q},maybeSingle(){single=true;return q},
+      then(ok,no){return Promise.resolve().then(run).then(ok,no)}};
+    return q;
+  },rpc(name,args){return rpc[name](args)}};
+}
+module.exports={database};
+if(require.main!==module) return;
+
+const {qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
+const {workDays}=require('../src/lib/work-grade-server');
+const id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12);
+const [ADA,BEN,CAM,BOSS]=[1,2,3,9].map(id);
+const now=Date.parse('2026-12-29T20:00:00Z');   // Tuesday 3 PM Eastern
+const et=(date,clock)=>new Date(Date.parse(date+'T'+clock+':00Z')+5*3600000).toISOString();
+const share=(...list)=>list.map(([person,n])=>({id:person,share:n}));
+const base={hours:0,rate:2,rateAfter:4,people:[],kinds:[],on:true};
+function world() {
+  const fact=(order_id,fact,date,clock,value)=>({order_id,fact,seen_at:et(date,clock),value});
+  return {
+    users:[ADA,BEN,CAM].map(u=>({id:u,active:true,role:'team',reports_to:BOSS,email:u[0]+'@example.org'})).concat({id:BOSS,active:true,role:'super_admin',email:'boss@example.org'}),
+    work_task_rules_32:[{id:1,task:'invoice_docs',version:1,effective:'2026-12-23',created_at:et('2026-12-23','09:00'),changed_by:BOSS,
+      rule:{...base,name:'Invoice and client documents',starts:'shipped',done:'invoice_docs',hours:48,people:share([ADA,70],[BEN,30])}}],
+    work_difficulty_versions:[{version:3,effective:'2026-12-16',ratings:{},co_owners:{},owners:{bank_match:ADA,crm_update:CAM,wire_signoff_2:BEN}}],
+    work_delivery_owners_24:[{duty:'client_docs',person:ADA}],
+    work_day_ratings_32:[{id:1,person:CAM,day:'2026-12-24',version:1,points:10,note:'first',changed_by:BOSS,created_at:'2026-12-24T15:00:00Z'},{id:2,person:CAM,day:'2026-12-24',version:2,points:5,note:'private words',changed_by:BOSS}],
+    work_mistakes_32:[{id:1,event:71,invoice:'i1',day:'2026-12-24',version:1,answer:'ours',person:ADA}],
+    ticket_grade_states_22:[{seq:1,ticket:'t1',recorded:et('2026-12-23','10:00'),owner_id:ADA,due:'2026-12-30',phase:'open'},
+      {seq:2,ticket:'t2',recorded:et('2026-12-23','10:00'),owner_id:BEN,due:'2026-12-30',phase:'open'},{seq:3,ticket:'t2',recorded:et('2026-12-24','10:00'),owner_id:BEN,due:'2026-12-30',phase:'closed'},
+      {seq:4,ticket:'t2',recorded:et('2026-12-28','10:00'),owner_id:BEN,due:'2027-01-05',phase:'open'},{seq:5,ticket:'t3',recorded:et('2026-12-23','10:00'),owner_id:ADA,due:null,phase:'open'}],
+    tickets:[{id:'t1',ticket_number:'T-1',priority:'high',created_at:et('2026-12-23','10:00'),title:'secret title'},{id:'t2',ticket_number:'T-2',priority:'low',created_at:et('2026-12-23','10:00')},
+      {id:'t3',ticket_number:'T-3',priority:'low',created_at:et('2026-12-23','10:00'),is_private:true}],
+    ticket_comments:[{id:1,ticket_id:'t1',created_by:ADA,created_at:et('2026-12-26','12:00'),comment_text:'<p>&nbsp;</p>',is_system:false},{id:2,ticket_id:'t1',created_by:ADA,created_at:et('2026-12-28','12:00'),comment_text:'Called the port',is_system:false},
+      {id:3,ticket_id:'t1',created_by:ADA,created_at:et('2026-12-29','12:00'),comment_text:'📎 Attached: x',is_system:false}],
+    audit_log:[{id:1,table_name:'tickets',action:'update',record_id:'t1',changed_by:ADA,created_at:et('2026-12-24','12:00'),old_values:{updated_by:null},new_values:{updated_by:ADA}},
+      {id:2,table_name:'tickets',action:'update',record_id:'t1',changed_by:ADA,created_at:et('2026-12-25','12:00'),old_values:{status:'New'},new_values:{status:'In Progress'}}],
+    work_order_facts_32:[fact(41,'stage','2026-12-23','09:00','shipped'),fact(41,'load','2026-12-23','09:00','2026-12-23 08:00'),fact(41,'ship','2026-12-23','09:00',et('2026-12-23','08:30')),
+      fact(41,'shipday','2026-12-23','09:00','2026-12-23'),fact(41,'ended','2026-12-23','09:00',''),fact(41,'orange','2026-12-23','09:00','x')],
+    work_delivery_24:[{order_id:41,shipped_at:et('2026-12-23','08:30'),first_yes:et('2026-12-26','14:30'),doc_value:'yes',invalidated:false}],
+    warehouse_reference_index_24:[{order_id:41,release:'1009-41'}],
+    accounting_invoices:[{id:'i1',release_number:'1009-41',record_status:'active',created_at:et('2026-12-22','09:00'),created_by:ADA,approved_at:et('2026-12-24','09:00'),approval_status:'approved',invoice_number:'INV 7'}],
+    bank_transactions:[{id:'b1',classification:'customer_payment',date:'2026-12-23',created_at:et('2026-12-23','19:00')},{id:'b2',classification:'customer_payment',date:'2026-12-26',created_at:et('2026-12-26','19:00')}],
+    accounting_invoice_payments:[{id:'p1',bank_transaction_id:'b1',accounting_invoice_id:'i1',created_at:et('2026-12-24','10:00')},{id:'p2',bank_transaction_id:'b2',accounting_invoice_id:'i1',created_at:et('2026-12-28','09:00'),voided:true}],
+    order_deposit_links:[],vendor_bills:[],
+    preload_invoice_history_1:[{id:71,at:et('2026-12-24','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},{id:72,at:et('2026-12-28','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},
+      {id:73,at:et('2026-12-28','12:00'),invoice_id:'i1',details:{before:{terms:'a'},after:{terms:'b'}}}],
+    hub_audit_log:[{id:1,at:et('2026-12-01','09:00'),actor_id:BEN,action:'bill_validated',entity_id:'v1'},{id:2,at:et('2026-12-24','09:00'),actor_id:ADA,action:'bill_validation_reopened',entity_id:'v1'},{id:3,at:et('2026-12-24','10:00'),actor_id:BEN,action:'bill_validated',entity_id:'v1'}]
+  };
+}
+const people=[ADA,BEN,CAM].map(p=>({id:p,days:[],calendar:{off:{},vacation:p===CAM?{'2026-12-26':true}:{}}}));
+const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,date:'2026-12-29',kind:'crm_update',n:1},{person:BEN,date:'2026-12-24',kind:'wire_timely_pass',n:1},{person:BEN,date:'2026-12-28',kind:'wire_timely_fail',n:1},
+  {person:ADA,date:'2026-12-24',kind:'accuracy_pass',n:2},{person:BEN,date:'2026-12-24',kind:'quality_fail',n:1},{person:BEN,date:'2026-12-22',kind:'quality_fail',n:9}];
+
+(async()=>{
+  const facts=await qualityFacts(database(world()),people,rows,now), {[ADA]:ada,[BEN]:ben,[CAM]:cam}=facts.people;
+  // tickets: private ones stay out, empty or automatic comments and "updated by" alone are no update
+  assert.ok(!JSON.stringify(facts).match(/secret|T-3|Called|Attached/));
+  const one=Object.fromEntries(ada.tickets.map(([d,,list])=>[d.slice(5),list[0].score]));
+  assert.deepEqual(one,{'12-23':100,'12-24':85,'12-25':100,'12-26':85,'12-28':100,'12-29':85});
+  assert.equal(ada.tickets[0][1],92.5);
+  assert.ok(ben.bad.some(b=>b.kind==='ticket_reopened' && b.label==='Ticket T-2') && ben.good.length>=2);
+  // documents: shipped 8:30 on the 23rd, 48 hours end 8:30 on the 25th, both done at 2:30 PM on the 26th
+  const docs=q=>q.items.filter(i=>i.task==='invoice_docs');
+  assert.deepEqual(docs(ada)[0].days,[['2026-12-25',69,0.7],['2026-12-26',28,0.7]]);
+  assert.equal(docs(ben)[0].days[0][2],0.3); assert.equal(docs(ada)[0].label,'Order 1009-41'); assert.equal(docs(cam).length,0);
+  // money: matched in time, and a cancelled match is no match
+  const money=ada.items.filter(i=>i.task==='deposit_in');
+  assert.deepEqual(money.map(i=>[i.label,i.days]),[['Customer payment of 2026-12-23 for order 1009-41',[['2026-12-24',100,1]]],
+    ['Customer payment of 2026-12-26',[['2026-12-28',90,1],['2026-12-29',60,1]]]]);
+  // CRM: every workday, not on a vacation day, not on Sunday, and today only when it is done
+  assert.deepEqual(cam.items.filter(i=>i.task==='crm').map(i=>[i.label.slice(5),i.days[0][1]]),[['12-23',0],['12-24',100],['12-25',0],['12-28',0],['12-29',100]]);
+  assert.deepEqual(ben.items.filter(i=>i.task==='wire_final').map(i=>i.days[0].slice(0,2)),[['2026-12-24',100],['2026-12-28',0]]);
+  // mistakes: the person who validated it, only answered invoices, never the days before
+  assert.deepEqual(ben.bad.map(b=>b.kind).sort(),['bill_reopened','check_failed','ticket_reopened']);
+  assert.deepEqual(ada.bad,[{date:'2026-12-24',kind:'invoice_reopened',label:'Invoice INV 7'}]);
+  assert.deepEqual(facts.events.map(e=>[e.event,e.answer]),[['71','ours'],['72','undecided']]);
+  assert.deepEqual(cam.ratings,[{date:'2026-12-24',points:5,note:'private words',version:2,was:[{points:10,note:'first',at:'2026-12-24T15:00:00Z'}]}]);
+  assert.deepEqual(facts.watched,{orders:1,hidden:1});
+  // An order at Shipped without a clear warehouse time (it was reopened): the Hub uses the moment it saw it, and never calls it "not marked".
+  const at=(day,clock,value)=>({at:Date.parse(et(day,clock)),value});
+  const shipDay=[{task:'ship_day',history:[{version:0,effective:'2026-12-23',rule:{...base,name:'Marked Shipped',starts:'loading',done:'shipped',dayEnd:true,people:share([ADA,100])}}]}];
+  const order=(stage,load)=>taskItems(shipDay,{orders:[buildOrder('5',{load:[load],stage,ship:[at('2026-12-23','09:00','')]},null,'1009-5',null)],money:[],bills:[]},[],now).map(i=>i.scores);
+  const loaded=at('2026-12-23','09:00','2026-12-24');
+  assert.deepEqual(order([at('2026-12-23','09:00','preload'),at('2026-12-24','16:00','shipped')],loaded),[[['2026-12-24',100]]],'seen on the loading day');
+  assert.ok(order([at('2026-12-23','09:00','preload'),at('2026-12-26','09:00','shipped')],loaded)[0][0][1]<100,'seen two days later');
+  assert.deepEqual(order([at('2026-12-23','09:00','shipped')],at('2026-12-23','09:00','2026-12-18')),[],'already shipped at the first look: nobody is graded');
+  assert.ok(order([at('2026-12-23','09:00','preload')],loaded)[0].length>1,'never marked: it counts every workday');
+  console.log('PASS facts from tickets, orders, documents, money, calendar work, wires, mistakes and ratings');
+
+  assert.equal(await qualityFacts(database(world()),people,rows,Date.parse('2026-12-22T20:00:00Z')),null,'nothing before the first day');
+  const {work_task_rules_32,...before}=world();
+  assert.equal(await qualityFacts(database(before),people,rows,now),null,'before the tables exist the grade stays as it was');
+  await assert.rejects(qualityFacts(database(world(),{fail:['bank_transactions']}),people,rows,now),'an unreadable record is never a miss');
+
+  // a manager gets only the own team, without the notes, the rules or the reopened list
+  const summary={session_supervisor_summary_30:()=>({data:people}),work_grade_days_31:()=>({order(){return this},range:()=>({data:rows.filter(r=>r.date<='2026-12-22').map(r=>({...r,day:r.date}))})})};
+  const Real=Date; global.Date=class extends Real{constructor(...a){super(...(a.length?a:[now]))} static now(){return now}};
+  try {
+    const db=database({...world(),users:world().users.map(u=>u.id===CAM?{...u,reports_to:BEN}:u)},{rpc:summary});
+    const quiet=async()=>{throw Error('no feed')};
+    const mine=await workDays(db,{id:BEN,role:'admin'},{},quiet);
+    assert.deepEqual(Object.keys(mine.quality.people),[CAM]); assert.ok(!mine.quality.tasks && !mine.quality.events && !mine.quality.people[CAM].ratings[0].was && !/private words/.test(JSON.stringify(mine)));
+    const all=await workDays(db,{id:BOSS,role:'super_admin'},{},quiet);
+    assert.equal(all.quality.tasks.length,9); assert.ok(/private words/.test(JSON.stringify(all)));
+    const broken=await workDays(database(world(),{rpc:summary,fail:['tickets']}),{id:BOSS,role:'super_admin'},{},quiet);
+    assert.equal(broken.qualityFailed,true); assert.ok(!broken.quality && broken.scope.length);
+  } finally { global.Date=Real; }
+  console.log('PASS scope, missing tables and unreadable records');
+
+  // saving
+  const db=database(world()), T=db.tables;
+  const list=await readTasks(db), docsRule=list.find(t=>t.task==='invoice_docs');
+  const change={task:'invoice_docs',version:1,rule:{...docsRule.rule,people:share([ADA,60],[BEN,40])}};
+  let r=await saveTask(db,BOSS,change);
+  assert.equal(r.status,200); assert.equal(T.work_task_rules_32.length,2); assert.equal(T.work_task_rules_32[0].rule.people[0].share,70,'the old line stays');
+  assert.equal(r.tasks.find(t=>t.task==='invoice_docs').history.length,3);
+  assert.equal((await saveTask(db,BOSS,change)).status,409,'a second window');
+  r=await saveTask(db,BOSS,{task:null,rule:{...docsRule.rule,name:'Call the port'}}); assert.equal(r.task,'own_call_the_port');
+  assert.equal((await saveTask(db,BOSS,{task:'nothing',version:0,rule:docsRule.rule})).status,404);
+  assert.equal((await saveTask(db,BOSS,{task:'crm',version:0,rule:{...docsRule.rule,people:share([id(7),100])}})).status,400);
+  const rate=x=>saveRating(db,BOSS,{member:ADA,day:'2026-12-28',points:-10,note:' late \n again ',version:0,...x},now);
+  assert.deepEqual((await rate({})).rating,{date:'2026-12-28',points:-10,note:'late again',version:1});
+  for(const [x,status] of [[{},409],[{day:'2026-12-22'},400],[{day:'2026-12-30'},400],[{points:7},400],[{points:'5'},400],[{member:'x'},400],[{member:id(7)},400],[{note:'x'.repeat(501)},400]]) assert.equal((await rate(x)).status,status,JSON.stringify(x));
+  assert.equal((await rate({version:1,points:0})).status,200); assert.equal(T.work_day_ratings_32.length,4,'a change is a new line');
+  assert.equal((await saveAnswer(db,BOSS,{event:'72',answer:'ours',version:0})).status,200); assert.equal(T.work_mistakes_32.at(-1).person,ADA);
+  assert.equal((await saveAnswer(db,BOSS,{event:'72',answer:'changed',version:1})).status,200);
+  for(const [x,status] of [[{event:'73',answer:'ours'},404],[{event:'999',answer:'ours'},404],[{event:'72',answer:'ours',version:0},409],[{event:72,answer:'ours'},400],[{event:'72',answer:'maybe'},400]]) assert.equal((await saveAnswer(db,BOSS,x)).status,status,JSON.stringify(x));
+  console.log('PASS saving tasks, ratings and answers: every change is a new line, two windows cannot overwrite each other');
+
+  // the door: no sign-in, a manager, the owner
+  let who={error:'Sign in first',status:401}; const load=Module._load;
+  Module._load=function(name,...rest) { return name.endsWith('route-guards') ? {requireSignedIn:async()=>who} : load.call(this,name,...rest); };
+  const {POST}=require('../src/app/api/work-tasks/route'); Module._load=load;
+  const post=(body,raw)=>POST({text:async()=>raw??JSON.stringify(body)}).then(x=>x.status), lines=T.work_day_ratings_32.length;
+  const body={action:'rating',member:BEN,day:'2026-12-23',points:5,note:'',version:0};
+  assert.equal(await post(body),401); who={userId:BEN,role:'admin',db}; assert.equal(await post(body),403);
+  who={userId:null,role:'super_admin',db}; assert.equal(await post(body),403); assert.equal(T.work_day_ratings_32.length,lines,'nothing saved');
+  who={userId:BOSS,role:'super_admin',db};
+  assert.equal(await post({action:'toString'}),400); assert.equal(await post(null,'{'),400); assert.equal(await post(null,'x'.repeat(13000)),413); assert.equal(await post(body),200);
+  console.log('PASS only the owner can save');
+})().catch(error=>{ console.error(error); process.exit(1); });

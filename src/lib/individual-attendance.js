@@ -1,4 +1,5 @@
 import { combine, labels, rounded, scoreChecks } from './work-grades';
+import { qualityPeriod, qualityStart, qualityWeights } from './work-quality';
 import { activityShares, minuteET, percentage, targetSeconds } from './supervisor-time';
 
 const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit'});
@@ -23,7 +24,14 @@ export function dailyLines(person,work,today) {
     const scores={attendance:s?.points,productivity:w?.metrics.productivity.points,efficiency:w?.metrics.efficiency.points};
     const sample={};
     if(w) scoreChecks(w.checks,work.complete,scores,sample);
-    const {coverage,overall}=combine(scores);
+    // One Quality grade from December 23, 2026. Earlier dates keep their own two grades.
+    const quality=date>=qualityStart ? qualityPeriod(work?.quality,date,date,1) : null;
+    if(quality) {
+      delete scores.timely;
+      scores.quality=quality.score;
+    }
+    let {coverage,overall}=combine(scores,quality ? qualityWeights : undefined);
+    if(quality?.adjustment && overall!=null) overall=rounded(Math.min(100,Math.max(0,overall+quality.adjustment)));
     const shares=activityShares(r?.active,r?.idle);
     const line={
       'Date ET':date,Status:status,'First login ET':t?.overnight?'Already signed in':first!=null?clock.format(first):null,
@@ -40,8 +48,8 @@ export function dailyLines(person,work,today) {
       Productivity:rounded(scores.productivity),Efficiency:rounded(scores.efficiency),
       'Team comparison':rounded(w?.metrics.efficiency.parts.team),'Target comparison':rounded(w?.metrics.efficiency.parts.target),
       'History comparison':rounded(w?.metrics.efficiency.parts.personal),
-      Timeliness:rounded(scores.timely),'On time':counts(sample.timely),'Quality & accuracy':rounded(scores.quality),
-      'Passed checks':counts(sample.quality),'Work calculation':detail
+      Timeliness:rounded(scores.timely),'On time':quality?null:counts(sample.timely),'Quality & accuracy':rounded(scores.quality),
+      'Passed checks':quality?null:counts(sample.quality),'Work calculation':detail
     };
     return {day,line};
   });

@@ -5,7 +5,8 @@ import { rounded } from '../lib/work-grades';
 const categories=[
   ['attendance','Attendance & activity',40],
   ['productivity','Productivity',35],
-  ['timely','Timeliness',25]
+  ['timely','Timeliness',25],
+  ['quality','Quality',25]
 ];
 const detail={fontSize:12,color:'#c2d2e6',lineHeight:1.55};
 const line={display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'4px 12px'};
@@ -14,7 +15,7 @@ const format=n=>Number.isFinite(n) ? rounded(n)+'/100' : 'Unavailable';
 export default function ManagementGrade({p}) {
   const m=p.management;
   if(!m) return null;
-  const parts=categories.map(([key,label,weight])=>{
+  const parts=categories.filter(([key])=>key!==(m.parts?.quality ? 'timely' : 'quality')).map(([key,label,weight])=>{
     const part=m.parts?.[key];
     const count=part?.count??0;
     const included=count>0 && Number.isFinite(part?.score);

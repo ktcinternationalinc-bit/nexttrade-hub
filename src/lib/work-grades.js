@@ -1,4 +1,5 @@
 import { shift, rolloutDate, targetSeconds, excusedDay } from './supervisor-time';
+import { qualityPeriod, qualityWeights, isSunday } from './work-quality';
 
 export const weights = { attendance:35, productivity:30, efficiency:20, quality:5, timely:10 };
 export const names = { attendance:'Attendance & activity', productivity:'Productivity', efficiency:'Efficiency',
@@ -38,9 +39,9 @@ export function grade(n) {
   return n == null ? '—' : n>=90?'A':n>=80?'B':n>=70?'C':n>=60?'D':'F';
 }
 export function rounded(n) { return n==null ? null : Math.round(n*10+1e-10)/10; }
-export function combine(scores) {
+export function combine(scores,shares=weights) {
   let weighted=0, coverage=0;
-  for (const [key,w] of Object.entries(weights)) {
+  for (const [key,w] of Object.entries(shares)) {
     if (!Number.isFinite(scores[key])) continue;
     weighted+=scores[key]*w;
     coverage+=w;
@@ -262,6 +263,13 @@ function dayProductivity(d,prior,meanCredit,peer,complete) {
   return {...productivityScore(parts),...parts,direct,team,meanCredit,usual,prior:similar.length,estimated};
 }
 
+// The days a person was expected in a period. The owner's daily rating moves one day, so it is spread over these.
+function scheduledDays(member,from,to) {
+  let count=0;
+  for(let date=from;date && date<=to;date=shift(date,1)) if(!isSunday(date) && !excusedDay(member,date)) count++;
+  return count;
+}
+
 export function workReport(member,person,rows,from,to,today,complete=true,benchmarks=[],settings={}) {
   const days=new Map();
   function day(date) {
@@ -343,7 +351,21 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   sample.efficiency=periodEfficiency(selected);
   scores.efficiency=sample.efficiency.points;
   scoreChecks(checks,complete,scores,sample);
+  // From December 23, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep the five grades.
+  const since=person.start || from || selected[0]?.date || to;
+  const quality=qualityPeriod(settings.quality,from,to,scheduledDays(member,from && from>since ? from : since,to));
+  if(quality) {
+    delete scores.timely;
+    scores.quality=quality.score;
+    sample.quality=quality;
+  }
+  const result=combine(scores,quality ? qualityWeights : weights);
+  if(quality?.adjustment && result.overall!=null) {
+    result.beforeRating=result.overall;
+    result.overall=rounded(Math.min(100,Math.max(0,result.overall+quality.adjustment)));
+  }
   return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
-    complete, ...combine(scores), days:selected.reverse(), provisional:to===today || person.score.provisional || (sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||
+    ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
+    complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||
       (scores.productivity!=null && (!complete || sample.productivity.current || sample.productivity.estimated || sample.productivity.limited))};
 }

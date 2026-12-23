@@ -3,6 +3,9 @@ import { useState } from 'react';
 import ManagementGrade from './ManagementGrade';
 import { addManagement } from '../lib/work-management';
 import ActivityDifficulty from './ActivityDifficulty';
+import WorkTasks from './WorkTasks';
+import QualityGrade, { QualityRules, qualityWords } from './QualityGrade';
+import { qualityStart } from '../lib/work-quality';
 import { efficiencyWeights, efficiencyTarget } from '../lib/work-grades';
 import { rolloutDate } from '../lib/supervisor-time';
 import { teamMeans, teamActivities, productivityWeights, weights, names, labels, grade, rounded, workReport, evidenceKeys } from '../lib/work-grades';
@@ -12,21 +15,25 @@ const cell={textAlign:'right',padding:'10px 11px',borderBottom:'1px solid #2e425
 const left={...cell,textAlign:'left'};
 const table={borderCollapse:'collapse',width:'100%'};
 const link={color:'#bae1ff',background:'transparent',cursor:'pointer',textAlign:'left',fontWeight:700,padding:'4px 0'};
-const keys=Object.keys(weights);
+// Periods from December 23, 2026 use one Quality grade and their own weights. Earlier periods keep these five.
+const weightsOf=p=>p?.weights??weights;
+const keysOf=p=>Object.keys(weightsOf(p));
+const nameOf=(p,k)=>p?.weights && k==='quality' ? 'Quality' : names[k];
 const facts={
   quality:'Every verified check counts once. We look at independently validated bill entries, wire packages accepted without a revision and confirmed Warehouse pallet audits. Five checks in total are required.',
   timely:'From December 16, 2026, only the primary assignee is graded on public ticket deadlines and updates. Any teammate can close a ticket on time. Each verified deadline counts once when the Eastern due day ends, including a miss if still open. The owner must update every open ticket at least once every two workdays, even without a due date. Earlier grades keep the previous rules. The order status owner is responsible for Shipping In Process at least 30 hours before scheduled loading and Shipped on the recorded load day (ET). The client paperwork owner must mark documents sent in Post-loading within 48 elapsed hours of the recorded shipment. Final wire approval uses the planned send date when the first approval was in time, the date stayed unchanged and the two approvers differ. Cancelled, reversed and after-the-fact wires are excluded.'
 };
 function Combined({person:p}) {
-  const included=keys.filter(k=>Number.isFinite(p.scores[k]));
+  const keys=keysOf(p), included=keys.filter(k=>Number.isFinite(p.scores[k]));
   if(!included.length && p.management?.score==null) return <span style={secondary}>No grade yet</span>;
   const one=included.length===1 ? included[0] : null;
-  const source=one==='attendance'?'Attendance & activity':names[one];
+  const source=one==='attendance'?'Attendance & activity':nameOf(p,one);
   return <>
     <Mark value={p.overall} main partial={p.provisional || p.coverage<100}/>
     {(p.provisional || p.coverage<100) && <div style={{...secondary,color:'#93c5fd'}}>Provisional</div>}
     {p.management?.score!=null && <div style={{...secondary,color:'#8ae8d1'}}>Management {p.management.score}{p.management.adjustment!=null?' ('+(p.management.adjustment>0?'+':'')+p.management.adjustment+')':''}</div>}
     <div style={secondary}>{p.management?'Personal · ':''}{p.coverage}% coverage</div>
+    {p.beforeRating!=null && <div style={{...secondary,color:'#fcd34d'}}>Rating {(p.management?.personal??p.overall)<p.beforeRating?'−':'+'}{rounded(Math.abs((p.management?.personal??p.overall)-p.beforeRating))}</div>}
     {one && p.management?.score==null && <div style={{...secondary,whiteSpace:'normal'}}>{source} only</div>}
     {!one && included.length>0 && p.coverage<100 && <div style={secondary}>{included.length} of {keys.length} grades</div>}
   </>;
@@ -38,6 +45,7 @@ function Mark({value,main,partial}) {
 }
 function description(p,k) {
   const s=p.sample[k];
+  if(p.weights && k==='quality') return qualityWords(s);
   if((k==='attendance'||k==='efficiency') && p.days.length===1 && p.days[0].excused) return p.days[0].excused;
   if(k==='attendance') return p.scores[k]==null?'No measured days':'Activity grade below';
   if(k==='productivity') {
@@ -64,7 +72,7 @@ export function Efficiency({p}) {
   const latest=days[0]?.metrics.efficiency;
   return <section aria-label={'Efficiency breakdown for '+p.name} style={{background:'#101f33',padding:14,color:'#e2edf9',fontSize:13,lineHeight:1.6,whiteSpace:'normal',textAlign:'left'}}>
     <b style={{fontSize:16}}>{p.name} · Efficiency {s.points==null?'pending':rounded(s.points)+' out of 100'}</b>
-    <span style={secondary}> · 20% of the work grade{s.current?' · Day in progress':s.limited?' · Provisional':''}</span>
+    <span style={secondary}> · {weightsOf(p).efficiency}% of the work grade{s.current?' · Day in progress':s.limited?' · Provisional':''}</span>
     {days.some(d=>d.metrics.efficiency.portalOnly) && <div>Tax Portal work without a full measured hour earns provisional credit against the fixed target. It stays out of team and personal history.</div>}
     {days.map(d=>{const tax=Object.entries(d.counts||{}).filter(([k])=>k.startsWith('tax_'));
       return tax.length ? <div key={d.date}>{d.date} · {tax.map(([k,n])=>labels[k]+' '+n+' × '+(d.ratings[k]??5)+' = '+n*(d.ratings[k]??5)).join(' · ')}</div> : null;})}
@@ -169,24 +177,27 @@ function ShippingChecks({checks,daily=false}) {
   </div>;
 }
 function Breakdown({p}) {
+  const keys=keysOf(p), weights=weightsOf(p), current=!!p.weights;
   return <div style={{background:'#0a1422',padding:14,fontSize:13,lineHeight:1.6}}>
     <strong>{p.name} · {p.complete?p.total+' recorded steps':'Partial counts · one or more sources unavailable'}</strong>
     {p.share!=null && <div style={{color:'#93c5fd'}}>Team volume · {p.total} of {p.teamSteps} steps ({p.share}%). Daily contribution uses difficulty points.</div>}
-    <div style={{marginTop:8}}>Combined grade · {keys.filter(k=>Number.isFinite(p.scores[k])).map(k=>names[k]+' '+rounded(p.scores[k])+' × '+weights[k]+'%').join(' + ') || 'No scored categories yet'}{p.coverage>0 && p.coverage<100?' · divided by '+p.coverage+'% available weight':''}</div>
+    <div style={{marginTop:8}}>Combined grade · {keys.filter(k=>Number.isFinite(p.scores[k])).map(k=>nameOf(p,k)+' '+rounded(p.scores[k])+' × '+weights[k]+'%').join(' + ') || 'No scored categories yet'}{p.coverage>0 && p.coverage<100?' · divided by '+p.coverage+'% available weight':''}</div>
+    {p.beforeRating!=null && <div style={{color:'#fcd34d'}}>Owner’s rating · {p.beforeRating} becomes {p.management?.personal??p.overall}</div>}
     <ManagementGrade p={p}/>
     <Productivity p={p}/>
     <Efficiency p={p}/>
+    {current && <QualityGrade p={p}/>}
     {!!p.assigned?.length && <div style={{margin:'8px 0 12px'}}><b>Current responsibilities</b><div style={secondary}>This person’s recorded steps in this period are shown for each activity. A blank count cannot establish whether work was assigned or due.</div><div style={{display:'flex',flexWrap:'wrap',gap:6,marginTop:6}}>{p.assigned.map(a=><span key={a.kind} style={{background:'#14323d',color:'#c4f7e8',padding:'4px 8px',borderRadius:4}}>{labels[a.kind]} · {p.counts[a.kind]||'—'}{a.shared?' · shared':''}</span>)}</div></div>}
     {p.hubAvailable && <><div style={secondary}>Daily matching · {p.counts.bank_match||0} bank · {p.counts.warehouse_match||0} Warehouse · {p.counts.egypt_bank_match||0} Egypt · {p.days.filter(d=>d.counts.bank_match || d.counts.warehouse_match || d.counts.egypt_bank_match).length} days with matches</div>
     <div style={{margin:'10px 0',padding:'10px 12px',background:'#13283c',borderRadius:6}}>
       <b>Tickets, tasks and approvals</b>
       <div>Personal credit · {p.counts.ticket_created||0} created · {p.counts.ticket_action||0} actions · {p.counts.ticket_closed||0} closed · {p.counts.work_feed_closed||0} separate Work Feed resolutions · {p.counts.approval||0} approvals and checks</div>
-      <TicketChecks checks={p.checks}/>
+      {!current && <><TicketChecks checks={p.checks}/>
       <div style={secondary}>Only the ticket’s primary assignee gets these timing checks. Helpers earn credit for their actions without a late penalty.</div>
-      <div style={secondary}>The clock starts on the first full workday after assignment or reopening, starting December 16. An owner comment or substantive change earns one update check per ticket that day and restarts the clock. Every two workdays without an update counts as one miss. Sundays do not advance the clock. Checks stop while closed. Times are Eastern.</div>
+      <div style={secondary}>The clock starts on the first full workday after assignment or reopening, starting December 16. An owner comment or substantive change earns one update check per ticket that day and restarts the clock. Every two workdays without an update counts as one miss. Sundays do not advance the clock. Checks stop while closed. Times are Eastern.</div></>}
     </div>
-    <ShippingChecks checks={p.checks}/>
-    <div style={secondary}>Final wire approval · {p.checks.wire_timely_pass||0} on time · {p.checks.wire_timely_fail||0} late</div></>}
+    {!current && <><ShippingChecks checks={p.checks}/>
+    <div style={secondary}>Final wire approval · {p.checks.wire_timely_pass||0} on time · {p.checks.wire_timely_fail||0} late</div></>}</>}
     {p.hubAvailable && <div style={secondary}>Work Feed · {(p.counts.work_feed_closed||0)+(p.checks.work_feed_already_counted||0)} recorded completions including {p.checks.work_feed_already_counted||0} counted under the underlying action</div>}
     {p.complete && <div style={secondary}>Changed Warehouse order fields · {p.checks.order_fields||0} regular · {p.checks.obsolete_order_fields||0} obsolete</div>}
     {(p.checks.statement_months || p.checks.bill_files) ? <div style={secondary}>{p.checks.statement_months||0} statements reconciled · {p.checks.bill_files||0} bill files imported · grouped into runs for scoring</div>:null}
@@ -194,13 +205,13 @@ function Breakdown({p}) {
       {Object.entries(p.counts).sort((a,b)=>b[1]-a[1]).map(([k,n])=>
         <span key={k} style={{background:'#192d44',padding:'4px 9px',borderRadius:4}}>{labels[k]} <b>{n}</b>{p.complete && <span style={secondary}> of {p.teamCounts[k]} team</span>}</span>)}
     </div>
-    <div style={{display:'grid',gap:10,gridTemplateColumns:'repeat(auto-fit,minmax(215px,1fr))'}}>
+    {!current && <div style={{display:'grid',gap:10,gridTemplateColumns:'repeat(auto-fit,minmax(215px,1fr))'}}>
       {evidenceKeys.map(k=><div key={k} style={{borderLeft:'2px solid #496c8e',paddingLeft:10}}>
         <b>{names[k]} · {description(p,k)}</b><div style={secondary}>{facts[k]}</div>
       </div>)}
-    </div>
-    <p style={{margin:'12px 0 4px'}}>{p.management?'Personal grade':'Combined grade'} · {keys.filter(k=>p.scores[k]!=null).map(k=>names[k]+' '+rounded(p.scores[k])+' × '+weights[k]+'%').join(' + ')||'Awaiting measurements'}
-      {p.coverage>0 && <b> · divided by {p.coverage}% = {p.management?.personal??p.overall}</b>}</p>
+    </div>}
+    <p style={{margin:'12px 0 4px'}}>{p.management?'Personal grade':'Combined grade'} · {keys.filter(k=>p.scores[k]!=null).map(k=>nameOf(p,k)+' '+rounded(p.scores[k])+' × '+weights[k]+'%').join(' + ')||'Awaiting measurements'}
+      {p.coverage>0 && <b> · divided by {p.coverage}% = {p.beforeRating??p.management?.personal??p.overall}</b>}</p>
     <div style={secondary}>Expand a date for the types of work and checks counted. Sign-ins and idle periods are below in the attendance table.</div>
     <div style={{maxHeight:320,overflow:'auto',marginTop:8}}>
       <table style={table}><thead style={{background:'#192d44',position:'sticky',top:0}}><tr>
@@ -218,9 +229,9 @@ function Breakdown({p}) {
             {(d.checks.order_fields||d.checks.obsolete_order_fields) ? <div style={secondary}>Warehouse fields changed · {(d.checks.order_fields||0)+(d.checks.obsolete_order_fields||0)}</div>:null}
             {d.checks.work_feed_already_counted>0 && <div style={secondary}>Work Feed closures included in other steps · {d.checks.work_feed_already_counted}</div>}
             {!d.steps && <div style={secondary}>{p.complete?'No recorded steps':'Incomplete source'}</div>}
-            <TicketChecks checks={d.checks} daily/>
+            {current && d.date>=qualityStart ? null : <><TicketChecks checks={d.checks} daily/>
             {(d.checks.wire_timely_pass || d.checks.wire_timely_fail) ? <div style={secondary}>Wire approval · {d.checks.wire_timely_pass||0} on time · {d.checks.wire_timely_fail||0} late</div>:null}
-            <ShippingChecks checks={d.checks} daily/>
+            <ShippingChecks checks={d.checks} daily/></>}
             {['accuracy','quality'].map(k=>{const yes=d.checks[k+'_pass']||0,n=yes+(d.checks[k+'_fail']||0);
               return n>0?<div key={k} style={secondary}>{k==='accuracy'?'Bill accuracy':'First-pass reviews'} · {yes} / {n}</div>:null;})}
             <DayCalculation day={d}/>
@@ -236,7 +247,7 @@ function Breakdown({p}) {
   </div>;
 }
 
-export default function WorkGrades({data,report,members,from,to,today,attendanceDetail,individualReport}) {
+export default function WorkGrades({data,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState([]);
   const newer=(saved[0]?.version??0)>(data?.history?.[0]?.version??0);
@@ -254,7 +265,8 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
     if(!res.ok || !result.history?.length) throw Error(result.error||'Unable to confirm the save. Refresh and check the ratings.');
   }
   const rows=data?.scope ? members.filter(m=>data.scope.includes(m.id)).map(person=>
-    workReport(report.find(r=>r.id===person.id),person,data.rows,from,to,today,!data.incomplete.includes(person.id),data.benchmarks,{history,means,efficiency:data.efficiency?.[person.id]})) : [];
+    workReport(report.find(r=>r.id===person.id),person,data.rows,from,to,today,!data.incomplete.includes(person.id),data.benchmarks,{history,means,efficiency:data.efficiency?.[person.id],quality:data.quality?.people[person.id]})) : [];
+  const keys=keysOf(rows[0]), shares=weightsOf(rows[0]), current=!!rows[0]?.weights;
   if(data?.fullTeam) addManagement(rows,{id:report.find(m=>m.overallManager)?.id,team:data.team});
   const available=rows.filter(p=>p.complete);
   const teamSteps=available.reduce((sum,p)=>sum+p.total,0);
@@ -278,16 +290,18 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
     </div>
     <p style={{...secondary,margin:'6px 0 10px'}}>The combined score uses available grades only. Coverage shows how much of the 100% weighting is included. Select a name for the daily calculations. Compare similar tasks and coverage. Ratings reflect typical difficulty. Available assignments and offline work may differ.</p>
     {data?.fullTeam && <ActivityDifficulty coOwners={history[0]?.co_owners??{}} owners={history[0]?.owners??{}} members={members} ratings={history[0]?.ratings??{}} version={String(history[0]?.version??0)} counts={teamCounts} onSave={saveRatings}/>}
+    {data?.fullTeam && data.quality?.tasks && <WorkTasks quality={data.quality} members={members} today={today} refresh={refresh}/>}
     {!data ? <p role="status">Loading work history…</p> : data.failed ?
       <p role="alert" style={{color:'#ffda7d'}}>Work grades unavailable. Check supervisor access or use Refresh. Attendance is separate.</p> :
       <>
+      {data.qualityFailed && to>=qualityStart && <p role="alert" style={{color:'#ffda7d'}}>The new Quality checks could not be read right now. Nobody loses points for this. Use Refresh.</p>}
       {data.hub===false && <p role="alert" style={{color:'#ffda7d'}}>Hub work counts unavailable. Verified Warehouse work still earns provisional credit.</p>}
       {data.historyReady===false && <p role="alert" style={{color:'#ffda7d'}}>Peer comparisons are temporarily unavailable. Other available grades still count.</p>}
       {!!teamSteps && <p style={{fontSize:13,lineHeight:1.6,marginBottom:8}}><b>{teamSteps} recorded steps</b> · {data.fullTeam?'Whole team':'Your reports'}{available.length<rows.length?' with complete sources':''} · Productivity uses completed work (50%), usual workload (35%) and similar coworkers (15%).</p>}
       {!data.warehouse && data.hub!==false && <p role="alert" style={{color:'#ffda7d'}}>Warehouse totals unavailable. Verified Hub work still earns provisional credit.</p>}
       <div style={{overflowX:'auto'}}><table style={table}><thead style={{background:'#192d44'}}><tr>
         <th style={left}>Team member</th><th style={cell}>Combined</th><th style={cell}>Work steps</th>
-        {keys.map(k=><th key={k} style={{...cell,whiteSpace:'normal'}}>{names[k]}<div style={secondary}>{weights[k]}%</div></th>)}
+        {keys.map(k=><th key={k} style={{...cell,whiteSpace:'normal'}}>{nameOf(rows[0],k)}<div style={secondary}>{shares[k]}%</div></th>)}
       </tr></thead>
       {rows.map(p=><tbody key={p.id}><tr style={{background:p.id===open?'#233955':undefined}}>
         <th scope="row" style={left}><button type="button" aria-expanded={p.id===open} style={link} onClick={()=>setOpen(p.id===open?null:p.id)}>
@@ -301,13 +315,14 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
             style={{...link,textAlign:'right',width:'100%'}} onClick={()=>setOpen(open==='efficiency-'+p.id?null:'efficiency-'+p.id)}>
             <Mark value={p.scores[k]} partial={p.sample.efficiency.current || p.sample.efficiency.limited}/>
             <span style={{display:'block',fontSize:12}}>{open==='efficiency-'+p.id?'Hide':'View'} details</span>
-          </button>:<button type="button" style={link} aria-label={names[k]+' breakdown for '+p.name}
-            aria-expanded={open===(k==='attendance'?'attendance-'+p.id:p.id)}
-            onClick={()=>{const key=k==='attendance'?'attendance-'+p.id:p.id;setOpen(open===key?null:key);}}>
+          </button>:<button type="button" style={link} aria-label={nameOf(p,k)+' breakdown for '+p.name}
+            aria-expanded={open===(k==='attendance'||(current && k==='quality')?k+'-'+p.id:p.id)}
+            onClick={()=>{const key=k==='attendance'||(current && k==='quality')?k+'-'+p.id:p.id;setOpen(open===key?null:key);}}>
             <Mark value={p.scores[k]} partial={p.provisional}/></button>}
           <div style={secondary}>{description(p,k)}</div></td>)}
       </tr>
       {open==='attendance-'+p.id && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}>{attendanceDetail?.(p.id)}</td></tr>}
+      {current && open==='quality-'+p.id && <tr><td colSpan={3+keys.length}><QualityGrade p={p}/></td></tr>}
       {open==='efficiency-'+p.id && <tr><td colSpan={3+keys.length}><Efficiency p={p}/></td></tr>}
       {p.id===open && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}><Breakdown p={p}/></td></tr>}</tbody>)}
       </table></div></>}
@@ -323,8 +338,8 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
       <p><b>Similar coworkers · 15%</b> We compare the same tasks across the whole team over the previous 60 days. The same hours rule applies and the number of different tasks must be within one. We require three coworkers and five qualifying days between them. We take each coworker’s median count, then the median across coworkers. At least half the day’s steps must match. Each matched task is weighted by difficulty times the square root of its typical count.</p>
       <p>For each volume comparison, zero earns zero, half the reference earns 42.5, matching earns 85 and double earns 100. The raw share shown in the table uses unweighted steps for the visible team with complete sources. The daily contribution calculation uses difficulty points across all contributors with complete sources.</p>
       <p>Select an Efficiency grade to see team output (50%), the eight-hour target of {efficiencyTarget} difficulty points (40%) and personal history (10%). Each uses points earned over at least eight hours, including idle time. Short days get no projection. Longer days are scaled back to eight hours. Each comparison earns 85 at its benchmark and 100 at 125% of that benchmark, with straight lines between zero, 85 and 100.</p>
-      {evidenceKeys.map(k=><p key={k}><b>{names[k]} · </b>{facts[k]}</p>)}
-      <p>Reviews count on the decision date. Quality and accuracy share one grade. Divide all passed checks by all eligible checks once there are at least five. Timeliness is the percentage of verified ticket, shipping, client paperwork and wire checks completed on time. It starts with one verified check and stays provisional until five. Changes alone do not prove an error. Pending grades carry no weight. Coverage shows the share of weights available. Scores are provisional for partial days, estimated comparisons or incomplete coverage. The combined score starts with the first available grade, even if it is zero. For example, 82 in attendance alone gives 82 so far at 35% coverage. More grades join automatically as evidence becomes available. We divide by the available weight, cap the combined grade at 100 and round once to one decimal with halves rounded up. Attendance can reach 105 with schedule and overtime bonuses.</p>
+      {current ? <QualityRules/> : evidenceKeys.map(k=><p key={k}><b>{names[k]} · </b>{facts[k]}</p>)}
+      <p>{!current && 'Reviews count on the decision date. Quality and accuracy share one grade. Divide all passed checks by all eligible checks once there are at least five. Timeliness is the percentage of verified ticket, shipping, client paperwork and wire checks completed on time. It starts with one verified check and stays provisional until five. Changes alone do not prove an error. '}Pending grades carry no weight. Coverage shows the share of weights available. Scores are provisional for partial days, estimated comparisons or incomplete coverage. The combined score starts with the first available grade, even if it is zero. For example, 82 in attendance alone gives 82 so far at 35% coverage. More grades join automatically as evidence becomes available. We divide by the available weight, cap the combined grade at 100 and round once to one decimal with halves rounded up. Attendance can reach 105 with schedule and overtime bonuses.</p>
     </details>
   </section>;
 }
