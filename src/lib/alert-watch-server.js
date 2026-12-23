@@ -12,6 +12,7 @@ import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets } from './alert-rules';
 import { readRules, mayGet, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
+import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
 export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest
@@ -79,8 +80,11 @@ async function passOne(db, p, rules, env, mayOf, late) {
   if (!row || !may) { return false; } // not known: looked at again in 10 minutes
   var to = rule.next.filter(function (id) { return may[id] === true && p.got.indexOf(id) === -1 && id !== p.actor && id !== p.never && (!p.only || p.only.indexOf(id) !== -1); });
   if (!to.length) { return false; }
-  var push = passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, url: p.last.url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') });
-  return ringOnce(db, { mark: passMark(p), what: 'pass', subject: p.subject }, to, push, env, p.actor, late);
+  var pushTo = function (url) { return passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, url: url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') }); };
+  // a task: the link is worked out again for each person, because not everybody can open what the first person could
+  var parts = p.task ? (await taskLinks(db, p.task, to)).map(function (g) { return { ids: g[1], push: pushTo(g[0]) }; }) : null;
+  if (parts && parts.length > 1) { var event = Date.now() + '-p'; parts.forEach(function (x) { x.push.event = event; }); }
+  return ringOnce(db, { mark: passMark(p), what: 'pass', subject: p.subject }, to, parts || pushTo(p.last.url), env, p.actor, late);
 }
 // The "rang" lines since then, oldest pages last. null = they could not be read. Conversations and team messages have their own way and
 // are never passed on: they are left out in the question itself, so a busy day of messages cannot push an alert out of what is read.
@@ -99,11 +103,16 @@ async function rangSince(db, since) {
 }
 // Ring about one thing, once. In this order: which devices (a read that fails leaves nothing written down, the next run tries again),
 // then "this was rung about" is written down, then the phones. true = it was ours and the phones were rung.
+// push = one alert for everybody, or a list of { ids, push } when not everybody gets the same link.
 async function ringOnce(db, m, to, push, env, actorId, late) {
   var dev = await devicesOf(db, to);
   if (!dev.ok || late()) { return false; }
   if (!(await claim(db, m.mark, m.what, m.subject, to, m.at))) { return false; }
-  await ringPeople(db, to, push, env, { actorId: actorId || null, subs: dev.subs });
+  if (!Array.isArray(push)) { await ringPeople(db, to, push, env, { actorId: actorId || null, subs: dev.subs }); return true; }
+  for (var i = 0; i < push.length; i++) {
+    var ids = push[i].ids;
+    await ringPeople(db, ids, push[i].push, env, { actorId: actorId || null, subs: dev.subs.filter(function (s) { return ids.indexOf(s.user_id) !== -1; }) });
+  }
   return true;
 }
 // Take out what was dealt with without the alert being opened: a wire that was signed or stopped, a question that was answered or
@@ -138,9 +147,12 @@ async function stillWaiting(db, due, now) {
     var vb = await ask(db.from('vendor_bills').select('id, disputed').eq('record_status', 'active').eq('validation_status', 'pending').limit(200));
     if (!vb.error && Array.isArray(vb.data)) { bills = vb.data.filter(function (x) { return x && x.disputed !== true; }).length; }
   }
+  // a task that was finished without the alert being opened is not passed on
+  var tasks = due.some(function (p) { return /^TASK:/.test(p.subject); }) ? await openTasks(db, now) : null;
   var out = [];
   due.forEach(function (p, i) {
     if (settled[i].done_at) { return; }
+    if (/^TASK:/.test(p.subject)) { p.task = tasks && tasks.get(p.subject); if (!p.task) { return; } } // finished, or it could not be read
     if (p.what === 'bill_check' && !bills) { return; } // none left, or it could not be read
     var closes = alertCloses(p.what); var id = p.subject.replace(/^[A-Z]{2,6}:/, '');
     if (closes === 'sign') {
@@ -234,7 +246,7 @@ function lateTo(t, rule, who, may) {
   return t.is_confidential === true ? own : whoGets('ticket_late', rule, own, { may: may }).people;
 }
 
-// The whole look. Answers { ok, note, passed, bills, late } and never throws.
+// The whole look. Answers { ok, note, passed, bills, late } (and tasks, when a task alert is on) and never throws.
 // beganMs = when the job began (Date.now()); nothing new is begun more than WATCH_START_MS after it.
 export async function watchAlerts(db, env, nowMs, beganMs) {
   var out = { ok: true, note: '', passed: 0, bills: 0, late: 0 };
@@ -252,8 +264,10 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
       passOn(db, saved.rules, env, now, tooLate).catch(function () { return 0; }),
       newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
       lateTickets(db, saved.rules.ticket_late, env, now, tooLate).catch(function () { return 0; }),
+      taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
     ]);
     out.passed = done[0]; out.bills = done[1]; out.late = done[2];
+    if (done[3]) { out.tasks = done[3]; }
     return out;
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }

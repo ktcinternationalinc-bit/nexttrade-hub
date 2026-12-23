@@ -97,6 +97,8 @@ export var UUID_TEXT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 export var TICKET_LINK = new RegExp('^/\\?tkt=(' + UUID_TEXT + ')$', 'i'); // <hub>/?tkt=<ticket id> opens that ticket
 export var WIRE_LINK = new RegExp('^/\\?wire=(' + UUID_TEXT + ')$', 'i'); // <hub>/?wire=<wire id> opens that wire
 export var BILLS_LINK = /^\/\?bills=check$/i; // v55.83-AIJ — <hub>/?bills=check opens the bills that wait to be checked
+export var ORDER_LINK = /^\/\?order=[1-9][0-9]{0,9}$/i; // a task alert: <hub>/?order=<number> opens that order in the Order Monitor
+export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <hub>/?work=today opens My tasks
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -163,6 +165,21 @@ export function ticketLatePush(ticket) {
 export function billsPush(count) {
   var n = Math.max(1, Math.floor(Number(count) || 1));
   return { kind: 'bill_check', id: 'check', title: 'KTC Hub · ' + (n === 1 ? 'a new bill waits' : (n >= 200 ? '200 or more' : n) + ' new bills wait') + ' to be checked', body: 'Open the list to check ' + (n === 1 ? 'it.' : 'them.'), tag: 'bills-check', urgent: false, url: '/?bills=check' };
+}
+// A task of Tasks and rules: which order, payment or ticket number, which task, and until when. Never a customer or an amount.
+// item = { task, line, label, name, start, by (ms) }; url = the record it opens, or My tasks; anything else = it is read on Home.
+// It is named by the record and the moment its clock started, never by its words: two payments of one day are two alerts.
+export function taskPush(kind, item, url, nowMs) {
+  var x = item || {}; var by = Number(x.by) || 0; var late = kind === 'task_late';
+  var when = by ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(by) : '';
+  var what = personName(x.label) || 'A task'; var name = String(x.name || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().substring(0, 80);
+  var task = String(x.task || 'task').substring(0, 36); var ref = String(x.line || '').split('|').slice(1).join('').toLowerCase().replace(/[^a-z0-9]+/g, '').substring(0, 33);
+  var link = String(url || '');
+  return { kind: kind, id: ref + ':' + (Number(x.start) || 0).toString(36) + ':' + task,
+    title: 'KTC Hub · ' + what + (late ? ' is late' : kind === 'task_due_soon' ? ' is due soon' : ' has a new task'),
+    body: name + (when ? (late ? '. It was due ' : '. Due ') + when + '.' : '.') + ' Open it to finish it.',
+    tag: ('task-' + String(kind).substring(5, 7) + '-' + ref + '-' + task).substring(0, 60),
+    urgent: false, url: ORDER_LINK.test(link) || TICKET_LINK.test(link) || BILLS_LINK.test(link) || WORK_LINK.test(link) ? link : '/' };
 }
 // v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so (the alert was not opened; whether
 // somebody saw the record by another road is not claimed).
@@ -401,6 +418,8 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
     s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
+  } else if (kind === 'task_started' || kind === 'task_due_soon' || kind === 'task_late') { // TASK:<order, payment or ticket>:<when its clock started>:<task>
+    s = p.id ? 'TASK:' + String(p.id) : '';
   }
   return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';
 }
@@ -409,7 +428,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their

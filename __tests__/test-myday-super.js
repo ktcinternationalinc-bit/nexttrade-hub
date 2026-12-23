@@ -109,7 +109,7 @@ ok(/if \(ctx\.isSuperAdmin !== true\) \{ return out\(\{ ok: false, error: 'This 
 var reg = JSON.parse(R('src/lib/hub-nav-registry.json'));
 var my = reg.groups.filter(function (g) { return g.id === 'myday'; })[0];
 var mw = my && my.screens.filter(function (s) { return s.id === 'mywork'; })[0];
-ok(mw && mw.tabs.map(function (t) { return t.id; }).join(',') === 'feed,waiting,mydaysuper', 'menu: under My day › My work, after the work feed and Waiting for me');
+ok(mw && mw.tabs.map(function (t) { return t.id; }).join(',') === 'feed,waiting,mytasks,mydaysuper', 'menu: under My day › My work, after the work feed, Waiting for me and My tasks');
 var rg = JSON.parse(R('__tests__/fixtures/hub-screen-register.json')).rows.filter(function (r) { return r.d === 'mydaysuper'; });
 ok(rg.length === 10 && rg[0].k === 'Screen', 'screen register: the try-out and what is inside it (10 lines)');
 

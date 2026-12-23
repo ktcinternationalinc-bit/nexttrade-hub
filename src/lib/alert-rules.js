@@ -22,7 +22,7 @@ export var RULE_NEXT_MAX = 10;
 // The automatic alerts, in the order the screen shows them.
 //   mode 'list'  the alert goes to the names on the list (with no list saved: the people the Hub picks by itself, as before)
 //   mode 'plus'  the people of the record always get it (they cannot be taken off); names can only be added to them
-//   needs        what a person must be able to do to be on the list at all: sign | invoice | bills | ticket
+//   needs        what a person must be able to do to be on the list at all: sign | invoice | bills | ticket | work (anybody on the team)
 //   starts       ON or OFF while Max has saved nothing: the five alerts that work today are ON, the two new ones are OFF
 export var ALERT_ROWS = [
   { kind: 'wire_sign_1', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 1st signature', ar: 'حوالة مستنية التوقيع الأول', note: 'only people allowed to sign', short: '1st signature' },
@@ -32,6 +32,10 @@ export var ALERT_ROWS = [
   { kind: 'ticket_reply', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the people on that ticket', name: 'A reply on a ticket', ar: 'رد على تذكرة', note: '', short: 'a reply' },
   { kind: 'bill_check', mode: 'list', needs: 'bills', starts: false, isNew: true, name: 'A bill waits to be checked', ar: 'فاتورة مورد مستنية المراجعة', note: 'only people who may check bills; new bills together, at most one alert in 2 hours', short: 'bills to check' },
   { kind: 'ticket_late', mode: 'plus', needs: 'ticket', starts: false, isNew: true, fixed: 'the person who has it', name: 'A ticket goes past its due date', ar: 'تذكرة عدّى ميعادها', note: 'once per due date, in the daytime', short: 'past its due date' },
+  // The tasks of Attendance & Idle Time → Tasks and rules (work-alerts-server.js): the hours and the people are set there, only ON / OFF and more names are set here.
+  { kind: 'task_started', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task starts (for example: a load date was typed)', ar: 'مهمة بدأت', note: 'once per task, in the daytime; who is responsible is set in Tasks and rules', short: 'task started' },
+  { kind: 'task_due_soon', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task is due in 2 hours', ar: 'مهمة فاضل عليها ساعتين', note: 'once per task, in the daytime', short: 'task due soon' },
+  { kind: 'task_late', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task, and you', name: 'A task is late', ar: 'مهمة اتأخرت', note: 'once per task, in the daytime', short: 'task late' },
 ];
 // The one list of alerts. The database checks only the shape of a name, so a later alert is one line here and needs no database
 // change; a name that is not here is refused when saving and passed over when reading.

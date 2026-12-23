@@ -40,6 +40,16 @@ export const BUILD_HISTORY = [
     'تقرأ التسوية رصيد أول وآخر المدة في كشوف حسابات الأعمال من PNC. يظهر تنبيه الملف المفقود بجانب حالة تسوية الشهر.',
     'تعرض قواعد البنك عدد الحركات المعدّلة وتنبهك عند فشل أي تحديث. يسجل النظام كاتب ملاحظات العملاء الجديدة ويوضح إن كان اسم كاتب ملاحظة قديمة غير مسجل.',
   ] },
+  { version: 'v55.83-AIM', date: '2026-12-23', label: 'Work grades: one Quality grade, clear tasks with deadlines, and report cards', items: [
+    'From December 14, 2026 the work grade has four parts: Attendance 35%, Productivity 30%, Efficiency 10% and Quality 25%. Quality takes the place of the separate timeliness, quality and accuracy grades. Periods that end before December 14 keep the old rules.',
+    'Tickets: an open ticket updated that day gets 100. Updated within the last two workdays gets 85. Every silent workday after that costs 25 points, and every workday past the due date costs 20. Without a due date the time is 1 workday for Critical, 3 for High, 5 for Medium and 10 for Low.',
+    'Tasks: work with a deadline, such as moving an order out of Pending after its load date is typed, or sending the invoice and client documents after shipping. On time gets 100. Late work loses points every hour until it is done. Sundays and your days off are not counted against you.',
+    'A short correction later does not turn on-time work into late work. People who share a task lose only their own share.',
+    'من 14 ديسمبر 2026 تقييم الشغل بقى أربع أجزاء: الحضور 35٪، الإنتاجية 30٪، الكفاءة 10٪، والجودة 25٪. حدّث التذاكر بتاعتك كل يوم أو يومين، وخلّص كل مهمة قبل ميعادها. الشغل المتأخر بيخسر نقط كل ساعة لحد ما يخلص. يوم الأحد وأيام إجازتك مش محسوبين عليك.',
+    { superAdminOnly: true, text: 'For the owner only: Admin → Attendance & Idle Time → Work grades. Tasks and rules (who is responsible, with percentages, hours and history, US and Egypt apart), Rate the day, Reopened invoices (our mistake or not), Report cards (monthly and quarterly, nothing goes out before you press Send), Done, to confirm, and Does not count.' },
+    { superAdminOnly: true, text: 'Employees see their full page “My tasks” only after you switch it on in Tasks and rules. Until then it shows only a report card you sent or a task with a Done button. Three new alerts (a task starts, a task is due in 2 hours, a task is late) are in Set-up → Alerts & messages and start switched off.' },
+    { superAdminOnly: true, text: 'How. Ten new add-only tables and one function (supabase/work-quality-32.sql), read and written only by the Hub server. No earlier table, function or grade record was changed. The deposit answer and the open boxes count only from the day this went live, because the Hub did not save their times before. Client documents count only for orders where the Hub saw the paperwork box itself: an order without a sure shipping hour is left out for now.' }
+  ] },
   { version: 'v55.83-AIQ', date: '2026-12-23', label: 'Save bank transactions from several statements', items: [
     'Bank shows Save all above the preview after you choose the account. PNC statements with verified zero activity show their dates and unchanged balance. They add no rows.',
     'في البنك، اختر الحساب ثم اضغط على حفظ الكل فوق المعاينة. تعرض كشوف PNC التي لا توجد بها حركات الفترة والرصيد الثابت من دون إضافة معاملات.',

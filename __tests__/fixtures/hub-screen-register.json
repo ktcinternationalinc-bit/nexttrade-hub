@@ -872,4 +872,10 @@
 {"n":871,"l":2,"k":"Function","d":"alertsmessages","nm":"Show the changes: who changed which alert, and when"},
 {"n":872,"l":2,"k":"Panel","d":"alertsmessages","nm":"Every message sent in the Hub (read only)"},
 {"n":873,"l":2,"k":"Function","d":"alertsmessages","nm":"Filters: conversations, team messages, Ask Max, automatic alerts, person, not answered yet"},
-{"n":874,"l":2,"k":"Function","d":"alertsmessages","nm":"One message in full, and per person: sent, on the phone, opened, answered"}]}
+{"n":874,"l":2,"k":"Function","d":"alertsmessages","nm":"One message in full, and per person: sent, on the phone, opened, answered"},
+{"n":875,"l":1,"k":"Screen","d":"mytasks","nm":"My tasks"},
+{"n":876,"l":2,"k":"View","d":"mytasks","nm":"My tasks"},
+{"n":877,"l":2,"k":"Panel","d":"mytasks","nm":"What to do today, with the Done button"},
+{"n":878,"l":2,"k":"Panel","d":"mytasks","nm":"Waiting for your yes: confirm another person's Done"},
+{"n":879,"l":2,"k":"Panel","d":"mytasks","nm":"My report cards: read, disagree with a line, print or save as PDF"},
+{"n":880,"l":2,"k":"Panel","d":"mytasks","nm":"What lowered my grade: this week, last week, this month"}]}

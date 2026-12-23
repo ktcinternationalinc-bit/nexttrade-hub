@@ -3,6 +3,8 @@ import { warehouseFeedConfig, feedIdentityProblem } from './warehouse-feed-confi
 import { readDifficulty } from './work-difficulty';
 import { evidence, labels, peerBenchmarks, teamMeans, efficiencyBenchmarks } from './work-grades';
 import { todayET } from './et-time';
+import { qualityFacts } from './work-quality-server';
+import { ownerCheck } from './alert-rules-server';
 
 function addressKey(email) {
   return email && createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
@@ -21,7 +23,7 @@ async function warehouse(env,from,to,fetchImpl) {
   return body;
 }
 
-async function hubDays(db,from,to,ids) {
+export async function hubDays(db,from,to,ids) {
   const all=[];
   for(let i=0;;i+=500) {
     const result=await db.rpc('work_grade_days_31',{p_from:from,p_to:to,p_users:ids})
@@ -30,6 +32,41 @@ async function hubDays(db,from,to,ids) {
     all.push(...result.data);
     if(result.data.length<500) return all;
   }
+}
+
+// One Quality grade from December 14, 2026. If a record cannot be read, nobody gets points off for it: the grade says so instead.
+// Before its tables exist nothing is added here and every grade works as before.
+async function qualityScope(db,profile,members,rows,ids,blind) {
+  try {
+    if(!members) throw Error('Counts or calendar unavailable');
+    const all=await qualityFacts(db,members,rows,Date.now(),new Set(blind));
+    if(!all) return {};
+    // The rules, the notes and the report cards are for the owner's own sign-in, not for every super admin.
+    const owner=profile.role==='super_admin' && (await ownerCheck(db,profile.id)).ok;
+    const people=Object.fromEntries(Object.entries(all.people).filter(([id])=>ids.has(id)).map(([id,q])=>[id,
+      owner ? q : {...q,ratings:q.ratings.map(({date,points})=>({date,points}))}]));
+    return {quality:{people,...(owner ? {tasks:all.tasks,events:all.events,watched:all.watched,waiting:all.waiting,excused:all.excused,settings:all.settings} : {})}};
+  } catch(error) {
+    console.warn('Quality facts unavailable',error?.code ?? error?.name);
+    return {qualityFailed:true};
+  }
+}
+
+// The daily counts of the whole team since the first day of the Quality grade, for an employee's own page. Same sources and names as below.
+// blind = the people whose Warehouse work could not be read, so nobody is called late for it.
+export async function qualityRows(db,from,to,env=process.env,fetchImpl=fetch) {
+  const {data:people,error}=await db.from('users').select('id,email').eq('active',true);
+  if(error || !Array.isArray(people)) throw Error('Team unavailable');
+  const [h,w]=await Promise.all([hubDays(db,from,to,people.map(u=>u.id)),warehouse(env,from,to,fetchImpl).catch(()=>null)]);
+  const mapping=new Map();
+  for(const u of people) {
+    const key=addressKey(u.email);
+    if(key) mapping.set(key,mapping.has(key) ? null : u.id);
+  }
+  const named=key=>!!mapping.get(key) && !w.ambiguous.includes(key);
+  return {rows:[...h.map(r=>({person:r.person,date:r.day,kind:r.kind,n:Number(r.n),source:'hub'})),
+    ...(w?.days||[]).filter(r=>named(r.emailHash)).map(r=>({person:mapping.get(r.emailHash),date:r.date,kind:r.kind,n:r.n,source:'warehouse'}))],
+    blind:new Set(people.filter(u=>!w || !named(addressKey(u.email))).map(u=>u.id))};
 }
 
 // Only call after verified authentication and activity-history authorization.
@@ -74,7 +111,7 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
   const historyReady=!history?.error && Array.isArray(history?.data);
   const benchmarks=historyReady ? peerBenchmarks(history.data,rows,incomplete,ids) : [];
   const efficiency=historyReady ? efficiencyBenchmarks(history.data,rows,incomplete,ids,ratings) : {};
-  return {rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
+  return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids,incomplete),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
     ...(profile.role==='super_admin'?{team:people.filter(u=>u.role!=='super_admin' && u.role!=='accountant').map(u=>u.id)}:{}),
     history:ratings,means:teamMeans(rows,incomplete,ratings,ids),
     warehouse:!!w,hub:!!h,historyReady,benchmarks,efficiency,fullTeam:profile.role==='super_admin'};

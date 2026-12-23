@@ -29,6 +29,7 @@ import { observeShippingDeadlines } from '../../../../lib/work-shipping-deadline
 import { referenceBadges } from '../../../../lib/america-reference-25';
 import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
 import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-delivery-24';
+import { observeOrderFacts } from '../../../../lib/work-order-facts';
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
@@ -318,6 +319,7 @@ async function runDeadline(db, kind) {
     // Supervisor evidence is best effort. A failed observation must never change alert delivery or results.
     try { await observeShippingDeadlines(db, all); } catch (error) { console.warn('Shipping deadline observation unavailable'); }
     try { await observeOrderTiming(db, all); } catch (error) { console.warn('Delivery timing unavailable'); }
+    try { await observeOrderFacts(db, all); } catch (error) { console.warn('Order facts unavailable'); }
     var summary = { orders: all.orders.length, alerting: Object.keys(alerting).length, new_alerts: newOnes, emails_sent: sent, email_failures: sendErr, resolved: resolved, alerts_enabled: enabled, source: all.cfg.source };
     await db.from('order_review_runs').update({ finished_at: new Date().toISOString(), ok: sendErr === 0, summary: summary, error: sendErr ? sendErr + ' alert email(s) failed' : null }).eq('id', run.data.id);
     return { ok: true, summary: summary };

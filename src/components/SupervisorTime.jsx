@@ -2,6 +2,7 @@
 
 import WorkGrades from './WorkGrades';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
+import { qualityStart } from '../lib/work-quality';
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
@@ -305,7 +306,7 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
                     <strong>{day.date} · {line.Status}</strong>
                     <DayAudit member={person.id} date={day.date} row={day.row} score={day.score}/>
                     {line['Work calculation'] && <p>Work points · {line['Work calculation']}</p>}
-                    <p>Personal grade weights · 35% attendance, 30% productivity, 20% efficiency, 10% timeliness and 5% quality &amp; accuracy. Missing categories are excluded.</p>
+                    <p>Personal grade weights · {day.date>=qualityStart && workRows?.some(r=>r.id===person.id && r.quality) ? '35% attendance, 30% productivity, 10% efficiency and 25% quality' : '35% attendance, 30% productivity, 20% efficiency, 10% timeliness and 5% quality & accuracy'}. Missing categories are excluded.</p>
                   </div>
                 </td></tr>}
               </tbody>;
@@ -363,7 +364,7 @@ export default function SupervisorTime({ snapshot }) {
     {from==null || from<=rolloutDate ? <p style={{color:'#fcd34d',fontSize:13,marginBottom:8}}>
       Activity tracking began December 15, 2026. Earlier records show login history only. A dash means no grade is available.
     </p> : null}
-    {report && <WorkGrades individualReport={workRows=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/>}
+    {report && <WorkGrades refresh={()=>setRetry(x=>x+1)} individualReport={workRows=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/>}
     <h4 style={{fontSize:17,fontWeight:750,marginBottom:8}}>Attendance &amp; activity</h4>
     <p style={small}>Select any number to see the days behind it. Select a day for the calculation, login sessions, meetings and idle periods.</p>
     <p style={{fontSize:13,marginBottom:8}}>The schedule is 9 AM to 5 PM Eastern. Each late start or early finish costs 1 point immediately, plus 0.5 per half hour, prorated by time. Early starts and late finishes earn up to 1 point each. The daily schedule penalty and total daily bonus are each capped at 5 points.</p>
