@@ -6351,7 +6351,6 @@ function HubApp() {
             {newFrameOn && <HubFrameNav menu={frameMenu} current={frameCurrent} lastTab={frameLastTab} onOpen={openFrameTab} />}
             {!newFrameOn && [
               { group: 'OVERVIEW', items: ['dashboard'] },
-              { group: 'MY TASKS', items: ['mytasks'] }, // shows only for a person who has something there
               { group: '🇺🇸 USA FINANCE', items: ['bank', 'accounting'] },
               { group: '🇪🇬 EGYPT FINANCE', items: ['sales', 'quotes', 'treasury', 'checks', 'debts', 'egyptbank'] },
               { group: 'OPEN ACCOUNTS', items: ['openaccounts'] },
@@ -6360,6 +6359,7 @@ function HubApp() {
               { group: 'DOCUMENTS', items: ['vault'] }, // Document Vault (Max 6 Dec 2026)
               { group: 'OPERATIONS', items: ['warehouse', 'inventory', 'customs', 'shipping', 'sourcing'] },
               { group: 'PEOPLE', items: ['customers', 'crm', 'tickets', 'calendar', 'comms', 'dailylog', 'training'] },
+              { group: 'MY TASKS', items: ['mytasks'] }, // shows only for a person who has something there
               { group: 'SYSTEM', items: ['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'] },
               { group: 'SET-UP', items: ['alertsmessages'] }, // v55.83-AIJ — shows for the owner's own sign-in only
             ].map(g => {

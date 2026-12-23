@@ -160,6 +160,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   db=rated({hub_alert_marks:[]});
   assert.equal(await taskAlerts(db,{task_late:{on:false,on_since:et('2026-12-14','00:00')}},{},now,async()=>true),0); assert.equal(await taskAlerts(db,{},{},now,async()=>true),0);
   const claimed=[], claim=async(d,mark,kind,subject,to)=>{ claimed.push([mark.slice(0,40),kind,subject,to]); return false; };
+  assert.equal(await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim,()=>true),0); assert.equal(claimed.length,0,'the job has no time left: nothing is written down as rung');
   await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim);
   const rate=claimed.find(c=>c[2]==='TASK:rates'); assert.ok(rate,JSON.stringify(claimed)); assert.deepEqual([...rate[3]].sort(),[CAM,BOSS].sort(),'the person responsible, and the owner');
   assert.ok(claimed.length<=20);

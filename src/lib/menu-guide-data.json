@@ -4,7 +4,6 @@
 "rulesPrint": "d646c4b77299",
 "oldSidebar": [
   {"group":"OVERVIEW","items":["dashboard"]},
-  {"group":"MY TASKS","items":["mytasks"]},
   {"group":"USA FINANCE","items":["bank","accounting"]},
   {"group":"EGYPT FINANCE","items":["sales","quotes","treasury","checks","debts","egyptbank"]},
   {"group":"OPEN ACCOUNTS","items":["openaccounts"]},
@@ -13,6 +12,7 @@
   {"group":"DOCUMENTS","items":["vault"]},
   {"group":"OPERATIONS","items":["warehouse","inventory","customs","shipping","sourcing"]},
   {"group":"PEOPLE","items":["customers","crm","tickets","calendar","comms","dailylog","training"]},
+  {"group":"MY TASKS","items":["mytasks"]},
   {"group":"SYSTEM","items":["admin","ai","settings","import","systemtickets","releases"]},
   {"group":"SET-UP","items":["alertsmessages"]},
   {"group":"NT WAREHOUSE","items":["ntwarehouse","ntwarehouse-staging"]}
