@@ -33,10 +33,18 @@ export async function readTransactionBatch(files, read, progress, stopped) {
     if (file.size > 50 * 1024 * 1024) { item.error = 'File exceeds 50 MB.'; continue; }
     try {
       const pdf = await read(file);
+      if (!pdf.error && pdf.noActivity && pdf.rows?.length === 0 && pdf.accountMask &&
+          pdf.periodFrom && pdf.periodTo && Number.isSafeInteger(pdf.balanceCents)) {
+        Object.assign(item, { noActivity: true, selected: false, count: 0, pages: pdf.pages,
+          mask: pdf.accountMask, from: pdf.periodFrom, to: pdf.periodTo,
+          balanceCents: pdf.balanceCents, pncChecking: pdf.pncChecking });
+        continue;
+      }
       if (pdf.error || !pdf.rows?.length) { item.error = pdf.error || 'No transactions found.'; continue; }
       const chunks = chunksByDate(pdf.rows);
       if (!chunks) { item.error = 'More than 2,000 transactions on one date. Review this file separately.'; continue; }
       item.mask = pdf.accountMask || '';
+      item.pncChecking = pdf.pncChecking;
       item.from = chunks[0][0].date;
       item.to = chunks[chunks.length - 1].slice(-1)[0].date;
       const key = JSON.stringify([item.mask, chunks]);
@@ -63,9 +71,11 @@ export function pdfState(item, account) {
   if (item.error) return item.error;
   if (item.done) return 'Saved';
   if (item.saving) return 'Importing…';
+  if (item.noActivity && !account) return 'No activity';
   if (!account) return 'Select an account';
   if (account.connection_status === 'archived') return 'Choose an active account';
   if (item.mask && String(account.mask) !== item.mask) return 'Wrong account. PDF ends in ' + item.mask + '.';
+  if (item.noActivity) return 'No activity';
   if (!item.mask && item.confirmed !== account.plaid_account_id) return 'Confirm account';
   if (!item.selected) return 'Excluded';
   return 'Ready';

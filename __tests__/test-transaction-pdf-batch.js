@@ -9,7 +9,7 @@ const tx = (date, name = 'Deposit') => ({ date, amount_abs: 1.23, direction: 'in
 const doc = (name, rows, accountMask = '6789') => ({ name, rows, accountMask });
 const read = files => readTransactionBatch(files, file => file, () => {}, never);
 const ok = body => ({ ok: true, imported: body.rows.length, skipped_existing: 0 });
-function checkPnc() {
+async function checkPnc() {
   const page = lines => lines.flatMap((line, index) => line.split('|').map((str, col) =>
     ({ str, x: 15 + col * 130, y: 720 - index * 16, w: str.length * 4 })));
   const preamble = page(['PNC Bank Business Checking', 'For the period 02/01/2025 to 02/28/2025', 'Primary account number: XX-XXXX-4567']);
@@ -30,6 +30,37 @@ function checkPnc() {
   const flat = sections.slice();
   flat.splice(1, 2, 'Beginning balance|Deposits and other additions|Checks and other deductions|Ending balance');
   assert.deepEqual(parse(flat).rows, result.rows);
+  // A verified quiet month has no Activity Detail. Its printed count, totals,
+  // balances, account, period and pages must all be present and consistent.
+  const quiet = ['PNC Bank', 'Business Checking', 'For the period 03/01/2025 to 03/31/2025',
+    'Primary account number: XX-XXXX-4567', 'Page 1 of 2', ...sections.slice(0, 3),
+    '146.00|0.00|0.00|146.00'];
+  const end = ['Business Checking - continued|Page 2 of 2', 'Total|0|0.00|Total|0|0.00'];
+  const empty = (a, b) => readTransactionStatement([page(a), page(b)]);
+  const quietPdf = empty(quiet, end);
+  assert.equal(quietPdf.noActivity, true, quietPdf.error);
+  assert.equal(quietPdf.balanceCents, 14600);
+  assert.equal(quietPdf.periodFrom, '2025-03-01');
+  assert.equal(quietPdf.periodTo, '2025-03-31');
+  assert.equal(quietPdf.rows.length, 0);
+  for (const bad of [
+    empty(quiet.slice(1), end), empty(quiet.filter(s => !s.startsWith('Primary')), end),
+    empty(quiet.slice(0,-1).concat('146.00|3.00|3.00|146.00'), end),
+    empty(quiet.slice(0,-1).concat('146.00|0.00|0.00|145.99'), end),
+    empty(quiet, end.slice(0,1)), empty(quiet, end.concat('03/19|4.00|Withdrawal')),
+    empty(quiet, [end[0], 'Total|1|0.00|Total|0|0.00']),
+    empty(quiet, [end[0], 'Total|0|0.01|Total|0|0.00']),
+    empty(quiet, ['Page 1 of 2', end[1]]), readTransactionStatement([page([...quiet, end[1]])])
+  ]) assert.ok(bad.error && !bad.noActivity && !bad.rows.length);
+  const account = { ...active, mask: '4567' };
+  const queue = await read([{ ...quietPdf, name: 'March.pdf' }, { ...result, name: 'February.pdf' }]);
+  assert.equal(pdfState(queue[1], null), 'No activity');
+  assert.equal(pdfState(queue[1], account), 'No activity');
+  assert.match(pdfState(queue[1], active), /Wrong account/);
+  const sent = [];
+  await importTransactionBatch(queue, account, b => { sent.push(b); return ok(b); }, () => {}, never);
+  assert.deepEqual(sent.map(b => b.rows), [result.rows]);
+  assert.equal(queue[1].chunks, undefined);
   for (const broken of [
     sections.slice(0, -1),
     sections.map(s => s.replace('100.00|50.00|4.00|146.00', '100.00|51.00|5.00|146.00')),
@@ -68,7 +99,7 @@ async function checkHistory() {
   }
 }
 async function test() {
-  checkPnc();
+  await checkPnc();
   const fs = require('node:fs');
   const news = fs.readFileSync(require.resolve('../src/components/WhatsNewWidget.jsx'), 'utf8');
   const page = fs.readFileSync(require.resolve('../src/app/page.jsx'), 'utf8');

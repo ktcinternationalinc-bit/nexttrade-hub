@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIQ', date: '2026-12-23', label: 'Save bank transactions from several statements', items: [
+    'Bank shows Save all above the preview after you choose the account. PNC statements with verified zero activity show their dates and unchanged balance. They add no rows.',
+    'في البنك، اختر الحساب ثم اضغط على حفظ الكل فوق المعاينة. تعرض كشوف PNC التي لا توجد بها حركات الفترة والرصيد الثابت من دون إضافة معاملات.',
+  ] },
   { version: 'v55.83-AIO', date: '2026-12-23', label: 'Import PNC business checking statements', items: [
     'In Bank, choose Import transactions and select one or more PNC PDFs for the same account. The Hub checks the posted deposits, deductions and closing balance before showing the transactions for review.',
     'في البنك، اختر استيراد المعاملات وحدد كشف حساب PNC واحدًا أو أكثر للحساب نفسه. يتحقق النظام من الإيداعات والخصومات والرصيد الختامي قبل عرض المعاملات للمراجعة.',

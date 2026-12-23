@@ -145,6 +145,11 @@ export default function StatementImport(props) {
   const pending = ready.reduce((sum, item) => sum + item.chunks.slice(item.next).reduce((n, ch) => n + ch.length, 0), 0);
   const total = field => items.reduce((n, item) => n + item[field], 0);
   const saved = items.filter(item => item.done).length;
+  const quiet = items.filter(item => pdfState(item, selectedAccount) === 'No activity').length;
+  const toChoose = items.filter(item => !item.error && !item.noActivity && !item.done);
+  const unready = items.length - ready.length - saved - quiet;
+  const pncMask = items.length && items[0].mask && items.every(item =>
+    item.pncChecking && !item.error && item.mask === items[0].mask) ? items[0].mask : '';
   const failed = ready.some(item => item.failure);
   async function importPdfs() {
     if (running.current || busy || reading || newAcct || !ready.length || !selectedAccount) return;
@@ -337,7 +342,7 @@ export default function StatementImport(props) {
         <option value="">{loadingAccounts ? 'Loading accounts…' : 'Choose account…'}</option>
         {targets.map(function (a) { return <option key={a.plaid_account_id} value={a.plaid_account_id}>{a.institution} · {a.name}{a.mask ? ' •' + a.mask : ''}{a.connection_status === 'archived' ? ' (archived link)' : a.connection_status === 'manual' ? ' (manual)' : ''}</option>; })}
       </select>
-      {!newAcct && !locked && <button disabled={busy || loadingAccounts} onClick={function () { setNewAcct({ institution: '', name: '', mask: '', company: props.companyId || '', card: false }); }} title="A bank Plaid can't connect yet (e.g. PNC)? Add it here, then import its statement."
+      {!newAcct && !locked && <button disabled={busy || loadingAccounts} onClick={function () { setNewAcct({ institution: pncMask ? 'PNC' : '', name: pncMask ? 'Business Checking' : '', mask: pncMask, company: props.companyId || '', card: false }); }} title="A bank Plaid can't connect yet (e.g. PNC)? Add it here, then import its statement."
         className="px-2 py-1 rounded-lg text-sm font-bold" style={{ background: '#0f766e', color: '#ffffff' }}>➕ account not in the list (e.g. PNC)</button>}
     </div>
     {newAcct && <div className="flex gap-2 items-center flex-wrap mb-2 rounded-lg p-2" style={{ background: '#f0fdfa', border: '1px solid #99f6e4' }}>
@@ -382,14 +387,24 @@ export default function StatementImport(props) {
     {items.length > 0 && <section aria-label="PDF transaction preview" style={{ color: '#172e43', fontSize: 13, overflowWrap: 'anywhere' }}>
       <div className="flex items-center flex-wrap gap-2 my-3">
         <strong>{items.length} PDF{items.length === 1 ? '' : 's'} · {ready.length} ready · {saved} saved</strong>
+        {quiet > 0 && <strong style={{ color: '#096353' }}>· {quiet} with no activity</strong>}
         {!busy && <button type="button" className="rounded px-3 py-1 font-bold" style={{ background: '#e2e8f0', color: '#334155' }} onClick={resetFiles}>Clear list</button>}
       </div>
-      {!selectedAccount && <p className="mb-2">Select or add the account above to check the PDFs.</p>}
+      {!selectedAccount && toChoose.length > 0 && <p className="mb-2 font-bold">
+        {toChoose.reduce((n, item) => n + item.count, 0)} transactions found. Choose or add {pncMask ? 'PNC Business Checking ending ' + pncMask : 'the account'} above to save them.
+      </p>}
+      {quiet > 0 && <p className="mb-2">Statements with no activity were checked. There are no transactions to save for those periods.</p>}
+      {(toChoose.length > 0 || busy && locked) && <button type="button" disabled={busy || !pending || !!newAcct} onClick={importPdfs}
+        className="mb-3 rounded-lg px-4 py-2 font-bold disabled:opacity-50" style={{ background: '#0f766e', color: 'white' }}>
+        {busy && locked ? 'Importing…' : !pending ? 'Save all transactions' :
+          (failed ? 'Retry ' : paused && locked ? 'Resume ' : (unready ? 'Save ready files · Import ' : 'Save all · Import ')) +
+          pending + ' transaction' + (pending === 1 ? '' : 's') + ' from ' + ready.length + ' PDF' + (ready.length === 1 ? '' : 's')}
+      </button>}
       <div className="space-y-2" style={{ maxHeight: '48vh', overflowY: 'auto' }}>
         {items.map(item => {
           const status = pdfState(item, selectedAccount);
           const selectable = status === 'Ready' || status === 'Excluded';
-          const blocked = !selectable && !item.done && !item.saving;
+          const blocked = !selectable && status !== 'No activity' && !item.done && !item.saving;
           return <div key={item.id} className="rounded-lg p-3" style={{ background: item.failure || blocked ? '#fff7ed' : '#f1f5f9', border: '1px solid #d6e0e8' }}>
             <div className="flex flex-wrap items-center gap-2">
               {selectable && <input type="checkbox" checked={item.selected} disabled={busy} aria-label={'Include ' + item.name}
@@ -399,6 +414,9 @@ export default function StatementImport(props) {
                 {item.failure ? 'Needs review' : status}
               </span>
             </div>
+            {item.noActivity && <div>
+              Ending {item.mask} · {item.from} – {item.to} · 0 transactions · Balance unchanged at {'$' + fmt(item.balanceCents / 100)}
+            </div>}
             {item.chunks && <div>
               {item.mask && <span>Ending {item.mask} · </span>}{item.from} – {item.to} · {item.count} transactions · In ${fmt(item.moneyIn / 100)} · Out ${fmt(item.moneyOut / 100)}
               {status === 'Confirm account' && <label className="block mt-2 font-bold">
@@ -436,13 +454,9 @@ export default function StatementImport(props) {
         {locked && <span>{total('imported')} imported · {total('existing')} already stored · {total('skipped')} unreadable rows</span>}
         {paused && locked && !busy && pending > 0 && <div>Stopped. Saved transactions remain in the account. Resume to finish the remaining transactions.</div>}
         {!busy && failed && <div>Review the flagged PDFs. Saved transactions remain in the account. Retry or exclude the flagged files.</div>}
-        {!busy && items.length > ready.length + saved && <div>Only ready PDFs will be imported. Review the other files above.</div>}
+        {!busy && selectedAccount && unready > 0 && <div>Only ready PDFs will be imported. Review the other files above.</div>}
       </div>
       <div className="flex gap-2 items-center flex-wrap">
-        {(!locked || pending > 0 || busy) && <button type="button" disabled={busy || !pending || !!newAcct} onClick={importPdfs}
-          className="rounded-lg px-4 py-2 font-bold disabled:opacity-50" style={{ background: '#0f766e', color: 'white' }}>
-          {busy && locked ? 'Importing…' : (failed ? 'Retry ' : paused && locked ? 'Resume ' : 'Import ') + pending + ' transaction' + (pending === 1 ? '' : 's') + ' from ' + ready.length + ' PDF' + (ready.length === 1 ? '' : 's')}
-        </button>}
         {locked && !busy && <span>Use All dates for older transactions.</span>}
       </div>
     </section>}
