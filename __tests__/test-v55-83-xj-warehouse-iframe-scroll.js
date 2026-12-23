@@ -46,7 +46,7 @@ ok(!/opens the staging\s*\n?\s*copy in a NEW TAB/.test(page) && page.indexOf('NE
 // Badge + What's New. A later build moves the global badge on, so this feature test checks
 // the XJ changelog entry and that the badge names the newest entry (not a fixed XJ).
 ok(/version: 'v55\.83-XJ'/.test(whatsnew), "What's New has a v55.83-XJ entry");
-ok((function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55\.83-[A-Z]+)'/.exec(whatsnew); return !!top && page.indexOf('>' + top[1] + '</span>') > 0; })(), 'badge names the newest What\'s New entry');
+ok(/BUILD_HISTORY = \[\s*\{\s*version: 'v55\.83-[A-Z]+/.test(whatsnew) && page.includes('>{BUILD_HISTORY[0].version}</span>'), 'badge names the newest What\'s New entry');
 
 console.log('\nXJ warehouse-iframe-scroll: ' + pass + '/' + pass + ' checks passed');
 process.exit(0);

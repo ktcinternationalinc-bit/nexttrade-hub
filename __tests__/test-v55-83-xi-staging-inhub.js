@@ -29,7 +29,9 @@ ok(page.slice(idx, idx + 180).includes('<NTWarehousePanel staging />') && panel.
 ok(/Open warehouse in its own window/.test(panel), 'staging panel has an open-in-new-window fallback');
 ok(/target="_blank"[^>]*rel="noopener noreferrer"/.test(panel.replace(/\s+/g, ' ')), 'the fallback link opens a new tab with noopener');
 ok(/STAGING \/ TEST/.test(panel), 'the staging panel shows its TEST banner (distinct from production)');
-ok(!/token|userProfile|modulePerms|session/i.test(panel), 'the staging iframe carries no Hub token/profile/session');
+// The activity provider registers a window. Check the destinations and data actually sent to it.
+ok(panel.includes("const src = staging ? 'https://fix.nextrade-staging.com/admin' : 'https://nextradeindustries.com/admin';") &&
+  !/<(?:iframe|a)\b[^>]*(token|userProfile|modulePerms|session)/i.test(panel), 'the staging frame and link carry no Hub token/profile/session');
 
 // It must NOT be placed in a sidebar group (hidden tab, like production ntwarehouse).
 ok(!/items: \[[^\]]*'ntwarehouse-staging'/.test(page), "'ntwarehouse-staging' not placed in a sidebar group (hidden tab)");
@@ -39,7 +41,7 @@ ok(page.includes('<NTWarehousePanel />') && shared.includes('https://nextradeind
 
 // Badge + What's New.
 // v55.83-XO: a later build moves the badge on; the badge always names the newest What's New entry (XI or later).
-ok((function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55\.83-[A-Z]+)'/.exec(whatsnew); return !!top && page.indexOf('>' + top[1] + '</span>') > 0; })(), 'badge names the newest What\'s New entry (v55.83-XI or a later build)');
+ok(/BUILD_HISTORY = \[\s*\{\s*version: 'v55\.83-[A-Z]+/.test(whatsnew) && page.includes('>{BUILD_HISTORY[0].version}</span>'), 'badge names the newest What\'s New entry (v55.83-XI or a later build)');
 ok(/version: 'v55\.83-XI'/.test(whatsnew), "What's New has a v55.83-XI entry");
 
 console.log('\nXI staging-inhub: ' + pass + '/' + pass + ' checks passed');
