@@ -16,6 +16,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { notifyServer } from '../../../../lib/notify-server';
 import { isCronCall, requireSignedIn, guardFail } from '../../../../lib/route-guards';
+import { createNoStoreClient } from '../../../../lib/no-store-db';
+import { watchAlertsSoon } from '../../../../lib/alert-watch-server'; // v55.83-AIJ
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — the Vercel cron (Authorization: Bearer CRON_SECRET) or a signed-in person
 // (the Calendar screen flushes due reminders when it opens). The batch stays capped at BATCH_LIMIT.
 
@@ -102,11 +104,21 @@ async function runDispatch(limit) {
   return { processed: due.length, sent: sent, skipped: skipped, failed: failed };
 }
 
+// v55.83-AIJ — after the reminders, the same 10-minute job looks at the alerts: pass on what nobody opened in 2 hours, new bills to be
+// checked, tickets past their due date (Set-up → Alerts & messages). Only the timer does it, never a person's screen. An extra: it
+// never throws, answers within 9 seconds and can neither hold up nor undo a reminder.
+async function lookAtAlerts() {
+  try {
+    return await watchAlertsSoon(createNoStoreClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), process.env);
+  } catch (e) { return { ok: false, note: 'error' }; }
+}
+
 export async function GET(req) {
   var refused = await allowDispatch(req);
   if (refused) { return refused; }
   try {
     var summary = await runDispatch();
+    if (isCronCall(req, process.env)) { summary.alerts = await lookAtAlerts(); }
     return new Response(JSON.stringify(summary), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },

@@ -1,0 +1,561 @@
+'use client';
+// v55.83-AIH — Messages: conversations between people in the Hub (Max 21 Dec 2026: "If I send them a message, they can respond to
+// it, and it returns to them ... like an instant messenger where you can talk to each other ... message back and forth until the
+// conversation closes.").
+//   - a MESSAGES tab on the right edge of every screen, with the number of conversations that have something new;
+//   - one list: Open on top, Closed below (nothing is deleted; writing in a closed conversation opens it again);
+//   - a conversation: the lines, a box to write in, Send, Close conversation; ticks under my own lines (sent, on the phone, opened);
+//   - New conversation: tick the people, write the first line.
+// While a conversation is on the screen the Hub looks for new lines every few seconds; a person who is away gets the phone alert
+// and the pop-up box (they say who wrote, never what). It never talks to the database itself: everything goes through /api/chats
+// with the sign-in (the `call` the page gives it). Until the Hub says conversations are switched on, nothing is drawn.
+// Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
+  newestLine, lineTicks, tickWords, chatsWithNew, lookEvery, isHere, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend } from '../lib/chats';
+
+var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
+  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', mine: '#1c2530', theirs: '#11161d' };
+var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
+var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
+var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: 'uppercase' };
+
+// ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
+var box = { call: null, ready: null, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0 };
+function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
+// Read my conversations. force = read now; otherwise an answer younger than four seconds is used again. Never throws.
+export function loadMyChats(force) {
+  var c = box.call;
+  if (!c) { return Promise.resolve(null); }
+  // one read at a time. A forced read that finds one on its way is not dropped: it runs right after it (what it wants to see may
+  // have been saved after that one started).
+  if (box.busy) { if (force) { box.again = true; } return box.busy; }
+  if (!force && box.list && Date.now() - box.at < 4000) { return Promise.resolve(box.list); }
+  var mine = ++box.seq;
+  box.busy = Promise.resolve().then(function () { return c({ action: 'list' }); }).then(function (j) {
+    if (box.call !== c || box.seq !== mine) { return null; } // somebody else is signed in now: this answer is not theirs
+    if (j && j.ok && j.ready === false) { box.ready = false; box.list = []; box.at = Date.now(); tell(); return box.list; }
+    if (j && j.ok && Array.isArray(j.list)) { box.ready = true; box.list = j.list; box.at = Date.now(); tell(); }
+    return box.list;
+  }).catch(function () { return box.call === c && box.seq === mine ? box.list : null; }).then(function (v) {
+    if (box.seq !== mine) { return v; }
+    box.busy = null;
+    if (box.again) { box.again = false; return loadMyChats(true); }
+    return v;
+  });
+  return box.busy;
+}
+// Are conversations switched on? Only when the Hub itself said so.
+export function chatsAreReady() { return box.ready === true; }
+// Open the Messages panel on its list.
+export function openChatsPanel() { box.panel = true; box.want = null; box.wantN++; tell(); }
+// Open the Messages panel on one conversation (an alert about it was opened, or its line in the list was pressed).
+export function openChatHere(id) {
+  var v = String(id || '').toLowerCase();
+  if (!isChatId(v)) { return; }
+  box.panel = true; box.want = v; box.wantN++; tell();
+}
+export function closeChatsPanel() { box.panel = false; box.want = null; tell(); }
+// Reply to a team message from its pop-up: the Hub starts (or finds) the conversation with its sender. Answers { ok, error, id }.
+export function replyToTeamMessage(messageId, text, key) {
+  var c = box.call;
+  if (!c) { return Promise.resolve({ ok: false, error: 'You are not signed in.' }); }
+  return Promise.resolve().then(function () { return c({ action: 'reply', message: messageId, text: text, key: key }); }).then(function (j) {
+    if (j && j.ok) { loadMyChats(true); return { ok: true, id: j.id }; }
+    return { ok: false, error: (j && j.error) || 'Your reply could not be sent. Try again.', refused: !!(j && j.why) };
+  }).catch(function () { return { ok: false, error: 'Your reply could not be sent. Check the internet connection and try again.' }; });
+}
+// for the tests, and when the person signs out: start again with nothing known
+export function forgetChats() { box.call = null; box.ready = null; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; tell(); }
+// Is it time to ask the Hub for my conversations? While the Hub says conversations are switched off it is asked only every ten
+// minutes (a build that is live before its tables must cost next to nothing).
+export function chatsListDue(nowMs) { return !(box.ready === false && Number(nowMs) - box.at < CHAT_OFF_RECHECK_MS); }
+// A screen that shows something from the store draws again when the store changes.
+export function useChats() {
+  var [, setTick] = useState(0);
+  useEffect(function () {
+    var fn = function () { setTick(function (k) { return k + 1; }); };
+    box.listeners.push(fn);
+    return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); };
+  }, []);
+  return { ready: box.ready === true, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN };
+}
+
+function Block({ color, children, mark }) {
+  return <span data-hub-chats={mark || 'block'} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' })}>{children}</span>;
+}
+function Btn({ mark, onClick, disabled, gold, red, children, ar, flex }) {
+  var bg = gold ? C.gold : red ? C.red : '#000000';
+  var fg = gold || red ? '#000000' : C.text;
+  return (
+    <button type="button" data-hub-chats={mark} disabled={!!disabled} onClick={onClick}
+      style={{ flex: flex || '0 0 auto', background: bg, color: fg, border: gold || red ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '8px 12px', minHeight: 44, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+      <span style={{ display: 'block', font: '700 12.5px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{children}</span>
+      {ar ? <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, marginTop: 1 }}>{ar}</span> : null}
+    </button>
+  );
+}
+
+// The tab on the right edge of every screen. count = conversations with something new.
+export function ChatsTab({ count, onClick }) {
+  var n = Number(count) || 0;
+  return (
+    <button type="button" data-hub-chats="tab" onClick={onClick} aria-label={'Messages' + (n ? ', ' + n + ' new' : '')} title="Messages"
+      style={{ position: 'fixed', right: 0, top: '42%', zIndex: 45, background: '#000000', color: C.text, border: '1px solid ' + C.gold, borderRight: 0, borderRadius: 0, padding: '10px 6px', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, fontFamily: SANS }}>
+      {n > 0 ? <span data-hub-chats="tab-new" style={{ background: C.red, color: '#000000', font: '800 12px ' + SANS, minWidth: 20, padding: '2px 4px', textAlign: 'center' }}>{n > 99 ? '99+' : n}</span> : null}
+      <span style={{ writingMode: 'vertical-rl', font: '700 11px ' + SANS, letterSpacing: '.18em', color: n > 0 ? C.gold : C.text }}>MESSAGES</span>
+    </button>
+  );
+}
+
+// One line of the list.
+function ListRow({ row, me, nameOf, fmtWhen, onOpen }) {
+  var who = chatTitle(row, me, nameOf);
+  var last = row.last;
+  var by = last && last.person_id ? (last.person_id === me ? 'You' : (nameOf(last.person_id) || 'Someone')) : '';
+  var preview = !last ? 'No line yet' : last.kind === 'closed' ? by + ' closed it' : last.kind === 'reopened' ? by + ' opened it again' : (row.people.length > 2 || last.person_id === me ? by + ': ' : '') + last.text;
+  var when = '';
+  try { when = fmtWhen && (row.open ? row.last_line_at : row.closed_at) ? fmtWhen(row.open ? row.last_line_at : row.closed_at) : ''; } catch (e) { when = ''; }
+  return (
+    <button type="button" data-hub-chats="row" data-chat-id={row.id} onClick={function () { onOpen(row.id); }}
+      style={{ display: 'flex', width: '100%', textAlign: 'left', gap: 10, alignItems: 'center', justifyContent: 'space-between', background: C.panel, color: C.text, border: 0, borderTop: '1px solid ' + C.line, borderRadius: 0, padding: '10px 14px', cursor: 'pointer', fontFamily: SANS }}>
+      <span style={{ minWidth: 0, flex: '1 1 auto' }}>
+        <span dir="auto" style={{ display: 'block', font: '700 14px/1.3 ' + SANS, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who}{row.people.length > 2 ? ' (group)' : ''}{row.about ? ' · reply to a message' : ''}</span>
+        <span dir="auto" style={{ display: 'block', font: '400 12.5px/1.4 ' + SANS, color: C.sub, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>{preview}{when ? ' · ' + when : ''}</span>
+      </span>
+      {row.fresh > 0 ? <Block color={C.red} mark="row-new">{row.fresh > 99 ? '99+' : row.fresh} new</Block> : row.open ? <Block color={C.green} mark="row-open">Open</Block> : <Block color={C.line2} mark="row-closed">Closed</Block>}
+    </button>
+  );
+}
+
+// The list: Open on top, Closed below.
+export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew }) {
+  var open = (rows || []).filter(function (r) { return r.open; });
+  var closed = (rows || []).filter(function (r) { return !r.open; });
+  var head = function (label, n) { return <div style={Object.assign({}, LBL, { background: '#000000', color: C.gold, padding: '7px 14px', borderTop: '1px solid ' + C.line })}>{label} · {n}</div>; };
+  return (
+    <div data-hub-chats="list" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <div style={{ padding: '12px 14px' }}>
+        <Btn mark="new" gold onClick={onNew} ar="محادثة جديدة" flex="1 1 auto">+ New conversation</Btn>
+      </div>
+      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
+        {head('Open', open.length)}
+        {open.length ? open.map(function (r) { return <ListRow key={r.id} row={r} me={me} nameOf={nameOf} fmtWhen={fmtWhen} onOpen={onOpen} />; })
+          : <div data-hub-chats="none-open" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>{known ? 'No open conversation. Press + New conversation to write to somebody.' : 'Reading your conversations…'}</div>}
+        {head('Closed', closed.length)}
+        {closed.length ? closed.map(function (r) { return <ListRow key={r.id} row={r} me={me} nameOf={nameOf} fmtWhen={fmtWhen} onOpen={onOpen} />; })
+          : <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>Nothing closed yet.</div>}
+        <div style={{ font: '400 11.5px/1.5 ' + SANS, color: C.mute, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>Nothing is deleted. A closed conversation can be read at any time, and writing in it opens it again.</div>
+      </div>
+    </div>
+  );
+}
+
+// New conversation: tick the people, write the first line.
+export function ChatNewView({ people, picked, text, busy, error, onToggle, onText, onStart, onBack }) {
+  var n = Object.keys(picked || {}).filter(function (k) { return picked[k]; }).length;
+  var can = n > 0 && !!cleanLine(text) && !busy;
+  return (
+    <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <div style={Object.assign({}, LBL, { color: C.gold, padding: '10px 14px 6px' })}>Who is it for? Tick one person or several</div>
+      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', borderTop: '1px solid ' + C.line, borderBottom: '1px solid ' + C.line }}>
+        {(people || []).length ? people.map(function (p) {
+          var on = !!(picked || {})[p.id];
+          return (
+            <label key={p.id} data-hub-chats="pick" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderTop: '1px solid ' + C.line, cursor: 'pointer', background: on ? C.mine : C.panel }}>
+              <input type="checkbox" checked={on} onChange={function () { onToggle(p.id); }} style={{ width: 18, height: 18, accentColor: C.gold }} />
+              <span dir="auto" style={{ font: (on ? '700' : '500') + ' 14px ' + SANS, color: C.text }}>{p.name}</span>
+            </label>
+          );
+        }) : <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px' }}>No other active person was found.</div>}
+      </div>
+      <div style={{ padding: '10px 14px 14px' }}>
+        {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
+        <textarea data-hub-chats="new-text" dir="auto" value={text} maxLength={CHAT_LINE_MAX} rows={3} placeholder="Type the first message…" onChange={function (e) { onText(e.target.value); }}
+          style={{ width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'vertical' }} />
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
+          <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// One conversation.
+export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef }) {
+  var group = isGroup(chat);
+  var typed = !!cleanLine(text);
+  return (
+    <div data-hub-chats="thread" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderBottom: '1px solid ' + C.line }}>
+        <button type="button" data-hub-chats="to-list" onClick={onBack} style={{ background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '6px 10px', font: '700 11px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>‹ ALL</button>
+        <span dir="auto" style={{ flex: '1 1 auto', minWidth: 0, font: '700 15px/1.3 ' + SANS, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{chatTitle(chat, me, nameOf)}{group ? ' (group)' : ''}</span>
+        {open ? <Block color={C.green} mark="state-open">Open</Block> : <Block color={C.line2} mark="state-closed">Closed</Block>}
+      </div>
+      <div data-hub-chats="lines" style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: '12px 14px' }}>
+        {more ? <div style={{ textAlign: 'center', marginBottom: 10 }}><button type="button" data-hub-chats="earlier" onClick={onEarlier} style={{ background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '6px 12px', font: '700 11px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>EARLIER LINES</button></div> : null}
+        {about ? (
+          <div data-hub-chats="about" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 10px', marginBottom: 12, background: '#000000' }}>
+            <div style={Object.assign({}, LBL, { color: C.gold })}>Reply to the message from {String(nameOf(about.posted_by) || 'the sender')}</div>
+            <div dir="auto" style={{ font: '700 14px/1.4 ' + SANS, color: C.text, marginTop: 4, overflowWrap: 'anywhere' }}>{about.title}</div>
+            {about.body ? <div dir="auto" style={{ font: '400 13px/1.5 ' + SANS, color: C.body, marginTop: 4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{about.body}</div> : null}
+          </div>
+        ) : null}
+        {(lines || []).map(function (l) {
+          var mineLine = l.person_id === me;
+          var who = mineLine ? 'You' : (nameOf(l.person_id) || 'Someone');
+          var when = '';
+          try { when = fmtWhen && l.at ? fmtWhen(l.at) : ''; } catch (e) { when = ''; }
+          if (l.kind === 'closed' || l.kind === 'reopened') {
+            return <div key={l.id} data-hub-chats="system-line" style={{ textAlign: 'center', font: '600 11.5px/1.4 ' + SANS, color: C.amber, margin: '10px 0', letterSpacing: '.04em' }}>{who} {l.kind === 'closed' ? 'closed the conversation' : 'opened the conversation again'}{when ? ' · ' + when : ''}</div>;
+          }
+          return (
+            <div key={l.id} data-hub-chats={mineLine ? 'line-mine' : 'line-theirs'} style={{ maxWidth: '84%', marginLeft: mineLine ? 'auto' : 0, marginBottom: 8, background: mineLine ? C.mine : C.theirs, border: '1px solid ' + (mineLine ? C.gold : C.line2), borderRadius: 2, padding: '7px 10px' }}>
+              <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who}{when ? ' · ' + when : ''}</div>
+              <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}>{l.body}</div>
+              {mineLine ? <div data-hub-chats="ticks" style={{ font: '600 11px/1.4 ' + SANS, color: C.green, marginTop: 3 }}>{tickWords(lineTicks(l, members, me), fmtWhen)}</div> : null}
+            </div>
+          );
+        })}
+        {pending ? (
+          <div data-hub-chats="line-pending" style={{ maxWidth: '84%', marginLeft: 'auto', marginBottom: 8, background: C.mine, border: '1px dashed ' + C.gold, borderRadius: 2, padding: '7px 10px', opacity: 0.8 }}>
+            <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: C.gold, textTransform: 'uppercase' }}>You · sending…</div>
+            <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}>{pending}</div>
+          </div>
+        ) : null}
+        {!(lines || []).length && !pending && !about ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub }}>No line yet.</div> : null}
+        <div ref={endRef} />
+      </div>
+      <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
+        {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
+        {note ? <div data-hub-chats="note" style={{ font: '600 12px/1.4 ' + SANS, color: C.amber, marginBottom: 8 }}>{note}</div> : null}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+          <textarea data-hub-chats="text" dir="auto" value={text} maxLength={CHAT_LINE_MAX} rows={2} placeholder={open ? 'Type a message…' : 'Type a message to open it again…'}
+            onChange={function (e) { onText(e.target.value); }}
+            onKeyDown={function (e) { if (canEnter && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (typed && !busy) { onSend(); } } }}
+            style={{ flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'none' }} />
+          <Btn mark="send" gold disabled={!typed || busy} onClick={onSend} ar="إرسال">{busy ? '…' : 'Send'}</Btn>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
+          <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote, not what.' : 'Closed. Every line is kept.'}</span>
+          {open ? <Btn mark="close-chat" red onClick={onClose} ar="إغلاق المحادثة">Close conversation</Btn> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The whole thing, fed from the page's one store. The page draws it once, beside the pop-ups.
+//   call(body) → the answer of /api/chats · signedIn · myId · teamUsers = [{ id, name, active }] · fmtWhen(iso) → words
+//   onShown(id) = that conversation is on the screen now (the page marks the alert about it as opened)
+export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown }) {
+  var s = useChats();
+  var [mounted, setMounted] = useState(false);
+  var [view, setView] = useState('list'); // 'list' | 'new' | 'thread'
+  var [thread, setThread] = useState(null); // { id, chat, members, lines, about, more, gone }
+  var [text, setText] = useState('');
+  var [busy, setBusy] = useState(false);
+  var [pending, setPending] = useState('');
+  var [error, setError] = useState('');
+  var [note, setNote] = useState('');
+  var [picked, setPicked] = useState({});
+  var [newText, setNewText] = useState('');
+  var live = useRef({ id: null, token: 0, timer: null, lastOk: 0, lastNew: 0, lastHere: 0, looking: 0, input: 0 }); // looking = the round of the look on its way (0 = none)
+  var sendTry = useRef(null);  // { what, key, at } of the last Send whose answer did not come: the same words again carry the same key (keyForSend)
+  var startTry = useRef(null);
+  var endRef = useRef(null);
+  var working = useRef(false); // one send / start / close at a time, also for two presses in the same instant
+  var carry = useRef(null); // a line typed in a closed conversation that belongs in the same people's open one: it is carried over
+  var callRef = useRef(call);
+  callRef.current = call;
+  var person = useRef(null); // who the store was last filled for
+
+  useEffect(function () { setMounted(true); }, []);
+
+  // who is signed in: the store gets the page's door; signing out forgets everything
+  useEffect(function () {
+    // signing out, and ANOTHER person signing in without the page being loaded again: nothing of the person before stays.
+    // (The first sign-in keeps what was asked for meanwhile: a phone alert that opened the Hub at a conversation.)
+    var before = person.current;
+    person.current = signedIn && myId ? myId : null;
+    if (!signedIn || !myId || (before && before !== myId)) {
+      stopLooking(); forgetChats();
+      setThread(null); setView('list'); setText(''); setNewText(''); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false);
+      carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null;
+    }
+    if (!signedIn || !myId) { return undefined; }
+    box.call = function (b) { return callRef.current(b); };
+    loadMyChats(true);
+    var t = setInterval(function () { if ((typeof document === 'undefined' || document.visibilityState === 'visible') && chatsListDue(Date.now())) { loadMyChats(false); } }, CHAT_LIST_MS);
+    var back = function () { if (document.visibilityState === 'visible' && chatsListDue(Date.now())) { loadMyChats(true); } };
+    if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', back); }
+    return function () { clearInterval(t); if (typeof document !== 'undefined') { document.removeEventListener('visibilitychange', back); } };
+  }, [signedIn, myId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  var names = {};
+  (Array.isArray(teamUsers) ? teamUsers : []).forEach(function (u) { if (u && u.id) { names[String(u.id).toLowerCase()] = String(u.name || '').trim(); } });
+  var nameOf = function (id) { return names[String(id || '').toLowerCase()] || ''; };
+  var people = (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && u.id && u.id !== myId && u.active !== false && u.active !== null && String(u.name || '').trim(); })
+    .map(function (u) { return { id: String(u.id).toLowerCase(), name: String(u.name).trim() }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+
+  // "it is no longer on my screen": the Hub is told once, so that the next line rings my phone again (never waits for an answer)
+  function tellLeft(id) {
+    var L = live.current;
+    if (!id || !L.lastHere) { return; }
+    L.lastHere = 0;
+    try { Promise.resolve(callRef.current({ action: 'leave', id: id })).catch(function () { /* the 30 seconds run out by themselves */ }); } catch (e) { /* same */ }
+  }
+  function stopLooking() {
+    var L = live.current;
+    if (L.timer) { clearTimeout(L.timer); L.timer = null; }
+    tellLeft(L.id);
+    if (L.id) { L.last = L.id; }
+    L.id = null; L.token++; L.looking = 0;
+  }
+  function visible() { return typeof document === 'undefined' || document.visibilityState === 'visible'; }
+  function takeAnswer(id, j, full) {
+    var now = Date.now();
+    live.current.lastOk = now;
+    setThread(function (old) {
+      var base = old && old.id === id ? old : { id: id, chat: null, members: [], lines: [], about: null, more: false };
+      var lines = full ? (j.lines || []) : mergeLines(base.lines, j.lines || []);
+      if (newestLine(lines) > newestLine(base.lines)) { live.current.lastNew = now; }
+      return { id: id, chat: j.chat || base.chat, members: j.members || base.members, lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
+    });
+  }
+  function schedule(id, token, soon) {
+    var L = live.current;
+    if (L.timer) { clearTimeout(L.timer); }
+    L.timer = setTimeout(function () { look(id, token); }, soon ? 800 : lookEvery(L.lastNew, Date.now(), L.input));
+  }
+  // one look at the open conversation: new lines, how far everybody read; tells the Hub what I have read and that it is on my screen
+  function look(id, token, readUpTo) {
+    var L = live.current;
+    if (L.token !== token || L.id !== id) { return; }
+    if (!visible()) { schedule(id, token); return; } // a hidden tab does not ask
+    if (L.looking === token) { schedule(id, token); return; }
+    var now = Date.now();
+    if (L.lastOk && now - L.lastOk > CHAT_RELOAD_AFTER_MS) { openThread(id, true); return; } // it was away: read it afresh
+    // at the screen = the Hub shows and it was touched in the last two minutes. Only then is what shows marked read and the phone
+    // kept quiet; a conversation left open on a desk nobody sits at still gets its new lines, and that is all.
+    var atScreen = isHere(true, L.input, now);
+    if (!atScreen) { tellLeft(id); }
+    var here = atScreen && now - L.lastHere >= CHAT_HERE_MS;
+    L.looking = token;
+    var body = { action: 'look', id: id, here: here };
+    if (L.got > 0) { body.after = L.got; } // only the lines after the newest one a look or the opening brought (my own line just sent does not count: somebody's line may sit before it)
+    var upTo = Number(readUpTo) || L.shown || 0;
+    if (upTo > 0 && atScreen) { body.read = upTo; }
+    Promise.resolve().then(function () { return callRef.current(body); }).then(function (j) {
+      if (L.looking === token) { L.looking = 0; }
+      if (L.token !== token || L.id !== id) { return; }
+      if (j && j.ok && j.more) { openThread(id, true); return; } // more new lines than one look brings: read it afresh
+      // lines that came in with this look are on the screen now: they are marked read about a second later, not a whole round later
+      var cameIn = !!(j && j.ok && atScreen && newestLine(j.lines || []) > (body.read || 0) && newestLine(j.lines || []) > upTo);
+      if (j && j.ok) {
+        if (here) { L.lastHere = now; }
+        if (newestLine(j.lines || []) > (L.got || 0)) { L.got = newestLine(j.lines || []); }
+        // a Send whose answer was lost, and the Hub shows that very line after all: it WAS sent. The words leave the box, so it is
+        // not sent twice, and the same words typed later are a new line.
+        var lost = sendTry.current;
+        if (lost && !working.current) {
+          var came = (j.lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() === String(myId || '').toLowerCase() && lost.what === id + '|' + String(l.body || ''); })[0];
+          if (came) { sendTry.current = null; setText(function (now) { return cleanLine(now) === String(came.body || '') ? '' : now; }); setError(''); }
+        }
+        takeAnswer(id, j, false);
+        // what was new in the list is read now: the number on the Messages tab follows at once, not half a minute later
+        if (body.read && (box.list || []).some(function (r) { return r && r.id === id && r.fresh > 0; })) { loadMyChats(true); }
+      }
+      else if (j && (j.why === 'not_yours')) { setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); stopLooking(); return; }
+      else if (j && j.why === 'not_ready') { stopLooking(); closeChatsPanel(); loadMyChats(true); return; }
+      schedule(id, token, cameIn);
+    }).catch(function () { if (L.looking === token) { L.looking = 0; } if (L.token === token && L.id === id) { schedule(id, token); } });
+  }
+  // open one conversation on the screen (quiet = it is already showing: no "reading" state)
+  function openThread(id, quiet) {
+    var L = live.current;
+    if (L.timer) { clearTimeout(L.timer); L.timer = null; }
+    if (L.id && L.id !== id) { tellLeft(L.id); } // another conversation was showing
+    var sameAsBefore = (L.id || L.last) === id; // the conversation that showed last: what is typed in its box stays
+    L.token++; L.id = id; L.last = id; L.looking = 0; L.lastHere = 0; L.shown = 0; L.got = 0;
+    if (!quiet) { L.input = Date.now(); } // the person just opened it: they are at the screen
+    var token = L.token;
+    if (!quiet) {
+      var c = carry.current; carry.current = null;
+      setThread({ id: id, chat: null, members: [], lines: [], about: null, more: false, loading: true }); setText(function (old) { return c ? c.text : (sameAsBefore ? old : ''); }); setError(''); setNote(c ? c.note : ''); setPending('');
+    }
+    setView('thread');
+    Promise.resolve().then(function () { return callRef.current({ action: 'open', id: id }); }).then(function (j) {
+      if (L.token !== token || L.id !== id) { return; }
+      if (!j || !j.ok) {
+        if (j && j.why === 'not_ready') { stopLooking(); closeChatsPanel(); loadMyChats(true); return; } // conversations are switched off: nothing to show, nothing to keep asking
+        if (j && j.why === 'not_yours') { setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); return; }
+        setThread(function (old) { return old && old.id === id && !old.loading ? old : { id: id, failed: true, chat: null, members: [], lines: [], about: null, more: false }; });
+        schedule(id, token);
+        return;
+      }
+      L.lastNew = Date.now();
+      takeAnswer(id, j, true);
+      if (onShown) { try { onShown(id); } catch (e) { /* the page's own business */ } }
+      L.shown = newestLine(j.lines || []);
+      L.got = L.shown;
+      look(id, token, L.shown);
+    }).catch(function () { if (L.token === token && L.id === id) { setThread(function (old) { return old && old.id === id && !old.loading ? old : { id: id, failed: true, chat: null, members: [], lines: [], about: null, more: false }; }); schedule(id, token); } });
+  }
+
+  // the store asks for a conversation (an alert, the list) or for the list
+  useEffect(function () {
+    if (!s.panel) { stopLooking(); return; }
+    if (s.want && live.current.id === s.want && !carry.current) { setView('thread'); return; } // it already shows: what is typed stays
+    if (s.want) { openThread(s.want, false); } else { stopLooking(); setView('list'); loadMyChats(true); }
+  }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // what is on the screen counts as read, and the newest line is kept in view
+  var shownTop = thread && view === 'thread' ? newestLine(thread.lines) : 0;
+  useEffect(function () {
+    if (!shownTop) { return; }
+    live.current.shown = shownTop;
+    try { if (endRef.current && endRef.current.scrollIntoView) { endRef.current.scrollIntoView({ block: 'end' }); } } catch (e) { /* no scroll */ }
+  }, [shownTop, pending]);
+  useEffect(function () { return function () { stopLooking(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Escape closes the panel (nothing typed is lost: the conversation keeps its box until another one is opened)
+  useEffect(function () {
+    if (!s.panel || typeof window === 'undefined') { return undefined; }
+    var esc = function (e) { if (e && e.key === 'Escape') { closeChatsPanel(); } };
+    window.addEventListener('keydown', esc);
+    return function () { window.removeEventListener('keydown', esc); };
+  }, [s.panel]);
+
+  // Is the person at the screen? Every key, tap or mouse move on the Hub is noted (only the time). Coming back after being away
+  // looks at the open conversation at once; the Hub going out of sight says "it is no longer on my screen".
+  useEffect(function () {
+    if (!signedIn || !myId || typeof window === 'undefined') { return undefined; }
+    var touched = function () {
+      var L = live.current; var now = Date.now();
+      var wasAway = now - L.input >= CHAT_IDLE_MS;
+      L.input = now;
+      if (wasAway && L.id && L.looking !== L.token && visible()) { if (L.timer) { clearTimeout(L.timer); L.timer = null; } look(L.id, L.token); }
+    };
+    var hidden = function () {
+      var L = live.current;
+      if (!visible()) { tellLeft(L.id); return; }
+      if (L.id && L.looking !== L.token) { if (L.timer) { clearTimeout(L.timer); L.timer = null; } look(L.id, L.token); } // back in sight: look at once
+    };
+    var kinds = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
+    kinds.forEach(function (k) { window.addEventListener(k, touched, { passive: true }); });
+    document.addEventListener('visibilitychange', hidden);
+    return function () { kinds.forEach(function (k) { window.removeEventListener(k, touched); }); document.removeEventListener('visibilitychange', hidden); };
+  }, [signedIn, myId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!signedIn || !myId || !s.ready) { return null; }
+
+  var send = function () {
+    var body = cleanLine(text);
+    if (!body || busy || working.current || !thread || !thread.id) { return; }
+    var id = thread.id;
+    working.current = true;
+    // the same words sent again in the same conversation (the answer was lost) carry the same key: the Hub saves them once
+    sendTry.current = keyForSend(sendTry.current, id + '|' + body, Date.now());
+    var key = sendTry.current.key;
+    setBusy(true); setError(''); setNote(''); setPending(body); setText('');
+    Promise.resolve().then(function () { return callRef.current({ action: 'say', id: id, text: body, key: key }); }).then(function (j) {
+      working.current = false; setBusy(false); setPending('');
+      if (j && j.ok && j.line) {
+        sendTry.current = null;
+        live.current.lastNew = Date.now();
+        setThread(function (old) { return old && old.id === id ? Object.assign({}, old, { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, j.reopened ? { closed_at: null, closed_by: null } : {}) : old.chat }) : old; });
+        if (live.current.id === id) { look(id, live.current.token, Number(j.line.id) || 0); }
+        loadMyChats(true);
+        return;
+      }
+      setText(function (now) { return now ? now : body; }); // what was typed comes back into the box
+      if (j && j.why === 'other_open' && j.other) { carry.current = { text: body, note: 'You already have an open conversation with the same people. It is opened here: press Send to put your line in it.' }; openChatHere(j.other); return; }
+      setError((j && j.error) || 'Your line could not be sent. Try again.');
+    }).catch(function () { working.current = false; setBusy(false); setPending(''); setText(function (now) { return now ? now : body; }); setError('Your line could not be sent. Check the internet connection and try again.'); });
+  };
+  var closeIt = function () {
+    if (!thread || !thread.id || busy || working.current) { return; }
+    var id = thread.id;
+    working.current = true;
+    setBusy(true); setError('');
+    Promise.resolve().then(function () { return callRef.current({ action: 'close', id: id }); }).then(function (j) {
+      working.current = false; setBusy(false);
+      if (j && j.ok) { if (live.current.id === id) { look(id, live.current.token); } loadMyChats(true); return; }
+      setError((j && j.error) || 'The conversation could not be closed. Try again.');
+    }).catch(function () { working.current = false; setBusy(false); setError('The conversation could not be closed. Check the internet connection and try again.'); });
+  };
+  var earlier = function () {
+    if (!thread || !thread.id || !thread.lines.length) { return; }
+    var id = thread.id; var first = Number(thread.lines[0].id) || 0;
+    Promise.resolve().then(function () { return callRef.current({ action: 'open', id: id, before: first }); }).then(function (j) {
+      if (j && j.ok) { setThread(function (old) { return old && old.id === id ? Object.assign({}, old, { lines: mergeLines(j.lines || [], old.lines), more: !!j.more }) : old; }); }
+    }).catch(function () { /* the button stays: press again */ });
+  };
+  var start = function () {
+    var ids = Object.keys(picked).filter(function (k) { return picked[k]; });
+    var body = cleanLine(newText);
+    if (!ids.length || !body || busy || working.current) { return; }
+    working.current = true;
+    startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());
+    var startKey = startTry.current.key;
+    setBusy(true); setError('');
+    Promise.resolve().then(function () { return callRef.current({ action: 'start', people: ids, text: body, key: startKey }); }).then(function (j) {
+      working.current = false; setBusy(false);
+      if (j && j.ok && j.id) { startTry.current = null; setPicked({}); setNewText(''); loadMyChats(true); openChatHere(j.id); return; }
+      setError((j && j.error) || 'The conversation could not be started. Try again.');
+    }).catch(function () { working.current = false; setBusy(false); setError('The conversation could not be started. Check the internet connection and try again.'); });
+  };
+  var toList = function () { openChatsPanel(); setError(''); setNote(''); };
+
+  var count = chatsWithNew(s.list);
+  var touch = typeof window !== 'undefined' && ('ontouchstart' in window);
+  var inner = null;
+  if (s.panel) {
+    var bodyView;
+    if (view === 'new') {
+      bodyView = <ChatNewView people={people} picked={picked} text={newText} busy={busy} error={error}
+        onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList} />;
+    } else if (view === 'thread' && thread) {
+      if (thread.gone || thread.failed || thread.loading || !thread.chat) {
+        bodyView = (
+          <div data-hub-chats="thread-wait" style={{ padding: 16 }}>
+            <div style={{ font: '500 14px/1.5 ' + SANS, color: thread.gone ? C.amber : C.sub, marginBottom: 12 }}>{thread.gone ? 'That conversation is not one of yours.' : thread.failed ? 'The conversation could not be read right now. It is tried again by itself.' : 'Reading the conversation…'}</div>
+            <Btn mark="back" onClick={toList} ar="رجوع">Back to the list</Btn>
+          </div>
+        );
+      } else {
+        bodyView = <ChatThreadView chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} about={thread.about}
+          open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
+          onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} />;
+      }
+    } else {
+      bodyView = <ChatListView rows={s.list} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} known={box.list !== null} onOpen={openChatHere}
+        onNew={function () { setError(''); setView('new'); stopLooking(); }} />;
+    }
+    inner = (
+      <div data-hub-chats="panel" role="dialog" aria-modal="false" aria-label="Messages"
+        style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(440px, 100vw)', zIndex: 950, background: C.panel, color: C.text, borderLeft: '1px solid ' + C.gold, display: 'flex', flexDirection: 'column', boxShadow: '-18px 0 60px rgba(0,0,0,0.6)', fontFamily: SANS }}>
+        <div style={{ background: C.gold, color: '#000000', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? ' · ' + count + ' new' : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
+          <button type="button" data-hub-chats="close-panel" onClick={closeChatsPanel} aria-label="Close Messages" style={{ background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '5px 10px', font: '700 12px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>CLOSE ✕</button>
+        </div>
+        {/* Max, 23 Dec 2026: the owner reads every message sent in the Hub. Everybody who writes here is told so, on every view. */}
+        <div data-hub-chats="owner-line" style={{ padding: '6px 14px', borderBottom: '1px solid ' + C.line, font: '400 12px/1.45 ' + SANS, color: C.sub }}>
+          The owner of the company can read messages sent in the Hub.{' '}
+          <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>صاحب الشركة يقدر يقرا الرسائل المكتوبة في الهَب.</span>
+        </div>
+        {bodyView}
+      </div>
+    );
+  }
+  var all = (
+    <div data-hub-chats="host">
+      {!s.panel ? <ChatsTab count={count} onClick={openChatsPanel} /> : null}
+      {inner}
+    </div>
+  );
+  if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(all, document.body); }
+  return all;
+}

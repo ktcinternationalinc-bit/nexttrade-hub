@@ -20,8 +20,8 @@ function lum(hex) { const v = [1, 3, 5].map(i => parseInt(hex.substr(i, 2), 16) 
   const links = html.match(/<a [\s\S]*?<\/a>/g) || [];
   check(badge + ': one way out, and it goes to the same warehouse copy as the frame', links.length === 1 && links[0].includes('href="' + url + '"') && html.includes('<iframe src="' + url + '"') && html.includes('>' + badge + '<'));
   check(badge + ': it opens a new tab safely', /target="_blank"/.test(links[0]) && /rel="noopener noreferrer"/.test(links[0]));
-  check(badge + ': it says what to do in English and in Arabic (right to left)', links[0].includes('Blank? Open in its own window') && /lang="ar" dir="rtl">[\u0600-\u06FF؟ ]+</.test(links[0]));
-  check(badge + ': a screen reader hears it, not the icon', /aria-label="Blank\? Open warehouse in its own window"/.test(links[0]) && /<svg[^>]*aria-hidden="true"/.test(links[0]));
+  check(badge + ': blank screen and 419 help in English and Arabic', links[0].includes('Blank or 419? Open in its own window') && /lang="ar" dir="rtl">[\u0600-\u06FF ]+419[\u0600-\u06FF ]+</.test(links[0]));
+  check(badge + ': a screen reader hears it, not the icon', /aria-label="Blank or 419\? Open warehouse in its own window"/.test(links[0]) && /<svg[^>]*aria-hidden="true"/.test(links[0]));
   check(badge + ': it is always there, above the frame (the Hub cannot read a blocked frame)', html.indexOf('data-warehouse-open-out') > 0 && html.indexOf('data-warehouse-open-out') < html.indexOf('<iframe') && !/hidden[^>]*data-warehouse-open-out/.test(html));
   check(badge + ': the Expand button is still there', html.includes('aria-label="Expand warehouse view"'));
 });

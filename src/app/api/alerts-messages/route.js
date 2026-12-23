@@ -1,0 +1,72 @@
+// /api/alerts-messages — v55.83-AIJ, the screen "Alerts & messages" (Max 23 Dec 2026: "where I can select who that message goes to
+// originally ... an admin portal where I see all the messages that are sent ... Like only me").
+// ONLY THE OWNER'S OWN SIGN-IN. On every single call the person is the verified person behind the sign-in token (never an id from the
+// screen) and must be, at that moment, an active super admin AND the one person named in the server-only table hub_owner. Being a super
+// admin is not enough: there is more than one. Anything missing or unreadable is a refusal, and a refusal shows nothing.
+//   POST { action: 'me' }                                       -> { ok, owner }                 may this sign-in open the screen? (decides the menu line)
+//   POST { action: 'rules' }                                    -> { ok, rows, people, names }   who gets which alert
+//   POST { action: 'save', kind, on, people, next, was }        -> { ok, rows, ... }             change one alert (adds one line; the old one stays)
+//   POST { action: 'changes' }                                  -> { ok, list }                  who changed what, and when
+//   POST { action: 'list', kind, person, waiting, before }      -> { ok, list, next, names }     every message, newest first, 20 at a time
+//   POST { action: 'one', key, earlier }                        -> { ok, one, names }            one message in full, and how far it got with each person
+// Reading marks nothing as read and tells nobody: list and one only read. Nothing can be edited or deleted here.
+// Tables: sql/v55-83-AIJ-alert-rules.sql. Until it is run, and until one person is named in hub_owner, nobody sees the screen.
+// SWC-safe: var + string concatenation only.
+import { requireSignedIn, guardFail } from '../../../lib/route-guards';
+import { ownerCheck, rulesView, saveRule, ruleChanges } from '../../../lib/alert-rules-server';
+import { listMessages, oneMessage } from '../../../lib/all-messages-server';
+
+export var dynamic = 'force-dynamic';
+export var revalidate = 0;
+export var fetchCache = 'force-no-store';
+export var runtime = 'nodejs';
+export var maxDuration = 30;
+
+var NO_STORE = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+function answer(obj, status) { return Response.json(obj, { status: status || 200, headers: NO_STORE }); }
+var SORRY = 'This could not be read right now. Try again.';
+
+export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
+  if (!who.userId) { return answer({ ok: false, error: 'This sign-in has no Hub person.' }, 403); }
+  var body = {};
+  try { body = await req.json(); } catch (eJ) { body = {}; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) { body = {}; }
+  var action = String(body.action || '');
+  var db = who.db; var me = String(who.userId).toLowerCase();
+
+  // the one door: everything below it is for the owner only
+  var own = await ownerCheck(db, me);
+  if (action === 'me') { return answer({ ok: true, owner: own.ok === true }); }
+  if (own.ok !== true) {
+    if (own.why === 'read') { return answer({ ok: false, error: SORRY }, 503); }
+    return answer({ ok: false, error: 'This screen is only for the owner\'s own sign-in.' }, 403);
+  }
+
+  if (action === 'rules' || action === 'save') {
+    if (action === 'save') {
+      var s = await saveRule(db, me, body, Date.now());
+      if (!s.ok) { return answer({ ok: false, error: s.error, stale: s.stale === true }, s.status || 400); }
+    }
+    var v = await rulesView(db);
+    if (!v.ok) { return answer({ ok: false, saved: action === 'save', error: action === 'save' ? 'It is saved, but the list could not be read again. Press Refresh.' : SORRY }, 503); }
+    return answer({ ok: true, me: me, rows: v.rows, people: v.people, gone: v.gone, names: v.names });
+  }
+  if (action === 'changes') {
+    var c = await ruleChanges(db);
+    if (!c.ok) { return answer({ ok: false, error: SORRY }, 503); }
+    return answer({ ok: true, list: c.list, more: c.more });
+  }
+  if (action === 'list') {
+    var l = await listMessages(db, body);
+    if (!l.ok) { return answer({ ok: false, error: SORRY }, 503); }
+    return answer({ ok: true, me: me, list: l.list, next: l.next, names: l.names, now: Date.now() });
+  }
+  if (action === 'one') {
+    var o = await oneMessage(db, body.key, body.earlier);
+    if (!o.ok) { return answer({ ok: false, error: o.why === 'gone' ? 'That message is not there.' : o.why === 'bad' ? 'That is not a message.' : SORRY }, o.why === 'gone' ? 404 : o.why === 'bad' ? 400 : 503); }
+    return answer({ ok: true, me: me, one: o.one, names: o.names, now: Date.now() });
+  }
+  return answer({ ok: false, error: 'Unknown action.' }, 400);
+}

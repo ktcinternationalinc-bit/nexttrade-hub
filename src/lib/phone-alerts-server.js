@@ -5,6 +5,7 @@
 // SWC-safe: var + string concatenation only.
 import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts } from './phone-alerts';
+import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 
@@ -65,8 +66,8 @@ export async function noteRing(db, people, payload, per, actorId) {
 // did this person acknowledge that team message. Read only, and only when such an alert waits. Never throws: what cannot be read
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
-  var facts = { asks: [], acks: [], wires: [], wires_asked: [] };
-  var orders = []; var msgs = []; var wireIds = [];
+  var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [] };
+  var orders = []; var msgs = []; var wireIds = []; var chatIds = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
@@ -76,6 +77,8 @@ export async function alertFacts(db, userId, list) {
     if (closes === 'ack' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && msgs.indexOf(id) === -1) { msgs.push(id); }
     // v55.83-AIG — a wire that waits for a signature is named by its id in the wires table
     if (closes === 'sign' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && wireIds.indexOf(id.toLowerCase()) === -1) { wireIds.push(id.toLowerCase()); }
+    // v55.83-AIH — a new line in a conversation is named by the conversation's id
+    if (closes === 'read' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && chatIds.indexOf(id.toLowerCase()) === -1) { chatIds.push(id.toLowerCase()); }
   });
   if (orders.length) {
     try {
@@ -95,6 +98,12 @@ export async function alertFacts(db, userId, list) {
       // only a read that answered says which wires are there: one that was asked for and did not come back is gone
       if (w && !w.error) { facts.wires = w.data || []; facts.wires_asked = wireIds; }
     } catch (e3) { /* not known */ }
+  }
+  if (chatIds.length) {
+    try {
+      var c = await db.from(CHAT_MEMBERS).select('chat_id, read_line_id, read_at').eq('person_id', userId).in('chat_id', chatIds).limit(300);
+      if (c && !c.error) { facts.chats = c.data || []; }
+    } catch (e4) { /* not known */ }
   }
   return facts;
 }
@@ -146,7 +155,8 @@ export async function ringPeople(db, userIds, payload, env, opts) {
     if (!subs || subs.error) { return out; }
     var r = await ringDevices(db, subs.data || [], payload, k);
     out.devices = r.devices; out.delivered = r.delivered;
-    await noteRing(db, ids, payload, r.per, opts && opts.actorId); // v55.83-AIC.2: written down for each person, with or without a phone
+    out.per = r.per; // v55.83-AIH: which person's device took it (a conversation shows "on the phone" from this)
+    out.noted = await noteRing(db, ids, payload, r.per, opts && opts.actorId); // v55.83-AIC.2: written down for each person, with or without a phone
     return out;
   } catch (err) { return out; }
 }

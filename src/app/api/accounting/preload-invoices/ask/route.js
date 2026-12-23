@@ -15,6 +15,7 @@ import { visibleDraft } from '../../../../../lib/preload-draft-27';
 import { ASK_TABLE, DRAFT_TABLE, ASK_ANSWERS, ASK_NOTE_MAX, ANSWER_NOTE_MAX, CHANGES_NOTE_MIN, OPEN_STATUSES,
   cleanNote, askNotSetUp, askView, askAlert, answerAlert, askPush, answerPush } from '../../../../../lib/preload-ask';
 import { ringPeople } from '../../../../../lib/phone-alerts-server'; // v55.83-AIA: the same people also get the alert on their phone
+import { alertPeople } from '../../../../../lib/alert-rules-server'; // v55.83-AIJ: who gets the question is Max's own list; with no list saved, the owners as before
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // v55.83-AIA: room for the phone alert, which waits at most 8 seconds per phone
@@ -87,8 +88,10 @@ async function nameOf(db, userId) {
 }
 // The bell, and since v55.83-AIA the same people's phones (push). Best effort: a failed alert never undoes the question or the answer.
 // The number returned is still the bell's. The phone alert is an extra on top and cannot change it.
-async function ring(db, userIds, alert, push) {
-  const ids = [...new Set(userIds.filter(Boolean))];
+async function ring(db, userIds, alert, push, asker) {
+  // v55.83-AIJ: only the question itself has a list (Set-up, Alerts & messages). Switched off there = nobody is alerted; it still waits on Home.
+  const told = push && push.kind === 'preload_ask' ? (await alertPeople(db, 'preload_ask', userIds, { skip: [asker] })).people : userIds;
+  const ids = [...new Set(told.filter(Boolean))];
   if (!ids.length) return 0;
   let rang = 0;
   try {
@@ -178,7 +181,7 @@ export async function POST(req) {
       }
       const ask = rows(added);
       if (!ask) throw new Stop('The question could not be saved. Please try again.', 503);
-      const alerted = await ring(db, (await owners(db)).filter(id => id !== actor), askAlert(draft, askerName), askPush(draft, askerName));
+      const alerted = await ring(db, (await owners(db)).filter(id => id !== actor), askAlert(draft, askerName), askPush(draft, askerName), actor);
       return reply({ ok: true, ask: askView(ask, draft), alerted });
     }
 

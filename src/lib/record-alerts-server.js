@@ -4,12 +4,13 @@
 // ringPeople like every other alert (so each one is written down, pops up in the Hub and is listed under Home → Phone alerts).
 // The people are always worked out here from the Hub's own records, never taken from the screen.
 import { ringPeople } from './phone-alerts-server';
-import { ALERT_LOG, ticketPush, ticketPeople, wirePush, isRecordId, TICKET_EVENT_MS, RING_AGAIN_MS } from './phone-alerts';
+import { ALERT_LOG, ticketPush, ticketCopyPush, ticketPeople, wirePush, isRecordId, TICKET_EVENT_MS, RING_AGAIN_MS } from './phone-alerts';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
 import { permFamily } from './permission-aliases';
+import { alertPeople, ticketCopies } from './alert-rules-server'; // v55.83-AIJ — who gets it is Max's own list (Set-up → Alerts & messages); with no list saved, exactly the people below
 
 export var WIRE_ALERT_WAIT_MS = 6000; // a wire action waits at most this long for the alerts to leave, then answers anyway
-var TICKET_COLS = 'id, ticket_number, priority, assigned_to, additional_assignees, created_by, is_private, created_at';
+var TICKET_COLS = 'id, ticket_number, priority, assigned_to, additional_assignees, created_by, is_private, is_confidential, created_at';
 
 // the active people among these ids, and everybody's name: { ok, active: [ids], names: { id: name } }
 async function activePeople(db, ids) {
@@ -52,7 +53,7 @@ export async function ringTicketEvent(db, actorId, ticketId, what, env, nowMs, o
     // a list of people was named: only those of them who are on the ticket (a list with nobody valid in it rings nobody)
     var wanted = Array.isArray(only) ? only.filter(function (x) { return isRecordId(x); }).slice(0, 30) : null;
     var people = ticketPeople(t, actorId, what, wanted);
-    if (!people.length) { out.note = 'nobody'; return out; }
+    if (!people.length && (what !== 'reply' || t.is_private === true)) { out.note = 'nobody'; return out; } // v55.83-AIJ: a reply can still go to the names added to that alert
     var openedAt = new Date(t.created_at).getTime();
     var fresh = what === 'assigned' && t.created_by === actorId && isFinite(openedAt) && now - openedAt <= TICKET_EVENT_MS && now - openedAt > -60000;
     if (!fresh) {
@@ -63,14 +64,25 @@ export async function ringTicketEvent(db, actorId, ticketId, what, env, nowMs, o
       if (!c || c.error) { out.ok = false; out.note = 'read'; return out; }
       if (!(c.data || []).length) { out.note = 'not_fresh'; return out; }
     }
-    var who = await activePeople(db, people.concat([actorId]));
+    // v55.83-AIJ — the names added to this alert, and whether it is switched on at all
+    var added = await ticketCopies(db, what === 'reply' ? 'ticket_reply' : 'ticket_assigned', t, actorId, people);
+    if (!added.on) { out.note = 'off'; return out; }
+    if (!people.length && !added.people.length) { out.note = 'nobody'; return out; }
+    var who = await activePeople(db, people.concat(added.people, [actorId]));
     if (!who.ok) { out.ok = false; out.note = 'read'; return out; }
     var push = ticketPush(what, t, who.names[actorId] || '');
     var done = await rungJustNow(db, 'TKT:' + id, push.kind, now - RING_AGAIN_MS);
-    people = people.filter(function (p) { return who.active.indexOf(p) !== -1 && !done[p]; });
-    if (!people.length) { out.note = 'nobody'; return out; }
-    var rr = await ringPeople(db, people, push, env, { actorId: actorId });
+    var toldTo = who.names[people[0]] || ''; // v55.83-AIJ: who the ticket was given to, for the added names
+    var mine = function (p) { return who.active.indexOf(p) !== -1 && !done[p]; };
+    people = people.filter(mine);
+    var copies = added.people.filter(mine);
+    if (!people.length && !copies.length) { out.note = 'nobody'; return out; }
+    var rr = people.length ? await ringPeople(db, people, push, env, { actorId: actorId }) : { devices: 0, delivered: 0 };
     out.people = people.length; out.devices = rr.devices; out.delivered = rr.delivered;
+    if (copies.length) {
+      var rc = await ringPeople(db, copies, ticketCopyPush(what, t, who.names[actorId] || '', toldTo), env, { actorId: actorId });
+      out.people += copies.length; out.devices += rc.devices; out.delivered += rc.delivered;
+    }
     return out;
   } catch (err) { out.ok = false; out.note = 'error'; return out; }
 }
@@ -119,7 +131,10 @@ export async function ringWireSigners(db, pkg, slot, actorId, env, nowMs) {
     }
     var s = await wireSigners(db, [actorId]);
     if (!s.ok) { out.ok = false; out.note = 'read'; return out; }
-    var people = s.people;
+    // v55.83-AIJ — of the people who may sign, the ones on Max's list. The person who just did the step before (slot 2: the first signer) never gets it.
+    var w = await alertPeople(db, slot === 2 ? 'wire_sign_2' : 'wire_sign_1', s.people, { may: s.people, skip: [actorId] });
+    if (!w.on) { out.note = 'off'; return out; }
+    var people = w.people;
     if (!people.length) { out.note = 'nobody'; return out; }
     var push = wirePush(slot, p, slot === 2 ? (s.names[actorId] || '') : '');
     var rr = await ringPeople(db, people, push, env, { actorId: actorId });

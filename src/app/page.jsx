@@ -64,6 +64,8 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
+import HubChats, { openChatHere, openChatsPanel, chatsAreReady } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
+import AlertsMessages from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
@@ -217,7 +219,7 @@ import {
   LayoutDashboard, DollarSign, Users, FileText, Landmark, Building2, Banknote,
   FileCheck, AlertTriangle, BookOpen, BarChart3, Warehouse, Package, Stamp,
   Ship, Handshake, Ticket, Bug, Mail, Calendar, Notebook, Crown, Bot,
-  Megaphone, Brain, Search, Settings, Download, Circle, CalendarClock, History
+  Megaphone, Brain, Search, Settings, Download, Circle, CalendarClock, History, BellRing
 } from 'lucide-react';
 
 // ============================================
@@ -268,6 +270,8 @@ const TABS = [
   { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },
   // Consolidation #6 (11 Dec 2026): Tickets + System tickets — SUPER ADMIN ONLY try-out (gate below + mount).
   { id: 'ticketsmerged', label: 'Tickets + Hub problems / تذاكر', icon: '🎫' },
+  // v55.83-AIJ (Max 23 Dec 2026: "Like only me") — THE OWNER'S OWN SIGN-IN ONLY (the server decides; gate below + mount).
+  { id: 'alertsmessages', label: 'Alerts & messages / التنبيهات والرسائل', icon: '🔔' },
 ];
 
 // v55.83-H — monochrome line-icon map for the sidebar, keyed by tab id.
@@ -283,6 +287,7 @@ const TAB_ICONS = {
   canadahistory: History, // v55.83-YH
   mydaysuper: AlertTriangle, // My day try-out (5 Dec 2026)
   ticketsmerged: Ticket, // Consolidation #6 (11 Dec 2026)
+  alertsmessages: BellRing, // v55.83-AIJ
 };
 
 // ============================================
@@ -623,6 +628,17 @@ function HubApp() {
     let gone = false;
     hubFetch('/api/vault', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
       .then(r => r.json()).then(j => { if (!gone) setVaultAccess(!!(j && j.ok && j.any === true)); }).catch(() => { if (!gone) setVaultAccess(false); });
+    return () => { gone = true; };
+  }, [userProfile?.id, userProfile?.role]);
+  // v55.83-AIJ — Alerts & messages: is this sign-in the owner's own? The server says so (/api/alerts-messages 'me'; there is more than one
+  // super admin, so the role alone is not enough). Asked once per sign-in and only for a super admin; no answer = not shown.
+  const [alertsOwner, setAlertsOwner] = useState(false);
+  useEffect(() => {
+    setAlertsOwner(false);
+    if (!userProfile?.id || userProfile?.role !== 'super_admin') return undefined;
+    let gone = false;
+    hubFetch('/api/alerts-messages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
+      .then(r => r.json()).then(j => { if (!gone) setAlertsOwner(!!(j && j.ok && j.owner === true)); }).catch(() => { if (!gone) setAlertsOwner(false); });
     return () => { gone = true; };
   }, [userProfile?.id, userProfile?.role]);
   // v55.83-SA (Max, Nov 12 07:29: "Not just admin." — people with Bills ON still did not see bills) — a person's switches
@@ -2088,7 +2104,7 @@ function HubApp() {
   const toast = _toastRaw || HUB_TOAST_FALLBACK;
 
   // Breadcrumb — shows current location
-  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', vault:'Documents', mydaysuper:'Overview', ticketsmerged:'People' };
+  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', vault:'Documents', alertsmessages:'Set-up', mydaysuper:'Overview', ticketsmerged:'People' };
   const currentTabLabel = TABS.find(t => t.id === tab)?.label?.split(' / ')[0] || tab;
   const currentGroup = TAB_GROUPS[tab] || '';
 
@@ -2120,6 +2136,7 @@ function HubApp() {
   };
 
   const visibleTabs = useMemo(() => {
+    if (userProfile?.role === 'super_admin' && alertsOwner !== true) return TABS.filter(t => t.id !== 'alertsmessages'); // v55.83-AIJ: Alerts & messages is for the owner's own sign-in, not for every super admin
     if (userProfile?.role === 'super_admin') return TABS; // super admin sees all
     if (!userProfile) return TABS.filter(t => t.id === 'dashboard'); // loading — show nothing
     return TABS.filter(t => {
@@ -2146,6 +2163,7 @@ function HubApp() {
       if (t.id === 'canadahistory') { return modulePerms['canada_history.access'] === true; } // v55.83-YH — the explicit switch only, never a role
       if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only (super admin returned above)
       if (t.id === 'ticketsmerged') { return false; } // Consolidation #6 try-out: super admin only (super admin returned above)
+      if (t.id === 'alertsmessages') { return false; } // v55.83-AIJ: the owner's own sign-in only (returned above)
       const moduleName = TAB_MODULE_MAP[t.id];
       // If permission explicitly set, use it
       if (moduleName && modulePerms[moduleName] !== undefined) return modulePerms[moduleName];
@@ -2153,7 +2171,7 @@ function HubApp() {
       if (['treasury', 'checks', 'debts', 'sales', 'warehouse', 'inventory', 'admin', 'settings', 'import', 'bank', 'accounting', 'egyptbank', 'reports', 'customs', 'customers'].includes(t.id)) return false;
       return true;
     });
-  }, [userProfile, modulePerms, vaultAccess]);
+  }, [userProfile, modulePerms, vaultAccess, alertsOwner]);
 
   // v55.83-AGV — ON FOR EVERYONE (Max 12 Dec 2026: "Turn on the new GUI for everyone, and with the option to turn back the old ... default
   // to the new with a button on top to bring back the old GUI"). Every signed-in person starts on the new menu; the "Back to the old menu"
@@ -2233,8 +2251,10 @@ function HubApp() {
   const annSendBusy = useRef(false); // v55.83-AIG — Message the team: one send at a time (a double press must not send twice)
   const openRecordAlert = (kind, id) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
-    if ((k !== 'tkt' && k !== 'wire') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid)) return;
+    const billsToCheck = k === 'bills' && rid === 'check'; // v55.83-AIJ — <hub>/?bills=check: Accounting on "Waiting for me", where Bills to validate is
+    if (!billsToCheck && ((k !== 'tkt' && k !== 'wire' && k !== 'chat') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid))) return;
     alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
+    if (k === 'chat') { setSidebarOpen(false); openChatHere(rid); return; } // v55.83-AIH — a conversation opens in the Messages panel, over whatever screen shows (every time it is asked for)
     if (lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
@@ -2242,12 +2262,16 @@ function HubApp() {
     const from = tab === 'accounting' ? 'dashboard' : tab;
     setFeedReturn(null);
     setAcctReturn({ tab: from, y: (typeof window !== 'undefined' && window.scrollY) || 0, label: from === 'dashboard' ? 'Home' : 'where you were', note: '' });
-    setAcctDeepLink({ sub: 'wires', wire: { id: rid } });
+    if (billsToCheck) { setAcctDeepLink({ sub: 'waiting' }); } else { setAcctDeepLink({ sub: 'wires', wire: { id: rid } }); }
     if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
   };
   // the Hub was already open when the alert was tapped: the alerts program passes the link to this page (PhoneAlerts onOpenLink)
   const openHubLink = (link) => {
-    const rec = String(link || '').match(/^\/\?(tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG
+    if (/^\/\?bills=check$/i.test(String(link || ''))) { // v55.83-AIJ
+      if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?bills=check'); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      openRecordAlert('bills', 'check'); return;
+    }
+    const rec = String(link || '').match(/^\/\?(tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG (AIH: + a conversation)
     if (rec) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(rec[1], rec[2]); return;
@@ -2270,10 +2294,18 @@ function HubApp() {
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
     if (!userProfile?.id) return;
-    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; }
+    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     openRecordAlert(m[1], m[2]);
+  }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-AIJ — the same for <hub>/?bills=check
+  useEffect(() => {
+    if (!userProfile?.id) return;
+    let on = false; try { on = /[?&]bills=check(?:&|$)/i.test(String(window.location.search || '')); } catch (e) { on = false; }
+    if (!on) return;
+    try { const u = new URL(window.location.href); u.searchParams.delete('bills'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
+    openRecordAlert('bills', 'check');
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredInvoices = useMemo(() => {
@@ -5828,7 +5860,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AII — newest build (the change history of an invoice always reads fresh); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIJ — newest build (Alerts & messages: who gets which alert, and every message in one list, for the owner's own sign-in); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6131,6 +6163,13 @@ function HubApp() {
           right there, or ... remind me later") — an alert that waits for this person pops up over every screen: Open it / Remind me
           later. It sits under the team message box above, which keeps its own Acknowledge. */}
       <PhoneAlertsPopup onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
+      {/* v55.83-AIH (Max 21 Dec 2026: "If I send them a message, they can respond to it ... message back and forth until the conversation
+          closes") — Messages: a tab on the right edge of every screen, the list of my conversations, and the conversation itself.
+          It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
+      <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
+        fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)}
+        call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
@@ -6284,6 +6323,7 @@ function HubApp() {
               { group: 'OPERATIONS', items: ['warehouse', 'inventory', 'customs', 'shipping', 'sourcing'] },
               { group: 'PEOPLE', items: ['customers', 'crm', 'tickets', 'calendar', 'comms', 'dailylog', 'training'] },
               { group: 'SYSTEM', items: ['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'] },
+              { group: 'SET-UP', items: ['alertsmessages'] }, // v55.83-AIJ — shows for the owner's own sign-in only
             ].map(g => {
               const groupTabs = g.items.map(id => visibleTabs.find(t => t.id === id)).filter(Boolean);
               if (!groupTabs.length) return null;
@@ -10586,6 +10626,7 @@ function HubApp() {
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
               nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AHZ
+              if (chatsAreReady()) nhAlso.push({ label: 'Messages', onClick: function () { openChatsPanel(); } }); // v55.83-AIH
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
               // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)
@@ -15135,6 +15176,12 @@ function HubApp() {
         {/* Document Vault (Max 6 Dec 2026) — private vaults and folders; who sees what is decided by /api/vault from the sign-in. */}
         {tab === 'vault' && (
           <SafeSection label="Vault"><VaultTab toast={toast} /></SafeSection>
+        )}
+
+        {/* v55.83-AIJ — Alerts & messages: who gets which alert, and every message sent in the Hub. Only the owner's own sign-in; the server checks it again on every call. */}
+        {tab === 'alertsmessages' && isSuperAdmin && alertsOwner && (
+          <SafeSection label="Alerts & messages"><AlertsMessages fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
+            call={(b) => hubFetch('/api/alerts-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} /></SafeSection>
         )}
 
         {/* v55.83-YH — Canada History: the old Cambridge workbook as a read-only archive. */}

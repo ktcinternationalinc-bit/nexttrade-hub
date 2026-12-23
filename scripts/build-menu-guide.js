@@ -31,7 +31,7 @@ function sha(s) { return crypto.createHash('sha1').update(s).digest('hex').slice
 // ── who may open each screen, in plain words (the rules of page.jsx visibleTabs and src/lib/accounting-nav-visibility.js) ──
 // These words are written by hand. The code they describe is fingerprinted below: when it changes, this script stops and asks
 // for the words to be checked again (then set WHO_REVIEWED_FOR to the new fingerprint it prints).
-var WHO_REVIEWED_FOR = '43353c65b001'; // checked 11 Dec 2026 (help-menu-guide build) against page.jsx visibleTabs and accountingScreenVisible; re-checked after AGL (Tickets + Hub problems try-out: super admin only)
+var WHO_REVIEWED_FOR = '05b7ed8e7a10'; // checked 11 Dec 2026 (help-menu-guide build) against page.jsx visibleTabs and accountingScreenVisible; re-checked after AGL (Tickets + Hub problems try-out: super admin only) and AIJ (Alerts & messages: the owner's own sign-in only)
 function sw(n) { return 'Needs the "' + n + '" switch'; }
 function unless(n) { return 'Everyone, unless the "' + n + '" switch is turned off for them'; }
 var WHO_TOP = {
@@ -47,6 +47,7 @@ var WHO_TOP = {
   settings: [sw('Settings'), 'sw'], import: [sw('Import'), 'sw'], releases: ['Everyone signed in (what each person may do inside is checked separately)', 'all'],
   canadahistory: [sw('Archive: Canada History'), 'sw'], vault: ['Only people given a vault or a folder in it', 'sw'], mydaysuper: ['Super admin only (try-out)', 'sa'],
   ticketsmerged: ['Super admin only (try-out)', 'sa'],
+  alertsmessages: ['Only the owner’s own sign-in (not every super admin)', 'sa'], // v55.83-AIJ
 };
 var EXTRA = {
   all_txns: '"Bank: Categorize Transactions"', categories: '"Bank: Categorize Transactions"', cash: '"Bank: See private accounts"',
@@ -86,7 +87,7 @@ function buildGuide(root) {
   var REGISTER = JSON.parse(rd('__tests__/fixtures/hub-screen-register.json', root)).rows;
 
   // the code the WHO words describe
-  var visBlock = grab(page, 'const TAB_MODULE_MAP = {', '}, [userProfile, modulePerms, vaultAccess]);', 'the visibleTabs rules in page.jsx');
+  var visBlock = grab(page, 'const TAB_MODULE_MAP = {', '}, [userProfile, modulePerms, vaultAccess, alertsOwner]);', 'the visibleTabs rules in page.jsx');
   var acctRule = grab(navVis, 'export function accountingScreenVisible(k, ctx) {', '\n}', 'accountingScreenVisible');
   var rulesPrint = sha(visBlock + '\n' + acctRule + '\n' + JSON.stringify([KTC, WAVE]));
   if (WHO_REVIEWED_FOR && rulesPrint !== WHO_REVIEWED_FOR) {

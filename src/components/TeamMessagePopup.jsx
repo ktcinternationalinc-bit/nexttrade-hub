@@ -9,10 +9,15 @@
 //   • The button answers only after a short moment, and the keyboard is taken off the screen below, so a click or a key that was
 //     already on its way cannot acknowledge a message nobody read.
 //   • The sender sees their own message once, with who has acknowledged so far.
+// v55.83-AIH (Max 21 Dec 2026: "If I send them a message, they can respond to it, and it returns to them") — a Reply box on the
+// message: the reply goes back to the sender as a conversation (Messages), and replying also acknowledges the message. And
+// "Remind me later" (the drawing Max approved): the box closes and comes back in 30 minutes; never on an URGENT message.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
+import { cleanLine, CHAT_LINE_MAX, keyForSend } from '../lib/chats';
+import { useChats, replyToTeamMessage } from './HubChats';
 
 var C = { bg: '#000000', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97' };
@@ -23,9 +28,12 @@ var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: '
 export var ARM_MS = 900;                    // the button answers after this long on screen
 export var CLOSE_FOR_NOW_MS = 5 * 60 * 1000; // "Close for now" hides the pop-up this long
 export var SAVE_FAILED = 'This could not be saved. Check the internet connection and press the button again.';
+export var REMIND_LATER_MS = 30 * 60 * 1000; // v55.83-AIH — "Remind me later" hides one message this long
+export var REPLY_FAILED = 'Your reply could not be sent. Check the internet connection and press Reply again.';
+export var REPLY_SENT_NOT_ACKED = 'Your reply was sent. The acknowledgement could not be saved: press Acknowledge.';
 
 // The pop-up itself (no timers, no portal): exported so the tests can render it.
-export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen, armed, busy, error, onAcknowledge, onCloseForNow }) {
+export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen, armed, busy, error, onAcknowledge, onCloseForNow, canReply, replyText, onReplyText, onReply, onRemindLater }) {
   var a = message;
   if (!a) return null;
   var level = teamMessageLevel(a.priority);
@@ -38,6 +46,11 @@ export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen
   try { when = fmtWhen ? fmtWhen(a.created_at) : String(a.created_at || '').slice(0, 16).replace('T', ' '); } catch (e) { when = ''; }
   var more = Math.max(0, Number(count || 1) - 1);
   var ready = !!armed && !busy;
+  // v55.83-AIH — who may reply: a person the message was sent to (never its sender), when conversations are switched on.
+  // Remind me later: never the sender's own copy, never an URGENT message.
+  var replies = !own && !!canReply && !!onReply;
+  var later = !own && a.priority !== 'urgent' && !!onRemindLater;
+  var typed = !!cleanLine(replyText);
   return (
     <div data-team-popup="veil" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
       <div data-team-popup="box" role="dialog" aria-modal="true" aria-labelledby="team-popup-title" tabIndex={-1}
@@ -64,17 +77,34 @@ export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen
         </div>
         <div style={{ padding: '12px 16px 16px' }}>
           {error ? <div data-team-popup="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 10 }}>{error}</div> : null}
+          {replies ? (
+            <div data-team-popup="reply-row" style={{ display: 'flex', gap: 8, alignItems: 'stretch', marginBottom: 10 }}>
+              <textarea data-team-popup="reply-text" dir="auto" rows={2} maxLength={CHAT_LINE_MAX} value={replyText || ''} placeholder="Type your reply…"
+                onChange={function (e) { if (onReplyText) { onReplyText(e.target.value); } }}
+                style={{ flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'none' }} />
+              <button type="button" data-team-popup="reply" disabled={!ready || !typed} onClick={onReply}
+                style={{ flex: '0 0 auto', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 14px', minHeight: 52, cursor: ready && typed ? 'pointer' : 'default', opacity: ready && typed ? 1 : 0.55 }}>
+                <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{busy ? 'Sending…' : 'Reply'}</span>
+                <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px ' + SANS, marginTop: 2 }}>رد</span>
+              </button>
+            </div>
+          ) : null}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" data-team-popup="ack" disabled={!ready} onClick={onAcknowledge}
               style={{ flex: '1 1 220px', background: C.gold, color: '#000000', border: 0, borderRadius: 2, padding: '10px 16px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
               <span style={{ display: 'block', font: '700 14px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{busy ? 'Saving…' : own ? 'OK' : 'Acknowledge'}</span>
               <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px ' + SANS, marginTop: 2 }}>{own ? 'موافق' : 'تأكيد الاستلام'}</span>
             </button>
+            {later ? <button type="button" data-team-popup="remind" disabled={!ready} onClick={onRemindLater}
+              style={{ flex: '1 1 150px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+              <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Remind me later</span>
+              <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px ' + SANS, marginTop: 2 }}>ذكّرني لاحقاً</span>
+            </button> : null}
             {error ? <button type="button" data-team-popup="later" onClick={onCloseForNow}
               style={{ flex: '0 0 auto', background: 'transparent', color: C.sub, border: '1px solid ' + C.line2, borderRadius: 2, padding: '10px 14px', minHeight: 52, font: '600 12px ' + SANS, letterSpacing: '.06em', textTransform: 'uppercase', cursor: 'pointer' }}>Close for now</button> : null}
           </div>
           <div style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, marginTop: 10 }}>
-            {own ? 'Press OK to close it on your screen.' : 'It stays on every screen until you acknowledge it.'}{more > 0 ? ' ' + more + ' more after this one.' : ''}
+            {own ? 'Press OK to close it on your screen.' : 'It stays on every screen until you acknowledge it.'}{replies ? ' Reply sends your answer to the sender and acknowledges the message.' : ''}{later ? ' Remind me later closes this box: it comes back in 30 minutes.' : ''}{more > 0 ? ' ' + more + ' more after this one.' : ''}
           </div>
         </div>
       </div>
@@ -82,10 +112,29 @@ export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen
   );
 }
 
-export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtWhen, onAcknowledge }) {
-  var list = Array.isArray(messages) ? messages : [];
+export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtWhen, onAcknowledge, canReply, onReply }) {
+  var all = Array.isArray(messages) ? messages : [];
+  var [later, setLater] = useState({}); // v55.83-AIH — "Remind me later", per message, until when
+  var nowMs = Date.now();
+  var list = all.filter(function (m) { return !!m && !(Number(later[m.id]) > nowMs); }); // a message put off waits; the others still show
+  var nextLater = 0;
+  all.forEach(function (m) { var until = m ? Number(later[m.id]) : 0; if (until > nowMs && (!nextLater || until < nextLater)) { nextLater = until; } });
   var a = list[0] || null;
   var aId = a ? a.id : null;
+  var [replyText, setReplyText] = useState('');
+  var working = useRef(false); // v55.83-AIH — one save at a time, also for two presses in the same instant (a reply must never go out twice)
+  // the Reply box shows only when the Hub says conversations are switched on (a test may say so itself with canReply)
+  var chatStore = useChats();
+  var mayReply = canReply === undefined ? chatStore.ready : !!canReply;
+  // the reply goes to the sender as a conversation; then the message is acknowledged the usual way
+  var replyTry = useRef(null); // { what, key, at }: the same reply sent again after a lost answer carries the same key, so the Hub saves it once
+  var sendReply = onReply || async function (m, words) {
+    replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now());
+    var r = await replyToTeamMessage(m.id, words, replyTry.current.key);
+    if (!r || !r.ok) { throw new Error((r && r.error) || REPLY_FAILED); }
+    replyTry.current = null;
+    try { await onAcknowledge(m); } catch (e) { var half = new Error(REPLY_SENT_NOT_ACKED); half.sent = true; throw half; }
+  };
   var [armed, setArmed] = useState(false);
   var [busy, setBusy] = useState(false);
   var [error, setError] = useState('');
@@ -111,6 +160,15 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     return function () { clearTimeout(t); };
   }, [aId, showing, mounted]);
 
+  // a new message on top starts with an empty reply box
+  useEffect(function () { setReplyText(''); }, [aId]);
+  // v55.83-AIH — a message put off with "Remind me later" comes back by itself when its time is up
+  useEffect(function () {
+    if (!nextLater) return undefined;
+    var t = setTimeout(function () { setTick(function (x) { return x + 1; }); }, Math.max(0, nextLater - Date.now()) + 50);
+    return function () { clearTimeout(t); };
+  }, [nextLater]);
+
   // After "Close for now" it comes back by itself.
   useEffect(function () {
     if (!hiddenUntil) return undefined;
@@ -121,18 +179,34 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   if (!showing) return null;
 
   var acknowledge = async function () {
-    if (busy || !armed) return;
+    if (busy || !armed || working.current) return;
+    working.current = true;
     setBusy(true); setError('');
     try { await onAcknowledge(a); }
     catch (e) { setError(SAVE_FAILED); }
-    finally { setBusy(false); }
+    finally { working.current = false; setBusy(false); }
   };
   var closeForNow = function () { setHiddenUntil(Date.now() + CLOSE_FOR_NOW_MS); };
+  // v55.83-AIH — Reply: the page sends it to the sender (a conversation) and saves the acknowledgement; a fault is shown here
+  var reply = async function () {
+    if (busy || !armed || working.current || !mayReply || !cleanLine(replyText)) return;
+    working.current = true;
+    setBusy(true); setError('');
+    try { await sendReply(a, cleanLine(replyText)); setReplyText(''); }
+    catch (e) { if (e && e.sent) { setReplyText(''); } setError((e && e.message) || REPLY_FAILED); } // a reply that was sent is not offered again
+    finally { working.current = false; setBusy(false); }
+  };
+  var remindLater = function () {
+    if (busy || !armed || !a) return;
+    var id = a.id;
+    setLater(function (prev) { var n = Object.assign({}, prev); n[id] = Date.now() + REMIND_LATER_MS; return n; });
+  };
 
   var card = (
     <div ref={hostRef} data-team-popup="host">
       <TeamMessageCard message={a} count={list.length} acks={acks} teamUsers={teamUsers} myId={myId} fmtWhen={fmtWhen}
-        armed={armed} busy={busy} error={error} onAcknowledge={acknowledge} onCloseForNow={closeForNow} />
+        armed={armed} busy={busy} error={error} onAcknowledge={acknowledge} onCloseForNow={closeForNow}
+        canReply={mayReply} replyText={replyText} onReplyText={setReplyText} onReply={reply} onRemindLater={remindLater} />
     </div>
   );
   // On the page itself it is drawn at the very top of the document, above every other window of the Hub.

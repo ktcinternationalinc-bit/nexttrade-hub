@@ -32,6 +32,35 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIJ', date: '2026-12-23', label: 'Alerts & messages: the owner chooses who gets which alert, and can read every message sent in the Hub', items: [
+    'The owner of the company can now choose who gets each automatic alert (a wire that waits for a signature, a question to Max about a draft invoice, a ticket given to someone, a reply on a ticket), and can turn an alert off. Until the owner changes something, every alert goes where it always went.',
+    'If you are given a ticket, the alert still comes to you. Other people can be added so that they hear about it too.',
+    'New: when nobody opens an alert in 2 hours, the Hub can pass it on to the next person the owner picked. That alert says “Nobody opened it in 2 hours”.',
+    'Two new alerts are ready but turned off for now: new vendor bills that wait to be checked, and a ticket that is past its due date.',
+    'Good to know: the owner has one list of everything sent in the Hub (conversations, team messages, Ask Max and automatic alerts), and can see who received it, opened it and answered. Reading it there changes nothing and is only possible with the owner’s own sign-in.',
+    'As before, an alert never shows a customer, an amount or anything a person typed.',
+    'جديد: صاحب الشركة يقدر يختار مين يوصله كل تنبيه، ولو محدش فتح التنبيه في ساعتين يروح للشخص اللي بعده. وعنده قايمة واحدة بكل الرسائل اللي اتبعتت في الهَب، يقراها هو بس. لو اتسلمت تذكرة، التنبيه لسه بيوصلك زي ما هو.',
+    { superAdminOnly: true, text: 'How. Left menu → Set-up → Alerts & messages, for one sign-in only: the server checks on every call that the caller is an active super admin AND the one person named in the new table hub_owner (a super admin who is not that person gets no menu line and a refusal). Tables hub_owner, hub_alert_rules and hub_alert_marks and one small index on hub_loop_events: sql/v55-83-AIJ-alert-rules.sql, server only, no DELETE; a rule is never edited, a change is a new line, so the list is its own history. With no rule saved, or with the tables missing or not readable, every alert goes to the same people as before. A list whose people are all inactive or no longer allowed falls back to the people the Hub picks, and the screen says so. Wires: only people who may sign can be picked, and the first signer never gets the second. Passing on after 2 hours, bills to check (one alert at most every 2 hours) and late tickets (once per due date) run after the reminders in the 10-minute job, capped at 9 seconds; a failure there never touches a reminder. Bills and late tickets ring from 8 AM to 8 PM Eastern. The message list only reads: no insert, no update, no delete.' },
+  ] },
+  { version: 'v55.83-AIH', date: '2026-12-23', label: 'Messages: reply to a message, and talk back and forth until the conversation is closed', items: [
+    'New: a MESSAGES tab on the right edge of every Hub screen. It opens your conversations: Open on top, Closed below. The number on the tab is how many conversations have something new for you. (Also on Home → Also here → Messages.)',
+    'New: “+ New conversation”. Tick one person or several, type the first message and press Start. Everyone you ticked can write back in the same conversation.',
+    'New: when a team message pops up, you can type an answer and press “Reply”. Your reply goes to the person who sent the message, as a conversation between the two of you, and the message counts as acknowledged.',
+    'When somebody writes to you and that conversation is not on your screen, your phone gets an alert and a box pops up in the Hub. They say who wrote, never what was written. “Open it” takes you straight to the conversation.',
+    'While a conversation is open on your screen, new lines show within a few seconds, and your phone stays quiet for it.',
+    'Under your own lines you see how far they got: sent, on the phone, opened.',
+    'Anyone in a conversation can press “Close conversation”. It moves to Closed and stays readable. Writing in it opens it again. Nothing is deleted.',
+    'Good to know: the owner of the company can read messages sent in the Hub. The Messages panel says so at the top.',
+    'A team message that is not URGENT now also has “Remind me later”: the box closes and comes back in 30 minutes. An URGENT message still stays on every screen until you acknowledge it.',
+    'جديد: تبويب «MESSAGES» على يمين كل شاشة في الهَب: محادثات بينك وبين زمايلك، تكتب وترد لحد ما المحادثة تتقفل. ولما توصلك رسالة من الإدارة تقدر ترد عليها من نفس المربع بزرار «Reply». التنبيه على الموبايل بيقول مين اللي كتب بس، مش الكلام نفسه. مفيش حاجة بتتمسح. وصاحب الشركة يقدر يقرا الرسائل المكتوبة في الهَب.',
+    { superAdminOnly: true, text: 'How. Three new tables (hub_chats, hub_chat_members, hub_chat_lines; sql/v55-83-AIH-conversations.sql) read and written only by the Hub server through the new /api/chats door; browsers have no access, and a written line can never be changed or deleted, not even by the server. A person reads and writes only the conversations they are in: the Hub checks it on every call from its own record. One open conversation per group of people. A new line rings the others through the same road as every alert (subject CHAT:<id>, link <hub>/?chat=<id>), but not a person who has the conversation on screen, and not a second time before they read; the alert is completed when the person has read that far. In this build only the people in a conversation see it. The owner’s own view of all messages (Max, 23 Dec) comes in a later build; the panel already tells everybody that the owner can read. Until the SQL is run the Hub shows no Messages tab and no Reply box, and everything else works as before.' },
+  ] },
+  { version: 'v55.83-AIK', date: '2026-12-23', label: 'NT Warehouse sign-in on iPhone and iPad', items: [
+    'On iPhone and iPad, tap the yellow button to open NT Warehouse in a new tab. Sign in and keep working there to avoid “419 Page Expired”. You can still choose “Try inside the Hub”.',
+    'Warehouse activity counts toward attendance when your accounts are linked. In a separate tab, the Hub can still sign you out while you work in Warehouse.',
+    'على الآيفون والآيباد، اضغط على الزر الأصفر لفتح المخزن في علامة تبويب جديدة. سجّل الدخول وكمّل شغلك هناك لتجنّب خطأ 419. تقدر كمان تختار «جرّب داخل الهَب».',
+    'لو حساباتك مرتبطة، نشاطك في المخزن بيتحسب في الحضور. لو فتحت المخزن في علامة تبويب منفصلة، ممكن الهَب يسجّل خروجك وأنت شغال في المخزن.',
+  ] },
   { version: 'v55.83-AII', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
     'Fixed: the change history of an invoice or a draft could keep showing an older answer, so a newer change was missing. It now reads the newest changes every time you open it.',
     'سجل تغييرات الفاتورة بقى يعرض آخر التغييرات كل مرة تفتحه.',
