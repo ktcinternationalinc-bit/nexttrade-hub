@@ -29,6 +29,7 @@ export var CHAT_OFF_RECHECK_MS = 10 * 60 * 1000; // while the Hub says conversat
 export var CHAT_COUNTED = 10;                    // "how many new lines" is counted for this many conversations (the rest just say there is something new)
 export var CHAT_COUNT_MAX = 100;                 // and counted up to this many lines each
 export var CHAT_IDLE_MS = 2 * 60 * 1000;         // no key, tap or mouse on the Hub this long: the person is taken as away from the screen
+export var CHAT_TOUCH_BEFORE_MS = 5000;          // a line counts as seen when the Hub was touched after it came, or at most this long before
 export var CHAT_LOOK_AWAY_MS = 30000;            // an open conversation whose person is away is looked at only this often
 export var CHAT_RELOAD_AFTER_MS = 60000;         // the screen was away longer than this: it reads the conversation afresh
 
@@ -226,6 +227,14 @@ export function isHere(visible, lastInputMs, nowMs) {
   var gap = (Number(nowMs) || 0) - (Number(lastInputMs) || 0);
   return visible === true && gap >= 0 && gap < CHAT_IDLE_MS;
 }
+
+// Did the person see a line that came in while the conversation was open? Only when they touched the Hub after it came (or in the few
+// seconds before). A person who wrote a line and walked off has not read the answer: it is not marked read, and when the Hub sees that
+// they are gone it rings their phone for it (leaveChat).
+export function touchedSince(lastInputMs, cameAtMs) { return (Number(lastInputMs) || 0) >= (Number(cameAtMs) || 0) - CHAT_TOUCH_BEFORE_MS; }
+
+// Words that could not be sent go back in the box, in front of anything typed since. body = the words, now = what the box holds.
+export function wordsBack(now, body) { return now && now !== body ? body + '\n' + now : body; }
 
 // How often the open conversation is looked at: often while lines come, slower once it went quiet, seldom while the person is away.
 export function lookEvery(lastNewMs, nowMs, lastInputMs) {
