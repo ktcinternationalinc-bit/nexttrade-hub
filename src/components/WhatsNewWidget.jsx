@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIR', date: '2026-12-23', label: 'Phone extensions, statements and CRM notes', items: [
+    'During a call, tap or type the extension, * or #. The keypad shows how many tones you sent.',
+    'Reconcile reads opening and closing balances on PNC business statements. A missing PDF warning stays separate from the month’s reconciliation status.',
+    'Bank rules show how many lines changed and warn you if an update failed. CRM records who wrote new notes and labels older notes with no recorded author.',
+    'أثناء المكالمة، اضغط أو اكتب رقم التحويلة أو * أو #. تعرض لوحة الأرقام عدد النغمات المرسلة.',
+    'تقرأ التسوية رصيد أول وآخر المدة في كشوف حسابات الأعمال من PNC. يظهر تنبيه الملف المفقود بجانب حالة تسوية الشهر.',
+    'تعرض قواعد البنك عدد الحركات المعدّلة وتنبهك عند فشل أي تحديث. يسجل النظام كاتب ملاحظات العملاء الجديدة ويوضح إن كان اسم كاتب ملاحظة قديمة غير مسجل.',
+  ] },
   { version: 'v55.83-AIQ', date: '2026-12-23', label: 'Save bank transactions from several statements', items: [
     'Bank shows Save all above the preview after you choose the account. PNC statements with verified zero activity show their dates and unchanged balance. They add no rows.',
     'في البنك، اختر الحساب ثم اضغط على حفظ الكل فوق المعاينة. تعرض كشوف PNC التي لا توجد بها حركات الفترة والرصيد الثابت من دون إضافة معاملات.',
