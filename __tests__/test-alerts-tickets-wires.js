@@ -358,8 +358,9 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n8. What\'s New, the runner list, no real names');
   var news = rd('src/components/WhatsNewWidget.jsx');
-  var top = news.slice(news.indexOf('export const BUILD_HISTORY = ['), news.indexOf("{ version: 'v55.83-AIC.3'"));
-  check('the newest build is v55.83-AIG', /^export const BUILD_HISTORY = \[\n  \{ version: 'v55\.83-AIG', date: '2026-12-20'/.test(top));
+  // v55.83-AIH: a newer build sits above it now, so the AIG entry is read from its own first line down to the build before it
+  var top = news.slice(news.indexOf("  { version: 'v55.83-AIG'"), news.indexOf("{ version: 'v55.83-AIC.3'"));
+  check('the v55.83-AIG entry is in the list, right above the build before it', /^  \{ version: 'v55\.83-AIG', date: '2026-12-20'/.test(top) && news.indexOf("  { version: 'v55.83-AIG'") > news.indexOf('export const BUILD_HISTORY = [') && top.indexOf('{ version:', 5) < 0);
   check('it tells about tickets, wires, Waiting for you and Several people', /ticket is assigned to you/.test(top) && /wire is ready for a signature/.test(top) && /Waiting for you/.test(top) && /Several people/.test(top));
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
   check('the earlier builds are still listed', ["version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIC.1'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));

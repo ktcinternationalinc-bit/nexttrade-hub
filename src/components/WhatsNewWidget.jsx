@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIG.1', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
+    'Fixed: the change history of an invoice or a draft could keep showing an older answer, so a newer change was missing. It now reads the newest changes every time you open it.',
+    'سجل تغييرات الفاتورة بقى يعرض آخر التغييرات كل مرة تفتحه.',
+    { superAdminOnly: true, text: 'Fault of v55.83-AHX (19 Dec), found in the one-week review of 23 Dec. /api/accounting/invoice-history answers only GET and had neither revalidate = 0 nor fetchCache = force-no-store nor the no-store database client, so the server could keep its first answer, with its sign-in and permission reads. It now has all three, like every other GET-only route. No SQL, no other file of the Hub changed. The test that guards all these routes (YY) reads the build label from the list again, so it counts once more.' },
+  ] },
   { version: 'v55.83-AIG', date: '2026-12-20', label: 'Tickets and wires now alert your phone and pop up; a team message can go to several people', items: [
     'New: when a ticket is assigned to you, or someone replies on a ticket you are on, you get an alert on your phone and a box pops up in the Hub wherever you are working. “Open it” takes you straight to that ticket.',
     'New: when a wire is ready for a signature, the people who may sign it get the same alert. First when the wire passed its check (1st signature), then when the first person signed (2nd signature, by a different person). “Open it” takes you straight to that wire.',
