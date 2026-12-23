@@ -112,7 +112,7 @@ export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen
   );
 }
 
-export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtWhen, onAcknowledge, canReply, onReply }) {
+export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtWhen, onAcknowledge, canReply, onReply, onPutOff }) {
   var all = Array.isArray(messages) ? messages : [];
   var [later, setLater] = useState({}); // v55.83-AIH — "Remind me later", per message, until when
   var nowMs = Date.now();
@@ -198,8 +198,9 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   };
   var remindLater = function () {
     if (busy || !armed || !a) return;
-    var id = a.id;
-    setLater(function (prev) { var n = Object.assign({}, prev); n[id] = Date.now() + REMIND_LATER_MS; return n; });
+    var id = a.id; var until = Date.now() + REMIND_LATER_MS;
+    setLater(function (prev) { var n = Object.assign({}, prev); n[id] = until; return n; });
+    if (onPutOff) { try { onPutOff(id, until); } catch (e) { /* the page's own business */ } } // the page keeps its alarm quiet as long
   };
 
   var card = (

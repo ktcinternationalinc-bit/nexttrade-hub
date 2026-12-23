@@ -164,10 +164,11 @@ export function billsPush(count) {
   var n = Math.max(1, Math.floor(Number(count) || 1));
   return { kind: 'bill_check', id: 'check', title: 'KTC Hub · ' + (n === 1 ? 'a new bill waits' : (n >= 200 ? '200 or more' : n) + ' new bills wait') + ' to be checked', body: 'Open the list to check ' + (n === 1 ? 'it.' : 'them.'), tag: 'bills-check', urgent: false, url: '/?bills=check' };
 }
-// v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so.
+// v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so (the alert was not opened; whether
+// somebody saw the record by another road is not claimed).
 export function passedPush(alert) {
   var a = alert || {};
-  var p = { kind: a.kind, id: a.id, title: String(a.title || 'KTC Hub').substring(0, 120), body: ('Nobody opened it in 2 hours. ' + String(a.body || '')).trim().substring(0, 200),
+  var p = { kind: a.kind, id: a.id, title: String(a.title || 'KTC Hub').substring(0, 120), body: ('Nobody opened this alert in 2 hours. ' + String(a.body || '')).trim().substring(0, 200),
     tag: ('passed-' + String(a.kind || '') + '-' + String(a.id || '')).substring(0, 60), urgent: false, url: a.url || '/', via: 'passed' };
   if (Number(a.line) > 0) { p.line = Number(a.line); }
   return p;

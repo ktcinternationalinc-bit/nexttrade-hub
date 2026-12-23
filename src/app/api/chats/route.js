@@ -5,7 +5,7 @@
 //   POST { action: 'list' }                         -> { ok, ready, list, now }                 my conversations: open ones, then the newest closed ones
 //   POST { action: 'open', id, before }             -> { ok, chat, members, lines, more, about } one conversation: its newest lines (or the ones before a line)
 //   POST { action: 'look', id, read, here, after }  -> { ok, chat, members, lines, more }       the lines after the one the screen has; read = I read up to this line, here = it is on my screen
-//   POST { action: 'leave', id }                    -> { ok }                                   it is no longer on my screen (my phone rings again for it)
+//   POST { action: 'leave', id, read }              -> { ok }                                   it is no longer on my screen (my phone rings again for it, also for a line I left unread)
 //   POST { action: 'say', id, text }                -> { ok, line, reopened, rang }             write one line (a closed conversation opens again)
 //   POST { action: 'start', people, text }          -> { ok, id, line, existed, rang }          start a conversation with these people (or use their open one)
 //   POST { action: 'reply', message, text }         -> { ok, id, line, existed, rang }          reply to a team message: a conversation with its sender
@@ -36,6 +36,7 @@ var WHY = {
   too_many: ['A conversation can have at most 30 other people.', 400],
   inactive: ['One of these people cannot be reached in the Hub (not an active person).', 400],
   other_open: ['You already have an open conversation with the same people. Your line belongs there.', 409],
+  nobody_left: ['Nobody else in this conversation can sign in to the Hub any more, so nobody would read it. Nothing was sent.', 409],
   bad: ['That request is not complete.', 400],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   own: ['This is your own message.', 400],
@@ -79,7 +80,7 @@ export async function POST(req) {
     return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, now: Date.now() });
   }
   if (action === 'leave') {
-    var lv = await leaveChat(db, me, body.id);
+    var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());
     if (!lv.ok) { return refused(lv); }
     return answer({ ok: true });
   }

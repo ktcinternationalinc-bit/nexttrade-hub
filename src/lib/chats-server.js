@@ -168,16 +168,28 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   return { ok: true, chat: chat, members: members, lines: lines, more: more };
 }
 
+// The names of these people and who of them is active in the Hub. known = false: it could not be read.
+async function teamOf(db, ids) {
+  var out = { known: false, name: {}, active: {} };
+  var u = await ask(db.from('users').select('id, name, active').in('id', ids).limit(100));
+  if (u.error || !Array.isArray(u.data)) { return out; }
+  out.known = true;
+  u.data.forEach(function (x) { if (x && x.id) { var k = String(x.id).toLowerCase(); out.name[k] = String(x.name || ''); if (isActiveUser(x)) { out.active[k] = true; } } });
+  return out;
+}
+
 // Ring the people a new line is for, and note on their member line that they were rung (so the next line does not ring them again
-// until they have read). Never rejects; gives up after CHAT_RING_WAIT_MS (the line itself is already saved).
+// until they have read). A person who is no longer active in the Hub is never rung. Never rejects; gives up after CHAT_RING_WAIT_MS (the line itself is already saved).
 async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
   var out = { people: 0, devices: 0, delivered: 0, ready: false };
   try {
     var to = whoToRing(members, me, nowMs);
+    if (!to.length) { return out; }
+    var team = (f && f.team) || await teamOf(db, [me].concat(to));
+    if (team.known) { to = to.filter(function (p) { return team.active[p] === true; }); }
     out.people = to.length;
     if (!to.length) { return out; }
-    var u = await ask(db.from('users').select('id, name').eq('id', me).limit(1));
-    var name = !u.error && (u.data || [])[0] ? String((u.data || [])[0].name || '') : '';
+    var name = team.name[String(me).toLowerCase()] || '';
     var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id }), env, { actorId: me });
     out.ready = !!r.ready; out.devices = r.devices || 0; out.delivered = r.delivered || 0;
     if (!r.ready || r.noted !== true) { return out; } // nothing was written down: the next line tries again
@@ -219,8 +231,11 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
-  var members = await membersOf(db, chat);
+  var two = await Promise.all([membersOf(db, chat), teamOf(db, chat.people || [])]);
+  var members = two[0]; var team = two[1];
   if (!members) { return { ok: false, why: 'read' }; }
+  // nobody else in it can sign in to the Hub any more: nobody would ever read the line, so it is not taken
+  if (team.known && !(chat.people || []).some(function (p) { var v = String(p).toLowerCase(); return v !== String(me).toLowerCase() && team.active[v] === true; })) { return { ok: false, why: 'nobody_left' }; }
   var reopened = false;
   var wasClosed = !!chat.closed_at;
   var again = false;
@@ -277,7 +292,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
     reopened = true;
     await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'reopened', body: '' }));
   }
-  var rang = await ringCapped(db, me, chat, members, line, env, nowMs, f, f && f.waitMs);
+  var rang = await ringCapped(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }), f && f.waitMs);
   return { ok: true, line: line, reopened: reopened, rang: rang, chat: chat.id, again: again };
 }
 
@@ -343,13 +358,31 @@ export async function replyToMessage(db, me, messageId, text, env, nowMs, key) {
 }
 
 // "It is no longer on my screen" (the person closed it, left the Hub, or walked away): the next line rings their phone again.
-// The only thing written is my own member line. Answers { ok, why }.
-export async function leaveChat(db, me, chatId) {
+// read = "I have read up to this line", as in a look. A line of somebody else that came while the conversation was on my screen did
+// not ring me; when I leave without having read it, my own phone rings for it now, so it is never missed silently.
+// Of the conversation only my own member line is written. Answers { ok, why, rang }.
+export async function leaveChat(db, me, chatId, read, env, nowMs) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
-  if (!found.chat) { return { ok: false, why: 'not_yours' }; }
-  var w = await ask(db.from(CHAT_MEMBERS).update({ seen_at: null }).eq('chat_id', found.chat.id).eq('person_id', me));
-  return w.error ? { ok: false, why: 'write' } : { ok: true };
+  var chat = found.chat;
+  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  var w = await ask(db.from(CHAT_MEMBERS).update({ seen_at: null }).eq('chat_id', chat.id).eq('person_id', me));
+  if (w.error) { return { ok: false, why: 'write' }; }
+  var nothing = { ok: true, rang: { people: 0, devices: 0, delivered: 0, ready: false } };
+  var m = await ask(db.from(CHAT_MEMBERS).select(CHAT_MEMBER_COLS).eq('chat_id', chat.id).eq('person_id', me).limit(1));
+  var mine = !m.error && (m.data || [])[0];
+  if (!mine) { return nothing; }
+  var have = lineNo(mine.read_line_id);
+  var upTo = Math.min(lineNo(read), lineNo(chat.last_line_id)); // never further than what was written
+  if (upTo > have) {
+    var r = await ask(db.from(CHAT_MEMBERS).update({ read_line_id: upTo, read_at: new Date(Number(nowMs) || Date.now()).toISOString() }).eq('chat_id', chat.id).eq('person_id', me).lt('read_line_id', upTo));
+    if (!r.error) { have = upTo; }
+  }
+  var l = await ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', have).order('id', { ascending: false }).limit(1));
+  var line = !l.error && (l.data || [])[0];
+  if (!line || !line.person_id) { return nothing; }
+  var rang = await ringCapped(db, line.person_id, chat, [Object.assign({}, mine, { seen_at: null, read_line_id: have })], line, env, nowMs, {});
+  return { ok: true, rang: rang };
 }
 
 // Close a conversation I am in. It is only marked closed (with a "closed" line that says who and when): every line stays, and

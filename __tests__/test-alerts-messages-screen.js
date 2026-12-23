@@ -213,7 +213,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('never what was typed, never a customer, never an amount', j(pushes).indexOf('blue rolls') < 0 && j(pushes).indexOf('Test Customer') < 0 && !/\$/.test(j(pushes)));
   check('each one is written in the history and opens its record', pushes.every(function (p) { var l = PA.alertLines(p, [SAM], [], DANA, T0, 'x')[0]; return l && PA.alertOpens(l.data.url) === l.data.url && l.data.url !== '/'; }) && PA.alertSubject(PA.billsPush(2)) === 'BILLS:check' && PA.alertSubject(pushes[2]) === 'TKT:' + TKT);
   var pp = PA.passedPush({ kind: 'wire_sign_1', title: 'KTC Hub · wire WP-0037 waits', body: 'Open it to sign.', url: '/?wire=' + WIRE, id: WIRE });
-  check('passed on: the same alert, and it says that nobody opened it in 2 hours', pp.title === 'KTC Hub · wire WP-0037 waits' && pp.body.indexOf('Nobody opened it in 2 hours. ') === 0 && PA.alertSubject(pp) === 'WIRE:' + WIRE && PA.alertLines(pp, [BOSS], [], null, T0, 'x')[0].data.via === 'passed');
+  check('passed on: the same alert, and it says that nobody opened it in 2 hours', pp.title === 'KTC Hub · wire WP-0037 waits' && pp.body.indexOf('Nobody opened this alert in 2 hours. ') === 0 && PA.alertSubject(pp) === 'WIRE:' + WIRE && PA.alertLines(pp, [BOSS], [], null, T0, 'x')[0].data.via === 'passed');
   check('the older alerts are written down exactly as before (no new field)', PA.alertLines(PA.ticketPush('reply', ticket(), 'Dana'), [SAM], [], DANA, T0, 'x')[0].data.via === undefined);
 
   // ─────────────────────────────────────────────────────────────────────────────────────
@@ -328,11 +328,15 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   sent = [];
   var pr = await AW.watchAlerts(pd, ENV, T0);
   var passed = rang(pd).filter(function (e) { return e.data.via === 'passed'; });
-  check('nobody opened it in 2 hours: it goes to the next person, once, and says so', pr.passed === 1 && passed.length === 1 && passed[0].person_id === BOSS && /^Nobody opened it in 2 hours\./.test(passed[0].data.body) && passed[0].data.url === '/?wire=' + WIRE && sent.length === 1, [pr, passed]);
+  check('nobody opened it in 2 hours: it goes to the next person, once, and says so', pr.passed === 1 && passed.length === 1 && passed[0].person_id === BOSS && /^Nobody opened this alert in 2 hours\./.test(passed[0].data.body) && passed[0].data.url === '/?wire=' + WIRE && sent.length === 1, [pr, passed]);
   NOW = T0 + 10 * MIN; pr = await AW.watchAlerts(pd, ENV, NOW); NOW = T0 + 5 * HOUR; var pr2 = await AW.watchAlerts(pd, ENV, NOW); NOW = T0;
   check('ten minutes later, and five hours later: not again', pr.passed === 0 && pr2.passed === 0 && rang(pd).length === 2);
   pd = await passHub(125); var two = await Promise.all([AW.watchAlerts(pd, ENV, T0), AW.watchAlerts(pd, ENV, T0)]);
   check('two jobs in the same moment: it rings once', two[0].passed + two[1].passed === 1 && rang(pd).length === 2);
+  // at night no phone rings: what waits then goes out at 8 AM
+  var nd = hub(); var nine = Date.parse('2026-12-17T02:05:00Z'); NOW = nine; nd.tables.wire_packages = [wire({ updated_at: iso(nine) })]; rule(nd, 'wire_sign_1', { people: [SAM], next_people: [BOSS] }); await RS.ringWireSigners(nd, wire(), 1, KIM, ENV, NOW);
+  NOW = nine + 125 * MIN; var n1 = await AW.watchAlerts(nd, ENV, NOW); NOW = Date.parse('2026-12-17T13:04:00Z'); var n2 = await AW.watchAlerts(nd, ENV, NOW); NOW = T0;
+  check('rung at 9:05 PM, nobody opened it: nothing at 11:10 PM, the next person at 8 AM', n1.passed === 0 && n1.note === 'night' && n2.passed === 1 && rangTo(nd) === 'Boss,Sam', [n1, n2, rangTo(nd)]);
   pd = await passHub(110);
   check('110 minutes: not yet', (await AW.watchAlerts(pd, ENV, T0)).passed === 0);
   pd = await passHub(125); pd.tables.hub_loop_events.push({ id: ++pd.ids.ev, subject: 'WIRE:' + WIRE, kind: 'opened', person_id: SAM, data: {}, at: iso(T0 - HOUR) });
@@ -379,6 +383,11 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   bd = hub(); rule(bd, 'bill_check', { is_on: false, people: [KIM] }); bd.tables.vendor_bills = [bill(1, HOUR)]; await AW.watchAlerts(bd, ENV, T0);
   check('OFF: nothing', rang(bd).length === 0);
 
+  var bp = async function (o, unreadable) { var d = hub(); rule(d, 'bill_check', { people: [KIM], next_people: [REX], on_since: iso(T0 - DAY), next_since: iso(T0 - DAY) }); d.tables.vendor_bills = [bill(1, 4 * HOUR)];
+    NOW = T0 - 125 * MIN; await AW.watchAlerts(d, ENV, NOW); NOW = T0; Object.assign(d.tables.vendor_bills[0], o || {}); if (unreadable) { var f = d.from; d.from = function (x) { if (x === 'vendor_bills') { throw new Error('not now'); } return f(x); }; } await AW.watchAlerts(d, ENV, T0); return rangTo(d); };
+  var bps = [await bp(), await bp({ validation_status: 'validated' }), await bp({ disputed: true }), await bp({}, true)];
+  check('nobody opened the alert about the bills: the next person hears it only while a bill still waits', bps[0] === 'Kim,Rex' && bps[1] === 'Kim' && bps[2] === 'Kim' && bps[3] === 'Kim', bps);
+
   console.log('\n   Late tickets');
   var ld = hub(); rule(ld, 'ticket_late', { people: [REX], on_since: iso(T0 - 3 * DAY) });
   ld.tables.tickets = [ticket({ due_date: '2026-12-15' }), ticket({ id: TKT2, ticket_number: 'TKT-0413', due_date: '2026-12-01' }), ticket({ id: uid('5'), due_date: '2026-12-15', is_private: true }), ticket({ id: uid('6'), due_date: '2026-12-16' })];
@@ -393,6 +402,13 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   ld = hub(); rule(ld, 'ticket_late', { people: null }); for (var li = 0; li < 27; li++) { ld.tables.tickets.push(ticket({ id: '30000000-0000-4000-8000-0000000000' + (10 + li), due_date: '2026-12-15' })); }
   l1 = await AW.watchAlerts(ld, ENV, T0); l2 = await AW.watchAlerts(ld, ENV, T0 + 10 * MIN);
   check('27 at once: 20 now, the other 7 ten minutes later', l1.late === 20 && l2.late === 7);
+
+  // a slow phone service: nothing new is begun near the end, so nothing is written down as rung that never rang
+  var realNow = Date.now; var slow = 0; ld = hub(); rule(ld, 'ticket_late', { people: null }); for (li = 0; li < 5; li++) { ld.tables.tickets.push(ticket({ id: '40000000-0000-4000-8000-0000000000' + (10 + li), due_date: '2026-12-15' })); }
+  var realFrom = ld.from; ld.from = function (x) { if (x === 'hub_push_subscriptions') { slow += 10000; } return realFrom(x); }; Date.now = function () { return realNow() + slow; };
+  l1 = await AW.watchAlerts(ld, ENV, T0); Date.now = realNow; var marked = ld.tables.hub_alert_marks.length; ld.from = realFrom; l2 = await AW.watchAlerts(ld, ENV, T0 + 10 * MIN);
+  check('each ring takes 10 seconds: it stops beginning new ones after 25, and the others ring in the next run', l1.late >= 2 && l1.late < 5 && marked === l1.late && l1.late + l2.late === 5 && rang(ld).length === 5, [l1, marked, l2]);
+  check('the job has the time: the route may run 60 seconds, the alerts answer after 45 and begin nothing after 25', AW.WATCH_WAIT_MS === 45000 && AW.WATCH_START_MS === 25000 && /export var maxDuration = 60;/.test(rd('src/app/api/reminders/dispatch/route.js')));
 
   console.log('\n   The reminders come first');
   var bdb = hub(); rule(bdb, 'bill_check', { people: [KIM] }); bdb.tables.vendor_bills = [bill(1, HOUR)]; bdb.from = function () { throw new Error('the database is down'); };
