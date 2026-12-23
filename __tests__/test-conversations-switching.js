@@ -142,6 +142,25 @@ async function press() { view().onSend(); await settle(); }
   mark('not-sent-open').props.onClick(); await settle();
   check('"Open it" shows the new conversation as it was: the person, the words, the reason', comp('ChatNewView').props.picked[SAM] === true && comp('ChatNewView').props.text === 'A first line' && /could not be started/.test(comp('ChatNewView').props.error));
 
+  await fresh(); await open(A); await type('Important words'); hold = { action: 'say' }; await press(); hold.no(new Error('x')); await settle(); await open(B);
+  check('it failed while it showed, then another conversation is opened: nothing in the other box, and Messages says it was not sent', view().text === '' && /to Sam was not sent/.test(words(mark('not-sent'))));
+  await open(A);
+  check('back again: the words and the reason are there', view().text === 'Important words' && /could not be sent/.test(view().error) && !mark('not-sent'), view().text);
+  await fresh(); await open(A); await type('half written'); await open(B); check('words that were only typed stay with their conversation too, with no notice', view().text === '' && !mark('not-sent'));
+  await type('for Lee'); await open(A); var backA = view().text; await open(B);
+  check('each conversation keeps its own', backA === 'half written' && view().text === 'for Lee', [backA, view().text]);
+
+  var THERE = { ok: false, why: 'other_open', other: B, error: 'x' };
+  await fresh(); await open(A); await type('Line for Sam'); hold = { action: 'say' }; await press(); await open(B); hold.ok(THERE); await settle();
+  check('the line belongs in the conversation that shows already: it is put in its box, with the reason', view().text === 'Line for Sam' && /already have an open conversation/.test(view().note) && !mark('not-sent'));
+  await fresh(); await open(B); await type('First lost line'); hold = { action: 'say' }; await press(); await open(A); hold.no(new Error('x')); await settle();
+  await type('Second line'); hold = { action: 'say' }; await press(); hold.ok(THERE); await settle();
+  check('two lines meet in one box: none of them is lost', view().chat.id === B && /First lost line/.test(view().text) && /Second line/.test(view().text) && !mark('not-sent'), view().text);
+
+  await fresh(); await open(A); await type('Pay the driver'); hold = { action: 'say' }; await press(); var h1 = hold; hub[A].lines.push(line(A, ME, 'Pay the driver'));
+  fire('pointermove'); await later(15000); h1.no(new Error('timeout')); await settle();
+  check('the line already shows when its answer is lost: the words do not come back, so it cannot be sent twice', view().text === '' && view().error === '' && view().lines.filter(function (l) { return l.body === 'Pay the driver'; }).length === 1, view().text);
+
   console.log('\n2. A line that came after the person walked off');
   await fresh(); await open(A); fire('pointermove'); await later(6000);
   var before = hub[A].lines[0].id;
@@ -163,6 +182,11 @@ async function press() { view().onSend(); await settle(); }
   document.visibilityState = 'hidden'; fire('visibilitychange'); await settle();
   check('the phone locks by itself with a line nobody touched: leaving does not call it read', !!last('leave', A) && !(Number(last('leave', A).read) >= unseen.id), last('leave', A));
 
+  await fresh(); await open(A); await type('Did it leave?'); await press(); await later(20000); var yes = line(A, SAM, 'Yes'); hub[A].lines.push(yes); await later(8000);
+  document.visibilityState = 'hidden'; fire('visibilitychange'); await settle();
+  check('the person reads the answer without touching and locks the phone themself: it is read, and their phone does not ring', last('leave', A).read === yes.id, last('leave', A));
+  check('put away by hand = hidden within 29 seconds of a touch, with the line on the screen for 2 seconds', CH.putAway(1000, 20000, 29000) && !CH.putAway(1000, 20000, 30000) && !CH.putAway(1000, 27500, 29000));
+
   console.log('\n3. The first reading failed');
   await fresh(); hold = { action: 'open' }; HC.openChatHere(A); await settle(); hold.no(new Error('x')); await settle(); calls = []; await later(12000);
   check('the retry reads the conversation in full, not only its newest lines', calls.filter(function (c) { return c.action === 'open' && c.id === A; }).length === 1 && !!view());
@@ -171,6 +195,16 @@ async function press() { view().onSend(); await settle(); }
   check('a hidden Hub does not ask', !calls.some(function (c) { return c.action === 'open' || c.action === 'look'; }));
   document.visibilityState = 'visible'; fire('visibilitychange'); await settle();
   check('back in sight: it is read at once', !!view() && view().chat.id === A);
+
+  await fresh(); hold = { action: 'open' }; HC.openChatHere(A); await settle(); calls = []; await later(15000);
+  check('the first reading never gets an answer: for 20 seconds the Hub waits', calls.filter(function (c) { return c.action === 'open' || c.action === 'look'; }).length === 0 && !view());
+  await later(8000);
+  check('then it is asked again, once, and the conversation shows', calls.filter(function (c) { return c.action === 'open'; }).length === 1 && !!view() && view().chat.id === A);
+  await fresh(); await open(A); await later(5000); document.visibilityState = 'hidden'; fire('visibilitychange'); await later(70000); hold = { action: 'open' }; document.visibilityState = 'visible'; fire('visibilitychange'); await settle();
+  hub[A].lines.push(line(A, SAM, 'new since')); await later(26000);
+  check('the same after a long sleep: new lines show again', view().lines.some(function (l) { return l.body === 'new since'; }));
+  await fresh(); var plain = answer; answer = function (b) { return b.action === 'open' ? { ok: false, why: 'not_yours' } : plain(b); }; HC.openChatHere(A); await settle(); calls = []; await later(90000); answer = plain;
+  check('a conversation that is not mine is not asked for again and again', calls.filter(function (c) { return c.action !== 'list'; }).length === 0, calls);
 
   console.log('\n4. Remind me later, and the room under the clock');
   HC.forgetChats(); hooks = []; timers = []; on = {};
