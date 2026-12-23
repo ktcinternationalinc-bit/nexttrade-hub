@@ -179,7 +179,7 @@ test('In Process within 12 hours and by the loading hour, and it waits for the d
   assert.deepEqual(done({inProcess:null,deposit:change(yes,['2026-12-15','12:00','no'],['2026-12-16','06:00','yes'])}).slice(0,2),[['2026-12-15',96],['2026-12-16',88]],'paid: a new clock of 12 hours');
   assert.deepEqual(done({inProcess:null,deposit:change(yes,['2026-12-15','12:00','no'])}),[['2026-12-15',96],['2026-12-21',70]],'still not paid: late again only at the loading hour');
   assert.deepEqual(done({deposit:change(['2026-12-14','09:00','no'],['2026-12-15','18:00','yes'])}),[['2026-12-15',100]],'done while the customer had not paid');
-  assert.equal(q.orderItems({load:mid,deposit:change(yes,['2026-12-14','20:00','no']),orange:[]},{...rule,hours:0},at('2026-12-22')).length,1,'no time at all: still an answer, never an endless walk');
+  assert.equal(q.orderItems({load:change(['2026-12-14','09:00',''],['2026-12-15','11:00','2026-12-21 09:00']),deposit:change(yes,['2026-12-15','11:00','no']),orange:[]},{...rule,hours:0},at('2026-12-22')).length,1,'no time at all: still an answer, never an endless walk');
   const undated={load:change(['2026-12-22','09:00',''],['2026-12-29','08:00','2026-12-29']),inProcess:at('2026-12-29','17:00')};
   assert.deepEqual(run(undated,rule,now),[['2026-12-29',100]],'no hour typed gives the whole day');
 });

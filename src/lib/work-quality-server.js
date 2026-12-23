@@ -194,14 +194,27 @@ export function withWarnings(load,warnings) {
     .map(w=>({at:Date.parse(w.first_seen_at),value:w.scheduled.slice(0,16)})).sort((a,b)=>a.at-b.at);
   return [...early,...(load||[])].filter((s,i,all)=>!i || s.value!==all[i-1].value);
 }
+// When the Hub last looked at the orders. Asked before the records are read, so none of them can be older than it by accident.
+async function lastLook(db) {
+  const {data,error}=await db.from('work_order_looks_32').select('seen_at').order('seen_at',{ascending:false}).limit(1);
+  if(error || !Array.isArray(data)) throw error || Error('Unreadable');
+  return time(data[0]?.seen_at);
+}
+// Did the Hub see the box "Customer Email and all paperwork completed" of this order, with an answer or empty? Only then can an empty box
+// be a miss. sent = the Warehouse sends this box at all: then no answer is an empty box, also when the hour of shipping is not sure
+// (unverified). A record that missed the last look may be over by now.
+export function papersSeen(delivery,{sent,look}) {
+  if(!delivery || (look!=null && time(delivery.seen_at)<look)) return false;
+  return ['yes','no','na'].includes(delivery.doc_value) || ['pending','overdue'].includes(delivery.doc_state) || (sent && delivery.doc_state==='unverified');
+}
 async function orderFacts(db) {
-  const [rows,delivery,index,invoices,warnings]=await once('orders',()=>Promise.all([
+  const [look,rows,delivery,index,invoices,warnings]=await once('orders',async ()=>[await lastLook(db),...await Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
-    readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_value,invalidated').order('order_id')),
+    readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,seen_at,doc_state,doc_value,invalidated').order('order_id')),
     readAll(()=>db.from('warehouse_reference_index_24').select('order_id,release').order('order_id')),
     readAll(()=>db.from('accounting_invoices').select('id,release_number,po_so_number,record_status,created_at').gte('created_at','2026-06-01').order('id')),
     readAll(()=>db.from('order_alerts').select('order_id,first_seen_at,scheduled:payload->>scheduled').eq('source','nextrade-live').gte('first_seen_at',ordersSince).order('id'))
-  ]));
+  ])]);
   // An invoice that was cancelled and made again keeps the day of the first one.
   const made=new Map(), releaseOf=new Map(), live=new Set();
   for(const i of invoices) {
@@ -219,9 +232,11 @@ async function orderFacts(db) {
     if(!facts.has(id)) facts.set(id,{});
     (facts.get(id)[r.fact]??=[]).push({at:Date.parse(r.seen_at),value:r.value});
   }
+  const sent=delivery.some(d=>d.doc_state==='pending' || d.doc_state==='overdue');
   const orders=[...facts].map(([id,f])=>{
     const release=String(releases.get(id)||'').trim().slice(0,24), warned=warnings.filter(w=>String(w.order_id)===id);
-    return buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null);
+    return {...buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null),
+      papersUnseen:!papersSeen(papers.get(id),{sent,look})};
   });
   return {orders,releaseOf};
 }
@@ -272,9 +287,10 @@ async function billFacts(db) {
 }
 
 // A wire belongs to its planned day and to its own number, signed or not. Wires that were stopped, turned back or only written down later stay out.
+// All wires and all their date changes are read (some ten a month): a wire can be entered long before the day it is planned for.
 const wireRecords=db=>once('wires',()=>Promise.all([
-  readAll(()=>db.from('wire_packages').select('id,seq,planned_send_date,created_at,signoff1_at,signoff2_at,cancelled_at,reversed_at,after_the_fact').gte('created_at','2026-11-01').order('id')),
-  readAll(()=>db.from('hub_audit_log').select('id,at,entity_id,action,details').in('action',['wire_date_changed','wire_package_updated']).gte('at','2026-11-01').order('at').order('id'))
+  readAll(()=>db.from('wire_packages').select('id,seq,planned_send_date,created_at,signoff1_at,signoff2_at,cancelled_at,reversed_at,after_the_fact').order('id')),
+  readAll(()=>db.from('hub_audit_log').select('id,at,entity_id,action,details').in('action',['wire_date_changed','wire_package_updated']).order('at').order('id'))
 ]));
 // The day a wire had to be approved: a date can be moved until it has passed. A day before the first signature was there is nobody's miss.
 export function wireDay(wire,moves) {
@@ -374,8 +390,9 @@ function ruleItems(task,rule,facts,rows,now) {
     }
   } else if(rule.starts==='wire_planned') {
     for(const w of facts.wires||[]) {
+      // The day ends at midnight: an approval at midnight itself belongs to the next day.
       const due=dayEnd(w.day), open=w.done==null || w.done>now;
-      add(w.ref,w.label,{start:w.signed,due,done:open ? null : w.done},open && due>now ? [] : [[w.day,!open && w.done<=due ? 100 : 0]],open ? {by:due,url:w.url} : {});
+      add(w.ref,w.label,{start:w.signed,due,done:open ? null : w.done},open && due>now ? [] : [[w.day,!open && w.done<due ? 100 : 0]],open ? {by:due,url:w.url} : {});
     }
   } else {
     const people=new Set(rule.people.map(p=>p.id)), unread=(rule.kinds||[]).some(warehouseKind) && rule.people.some(p=>facts.blind?.has(p.id));
