@@ -71,6 +71,9 @@ const [ADA,BEN,NOBODY]=[1,2,7].map(n=>'00000000-0000-4000-8000-'+String(n).padSt
   assert.deepEqual([await rows('select * from public.work_order_facts_32 order by 1,2,3'),await rows('select * from public.work_order_looks_32')],[saved,looks]);
   assert.equal(await look(10,[order(41,{stage:'preload'})]),1,'an order that left the list ends'); assert.equal(await look(5,[]),1);
   await assert.rejects(look(45,[])); await assert.rejects(look(-5,[])); await assert.rejects(look(1,{})); checks+=13;
+  // The three names of the owner's own alerts are kept, any other name is dropped. An order that never sends them reads the same.
+  assert.equal(await look(4,[{id:77,facts:{stage:'shipped',queue:'2',te:'1',boxes:'x',ended:'',other:'1'}}]),5);
+  assert.deepEqual((await rows('select fact,value from public.work_order_facts_32 where order_id=77 order by fact')).map(r=>r.fact+'='+r.value),['boxes=x','ended=','queue=2','stage=shipped','te=1']); checks+=2;
   await assert.rejects(as('service_role',()=>rows('insert into public.work_order_looks_32 values(now())')),e=>e.code==='42501');
   await assert.rejects(as('service_role',()=>rows(`insert into public.work_order_facts_32 values(1,'stage',now(),'x')`)),e=>e.code==='42501');
 

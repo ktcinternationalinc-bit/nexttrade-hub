@@ -51,7 +51,8 @@ create table public.work_mistakes_32(
 );
 create table public.work_order_facts_32(
   order_id bigint not null check(order_id>0),
-  fact text not null check(fact in ('stage','load','deposit','orange','left','sip','ship','shipday','ended')),
+  -- queue, te and boxes (order queue lines, open T&E, open after-loading boxes) are for the owner's own alerts, a later build
+  fact text not null check(fact in ('stage','load','deposit','orange','left','sip','ship','shipday','ended','queue','te','boxes')),
   seen_at timestamptz not null,
   value text not null check(char_length(value)<=48),
   primary key(order_id,fact,seen_at)
@@ -158,7 +159,7 @@ begin
   left join lateral (select l.seen_at,l.value from public.work_order_facts_32 l
     where l.order_id=x.id and l.fact=f.key order by l.seen_at desc limit 1) last on true
   where x.id>0 and f.value is not null
-    and f.key in ('stage','load','deposit','orange','left','sip','ship','shipday','ended')
+    and f.key in ('stage','load','deposit','orange','left','sip','ship','shipday','ended','queue','te','boxes')
     and (last.seen_at is null or (last.seen_at<p_seen and last.value is distinct from left(f.value,48)))
   on conflict do nothing;
   get diagnostics n=row_count;
