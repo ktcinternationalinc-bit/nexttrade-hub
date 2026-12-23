@@ -13,6 +13,7 @@
 // Pure functions: no file, no network, no storage. SWC-safe: var + string concatenation.
 import { statementLines } from './pdf-statement';
 import { readUsStatementText } from './us-bank-statement-pdf';
+import { pncStatementSummary } from './pnc-statement-summary';
 
 export var STATEMENT_BANKS = [
   ['chase', 'Chase', /jpmorgan chase|chase\.com|\bchase\b/i],
@@ -337,7 +338,7 @@ function finish(seg, lastFour, kind, layout) {
 }
 
 // pages = [[{ str, x, y, w }]] (pdf.js text items, y up = higher). Never throws.
-export function readStatement(pages) {
+export function readStatement(pages, options) {
   var result = { bank: null, bankName: null, accounts: [], warnings: [] };
   try {
     var raw = statementLines(pages);
@@ -375,7 +376,18 @@ export function readStatement(pages) {
     // 2) sections / columns, per account
     order.forEach(function (four) {
       var seg = readSegment(preamble.concat(byFour[four]), isCard, docPeriod);
-      result.accounts.push(finish(seg, four, kind, 'sections'));
+      var account = finish(seg, four, kind, 'sections');
+      // The transaction reader checks the original segment itself, including conflicting balances.
+      if (!isCard && result.bank === 'pnc' && order.length === 1 && !(options && options.forImport)) {
+        var summary = pncStatementSummary(raw, pages.length, account, parseMoney);
+        if (summary) {
+          // Keep the printed period and rows even when a balance needs manual review.
+          account.opening = summary.error ? null : summary.opening;
+          account.closing = summary.error ? null : summary.closing;
+          account.checked = !summary.error;
+        }
+      }
+      result.accounts.push(account);
     });
     if (result.accounts.length > 1) { result.warnings.push('This PDF holds ' + result.accounts.length + ' accounts. Pick the one for this statement (matched by its last 4 digits).'); }
     result.accounts.forEach(function (a) {

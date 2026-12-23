@@ -5,7 +5,8 @@ import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { notifyClientAssigned, notifyFollowUp, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
 import EmailComposer from './EmailComposer';
-import CrmActivityPanel, { CrmClientHistory } from './CrmActivityPanel'; // v55.83-RJ
+import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap } from './CrmActivityPanel'; // v55.83-RJ
+import { crmAuthorName } from '../lib/crm-people-ids';
 import { fE, fmt } from '../lib/utils';
 
 const DEFAULT_CATEGORIES = ['Pool', 'Leather'];
@@ -23,6 +24,8 @@ const PIPELINE_STAGES = [
 
 export default function CRMTab({ toast, customers, invoices, user, userProfile, users, onReload, isAdmin, onSelectInvoice, lang, modulePerms, initialClient }) {
   const myId = userProfile?.id;
+  const people = usePeopleMap(myId);
+  const author = id => crmAuthorName(users, people.map, id);
   // v55.52 — Active users only, for assignee dropdowns. `users` (full list)
   // remains available for resolving historical assigned-rep names of
   // deactivated teammates so existing records still display correctly.
@@ -262,7 +265,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   const handleAddNote = async () => {
     if (!f.noteText || !sel) return;
     try {
-      await dbInsert('client_notes', { customer_id: sel.id, note_text: f.noteText }, myId);
+      await dbInsert('client_notes', { customer_id: sel.id, note_text: f.noteText, created_by: myId || null }, myId);
       await logActivity(myId, 'Added note to client: ' + sel.name, 'crm');
       if (sel.assigned_rep && sel.assigned_rep !== myId) {
         const { notify } = await import('../lib/notify');
@@ -315,7 +318,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       await dbUpdate('customers', client.id, { pipeline_stage: newStage }, myId);
       const stageName = PIPELINE_STAGES.find(s => s.v === newStage)?.l || newStage;
       await logActivity(myId, 'Pipeline: ' + (client.name_en || client.name) + ' → ' + stageName, 'crm');
-      await dbInsert('client_notes', { customer_id: client.id, note_text: '📊 Pipeline stage changed: ' + oldStage + ' → ' + newStage + ' by ' + (users?.find(u => u.id === myId)?.name || '') }, myId);
+      await dbInsert('client_notes', { customer_id: client.id, note_text: '📊 Pipeline stage changed: ' + oldStage + ' → ' + newStage, created_by: myId || null }, myId);
       if (client.assigned_rep && client.assigned_rep !== myId) notifyCRMStatus([client.assigned_rep], client.name, stageName, myId);
       if (sel && sel.id === client.id) { setSel({...sel, pipeline_stage: newStage}); loadClientData({...sel, pipeline_stage: newStage}); setHistKey(k => k + 1); }
       onReload();
@@ -343,7 +346,9 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       </div>
 
       {/* v55.83-RJ (Max, Nov 9 11:16) — added & updated by period, open by default */}
-      <CrmActivityPanel customers={customers.filter(c => isAdmin || !c.restricted)} users={users} lang={lang} isAdmin={isAdmin} canSeeContact={canSeeContact} onOpen={loadClientData} />
+      <CrmPeopleContext.Provider value={people}>
+        <CrmActivityPanel customers={customers.filter(c => isAdmin || !c.restricted)} users={users} lang={lang} isAdmin={isAdmin} canSeeContact={canSeeContact} onOpen={loadClientData} />
+      </CrmPeopleContext.Provider>
 
       {/* Pipeline Visual */}
       <div className="bg-white rounded-2xl p-4 mb-4 border border-slate-100 shadow-sm">
@@ -478,7 +483,6 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
           const owed = invs.reduce((a,i) => a + Number(i.outstanding||0), 0);
           const lastNote = getLastNote(c.id);
           const lastOrder = getLastOrder(c);
-          const noteUser = lastNote ? users?.find(u => u.id === lastNote.created_by) : null;
           const stage = PIPELINE_STAGES.find(s => s.v === (c.pipeline_stage || 'lead'));
           const rep = users?.find(u => u.id === c.assigned_rep);
           const showSales = canSeeSales(c);
@@ -522,7 +526,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
 
                 {/* v55.83-RJ — when this client was added, and by whom */}
                 <div className="text-[10px] mb-1.5" style={{ color: '#64748b' }}>
-                  {'➕ Added ' + (c.created_at ? fmtET(c.created_at, 'shortdate') : '—') + ((users?.find(u => u.id === c.created_by)?.name) ? ' by ' + users.find(u => u.id === c.created_by).name : '')}
+                  {'➕ Added ' + (c.created_at ? fmtET(c.created_at, 'shortdate') : '—') + ' by ' + author(c.created_by)}
                   {c.updated_at ? ' · ✏ ' + fmtET(c.updated_at, 'shortdate') : ''}
                 </div>
                 {/* Footer */}
@@ -540,7 +544,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
                     {lastNote ? (
                       <div className="text-[9px] text-slate-500">
                         {fmtET(lastNote.created_at, 'shortdate')}
-                        {noteUser && <span className="ml-0.5 text-blue-400">{noteUser.name}</span>}
+                        <span className="ml-0.5 text-blue-400">{author(lastNote.created_by)}</span>
                       </div>
                     ) : (
                       <span className="text-[9px] text-red-400 font-medium">No notes</span>
@@ -672,7 +676,9 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
         )}
       </div>
       {/* v55.83-RJ — added (date + who), last update, and every change with its date */}
-      <CrmClientHistory client={sel} users={users} canSeeContact={canSeeContact} reloadKey={histKey} />
+      <CrmPeopleContext.Provider value={people}>
+        <CrmClientHistory client={sel} users={users} canSeeContact={canSeeContact} reloadKey={histKey} />
+      </CrmPeopleContext.Provider>
       {canSeeSales(sel) ? (
         <div className="grid grid-cols-4 gap-2 mb-3">
           <div className="bg-blue-50 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500">Sales</div><div className="text-sm font-bold text-blue-600">{fE(totalSales)}</div></div>
@@ -753,12 +759,11 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
         <div className="bg-white rounded-xl p-4 mb-3 border border-slate-200">
           <h4 className="text-sm font-bold mb-2">Notes / ملاحظات ({notes.length})</h4>
           {notes.map(n => {
-            const noteUser = users?.find(u => u.id === n.created_by);
             return (
               <div key={n.id} className="py-2 border-b border-slate-50">
                 <div className="text-xs">{n.note_text}</div>
                 <div className="text-[10px] text-slate-500 mt-1">
-                  {noteUser && <span className="font-semibold text-blue-500 mr-1">{noteUser.name}</span>}
+                  <span className="font-semibold text-blue-500 mr-1">{author(n.created_by)}</span>
                   {fmtET(n.created_at, 'datetime')}
                 </div>
               </div>

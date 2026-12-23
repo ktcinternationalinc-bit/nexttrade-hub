@@ -40,6 +40,14 @@ export const BUILD_HISTORY = [
     { superAdminOnly: true, text: 'For the owner only: left menu → Set-up → Alerts & messages → 1 · Your own alerts → + New alert. Before you save, it shows which orders are late right now; those are sent only when you tick that. You can change, switch off or take out an alert at any time, and Show the changes says who changed what.' },
     { superAdminOnly: true, text: 'How. One new add-only table, hub_own_alerts (sql/v55-83-AIP-own-alerts.sql); nothing that was there is changed. The clocks are the ones of Tasks and rules. “Nothing in the order queue” starts by itself when the Warehouse sends the number of order queue lines (orders[].queue_lines).' }
   ] },
+  { version: 'v55.83-AIR', date: '2026-12-23', label: 'Phone extensions, statements and CRM notes', items: [
+    'During a call, tap or type the extension, * or #. The keypad shows how many tones you sent.',
+    'Reconcile reads opening and closing balances on PNC business statements. A missing PDF warning stays separate from the month’s reconciliation status.',
+    'Bank rules show how many lines changed and warn you if an update failed. CRM records who wrote new notes and labels older notes with no recorded author.',
+    'أثناء المكالمة، اضغط أو اكتب رقم التحويلة أو * أو #. تعرض لوحة الأرقام عدد النغمات المرسلة.',
+    'تقرأ التسوية رصيد أول وآخر المدة في كشوف حسابات الأعمال من PNC. يظهر تنبيه الملف المفقود بجانب حالة تسوية الشهر.',
+    'تعرض قواعد البنك عدد الحركات المعدّلة وتنبهك عند فشل أي تحديث. يسجل النظام كاتب ملاحظات العملاء الجديدة ويوضح إن كان اسم كاتب ملاحظة قديمة غير مسجل.',
+  ] },
   { version: 'v55.83-AIM', date: '2026-12-23', label: 'Work grades: one Quality grade, clear tasks with deadlines, and report cards', items: [
     'From December 14, 2026 the work grade has four parts: Attendance 35%, Productivity 30%, Efficiency 10% and Quality 25%. Quality takes the place of the separate timeliness, quality and accuracy grades. Periods that end before December 14 keep the old rules.',
     'Tickets: an open ticket updated that day gets 100. Updated within the last two workdays gets 85. Every silent workday after that costs 25 points, and every workday past the due date costs 20. Without a due date the time is 1 workday for Critical, 3 for High, 5 for Medium and 10 for Low.',

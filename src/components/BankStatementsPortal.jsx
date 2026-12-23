@@ -16,7 +16,7 @@ import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statement-reader';
 import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
-import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
+import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, STATUS_LABELS, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { todayET } from '../lib/et-time';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped, assignBatchAccount, isMissingStatementPdf } from '../lib/statement-multi';
@@ -552,7 +552,7 @@ function StatementDownloads({ grid }) {
 }
 
 function Legend() {
-  var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'PDF present · needs reconciliation'], ['none', 'Outside reporting period or not yet due'], ['archive', '2025 KTC archive reconciliation']];
+  var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'Needs reconciliation'], ['none', 'Outside reporting period or not yet due'], ['archive', '2025 KTC archive reconciliation']];
   return <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '10px 0 4px', fontSize: 12, color: C.dim }}>
     {items.map(function (i) { return <span key={i[0]}><span style={Object.assign(block(STATUS_COLOR[i[0]]), { minWidth: 14, textAlign: 'center' })}>{STATUS_MARK[i[0]] || ' '}</span>{i[1]}</span>; })}
     <span><span style={Object.assign(block(C.amber), { color: '#000', fontSize: 9 })}>RECHECK</span>under a month: the new PDF does not agree with the 2025 archive (the archive stays reconciled; hover for the difference)</span>
@@ -627,10 +627,20 @@ function Grid(props) {
                 var click = c.id ? function () { props.onOpen(c.id); } : (c.status === 'none' && rights.upload && r.source !== 'archive' ? function () { props.onEmpty(r.company, r.key, ym); } : null);
                 var sel = c.id && c.id === props.openId;
                 var MonthControl = click ? 'button' : 'div';
+                var onlyMissing = c.missingPdf && c.status === 'none';
+                var basis = c.status === 'reconciled' ? c.basis : null;
+                var mark = basis === 'archive' ? 'A✓' : basis === 'wave' ? 'W✓' : basis === 'note' ? 'N✓' : STATUS_MARK[c.status];
+                var label = (click ? (c.id ? 'View statement' : 'Add statement') + ' for ' : '') +
+                  lastFourLabel(r.last_four) + ' in ' + monthLabel(ym) + ', ' + (STATUS_LABELS[basis] || STATUS_LABELS[c.status]) +
+                  (c.count > 1 ? ', ' + c.count + ' statements' : '') + (c.missingPdf ? ', PDF missing' : '');
                 return <td key={ym} title={c.title} style={{ padding: 2, borderBottom: '1px solid ' + C.line }}>
-                  <MonthControl type={click ? 'button' : undefined} onClick={click || undefined} aria-label={click ? (c.id ? 'View statement' : 'Add statement') + ' for ' + lastFourLabel(r.last_four) + ' in ' + monthLabel(ym) + (c.missingPdf ? ', PDF missing' : '') : undefined} style={{ display: 'block', width: '100%', border: 0, padding: 0, cursor: click ? 'pointer' : 'default', background: c.missingPdf ? '#facc15' : c.status === 'reconciled' && c.basis === 'note' ? C.amber : STATUS_COLOR[c.status], color: c.missingPdf ? '#111827' : c.status === 'reconciled' && c.basis === 'note' ? '#000' : '#fff', fontWeight: 700, fontSize: c.missingPdf ? 14 : 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : undefined }}>
-                    {!c.missingPdf && (c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : c.status === 'reconciled' && c.basis === 'wave' ? 'W✓' : c.status === 'reconciled' && c.basis === 'note' ? 'N✓' : STATUS_MARK[c.status])}{!c.missingPdf && c.count > 1 ? '×' + c.count : ''}
-                    {c.missingPdf && <span aria-label="PDF missing" style={{ color: '#111827', fontWeight: 900, paddingLeft: 2 }}>?</span>}
+                  <MonthControl type={click ? 'button' : undefined} role={click ? undefined : 'img'} onClick={click || undefined} aria-label={label}
+                    style={{ display: 'block', width: '100%', border: 0, padding: 0, cursor: click ? 'pointer' : 'default',
+                      background: onlyMissing ? '#facc15' : basis === 'note' ? C.amber : STATUS_COLOR[c.status],
+                      color: onlyMissing ? '#111827' : basis === 'note' ? '#000' : '#fff', fontWeight: 700, fontSize: onlyMissing ? 14 : 11,
+                      textAlign: 'center', whiteSpace: 'nowrap', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : undefined }}>
+                    {mark}{c.count > 1 ? '×' + c.count : ''}
+                    {c.missingPdf && <span aria-label="PDF missing" style={{ color: '#111827', background: '#facc15', fontWeight: 900, marginLeft: onlyMissing ? 0 : 3, padding: '1px 3px' }}>?</span>}
                   </MonthControl>
                   {c.note && <div data-recheck="1" style={{ background: C.amber, color: '#000', fontWeight: 800, fontSize: 9, textAlign: 'center', height: 11, lineHeight: '11px' }}>RECHECK</div>}
                 </td>;

@@ -8,6 +8,7 @@
 // accountant fence), so the screen does not offer rules to them (the accountant route's scope says who may: rulesFlags).
 // Pure: safe in the browser and in tests. SWC-safe: var + string concatenation.
 import { learnMatchText } from './company-rule-learn';
+import { ruleApplicationFeedback } from './expense-rule-feedback';
 import { PHRASE_MATCH, ALL_KEYWORDS_MATCH, ANY_KEYWORD_MATCH, isKeywordMatch, parseRuleMatch, ruleMatchLabel } from './bank-rule-match';
 
 export var KTC_RULES_URL = '/api/accounting/expense-rules';
@@ -144,6 +145,8 @@ export function ieRuleLostReadback(company, form, call) {
 // the plain answer after a save
 export function ieRuleSavedWords(company, answer, fromLine) {
   if (company === 'ktc') {
+    var feedback = ruleApplicationFeedback(answer && answer.applied_now, 'Rule saved.');
+    if (feedback.warning) return feedback.text;
     var n = answer && answer.applied_now ? Number(answer.applied_now.applied) || 0 : 0;
     return 'Rule saved. It filled ' + n + ' KTC bank line' + (n === 1 ? '' : 's') + ' with no category just now, and keeps filling new ones.';
   }
