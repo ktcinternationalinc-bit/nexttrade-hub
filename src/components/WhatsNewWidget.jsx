@@ -55,6 +55,12 @@ export const BUILD_HISTORY = [
     'جديد: تبويب «MESSAGES» على يمين كل شاشة في الهَب: محادثات بينك وبين زمايلك، تكتب وترد لحد ما المحادثة تتقفل. ولما توصلك رسالة من الإدارة تقدر ترد عليها من نفس المربع بزرار «Reply». التنبيه على الموبايل بيقول مين اللي كتب بس، مش الكلام نفسه. مفيش حاجة بتتمسح. وصاحب الشركة يقدر يقرا الرسائل المكتوبة في الهَب.',
     { superAdminOnly: true, text: 'How. Three new tables (hub_chats, hub_chat_members, hub_chat_lines; sql/v55-83-AIH-conversations.sql) read and written only by the Hub server through the new /api/chats door; browsers have no access, and a written line can never be changed or deleted, not even by the server. A person reads and writes only the conversations they are in: the Hub checks it on every call from its own record. One open conversation per group of people. A new line rings the others through the same road as every alert (subject CHAT:<id>, link <hub>/?chat=<id>), but not a person who has the conversation on screen, and not a second time before they read; the alert is completed when the person has read that far. In this build only the people in a conversation see it. The owner’s own view of all messages (Max, 23 Dec) comes in a later build; the panel already tells everybody that the owner can read. Until the SQL is run the Hub shows no Messages tab and no Reply box, and everything else works as before.' },
   ] },
+  { version: 'v55.83-AIK', date: '2026-12-23', label: 'NT Warehouse sign-in on iPhone and iPad', items: [
+    'On iPhone and iPad, tap the yellow button to open NT Warehouse in a new tab. Sign in and keep working there to avoid “419 Page Expired”. You can still choose “Try inside the Hub”.',
+    'Warehouse activity counts toward attendance when your accounts are linked. In a separate tab, the Hub can still sign you out while you work in Warehouse.',
+    'على الآيفون والآيباد، اضغط على الزر الأصفر لفتح المخزن في علامة تبويب جديدة. سجّل الدخول وكمّل شغلك هناك لتجنّب خطأ 419. تقدر كمان تختار «جرّب داخل الهَب».',
+    'لو حساباتك مرتبطة، نشاطك في المخزن بيتحسب في الحضور. لو فتحت المخزن في علامة تبويب منفصلة، ممكن الهَب يسجّل خروجك وأنت شغال في المخزن.',
+  ] },
   { version: 'v55.83-AII', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
     'Fixed: the change history of an invoice or a draft could keep showing an older answer, so a newer change was missing. It now reads the newest changes every time you open it.',
     'سجل تغييرات الفاتورة بقى يعرض آخر التغييرات كل مرة تفتحه.',
