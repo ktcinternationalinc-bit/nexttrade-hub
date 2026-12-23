@@ -6,7 +6,7 @@
 //   POST { action: 'open', id, before }             -> { ok, chat, members, lines, more, about } one conversation: its newest lines (or the ones before a line)
 //   POST { action: 'look', id, read, here, after }  -> { ok, chat, members, lines, more }       the lines after the one the screen has; read = I read up to this line, here = it is on my screen
 //   POST { action: 'leave', id, read }              -> { ok }                                   it is no longer on my screen (my phone rings again for it, also for a line I left unread)
-//   POST { action: 'say', id, text }                -> { ok, line, reopened, rang }             write one line (a closed conversation opens again)
+//   POST { action: 'say', id, text, seen }          -> { ok, line, reopened, rang }             write one line (a closed conversation opens again); seen = the newest line on my screen
 //   POST { action: 'start', people, text }          -> { ok, id, line, existed, rang }          start a conversation with these people (or use their open one)
 //   POST { action: 'reply', message, text }         -> { ok, id, line, existed, rang }          reply to a team message: a conversation with its sender
 //   POST { action: 'close', id }                    -> { ok, already }                          close it (it stays readable; writing in it opens it again)
@@ -31,6 +31,7 @@ var WHY = {
   not_yours: ['That conversation is not one of yours.', 404],
   read: ['This could not be read right now. Try again.', 503],
   write: ['This could not be saved right now. Nothing was sent: try again.', 503],
+  unlisted: ['This could not be finished right now. Press Send again: your message is never sent twice.', 503],
   empty: ['Type a message first.', 400],
   nobody: ['Pick at least one person.', 400],
   too_many: ['A conversation can have at most 30 other people.', 400],
@@ -85,7 +86,7 @@ export async function POST(req) {
     return answer({ ok: true });
   }
   if (action === 'say') {
-    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key });
+    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen });
     if (!s.ok) { return refused(s); }
     return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
   }

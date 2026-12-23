@@ -451,6 +451,7 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
       delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } };
     // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
     if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
+    if (p.event) { rang.data.event = String(p.event).substring(0, 40); } // v55.83-AIJ — rung in two parts (the people of a ticket, and the added names): the same event in both
     if (p.via === 'copy' || p.via === 'passed') { rang.data.via = p.via; } // v55.83-AIJ — to a person who asked to be told / to the next person after 2 hours
     rows.push(rang);
     tried.forEach(function (d) {

@@ -139,6 +139,16 @@ export async function markAlertOpened(db, userId, id) {
   } catch (err) { return { ok: false, why: 'error' }; }
 }
 
+// The switched-on devices of these people: { ok, subs }. ok = false: it could not be read. A job that writes "this was rung about" before it
+// rings asks this first, so that a read that fails leaves nothing written down and is simply tried again.
+export async function devicesOf(db, userIds) {
+  try {
+    var subs = await db.from(PUSH_TABLE).select(PUSH_SUB_COLS).in('user_id', userIds).eq('active', true).limit(1000);
+    return subs && !subs.error && Array.isArray(subs.data) ? { ok: true, subs: subs.data } : { ok: false, subs: [] };
+  } catch (err) { return { ok: false, subs: [] }; }
+}
+
+// opts.subs = the devices, when the caller read them already (devicesOf).
 // Ring every switched-on device of these people with one alert. Answers { ready, people, devices, delivered } and never throws.
 // When phone alerts are not set up (no keys) it does nothing at all: it does not even read the devices table.
 export async function ringPeople(db, userIds, payload, env, opts) {
@@ -151,9 +161,9 @@ export async function ringPeople(db, userIds, payload, env, opts) {
     var k = pushKeys(env);
     if (!k.ready) { return out; }
     out.ready = true;
-    var subs = await db.from(PUSH_TABLE).select(PUSH_SUB_COLS).in('user_id', ids).eq('active', true).limit(1000);
-    if (!subs || subs.error) { return out; }
-    var r = await ringDevices(db, subs.data || [], payload, k);
+    var dev = opts && Array.isArray(opts.subs) ? { ok: true, subs: opts.subs } : await devicesOf(db, ids);
+    if (!dev.ok) { return out; }
+    var r = await ringDevices(db, dev.subs, payload, k);
     out.devices = r.devices; out.delivered = r.delivered;
     out.per = r.per; // v55.83-AIH: which person's device took it (a conversation shows "on the phone" from this)
     out.noted = await noteRing(db, ids, payload, r.per, opts && opts.actorId); // v55.83-AIC.2: written down for each person, with or without a phone

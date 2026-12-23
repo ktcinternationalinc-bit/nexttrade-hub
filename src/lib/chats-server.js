@@ -14,6 +14,7 @@ import { ringPeople } from './phone-alerts-server';
 import { cleanKey, CHAT_COUNTED, CHAT_COUNT_MAX } from './chats';
 import { isActiveUser } from './active-users';
 
+var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
 
 function lineNo(v) { var n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; }
@@ -84,13 +85,24 @@ export async function myChats(db, me) {
   var chats = (both[0].data || []).concat(both[1].data || []).filter(function (c) { return c && isMember(c, me); });
   if (!chats.length) { return { ok: true, ready: true, list: [] }; }
   var ids = chats.map(function (c) { return c.id; });
-  var lastIds = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
-  var two = await Promise.all([
+  // Three small reads: how far I have read, the newest line each conversation names, and every line newer than that one. The third is
+  // empty unless noting a line failed when it was written; the lines themselves decide, and what is behind is noted right on the way.
+  var named = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
+  var asks = [
     ask(db.from(CHAT_MEMBERS).select('chat_id, person_id, read_line_id, read_at').eq('person_id', me).in('chat_id', ids).limit(200)),
-    lastIds.length ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', lastIds).limit(200)) : Promise.resolve({ data: [] }),
-  ]);
-  if (two[0].error || two[1].error) { return { ok: false, ready: true, list: [] }; }
-  var mine = two[0].data || [];
+    named.length ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', named).limit(200)) : { data: [] },
+  ];
+  for (var g = 0; g < chats.length; g += ASKED_TOGETHER) {
+    asks.push(ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('kind', 'text').or(chats.slice(g, g + ASKED_TOGETHER).map(function (c) {
+      return 'and(chat_id.eq.' + c.id + ',id.gt.' + lineNo(c.last_line_id) + ')';
+    }).join(',')).order('id', { ascending: false }).limit(200)));
+  }
+  var got = await Promise.all(asks);
+  if (got[0].error || got[1].error) { return { ok: false, ready: true, list: [] }; }
+  var newer = []; got.slice(2).forEach(function (r) { newer = newer.concat(r.data || []); }); // could not be read: as the conversations say
+  if (newer.length) { chats = await Promise.all(chats.map(function (c) { return healNewest(db, c, newer.filter(function (l) { return l && String(l.chat_id) === String(c.id); })); })); }
+  var lastLines = (got[1].data || []).concat(newer);
+  var mine = got[0].data || [];
   var readOf = {};
   mine.forEach(function (m) { readOf[String(m.chat_id)] = lineNo(m.read_line_id); });
   // the conversations with a line newer than what I read: count the lines of others there
@@ -108,7 +120,7 @@ export async function myChats(db, me) {
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  return { ok: true, ready: true, list: chatRows(chats, mine, two[1].data || [], fresh, me) };
+  return { ok: true, ready: true, list: chatRows(chats, mine, lastLines, fresh, me) };
 }
 
 // Open one conversation: who is in it, how far each has read, its newest lines (or the ones before a line, for "earlier lines"),
@@ -123,6 +135,7 @@ export async function openChat(db, me, chatId, before) {
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE))]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var lines = (got[1].data || []).slice().reverse();
+  chat = await healNewest(db, chat, lines);
   var about = null;
   if (chat.about_message) {
     var mid = String(chat.about_message);
@@ -151,6 +164,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var members = got[0];
   var lines = from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse();
   var more = from > 0 && lines.length === CHAT_PAGE;
+  chat = await healNewest(db, chat, lines);
   var newest = lineNo(chat.last_line_id);
   lines.forEach(function (l) { if (lineNo(l.id) > newest) { newest = lineNo(l.id); } });
   var mine = members.filter(function (m) { return m && m.person_id === me; })[0] || null;
@@ -183,7 +197,7 @@ async function teamOf(db, ids) {
 async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
   var out = { people: 0, devices: 0, delivered: 0, ready: false };
   try {
-    var to = whoToRing(members, me, nowMs);
+    var to = whoToRing((members || []).filter(function (m) { return m && lineNo(m.read_line_id) < lineNo(line.id); }), me, nowMs); // never for a line they have read already (the same send again, later)
     if (!to.length) { return out; }
     var team = (f && f.team) || await teamOf(db, [me].concat(to));
     if (team.known) { to = to.filter(function (p) { return team.active[p] === true; }); }
@@ -218,11 +232,41 @@ function ringCapped(db, me, chat, members, line, env, nowMs, f, waitMs) {
   return Promise.race([ringForLine(db, me, chat, members, line, env, nowMs, f), cap]).then(function (v) { clearTimeout(t); return v; }, function () { clearTimeout(t); return { people: 0, devices: 0, delivered: 0, ready: false }; });
 }
 
+// The conversation's newest line (never moved back): the lists show a conversation by it. Tried twice. Answers false when it could not
+// be noted; then the conversation could be missing from the lists, so whoever reads it next (openChat, lookChat, myChats) notes it.
+async function noteNewest(db, chatId, line, nowIso) {
+  for (var i = 0; i < 2; i++) {
+    var r = await ask(db.from(CHAT_TABLE).update({ last_line_id: line.id, last_line_at: line.at || nowIso }).eq('id', chatId).lt('last_line_id', line.id));
+    if (!r.error) { return true; }
+  }
+  return false;
+}
+// lines = what was just read of this conversation: a newest line that was never noted is noted now. The answer goes by the lines, also
+// when noting fails once more (then the next reading tries again).
+async function healNewest(db, chat, lines) {
+  var top = null;
+  (lines || []).forEach(function (l) { if (l && l.kind === 'text' && lineNo(l.id) > lineNo(top && top.id)) { top = l; } });
+  if (!top || lineNo(top.id) <= lineNo(chat.last_line_id)) { return chat; }
+  await noteNewest(db, chat.id, top, new Date().toISOString());
+  return Object.assign({}, chat, { last_line_id: lineNo(top.id), last_line_at: top.at || chat.last_line_at });
+}
+// After writing: how far the writer has read. Their own line counts only when nothing of somebody else sits unseen before it (seen =
+// the newest line that was on their screen): a line they never saw stays unread, and its sender does not see "opened".
+async function readAfterWriting(db, chat, mine, me, line, seen, nowIso) {
+  var have = lineNo(mine && mine.read_line_id);
+  var saw = Math.max(have, Math.min(lineNo(seen), line.id));
+  var gap = await ask(db.from(CHAT_LINES).select('id').eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', saw).lt('id', line.id).limit(1));
+  var upTo = !gap.error && !(gap.data || []).length ? line.id : saw;
+  if (upTo <= have) { return; }
+  await ask(db.from(CHAT_MEMBERS).update({ read_line_id: upTo, read_at: nowIso }).eq('chat_id', chat.id).eq('person_id', me).lt('read_line_id', upTo));
+}
+
 // Write one line in a conversation I am in. A closed conversation opens again (with a "reopened" line), unless the same people
 // already have another open one: then nothing is written and the answer names that one. The others are rung.
-// f = { reply: this line answers a team message (the alert says so), waitMs, key: the key of this send (see cleanKey) }.
+// f = { reply: this line answers a team message (the alert says so), waitMs, key: the key of this send (see cleanKey), seen: the newest line on the writer's screen }.
 // The same send arriving twice (the answer was lost and the person pressed Send again) is saved ONCE: the second time the Hub
-// answers with the line it already has. Answers { ok, why, line, reopened, rang, other, again }.
+// answers with the line it already has, and finishes what the first time left undone (why 'unlisted': the line is saved, but the
+// conversation's newest line could not be noted). Answers { ok, why, line, reopened, rang, other, again }.
 export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   var body = cleanLine(text);
   if (!body) { return { ok: false, why: 'empty' }; }
@@ -243,7 +287,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   if (key && wasClosed) {
     // this send may already be saved (and the conversation closed since): then nothing is reopened and nothing is written
     var had = await ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).eq('person_id', me).eq('send_key', key).limit(1));
-    if (!had.error && (had.data || [])[0]) { return { ok: true, line: (had.data || [])[0], reopened: false, again: true, rang: { people: 0, devices: 0, delivered: 0, ready: false }, chat: chat.id }; }
+    if (!had.error && (had.data || [])[0]) { if (!(await noteNewest(db, chat.id, (had.data || [])[0], new Date(Number(nowMs) || Date.now()).toISOString()))) { return { ok: false, why: 'unlisted' }; } return { ok: true, line: (had.data || [])[0], reopened: false, again: true, rang: { people: 0, devices: 0, delivered: 0, ready: false }, chat: chat.id }; }
   }
   if (chat.closed_at) {
     var ro = await ask(db.from(CHAT_TABLE).update({ closed_at: null, closed_by: null }).eq('id', chat.id).not('closed_at', 'is', null).select('id'));
@@ -279,20 +323,21 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   }
   if (!line || !lineNo(line.id)) { return { ok: false, why: 'write', reopened: reopened }; }
   var nowIso = new Date(Number(nowMs) || Date.now()).toISOString();
-  // the conversation's newest line (never moved back), and: I have read my own line
+  var mine = members.filter(function (m) { return m && String(m.person_id || '').toLowerCase() === String(me).toLowerCase(); })[0] || null;
   var done = await Promise.all([
     // somebody closed the conversation in the moment this line was written: the line opens it again, as writing always does
     wasClosed ? Promise.resolve({ data: [] }) : ask(db.from(CHAT_TABLE).update({ closed_at: null, closed_by: null }).eq('id', chat.id).not('closed_at', 'is', null).select('id')),
-    ask(db.from(CHAT_TABLE).update({ last_line_id: line.id, last_line_at: line.at || nowIso }).eq('id', chat.id).lt('last_line_id', line.id)),
-    // the writer has read their own line. Whether the conversation is on their screen is NOT taken from writing (a reply sent from
+    noteNewest(db, chat.id, line, nowIso),
+    // Whether the conversation is on their screen is NOT taken from writing (a reply sent from
     // the message pop-up has no conversation on screen): only the screen itself says so, in its look.
-    ask(db.from(CHAT_MEMBERS).update({ read_line_id: line.id, read_at: nowIso }).eq('chat_id', chat.id).eq('person_id', me).lt('read_line_id', line.id)),
+    readAfterWriting(db, chat, mine, me, line, f && f.seen, nowIso),
   ]);
   if (done[0] && !done[0].error && (done[0].data || []).length) {
     reopened = true;
     await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'reopened', body: '' }));
   }
   var rang = await ringCapped(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }), f && f.waitMs);
+  if (done[1] !== true) { return { ok: false, why: 'unlisted', reopened: reopened }; } // saved and rung, but the lists do not know it yet: the same send again notes it
   return { ok: true, line: line, reopened: reopened, rang: rang, chat: chat.id, again: again };
 }
 

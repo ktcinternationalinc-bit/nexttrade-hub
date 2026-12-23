@@ -127,6 +127,9 @@ export function RuleRow({ r, view, busy, error, undo, nameOf, fmtWhen, onChange,
 
 function toWords(item, nameOf) {
   if (item.to === 'everyone') { return 'everyone'; }
+  var rung = (item.detail || {}).rung; // Ask Max: nobody is named when the history names nobody
+  if (rung === 'off') { return 'nobody (this alert was OFF)'; }
+  if (rung === 'unknown') { return 'not known who was alerted'; }
   var n = (item.to || []).map(nameOf);
   return n.length > 3 ? n.slice(0, 3).join(', ') + ' +' + (n.length - 3) : n.join(', ') || 'nobody';
 }

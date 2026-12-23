@@ -30,7 +30,8 @@ export var CHAT_COUNTED = 10;                    // "how many new lines" is coun
 export var CHAT_COUNT_MAX = 100;                 // and counted up to this many lines each
 export var CHAT_IDLE_MS = 2 * 60 * 1000;         // no key, tap or mouse on the Hub this long: the person is taken as away from the screen
 export var CHAT_TOUCH_BEFORE_MS = 5000;          // a line counts as seen when the Hub was touched after it came, or at most this long before
-export var CHAT_LOCK_MS = 29000;                 // a phone locks by itself after 30 seconds at the earliest: the Hub hidden sooner after a touch was hidden by the person
+export var CHAT_LOCK_MS = 14000;                 // a phone locks by itself after 15 seconds at the earliest (an iPhone after 30): the Hub hidden sooner after a touch was hidden by the person
+export var CHAT_LOCK_APPLE_MS = 29000;
 export var CHAT_GLANCE_MS = 2000;                // and a line has to have been on the screen this long to count as seen that way
 export var CHAT_OPEN_WAIT_MS = 20000;            // an opening with no answer after this long is tried again
 export var CHAT_LOOK_AWAY_MS = 30000;            // an open conversation whose person is away is looked at only this often
@@ -67,9 +68,10 @@ export function newSendKey() {
 // Which key a send carries. last = { what, key, at } of the send before (what = where it goes + its words). The same words to the
 // same place within two minutes are a retry of that send (its answer was lost): the same key. Anything else is a new send.
 export var CHAT_RETRY_KEY_MS = 2 * 60 * 1000;
-export function keyForSend(last, what, nowMs) {
+export var CHAT_KEPT_KEY_MS = 30 * 60 * 1000; // a first line or a reply that failed stays in its box: Send there is the same send for longer
+export function keyForSend(last, what, nowMs, keepMs) {
   var now = Number(nowMs) || 0;
-  if (last && last.key && last.what === what && now >= Number(last.at) && now - Number(last.at) < CHAT_RETRY_KEY_MS) { return { what: what, key: last.key, at: Number(last.at) }; }
+  if (last && last.key && last.what === what && now >= Number(last.at) && now - Number(last.at) < (Number(keepMs) > 0 ? Number(keepMs) : CHAT_RETRY_KEY_MS)) { return { what: what, key: last.key, at: Number(last.at) }; }
   return { what: what, key: newSendKey(), at: now };
 }
 
@@ -238,7 +240,7 @@ export function touchedSince(lastInputMs, cameAtMs) { return (Number(lastInputMs
 
 // The person put the Hub away themself (locked the phone, went to another program) while the conversation showed: they were there, so
 // what had been on the screen for a moment is read, also without a touch. A phone that went dark by itself says nothing.
-export function putAway(lastInputMs, cameAtMs, nowMs) { var now = Number(nowMs) || 0; return now - (Number(lastInputMs) || 0) < CHAT_LOCK_MS && now - (Number(cameAtMs) || 0) >= CHAT_GLANCE_MS; }
+export function putAway(lastInputMs, cameAtMs, nowMs, apple) { var now = Number(nowMs) || 0; return now - (Number(lastInputMs) || 0) < (apple === true ? CHAT_LOCK_APPLE_MS : CHAT_LOCK_MS) && now - (Number(cameAtMs) || 0) >= CHAT_GLANCE_MS; }
 
 // Words that could not be sent go back in the box, in front of anything typed since. body = the words, now = what the box holds.
 export function wordsBack(now, body) { return now && now !== body ? body + '\n' + now : body; }
