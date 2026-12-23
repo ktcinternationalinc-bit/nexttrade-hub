@@ -32,7 +32,7 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-AIG.1', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
+  { version: 'v55.83-AII', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
     'Fixed: the change history of an invoice or a draft could keep showing an older answer, so a newer change was missing. It now reads the newest changes every time you open it.',
     'سجل تغييرات الفاتورة بقى يعرض آخر التغييرات كل مرة تفتحه.',
     { superAdminOnly: true, text: 'Fault of v55.83-AHX (19 Dec), found in the one-week review of 23 Dec. /api/accounting/invoice-history answers only GET and had neither revalidate = 0 nor fetchCache = force-no-store nor the no-store database client, so the server could keep its first answer, with its sign-in and permission reads. It now has all three, like every other GET-only route. No SQL, no other file of the Hub changed. The test that guards all these routes (YY) reads the build label from the list again, so it counts once more.' },
