@@ -144,6 +144,9 @@ function buildGuide(root) {
   var inside = [];
   REGISTER.forEach(function (r) {
     if (r.k === 'Screen' || !r.nm || SKIP.test(r.nm)) { return; }
+    // The searchable and downloadable guide is shared with all staff.
+    // Keep alert settings in the guide and omit the message-history section.
+    if (r.d === 'alertsmessages' && /^(Every message sent in the Hub|Filters: conversations, team messages|One message in full, and per person)/.test(r.nm)) { return; }
     var nm = r.nm; FIXES.forEach(function (f) { nm = nm.replace(f[0], f[1]); }); nm = clean(nm);
     if (nm.length >= 3) { inside.push({ d: r.d, k: r.k, t: nm }); }
   });
