@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createNoStoreClient as createClient } from '../../../../lib/no-store-db';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
@@ -8,6 +8,9 @@ import { visibleDraft } from '../../../../lib/preload-draft-27';
 import { invoiceHistoryEntry } from '../../../../lib/invoice-history';
 
 export const dynamic = 'force-dynamic';
+// A GET-only route: without these two and the no-store client Next keeps the first answer (history, sign-in and permission reads).
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const pageSize = 20;
 const validNumber = value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
