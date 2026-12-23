@@ -4,6 +4,7 @@ import { loadUserPermissions, userHasPermission } from '../../../../lib/server-p
 import { reviewsVendorPayments } from '../../../../lib/work-feed-tasks';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { audit } from '../../../../lib/audit-server';
 import { billEstimateWarnings, reasonProblem, WARNINGS_SINCE } from '../../../../lib/bill-estimate-warnings';
 import { createHash } from 'node:crypto';
@@ -24,18 +25,19 @@ function canReviewBillEstimates(viewer) {
   return userHasPermission(viewer, 'accounting.view') && reviewsVendorPayments(viewer.role, userHasPermission(viewer, 'orders.manage'));
 }
 
-async function loadTerms(db, rows) {
+async function loadTerms(db, rows, floor) {
   const ids = [...new Set(rows.flatMap(r => r.invoice_matches?.length === 1 ? [r.invoice_matches[0].id] : []).filter(Boolean))];
   if (!ids.length) return true;
   const ready = await invoicePayersReady(db);
   const fields = ready ? PAYER_FIELDS : 'customer_does_trucking,customer_does_freight';
   const [invoices, terms] = await Promise.all([
-    readIn(db, 'accounting_invoices', 'id,release_number,record_status,wave_business_id', 'id', ids),
+    readIn(db, 'accounting_invoices', 'id,release_number,record_status,wave_business_id,invoice_date,created_at', 'id', ids),
     // Read the existing payer switches even before the optional per-part estimate columns are installed.
     readIn(db, 'pl_invoice_terms', 'invoice_id,' + fields, 'invoice_id', ids, 'invoice_id')
   ]);
   const releases = new Map();
   for (const invoice of invoices) {
+    if (floor && String(invoice.invoice_date || invoice.created_at || '').slice(0,10) < floor) continue;
     const keys = splitReleases(invoice.release_number);
     if (keys.length === 1 && invoice.record_status === 'active' && invoice.wave_business_id === US_WAVE_BUSINESS_ID) {
       releases.set(invoice.id, keys[0].key);
@@ -71,7 +73,7 @@ async function currentWarnings(db, source, floor) {
   const bills = new Map();
   if (rows.length) {
     const current = await fetchAllPagesStrict((from,to) => db.from('vendor_bills')
-      .select('id,bill_number,vendor_name,total_amount,original_total_amount,currency,validation_status,record_status,deleted_at,disputed,release_number,attachment_path,wave_business_id,bill_type,shipment_direction,other_reference,warehouse_reference,shipment_releases:price_check->shipment_releases')
+      .select('id,bill_number,bill_date,created_at,vendor_name,total_amount,original_total_amount,currency,validation_status,record_status,deleted_at,disputed,release_number,attachment_path,wave_business_id,bill_type,shipment_direction,other_reference,warehouse_reference,shipment_releases:price_check->shipment_releases')
       .eq('record_status','active').eq('shipment_direction','outbound').in('bill_type',['shipping','trucking']).order('id').range(from,to));
     for (const b of current) {
       if (!isUsBill(b)) continue;
@@ -80,6 +82,11 @@ async function currentWarnings(db, source, floor) {
       for (const release of releases) {
         const row = eligible.get(release.key);
         if (!row) continue;
+        if (floor && String(b.bill_date || b.created_at || '').slice(0,10) < floor) {
+          // A partial subtotal must never be displayed as the complete bill.
+          row.matched[part].push({ stale:true });
+          continue;
+        }
         row.matched[part].push({ ...b, shared: releases.length > 1 });
         if (!b.disputed && !b.deleted_at && b.validation_status === 'validated' && releases.length === 1) bills.set(b.id,b);
       }
@@ -93,7 +100,7 @@ async function currentWarnings(db, source, floor) {
       }
     }
   }
-  const termsReady = await loadTerms(db,rows);
+  const termsReady = await loadTerms(db,rows,floor);
   const wires = await loadVerifiedWires(db,[...bills.values()]);
   const warnings = billEstimateWarnings(rows, wires, data => createHash('sha256').update(data).digest('hex'));
   return { warnings, termsReady };
@@ -143,7 +150,9 @@ export async function POST(request) {
     if (!['list','mark_seen'].includes(action)) return respond({ ok:false,error:'Unknown action.' },400);
     const problem = action === 'mark_seen' && reasonProblem(body.reason);
     if (problem) return respond({ ok:false,error:problem },400);
-    const facts = await currentWarnings(db,cfg.source,window.floor);
+    const payroll = await payrollBillScope(db, caller.userId);
+    if (!payroll || payroll.error) return respond({ ok:false, error:'Could not verify bill access. Try again.' },503);
+    const facts = await currentWarnings(payrollFilteredDb(db,payroll),cfg.source,window.floor);
     const now = await readReviews(db,facts,action === 'list' && viewer.isSuperAdmin === true);
     if (action === 'list') return respond({ ok:true,...now });
     if (!now.ready) return respond({ ok: false, error: 'Review storage is not available. Nothing was saved.' }, 409);

@@ -55,6 +55,16 @@ const stubs = {
   'verified-caller': {verifiedCaller: async () => accessDenied ? {error:'Denied',status:401} : {userId:'manager'}},
   'server-permissions': { loadUserPermissions: async () => viewer, userHasPermission: (v,k) => !!v[k] },
   'visibility-window-server': {windowFloorFor: async () => ({floor})},
+  'payroll-bills': {
+    payrollBillScope: async (raw,user) => {
+      assert.equal(raw,db); assert.equal(user,'manager');
+      return fail === 'payroll' ? {error:true} : {exclude:viewer.excludePayroll};
+    },
+    payrollFilteredDb: (raw,scope) => scope.exclude ? {
+      storage:raw.storage,
+      from:table => table==='vendor_bills' ? raw.from(table).in('id',[]) : raw.from(table)
+    } : raw,
+  },
   'audit-server': {audit:async () => {}},
   'hub-fetch': {}
 };
@@ -112,6 +122,20 @@ async function run() {
   const html = renderToStaticMarkup(React.createElement(Widget,{userId:'manager'}));
   for (const label of ['#facc15','Mark seen','0.01 under','0.01 over','Invoice estimate']) assert(html.includes(label),label);
   floor = '2026-06-02'; assert.equal(await first(),undefined);
+  reset(); floor = '2026-06-01';
+  data.accounting_invoices[0].invoice_date = '2026-05-30';
+  data.vendor_bills[0].bill_date = '2026-05-31';
+  const scoped = await first();
+  assert.equal(scoped.estimateSource,'Warehouse');
+  assert.equal(scoped.billCents,null);
+  assert.deepEqual(scoped.bills,[]);
+  reset(); viewer.excludePayroll=true;
+  assert.equal((await first()).billCents,null);
+  fail='payroll';
+  await request({},503);
+  await request({action:'mark_seen',key:warning.key,fingerprint:warning.fingerprint,reason:'Reviewed'},503);
+  assert.equal(data.bill_estimate_reviews.length,0);
+  reset();
   floor = null; data.pl_warehouse_shipping[0].ship_date='2026-05-31'; assert.equal(await first(),undefined);
   reset(); data.pl_invoice_terms[0].customer_does_freight=true; assert.equal(await first(),undefined);
   reset(); data.pl_invoice_terms[0].customer_does_freight_answered=false; assert.equal((await first()).estimateCents,15000);
