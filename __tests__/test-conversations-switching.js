@@ -182,10 +182,35 @@ async function press() { view().onSend(); await settle(); }
   document.visibilityState = 'hidden'; fire('visibilitychange'); await settle();
   check('the phone locks by itself with a line nobody touched: leaving does not call it read', !!last('leave', A) && !(Number(last('leave', A).read) >= unseen.id), last('leave', A));
 
+  Object.defineProperty(global, 'navigator', { value: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)' }, configurable: true });
   await fresh(); await open(A); await type('Did it leave?'); await press(); await later(20000); var yes = line(A, SAM, 'Yes'); hub[A].lines.push(yes); await later(8000);
   document.visibilityState = 'hidden'; fire('visibilitychange'); await settle();
   check('the person reads the answer without touching and locks the phone themself: it is read, and their phone does not ring', last('leave', A).read === yes.id, last('leave', A));
-  check('put away by hand = hidden within 29 seconds of a touch, with the line on the screen for 2 seconds', CH.putAway(1000, 20000, 29000) && !CH.putAway(1000, 20000, 30000) && !CH.putAway(1000, 27500, 29000));
+  Object.defineProperty(global, 'navigator', { value: { userAgent: 'Mozilla/5.0 (Linux; Android 16)' }, configurable: true });
+  await fresh(); await open(A); await type('Did it leave?'); await press(); await later(6000); var dark = line(A, SAM, 'Yes'); hub[A].lines.push(dark); await later(9000);
+  var showed = view().lines.some(function (l) { return l.id === dark.id; }); calls = []; document.visibilityState = 'hidden'; fire('visibilitychange'); await settle();
+  check('an Android phone can go dark by itself after 15 seconds: hidden 15 seconds after a touch does not call a line read that came later', showed && !!last('leave', A) && !(Number(last('leave', A).read) >= dark.id), [showed, last('leave', A)]);
+  check('put away by hand = hidden within 14 seconds of a touch (iPhone 29), with the line on the screen for 2 seconds', CH.putAway(1000, 10000, 14000) && !CH.putAway(1000, 10000, 15000) && CH.putAway(1000, 20000, 29000, true) && !CH.putAway(1000, 20000, 30000, true) && !CH.putAway(1000, 12500, 14000));
+  check('an iPad that calls itself a Mac counts as one; a real Mac and a PC do not', HC.isApple({ userAgent: 'Macintosh', maxTouchPoints: 5 }) && !HC.isApple({ userAgent: 'Macintosh', maxTouchPoints: 0 }) && !HC.isApple({ userAgent: 'Windows NT 10.0' }) && !HC.isApple(null));
+
+  await fresh(); await open(A); await later(3000); var sneaky = line(A, SAM, 'came just before'); hub[A].lines.push(sneaky); calls = []; await type('My line'); await press();
+  var said = last('say'); var firstLook = calls.filter(function (c) { return c.action === 'look'; })[0];
+  check('I write while a line of somebody else has not reached my screen: the Hub hears how far I really saw', said.seen > 0 && said.seen < sneaky.id, said);
+  check('and the look right after it does not call that line read; it is read once it shows', (!firstLook || !(Number(firstLook.read) >= sneaky.id)) && view().lines.some(function (l) { return l.id === sneaky.id; }), firstLook);
+  await later(3000); check('read a moment later', calls.some(function (c) { return c.action === 'look' && c.read >= sneaky.id; }));
+
+  console.log('\n2b. "On my screen" is still on its way when the person leaves');
+  var leaves = function (id) { return calls.filter(function (c) { return c.action === 'leave' && c.id === id; }).length; };
+  await fresh(); hold = { action: 'look' }; await open(A); var slowLook = hold; check('the first look says "on my screen"', !!slowLook.b && slowLook.b.id === A && slowLook.b.here === true, slowLook.b);
+  await open(B); var early = leaves(A); slowLook.ok(answer(slowLook.b)); await settle();
+  check('another conversation is opened, then that answer comes: the Hub is told again that the first one is not on the screen', leaves(A) === early + 1 && leaves(B) === 0, [early, leaves(A)]);
+  await fresh(); hold = { action: 'look' }; await open(A); slowLook = hold; await open(B); await open(A); early = leaves(A); slowLook.ok(answer(slowLook.b)); await settle();
+  check('it was opened again meanwhile: that is not taken back', leaves(A) === early && view().chat.id === A, [early, leaves(A)]);
+  HC.closeChatsPanel(); await settle(); check('and closing it says so', leaves(A) === early + 1);
+  await fresh(); hold = { action: 'look' }; await open(A); slowLook = hold; document.visibilityState = 'hidden'; fire('visibilitychange'); await settle(); early = leaves(A); slowLook.no(new Error('x')); await settle();
+  check('the same when the Hub goes out of sight, and when that look fails', early === 1 && leaves(A) === 2, [early, leaves(A)]);
+  calls = []; document.visibilityState = 'visible'; fire('visibilitychange'); await settle();
+  check('back in sight: "on my screen" is said again at once', calls.some(function (c) { return c.action === 'look' && c.id === A && c.here === true; }), calls);
 
   console.log('\n3. The first reading failed');
   await fresh(); hold = { action: 'open' }; HC.openChatHere(A); await settle(); hold.no(new Error('x')); await settle(); calls = []; await later(12000);
@@ -205,6 +230,22 @@ async function press() { view().onSend(); await settle(); }
   check('the same after a long sleep: new lines show again', view().lines.some(function (l) { return l.body === 'new since'; }));
   await fresh(); var plain = answer; answer = function (b) { return b.action === 'open' ? { ok: false, why: 'not_yours' } : plain(b); }; HC.openChatHere(A); await settle(); calls = []; await later(90000); answer = plain;
   check('a conversation that is not mine is not asked for again and again', calls.filter(function (c) { return c.action !== 'list'; }).length === 0, calls);
+
+  await fresh(); await open(A); await later(5000); hold = { action: 'look' }; await later(5000); check('a look goes out and never gets an answer', !!hold.b); hold.ok = hold.ok || true;
+  hub[A].lines.push(line(A, SAM, 'after the hang')); calls = []; await later(25000);
+  check('after 20 seconds the conversation is read afresh, and the new line shows', calls.some(function (c) { return c.action === 'open' && c.id === A; }) && view().lines.some(function (l) { return l.body === 'after the hang'; }), calls.map(function (c) { return c.action; }));
+  await fresh(); var quickCall = call; call = function (b) { if (b.action !== 'open') { return quickCall(b); } calls.push(b); return new Promise(function (ok) { setTimeout(function () { ok(answer(b)); }, 25000); }); };
+  HC.openChatHere(A); await settle(); await later(75000); call = quickCall;
+  check('a slow line (25 seconds for every answer): the Hub waits longer each time, and the conversation shows', !!view() && view().chat.id === A && calls.filter(function (c) { return c.action === 'open'; }).length <= 3, calls.map(function (c) { return c.action; }));
+
+  await fresh(); await open(A); await type('Saved after all'); hold = { action: 'say' }; await press(); hub[A].lines.push(line(A, ME, 'Saved after all')); hold.no(new Error('x')); await settle();
+  comp('ChatThreadView').props.onBack(); await settle();
+  check('it failed and the person goes to the list: Messages says so there', !!mark('not-sent') && /to Sam was not sent/.test(words(mark('not-sent'))));
+  await open(B); await type('for Lee'); await press(); calls = []; await open(A);
+  check('the line was saved after all: back in the conversation it is not in the box again, so it is never saved twice', view().text === '' && view().error === '' && !mark('not-sent') && view().lines.filter(function (l) { return l.body === 'Saved after all'; }).length === 1, [view().text, view().error]);
+  await fresh(); await open(A); await type('Did not go'); hold = { action: 'say' }; await press(); hold.no(new Error('x')); await settle(); HC.closeChatsPanel(); await settle();
+  check('it failed and the person closes Messages: the tab carries the mark', !!comp('ChatsTab') && comp('ChatsTab').props.notSent === true);
+  await open(A); check('and the words are in their box', view().text === 'Did not go' && /could not be sent/.test(view().error), view().text);
 
   console.log('\n4. Remind me later, and the room under the clock');
   HC.forgetChats(); hooks = []; timers = []; on = {};

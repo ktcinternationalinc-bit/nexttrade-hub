@@ -13,7 +13,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
-  newestLine, lineTicks, tickWords, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend } from '../lib/chats';
+  newestLine, lineTicks, tickWords, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_KEPT_KEY_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend } from '../lib/chats';
 
 var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', mine: '#1c2530', theirs: '#11161d' };
@@ -81,6 +81,9 @@ export function useChats() {
   }, []);
   return { ready: box.ready === true, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN };
 }
+
+// an iPhone or iPad (an iPad says it is a Mac, but it is touched)
+export function isApple(nav) { try { return !!nav && (/iPhone|iPad|iPod/.test(String(nav.userAgent || '')) || (/Macintosh/.test(String(nav.userAgent || '')) && Number(nav.maxTouchPoints) > 1)); } catch (e) { return false; } }
 
 // The Hub on an iPhone Home Screen is drawn under the clock. Room at the top of the panel, so that CLOSE can be pressed there: only
 // when the Hub runs as that app and fills the whole screen. Everywhere else what the phone itself asks for (usually nothing).
@@ -271,7 +274,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [note, setNote] = useState('');
   var [picked, setPicked] = useState({});
   var [newText, setNewText] = useState('');
-  var live = useRef({ id: null, token: 0, timer: null, lastOk: 0, lastNew: 0, lastHere: 0, looking: 0, input: 0, cameAt: 0, opened: false, opening: 0 }); // looking = the round of the look on its way (0 = none); cameAt = when the newest line of somebody else came in; opened = it was read in full; opening = since when its first reading is on its way (0 = not)
+  var live = useRef({ id: null, token: 0, timer: null, lastOk: 0, lastNew: 0, lastHere: 0, looking: 0, input: 0, cameAt: 0, opened: false, opening: 0, slow: 0, hub: { told: {}, out: {}, owed: {} } }); // slow = answers waited for in vain, one after the other; hub = what the Hub was told about "on my screen" (see tellLeft); looking = the round of the look on its way (0 = none); cameAt = when the newest line of somebody else came in; opened = it was read in full; opening = since when its first reading is on its way (0 = not)
   var sendTry = useRef(null);  // { what, key, at } of the last Send whose answer did not come: the same words again carry the same key (keyForSend)
   var startTry = useRef(null);
   var endRef = useRef(null);
@@ -286,6 +289,14 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var drafts = useRef({});
   var nowRef = useRef({}); // what the screen shows right now, for an answer that comes later
   nowRef.current = { text: text, error: error, thread: thread };
+  // a line that did not go out stays with its conversation, together with the key of that send, when the person goes to the list, closes
+  // Messages or opens another conversation: Messages says so on top, and the same line is never saved twice
+  function keepFailed(from) {
+    var left = nowRef.current;
+    if (!from || !left.error || !cleanLine(left.text) || !sendTry.current || sendTry.current.what.indexOf(from + '|') !== 0) { return; }
+    keepUnsent(from, { text: left.text, error: left.error, tried: sendTry.current });
+    setText(''); setError(''); nowRef.current = Object.assign({}, left, { text: '', error: '' });
+  }
   function takeUnsent(id) { var u = unsent.current[id] || null; if (u) { delete unsent.current[id]; setUnsentN(function (k) { return k + 1; }); } return u; }
   var viewRef = useRef(view);
   viewRef.current = view;
@@ -303,7 +314,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var before = person.current;
     person.current = signedIn && myId ? myId : null;
     if (!signedIn || !myId || (before && before !== myId)) {
-      stopLooking(); forgetChats();
+      stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();
       setThread(null); setView('list'); setText(''); setNewText(''); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false);
       carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {};
     }
@@ -322,14 +333,34 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var people = (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && u.id && u.id !== myId && u.active !== false && u.active !== null && String(u.name || '').trim(); })
     .map(function (u) { return { id: String(u.id).toLowerCase(), name: String(u.name).trim() }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
 
-  // "it is no longer on my screen": the Hub is told once, so that the next line rings my phone again (never waits for an answer)
-  function tellLeft(id, hiding) {
+  // the newest line that really is on the screen, with everything before it. My own line just sent does not count until a look brought
+  // it: somebody's line may sit before it that does not show yet.
+  function seenUpTo() { var L = live.current; return Math.min(L.shown || 0, L.got || 0); }
+  function sayLeft(bye) { try { Promise.resolve(callRef.current(bye)).catch(function () { /* the 30 seconds run out by themselves */ }); } catch (e) { /* same */ } }
+  // a look that said "on my screen" got its answer (or failed). When the person had left meanwhile, the Hub may have heard "I left" first
+  // and "on my screen" after it: then it is told again, unless the conversation shows again. Answers true when they had left.
+  function hereSettled(id, H) {
     var L = live.current;
-    if (!id || !L.lastHere) { return; }
-    L.lastHere = 0;
+    H.out[id] = (H.out[id] || 1) - 1;
+    if (H.out[id] > 0) { return !!H.owed[id]; }
+    delete H.out[id];
+    var bye = H.owed[id];
+    if (!bye) { return false; }
+    delete H.owed[id];
+    if (L.hub !== H) { return true; } // somebody else signed in
+    if (L.id === id && visible() && isHere(true, L.input, Date.now())) { H.told[id] = true; } else { sayLeft(bye); }
+    return true;
+  }
+  // "it is no longer on my screen": the Hub is told, so that the next line rings my phone again (never waits for an answer)
+  function tellLeft(id, hiding) {
+    var L = live.current; var H = L.hub;
+    if (!id || !H.told[id]) { return; }
+    delete H.told[id]; L.lastHere = 0;
     var bye = { action: 'leave', id: id };
-    if (L.shown > 0 && isHere(true, L.input, Date.now()) && (touchedSince(L.input, L.cameAt) || (hiding && putAway(L.input, L.cameAt, Date.now())))) { bye.read = L.shown; } // what I saw is read; what came after I walked off is not, and rings my phone
-    try { Promise.resolve(callRef.current(bye)).catch(function () { /* the 30 seconds run out by themselves */ }); } catch (e) { /* same */ }
+    var seen = seenUpTo();
+    if (seen > 0 && isHere(true, L.input, Date.now()) && (touchedSince(L.input, L.cameAt) || (hiding && putAway(L.input, L.cameAt, Date.now(), isApple(typeof navigator === 'undefined' ? null : navigator))))) { bye.read = seen; } // what I saw is read; what came after I walked off is not, and rings my phone
+    if (H.out[id]) { H.owed[id] = bye; } // "on my screen" is still on its way: said again once that is through
+    sayLeft(bye);
   }
   function stopLooking() {
     var L = live.current;
@@ -374,8 +405,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (L.token !== token || L.id !== id) { return; }
     if (!visible()) { schedule(id, token); return; } // a hidden tab does not ask
     // it was never read in full (the first try failed, or never got an answer): try that again, not only its newest lines
-    if (!L.opened) { if (!L.opening || Date.now() - L.opening >= CHAT_OPEN_WAIT_MS) { openThread(id, true); } else { waitForOpen(id, token); } return; }
-    if (L.looking === token) { schedule(id, token); return; }
+    if (!L.opened) { if (!L.opening || Date.now() - L.opening >= answerWait()) { openThread(id, true); } else { waitForAnswer(id, token); } return; }
+    if (L.looking === token) { openThread(id, true); return; } // that look never got an answer (waitForAnswer): read it afresh
     var now = Date.now();
     if (L.lastOk && now - L.lastOk > CHAT_RELOAD_AFTER_MS) { openThread(id, true); return; } // it was away: read it afresh
     // at the screen = the Hub shows and it was touched in the last two minutes. Only then is what shows marked read and the phone
@@ -384,18 +415,22 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (!atScreen) { tellLeft(id); }
     var here = atScreen && now - L.lastHere >= CHAT_HERE_MS;
     L.looking = token;
+    waitForAnswer(id, token);
+    var H = L.hub;
+    if (here) { H.told[id] = true; H.out[id] = (H.out[id] || 0) + 1; }
     var body = { action: 'look', id: id, here: here };
     if (L.got > 0) { body.after = L.got; } // only the lines after the newest one a look or the opening brought (my own line just sent does not count: somebody's line may sit before it)
-    var upTo = Number(readUpTo) || L.shown || 0;
+    var upTo = Number(readUpTo) || seenUpTo();
     if (upTo > 0 && atScreen && touchedSince(L.input, L.cameAt)) { body.read = upTo; } // a line that came after the last touch waits for the next one
     Promise.resolve().then(function () { return callRef.current(body); }).then(function (j) {
-      if (L.looking === token) { L.looking = 0; }
+      var hadLeft = here && hereSettled(id, H);
+      if (L.looking === token) { L.looking = 0; L.slow = 0; }
       if (L.token !== token || L.id !== id) { return; }
       if (j && j.ok && j.more) { openThread(id, true); return; } // more new lines than one look brings: read it afresh
       // lines that came in with this look are on the screen now: they are marked read about a second later, not a whole round later
-      var cameIn = !!(j && j.ok && atScreen && newestLine(j.lines || []) > (body.read || 0) && newestLine(j.lines || []) > upTo);
+      var cameIn = !!(j && j.ok && atScreen && theirNewest(j.lines) > (body.read || 0) && theirNewest(j.lines) > upTo);
       if (j && j.ok) {
-        if (here) { L.lastHere = now; }
+        if (here && !hadLeft) { L.lastHere = now; }
         if (theirNewest(j.lines) > (L.got || 0)) { L.cameAt = Date.now(); }
         if (newestLine(j.lines || []) > (L.got || 0)) { L.got = newestLine(j.lines || []); }
         sentAfterAll(id, j.lines);
@@ -406,26 +441,33 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       else if (j && (j.why === 'not_yours')) { setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); stopLooking(); return; }
       else if (j && j.why === 'not_ready') { stopLooking(); closeChatsPanel(); loadMyChats(true); return; }
       schedule(id, token, cameIn);
-    }).catch(function () { if (L.looking === token) { L.looking = 0; } if (L.token === token && L.id === id) { schedule(id, token); } });
+    }).catch(function () { if (here) { hereSettled(id, H); } if (L.looking === token) { L.looking = 0; } if (L.token === token && L.id === id) { schedule(id, token); } });
   }
-  function waitForOpen(id, token) { var L = live.current; if (L.timer) { clearTimeout(L.timer); } L.timer = setTimeout(function () { look(id, token); }, CHAT_OPEN_WAIT_MS); }
+  // A question that never gets an answer is asked again: after 20 seconds, then 40, then every minute (a slow line gets the time it needs).
+  function answerWait() { return CHAT_OPEN_WAIT_MS * Math.min(3, 1 + live.current.slow); }
+  function waitForAnswer(id, token) { var L = live.current; if (L.timer) { clearTimeout(L.timer); } L.timer = setTimeout(function () { look(id, token); }, answerWait()); }
   // open one conversation on the screen (quiet = it is already showing: no "reading" state)
   function openThread(id, quiet) {
     var L = live.current;
     if (L.timer) { clearTimeout(L.timer); L.timer = null; }
     if (L.id && L.id !== id) { tellLeft(L.id); } // another conversation was showing
     var sameAsBefore = (L.id || L.last) === id; // the conversation that showed last: what is typed in its box stays
-    var hadUpTo = quiet ? (L.shown || 0) : 0;
+    if (quiet && (L.opening || L.looking)) { L.slow++; } // the question before this one got no answer
+    if (!quiet) { L.slow = 0; }
+    var hadUpTo = quiet ? seenUpTo() : 0;
+    if (!quiet && L.last !== id) { keepFailed(L.last); } // words that could not be sent: kept, and Messages says so
     var from = L.last; var left = nowRef.current;
-    if (!quiet && from && from !== id && cleanLine(left.text)) { // what was typed in the one before stays with it; words that could not be sent also say so
-      if (left.error && sendTry.current && sendTry.current.what.indexOf(from + '|') === 0) { keepUnsent(from, { text: left.text, error: left.error, tried: sendTry.current }); } else { drafts.current[from] = left.text; }
+    if (!quiet && from && from !== id && cleanLine(left.text)) { // what was typed in the one before stays with it
+      drafts.current[from] = { text: left.text, tried: sendTry.current && sendTry.current.what.indexOf(from + '|') === 0 ? sendTry.current : null };
     }
     L.token++; L.id = id; L.last = id; L.looking = 0; L.lastHere = 0; L.shown = 0; L.got = 0; L.opened = false; L.opening = Date.now();
     if (!quiet) { L.input = Date.now(); L.cameAt = 0; } // the person just opened it: they are at the screen
     var token = L.token;
-    waitForOpen(id, token);
+    waitForAnswer(id, token);
     if (!quiet) {
-      var draft = drafts.current[id] || ''; delete drafts.current[id];
+      var typed = drafts.current[id] || null; delete drafts.current[id];
+      var draft = typed ? typed.text : '';
+      if (typed && typed.tried) { sendTry.current = typed.tried; }
       var c = carry.current; carry.current = null;
       var u = takeUnsent(id); // words that could not be sent while another conversation was showing: back in their own box
       if (u && u.tried) { sendTry.current = u.tried; }
@@ -434,7 +476,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     setView('thread');
     Promise.resolve().then(function () { return callRef.current({ action: 'open', id: id }); }).then(function (j) {
       if (L.token !== token || L.id !== id) { return; }
-      L.opening = 0;
+      L.opening = 0; L.slow = 0;
       if (!j || !j.ok) {
         if (j && j.why === 'not_ready') { stopLooking(); closeChatsPanel(); loadMyChats(true); return; } // conversations are switched off: nothing to show, nothing to keep asking
         if (j && j.why === 'not_yours') { if (L.timer) { clearTimeout(L.timer); L.timer = null; } setThread({ id: id, gone: true, chat: null, members: [], lines: [], about: null, more: false }); return; }
@@ -455,9 +497,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
 
   // the store asks for a conversation (an alert, the list) or for the list
   useEffect(function () {
-    if (!s.panel) { stopLooking(); return; }
+    if (!s.panel) { keepFailed(live.current.id); stopLooking(); return; }
     if (s.want && live.current.id === s.want && !carry.current && !unsent.current[s.want]) { setView('thread'); return; } // it already shows: what is typed stays
-    if (s.want) { openThread(s.want, false); } else { stopLooking(); setView('list'); loadMyChats(true); }
+    if (s.want) { openThread(s.want, false); } else { keepFailed(live.current.id); stopLooking(); setView('list'); loadMyChats(true); }
   }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // what is on the screen counts as read, and the newest line is kept in view
@@ -523,13 +565,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       putBack(id, { text: body, error: why, tried: tried });
     };
     setBusy(true); setError(''); setNote(''); setPending(body); setText('');
-    Promise.resolve().then(function () { return callRef.current({ action: 'say', id: id, text: body, key: key }); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current({ action: 'say', id: id, text: body, key: key, seen: live.current.id === id ? seenUpTo() : 0 }); }).then(function (j) {
       working.current = false; setBusy(false); setPending('');
       if (j && j.ok && j.line) {
         sendTry.current = null;
         live.current.lastNew = Date.now();
         setThread(function (old) { return old && old.id === id ? Object.assign({}, old, { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, j.reopened ? { closed_at: null, closed_by: null } : {}) : old.chat }) : old; });
-        if (live.current.id === id) { look(id, live.current.token, Number(j.line.id) || 0); }
+        if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); }
         loadMyChats(true);
         return;
       }
@@ -548,7 +590,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     setBusy(true); setError('');
     Promise.resolve().then(function () { return callRef.current({ action: 'close', id: id }); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok) { if (live.current.id === id) { look(id, live.current.token); } loadMyChats(true); return; }
+      if (j && j.ok) { if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); } loadMyChats(true); return; }
       if (live.current.id === id) { setError((j && j.error) || 'The conversation could not be closed. Try again.'); }
     }).catch(function () { working.current = false; setBusy(false); if (live.current.id === id) { setError('The conversation could not be closed. Check the internet connection and try again.'); } });
   };
@@ -564,7 +606,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var body = cleanLine(newText);
     if (!ids.length || !body || busy || working.current) { return; }
     working.current = true;
-    startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now());
+    startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + body, Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
     var onNewView = function () { return box.panel && viewRef.current === 'new'; };
     var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent('new', { text: body, error: why }); } }; // the people and the words are still in New conversation
@@ -576,7 +618,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     }).catch(function () { working.current = false; setBusy(false); notStarted('The conversation could not be started. Check the internet connection and try again.'); });
   };
   var openNew = function () { var u = takeUnsent('new'); setError(u ? u.error : ''); setView('new'); stopLooking(); };
-  var toList = function () { openChatsPanel(); setError(''); setNote(''); };
+  var toList = function () { keepFailed(live.current.id); openChatsPanel(); setError(''); setNote(''); };
 
   var count = chatsWithNew(s.list);
   var lostId = Object.keys(unsent.current)[0] || null;
