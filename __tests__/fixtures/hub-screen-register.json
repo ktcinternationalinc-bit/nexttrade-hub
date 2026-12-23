@@ -864,4 +864,12 @@
 {"n":863,"l":2,"k":"Function","d":"accounting:archived_books","nm":"The chosen year lights up; a category opens right under itself"},
 {"n":864,"l":2,"k":"Function","d":"accounting:sales_report","nm":"Avg $ / lb and $ / yd without the CNF shipping we pay; CSV with the invoiced averages"},
 {"n":865,"l":2,"k":"Function","d":"settings","nm":"Banking & Accounting Access: RTM Wires switch (only the super admin turns it on)"},
-{"n":866,"l":2,"k":"Function","d":"settings","nm":"Banking & Accounting Access: Managerial accounting insight switch (U.S. invoice totals, Profitability revenue, Tax pack AR aging)"}]}
+{"n":866,"l":2,"k":"Function","d":"settings","nm":"Banking & Accounting Access: Managerial accounting insight switch (U.S. invoice totals, Profitability revenue, Tax pack AR aging)"},
+{"n":867,"l":1,"k":"Screen","d":"alertsmessages","nm":"Alerts & messages"},
+{"n":868,"l":2,"k":"View","d":"alertsmessages","nm":"Alerts & messages"},
+{"n":869,"l":2,"k":"Panel","d":"alertsmessages","nm":"Who gets which alert: one row per automatic alert"},
+{"n":870,"l":2,"k":"Function","d":"alertsmessages","nm":"Add or take off a name; who gets it if nobody opens it in 2 hours; alert ON / OFF; Undo"},
+{"n":871,"l":2,"k":"Function","d":"alertsmessages","nm":"Show the changes: who changed which alert, and when"},
+{"n":872,"l":2,"k":"Panel","d":"alertsmessages","nm":"Every message sent in the Hub (read only)"},
+{"n":873,"l":2,"k":"Function","d":"alertsmessages","nm":"Filters: conversations, team messages, Ask Max, automatic alerts, person, not answered yet"},
+{"n":874,"l":2,"k":"Function","d":"alertsmessages","nm":"One message in full, and per person: sent, on the phone, opened, answered"}]}

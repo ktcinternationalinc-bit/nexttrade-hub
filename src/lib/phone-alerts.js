@@ -96,6 +96,7 @@ export function testPush() {
 export var UUID_TEXT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export var TICKET_LINK = new RegExp('^/\\?tkt=(' + UUID_TEXT + ')$', 'i'); // <hub>/?tkt=<ticket id> opens that ticket
 export var WIRE_LINK = new RegExp('^/\\?wire=(' + UUID_TEXT + ')$', 'i'); // <hub>/?wire=<wire id> opens that wire
+export var BILLS_LINK = /^\/\?bills=check$/i; // v55.83-AIJ — <hub>/?bills=check opens the bills that wait to be checked
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -134,6 +135,42 @@ export function ticketPush(what, ticket, fromName) {
     urgent: !reply && String(t.priority || '').toLowerCase() === 'critical', // only a Critical ticket is sent as urgent
     url: '/?tkt=' + id,
   };
+}
+
+// v55.83-AIJ — the same alert for a person who is not on the ticket but asked to be told (Set-up → Alerts & messages): it says who
+// the ticket was given to instead of "is assigned to you". toName = the person who has the ticket.
+export function ticketCopyPush(what, ticket, fromName, toName) {
+  var p = ticketPush(what, ticket, fromName);
+  if (what !== 'reply') {
+    var from = personName(fromName); var to = personName(toName);
+    p.title = p.title.replace(/ is assigned to you(?: by .*)?$/, '') + ' was given to ' + (to || 'someone') + (from ? ' by ' + from : '');
+    p.body = 'Open it to read it.';
+  }
+  p.via = 'copy';
+  return p;
+}
+// v55.83-AIJ — a ticket went past its due date. Only its number and the date.
+export function ticketLatePush(ticket) {
+  var p = ticketPush('assigned', ticket, '');
+  var due = /^\d{4}-\d{2}-\d{2}/.test(String((ticket || {}).due_date || '')) ? String(ticket.due_date).substring(0, 10) : '';
+  p.kind = 'ticket_late';
+  p.title = p.title.replace(/ is assigned to you$/, '') + ' is past its due date';
+  p.body = (due ? 'It was due on ' + due + '. ' : '') + 'Open it to answer or to set a new date.';
+  p.tag = 'tkt-l-' + p.id; p.urgent = false;
+  return p;
+}
+// v55.83-AIJ — bills wait to be checked: how many, never whose or how much.
+export function billsPush(count) {
+  var n = Math.max(1, Math.floor(Number(count) || 1));
+  return { kind: 'bill_check', id: 'check', title: 'KTC Hub · ' + (n === 1 ? 'a new bill waits' : (n >= 200 ? '200 or more' : n) + ' new bills wait') + ' to be checked', body: 'Open the list to check ' + (n === 1 ? 'it.' : 'them.'), tag: 'bills-check', urgent: false, url: '/?bills=check' };
+}
+// v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so.
+export function passedPush(alert) {
+  var a = alert || {};
+  var p = { kind: a.kind, id: a.id, title: String(a.title || 'KTC Hub').substring(0, 120), body: ('Nobody opened it in 2 hours. ' + String(a.body || '')).trim().substring(0, 200),
+    tag: ('passed-' + String(a.kind || '') + '-' + String(a.id || '')).substring(0, 60), urgent: false, url: a.url || '/', via: 'passed' };
+  if (Number(a.line) > 0) { p.line = Number(a.line); }
+  return p;
 }
 
 // what the phone shows for a wire that waits for a signature. slot = 1 | 2; fromName = who signed first (slot 2)
@@ -352,7 +389,7 @@ export function alertSubject(payload) {
     s = p.id !== undefined && p.id !== null && String(p.id) !== '' ? 'MSG:' + String(p.id).substring(0, 80) : '';
   } else if (kind === 'test') {
     s = 'TEST:alert';
-  } else if (kind === 'ticket_assigned' || kind === 'ticket_reply') { // v55.83-AIG — TKT:<ticket id>
+  } else if (kind === 'ticket_assigned' || kind === 'ticket_reply' || kind === 'ticket_late') { // v55.83-AIG — TKT:<ticket id> (AIJ: + past its due date)
     var tk = String(p.url || '').match(TICKET_LINK);
     s = tk ? 'TKT:' + tk[1].toLowerCase() : '';
   } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
@@ -361,6 +398,8 @@ export function alertSubject(payload) {
   } else if (kind === 'chat_line') { // v55.83-AIH — CHAT:<conversation id>
     var ch = String(p.url || '').match(CHAT_LINK);
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
+  } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
+    s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
   }
   return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';
 }
@@ -369,7 +408,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
@@ -395,6 +434,7 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
       delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } };
     // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
     if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
+    if (p.via === 'copy' || p.via === 'passed') { rang.data.via = p.via; } // v55.83-AIJ — to a person who asked to be told / to the next person after 2 hours
     rows.push(rang);
     tried.forEach(function (d) {
       // blind: this alert carries nothing the phone could report back with, so "sent" is all the Hub can say about that device

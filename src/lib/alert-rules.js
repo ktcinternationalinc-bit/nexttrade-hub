@@ -1,0 +1,187 @@
+// v55.83-AIJ — who gets which automatic alert: the rules, with no browser and no database in them (so they can be tested and shared
+// by the screen and the server). Max 23 Dec 2026: "I need for certain alerts to come up for certain people ... where I can select who
+// that message goes to originally".
+// The safety of this file: an alert with no saved rule, or with a rule that cannot be read, goes to exactly the people it goes to
+// today. A list on which nobody can get the alert any more falls back to those same people, so an alert is never lost silently.
+// SWC-safe: var + string concatenation only.
+
+export var OWNER_TABLE = 'hub_owner';           // whose own sign-in opens the screen (one person)
+export var RULES_TABLE = 'hub_alert_rules';     // add-only: every change is a new line, the newest line of an alert is its rule
+export var RULES_NOW = 'hub_alert_rules_now';   // the newest line of each alert
+export var MARKS_TABLE = 'hub_alert_marks';     // add-only: what the 10-minute job has rung about (never twice for the same thing)
+export var RULE_COLS = 'id, kind, is_on, people, next_people, on_since, next_since, replaces, changed_by, changed_at';
+
+export var PASS_AFTER_MS = 2 * 60 * 60 * 1000;      // nobody opened it for this long: it goes to the next person
+export var PASS_WITHIN_MS = 24 * 60 * 60 * 1000;    // an alert older than this is not passed on any more
+export var BILLS_EVERY_MS = 2 * 60 * 60 * 1000;     // new bills are grouped: at most one alert in this long
+export var DAY_FROM_HOUR = 8;                       // the two new alerts ring between 8 AM ...
+export var DAY_TO_HOUR = 20;                        // ... and 8 PM Eastern, never at night
+export var RULE_PEOPLE_MAX = 30;
+export var RULE_NEXT_MAX = 10;
+
+// The automatic alerts, in the order the screen shows them.
+//   mode 'list'  the alert goes to the names on the list (with no list saved: the people the Hub picks by itself, as before)
+//   mode 'plus'  the people of the record always get it (they cannot be taken off); names can only be added to them
+//   needs        what a person must be able to do to be on the list at all: sign | invoice | bills | ticket
+//   starts       ON or OFF while Max has saved nothing: the five alerts that work today are ON, the two new ones are OFF
+export var ALERT_ROWS = [
+  { kind: 'wire_sign_1', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 1st signature', ar: 'حوالة مستنية التوقيع الأول', note: 'only people allowed to sign', short: '1st signature' },
+  { kind: 'wire_sign_2', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 2nd signature', ar: 'حوالة مستنية التوقيع التاني', note: 'never the first signer', short: '2nd signature' },
+  { kind: 'preload_ask', mode: 'list', needs: 'invoice', starts: true, name: 'Ask Max on an invoice', ar: 'سؤال لماكس على فاتورة', note: 'only people who can open invoices; the answer buttons work for a super admin', short: 'Ask Max' },
+  { kind: 'ticket_assigned', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the person it is given to', name: 'A ticket is given to someone', ar: 'تذكرة اتعينت لحد', note: '', short: 'given to someone' },
+  { kind: 'ticket_reply', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the people on that ticket', name: 'A reply on a ticket', ar: 'رد على تذكرة', note: '', short: 'a reply' },
+  { kind: 'bill_check', mode: 'list', needs: 'bills', starts: false, isNew: true, name: 'A bill waits to be checked', ar: 'فاتورة مورد مستنية المراجعة', note: 'only people who may check bills; new bills together, at most one alert in 2 hours', short: 'bills to check' },
+  { kind: 'ticket_late', mode: 'plus', needs: 'ticket', starts: false, isNew: true, fixed: 'the person who has it', name: 'A ticket goes past its due date', ar: 'تذكرة عدّى ميعادها', note: 'once per due date, in the daytime', short: 'past its due date' },
+];
+// The one list of alerts. The database checks only the shape of a name, so a later alert is one line here and needs no database
+// change; a name that is not here is refused when saving and passed over when reading.
+export function alertRow(kind) { return ALERT_ROWS.filter(function (r) { return r.kind === kind; })[0] || null; }
+
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isPersonId(v) { return typeof v === 'string' && UUID.test(v); }
+// real ids only, each once, in the order given
+export function idList(v) {
+  var out = [];
+  (Array.isArray(v) ? v : []).forEach(function (id) { var s = typeof id === 'string' ? id.toLowerCase() : ''; if (UUID.test(s) && out.indexOf(s) === -1) { out.push(s); } });
+  return out;
+}
+
+// One saved line as the code uses it, or null when it is not a usable rule.
+export function ruleOf(row) {
+  if (!row || !alertRow(row.kind) || typeof row.is_on !== 'boolean') { return null; }
+  return { id: Number(row.id) || 0, kind: row.kind, on: row.is_on, people: Array.isArray(row.people) ? idList(row.people) : null, next: idList(row.next_people),
+    on_since: row.on_since || null, next_since: row.next_since || null, changed_by: row.changed_by || null, changed_at: row.changed_at || null };
+}
+// Is this alert on? With nothing saved: as it starts (the five of today on, the two new ones off).
+export function alertIsOn(kind, rule) { var r = alertRow(kind); return !!r && (rule ? rule.on === true : r.starts === true); }
+
+// WHO GETS AN ALERT.
+//   today = the people the Hub picks by itself (what happens on live without this screen)
+//   f.may = { id: true } the chosen people who can get this alert now (active, allowed); null = that could not be read
+//   f.skip = ids that never get this one (the person who caused it, the first signer)
+//   f.last = who gets it when a chosen list leaves nobody and "today" has nobody either (the owner, for a new alert)
+// Answers { on, people, from }: from = 'today' | 'list' | 'plus' | 'fallback' | 'off'.
+export function whoGets(kind, rule, today, f) {
+  var x = f || {};
+  var row = alertRow(kind);
+  var base = (today || []).slice();
+  if (!row || !rule) { return { on: row ? row.starts : true, people: row && !row.starts ? [] : base, from: 'today' }; }
+  if (rule.on !== true) { return { on: false, people: [], from: 'off' }; }
+  var skip = x.skip || [];
+  var chosen = rule.people === null ? [] : rule.people;
+  if (!chosen.length || !x.may) {
+    if (row.mode === 'list' && !base.length) { return { on: true, people: idList(x.last).filter(function (id) { return skip.indexOf(id) === -1; }), from: 'fallback' }; }
+    return { on: true, people: base, from: chosen.length ? 'fallback' : 'today' };
+  }
+  var can = chosen.filter(function (id) { return x.may[id] === true && skip.indexOf(id) === -1; });
+  if (row.mode === 'plus') { return { on: true, people: base.concat(can.filter(function (id) { return base.indexOf(id) === -1; })), from: 'plus' }; }
+  if (can.length) { return { on: true, people: can, from: 'list' }; }
+  if (base.length) { return { on: true, people: base, from: 'fallback' }; }
+  return { on: true, people: idList(x.last).filter(function (id) { return skip.indexOf(id) === -1; }), from: 'fallback' };
+}
+
+// What Max changed on one row, checked. change = { kind, on, people, next }: people null = "as the Hub picks them".
+// may = { id: true } everybody who can get this alert now. Answers { ok, error } or { ok, rule: { on, people, next } }.
+export function checkChange(change, may) {
+  var c = change || {};
+  var row = alertRow(c.kind);
+  if (!row) { return { ok: false, error: 'That is not one of the alerts.' }; }
+  if (typeof c.on !== 'boolean') { return { ok: false, error: 'Choose ON or OFF.' }; }
+  if (c.people !== null && !Array.isArray(c.people)) { return { ok: false, error: 'The names did not arrive. Nothing was changed.' }; }
+  if (!Array.isArray(c.next)) { return { ok: false, error: 'The names did not arrive. Nothing was changed.' }; }
+  var people = c.people === null ? null : idList(c.people);
+  var next = idList(c.next);
+  if ((people && people.length !== c.people.length) || next.length !== c.next.length) { return { ok: false, error: 'One of these is not a person of the Hub. Nothing was changed.' }; }
+  if ((people && people.length > RULE_PEOPLE_MAX) || next.length > RULE_NEXT_MAX) { return { ok: false, error: 'That is too many names.' }; }
+  if (row.mode === 'plus' && people && !people.length) { people = null; } // nobody added = only the people of the record
+  if (row.mode === 'list' && people && !people.length) { return { ok: false, error: 'Somebody must stay on the list. To stop this alert, switch it OFF.' }; }
+  if (row.kind === 'bill_check' && c.on && !people) { return { ok: false, error: 'Add at least one person first, then switch it ON.' }; }
+  return { ok: true, rule: { on: c.on, people: people, next: next }, unknown: (people || []).concat(next).filter(function (id) { return !(may && may[id] === true); }) };
+}
+
+// The new line that takes the place of the saved one. "ON since" and "next since" are kept while they stay on, so a small change
+// (one more name) never makes the job forget what is still waiting.
+export function nextLine(kind, prev, rule, me, nowIso) {
+  var wasOn = alertIsOn(kind, prev);
+  var hadNext = !!(prev && prev.on && prev.next.length);
+  var hasNext = rule.on && rule.next.length > 0;
+  return { kind: kind, is_on: rule.on, people: rule.people, next_people: rule.next,
+    on_since: rule.on ? (wasOn && prev && prev.on_since ? prev.on_since : nowIso) : null,
+    next_since: hasNext ? (hadNext && prev.next_since ? prev.next_since : nowIso) : null,
+    replaces: prev ? prev.id : 0, changed_by: me };
+}
+
+// One change in words, for the list of changes. before / after = the rule of that moment (before may be null: nothing was saved).
+export function changeWords(kind, before, after, nameOf) {
+  var row = alertRow(kind);
+  if (!row || !after) { return ''; }
+  var n = function (id) { return String((nameOf && nameOf(id)) || 'somebody'); };
+  var minus = function (a, b) { return (a || []).filter(function (id) { return (b || []).indexOf(id) === -1; }); };
+  var out = [];
+  var on0 = alertIsOn(kind, before);
+  if (on0 !== after.on) { out.push(after.on ? 'switched ON' : 'switched OFF'); }
+  var p0 = before ? before.people : null;
+  if (after.people === null && p0 !== null) { out.push(row.mode === 'plus' ? 'took off the added names' : 'back to the people the Hub picks'); }
+  else if (after.people !== null && p0 === null) { out.push((row.mode === 'plus' ? 'added ' : 'list: ') + after.people.map(n).join(', ')); }
+  else if (after.people !== null) {
+    var add = minus(after.people, p0); var off = minus(p0, after.people);
+    if (add.length) { out.push('added ' + add.map(n).join(', ')); }
+    if (off.length) { out.push('took off ' + off.map(n).join(', ')); }
+  }
+  var x0 = before ? before.next : [];
+  if (minus(after.next, x0).length || minus(x0, after.next).length) { out.push(after.next.length ? 'after 2 hours it goes to ' + after.next.map(n).join(', ') : 'nobody gets it after 2 hours'); }
+  return out.length ? out.join(' · ') : 'saved with no change';
+}
+
+// ── The 10-minute job.
+function ms(v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; }
+// The alerts that wait to be passed on. rang = the "rang" lines of the last day (newest or oldest first, it does not matter);
+// opened = the "opened" lines about the same subjects; rules = { kind: rule }.
+// All rings about the same thing (one subject, one kind) count together: opened by anyone after a ring = that ring was seen; once
+// it was passed on, everything before that is done. The newest text is what goes on.
+// Answers [{ what, subject, first (the id of the oldest unopened ring), started, got: [ids], actor, last: { title, body, url, line } }].
+export function toPassOn(rang, opened, rules, nowMs) {
+  var now = Number(nowMs) || 0;
+  var by = {}; var keys = [];
+  (rang || []).forEach(function (e) {
+    var d = (e && e.data) || {};
+    var what = String(d.what || '');
+    var rule = rules && rules[what];
+    if (!e || !Number(e.id) || !e.subject || !rule || !rule.on || !rule.next.length) { return; }
+    var k = e.subject + '|' + what;
+    if (!by[k]) { by[k] = []; keys.push(k); }
+    by[k].push(e);
+  });
+  var lastOpened = {};
+  (opened || []).forEach(function (e) { if (e && e.kind === 'opened' && Number(e.id) > (lastOpened[e.subject] || 0)) { lastOpened[e.subject] = Number(e.id); } });
+  var out = [];
+  keys.forEach(function (k) {
+    var rows = by[k].slice().sort(function (a, b) { return Number(a.id) - Number(b.id); });
+    var what = String(rows[0].data.what); var rule = rules[what]; var subject = rows[0].subject;
+    var done = lastOpened[subject] || 0; // anything rung before somebody opened it was seen
+    rows.forEach(function (e) { if (e.data.via === 'passed' && Number(e.id) > done) { done = Number(e.id); } });
+    var open = rows.filter(function (e) { return Number(e.id) > done && ms(e.at) >= ms(rule.next_since) && now - ms(e.at) <= PASS_WITHIN_MS; });
+    if (!open.length || !rule.next_since) { return; }
+    var first = open[0]; var last = open[open.length - 1];
+    if (now - ms(first.at) < PASS_AFTER_MS) { return; }
+    var got = [];
+    open.forEach(function (e) { if (e.person_id && got.indexOf(e.person_id) === -1) { got.push(e.person_id); } });
+    out.push({ what: what, subject: subject, first: Number(first.id), started: first.at, got: got, actor: last.actor_id || null,
+      last: { title: String(last.data.title || ''), body: String(last.data.body || ''), url: String(last.data.url || '/'), line: Number(last.data.line) || 0 } });
+  });
+  return out;
+}
+export function passMark(p) { return 'pass:' + p.what + ':' + p.subject + ':' + p.first; }
+export function lateMark(ticketId, due) { return 'late:' + String(ticketId).toLowerCase() + ':' + String(due).substring(0, 10); }
+export function billsMark(lastIso) { return 'bills:after:' + String(lastIso || ''); }
+export function inTheDay(hourEastern) { return hourEastern >= DAY_FROM_HOUR && hourEastern < DAY_TO_HOUR; }
+
+// A ticket that just went past its due date: not closed, not private, with a due date before today (Eastern) that was not already
+// past when the alert was switched on.
+export function ticketIsLate(t, todayEt, onSinceEt) {
+  if (!t || t.is_private === true || !t.due_date) { return false; }
+  var due = String(t.due_date).substring(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !onSinceEt) { return false; }
+  var s = String(t.status || '');
+  return s !== 'Closed' && s !== 'Resolved' && due < todayEt && due >= onSinceEt;
+}

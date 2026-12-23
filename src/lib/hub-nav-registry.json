@@ -448,6 +448,14 @@
           ]
         },
         {
+          "id": "alertsmessages",
+          "label": "Alerts & messages",
+          "ar": "التنبيهات والرسائل",
+          "tabs": [
+            { "id": "alertsmessages", "label": "Alerts & messages", "t": "alertsmessages", "only": "super_admin" }
+          ]
+        },
+        {
           "id": "acct_setup",
           "label": "Accounting set-up",
           "ar": "إعداد المحاسبة",
