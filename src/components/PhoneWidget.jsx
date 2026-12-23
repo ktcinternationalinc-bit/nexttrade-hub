@@ -76,6 +76,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
   const deviceRef = useRef(null);
   const connectionRef = useRef(null);
+  const connectingRef = useRef(null);
   const timerRef = useRef(null);
   // v55.40 — deviceReady = true once Twilio registers us as a Client.
   // Used to render a green "ready" dot on the floating phone button so
@@ -313,7 +314,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
       // Incoming call — in v2 it's a Call object not a Connection
       device.on('incoming', (call) => {
-        if (connectionRef.current) { call.ignore?.(); return; }
+        if (connectionRef.current || connectingRef.current) { call.ignore?.(); return; }
         clearTones();
         connectionRef.current = call;
         const from = (call.parameters && call.parameters.From) || 'Unknown';
@@ -362,6 +363,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   useEffect(() => {
     // Cleanup on unmount or user change. We don't init here.
     return () => {
+      connectingRef.current = null;
       connectionRef.current = null;
       clearTones();
       clearInterval(timerRef.current);
@@ -513,7 +515,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   //   • Call uses 'accept' not 'accept' (same name actually) but the
   //     event firing pattern is slightly different
   const makeCall = async (phoneNum) => {
-    if (callState !== 'idle' || connectionRef.current) return;
+    if (callState !== 'idle' || connectingRef.current || connectionRef.current) return;
     if (!deviceRef.current) {
       setError('Phone not connected. Wait for "registered" or check microphone permissions.');
       return;
@@ -529,6 +531,8 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
       return;
     }
 
+    const attempt = {};
+    connectingRef.current = attempt;
     setCallState('connecting');
     try {
       // v2 connect() takes an options object and returns a Promise
@@ -538,8 +542,9 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
           // CallerId comes from outbound TwiML lookup, no need to pass here
         },
       });
+      // Cancel may have been pressed before the SDK returned the call.
+      if (connectingRef.current !== attempt) { call.disconnect(); return; }
       connectionRef.current = call;
-
       call.on('ringing', () => { if (connectionRef.current === call) setCallState('ringing'); });
       call.on('accept', () => activateCall(call));
       call.on('disconnect', () => { if (connectionRef.current === call) endCallRef.current(false); });
@@ -551,8 +556,11 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
         endCallRef.current();
       });
     } catch (e) {
+      if (connectingRef.current !== attempt) return;
       setError('Call failed: ' + formatErr(e));
-      setCallState('idle');
+      endCallRef.current();
+    } finally {
+      if (connectingRef.current === attempt) connectingRef.current = null;
     }
   };
 
@@ -579,6 +587,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   // earlier (e.g. inside initDevice) can reach the latest version
   // without depending on JavaScript declaration order.
   const endCall = (disconnect = true) => {
+    connectingRef.current = null;
     const call = connectionRef.current;
     connectionRef.current = null;
     clearTones();

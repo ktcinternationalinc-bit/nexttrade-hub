@@ -45,7 +45,14 @@ function mount(widget) {
   }
   class Device extends Events {
     async register() { window.device = this; this.emit('registered'); }
-    async connect({ params }) { return new Call(params); }
+    async connect({ params }) {
+      const call = new Call(params);
+      if (this.delayNext) {
+        this.delayNext = false;
+        await new Promise((resolve, reject) => { this.finish = resolve; this.fail = reject; });
+      }
+      return call;
+    }
     incoming() { this.emit('incoming', new Call({ From: '+12025550119' })); }
     destroy() {}
   }
@@ -168,6 +175,20 @@ async function run() {
     await hangup.click();
     assert.deepEqual(await page.evaluate(() => window.calls.map(c => [c.state, c.sent === c.atHangup, !c.outOfCall, !c.overlap])),
       Array.from({ length: 3 }, () => ['closed', true, true, true]));
+    await dial.waitFor();
+    await page.evaluate(() => { window.device.delayNext = true; });
+    await dial.press('Enter');
+    await page.getByTitle('Cancel call').click();
+    await dial.press('Enter');
+    await page.waitForFunction(() => window.calls[4]?.handlers.accept);
+    await page.evaluate(() => { window.calls[4].accept(); window.device.finish(); });
+    await page.waitForFunction(() => window.calls[3].state === 'closed');
+    await digits.click();
+    await page.keyboard.type('8#');
+    await expectTones(4, '8#');
+    assert.equal(await sent(3), '');
+    await hangup.click();
+    console.log('PASS cancelled pending calls cannot take over the next keypad');
     assert.deepEqual(errors, []);
     console.log('PASS hang-up clears pending tones, inbound call receives its own digits, no cross-call leakage');
   } finally { await browser.close(); }
