@@ -250,7 +250,7 @@ function loadClock(order,rule,finished,{moving,hold}) {
     const end=order.ended!=null && (s.to==null || order.ended<s.to) ? order.ended : s.to;
     let due, out=null;
     if(rule.starts==='loading') {
-      due=rule.dayEnd ? dayEnd(s.value.slice(0,10)) : loading+rule.hours*HOUR;
+      due=rule.dayEnd ? dayEnd(s.value.slice(0,10)) : rule.restsSunday ? addHours(loading,rule.hours) : loading+rule.hours*HOUR;
       // Already past when it was typed. The clock never ends before that: a wrong date put right the same day costs nothing.
       // First look of the Hub: nobody knows what stood there before.
       if(due<s.from) {

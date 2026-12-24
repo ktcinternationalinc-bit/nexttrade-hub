@@ -10,8 +10,10 @@ import { pushKeys, ringPeople, devicesOf, alertFacts } from './phone-alerts-serv
 import { ALERT_LOG, ALERT_LOG_COLS, settleAlerts, alertCloses, isRecordId, ticketPeople, ticketCopyPush, ticketLatePush, billsPush, passedPush } from './phone-alerts';
 import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets } from './alert-rules';
-import { readRules, mayGet, ownerId } from './alert-rules-server';
+import { readRules, mayGet, mayHave, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
+import { readOwn, asRules, ringOwn, ownStillOpen, quiet, inTime } from './own-alerts-server'; // v55.83-AIP — the owner's own alerts
+import { ownNeeds } from './own-alerts';
 import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
@@ -19,6 +21,7 @@ export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the lat
 export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 export var PASS_AT_ONCE = 30;      // the same for alerts passed on
+var NIGHT_MARGIN_MS = 10000;      // and nothing is begun in the last seconds before 8 PM: the phone would ring after it
 var LATE_PAGE = 60; var LATE_PAGES = 40;    // late tickets are looked through page by page
 var RANG_PAGE = 500; var RANG_PAGES = 6;    // the history lines of the last day too
 var SUBJECTS_AT_ONCE = 60;
@@ -45,9 +48,9 @@ async function namesOf(db, ids) {
 // 1 · "If nobody opens it in 2 hours". Answers how many alerts were passed on.
 // Page by page: what was opened, dealt with or cannot be passed on never keeps a later alert from its turn.
 async function passOn(db, rules, env, now, late) {
-  var withNext = Object.keys(rules).filter(function (k) { return rules[k].on && rules[k].next.length && rules[k].next_since; });
+  var withNext = Object.keys(rules).filter(function (k) { return rules[k].on && rules[k].next.length && rules[k].next_since && !(rules[k].own && quiet(rules[k].own.rule, now)); });
   if (!withNext.length) { return 0; }
-  var since = new Date(now - PASS_WITHIN_MS).toISOString();
+  var since = new Date(now - Math.max.apply(null, withNext.map(function (k) { return rules[k].within_ms || PASS_WITHIN_MS; }))).toISOString();
   var rang = await rangSince(db, since);
   if (!rang) { return 0; }
   rang = rang.filter(function (e) { return e && e.data && withNext.indexOf(e.data.what) !== -1; });
@@ -66,7 +69,7 @@ async function passOn(db, rules, env, now, late) {
     }
     var due = toPassOn(rang.filter(function (e) { return group.indexOf(e.subject) !== -1; }), o.data, rules, now, acted);
     if (!due.length) { continue; }
-    due = await stillWaiting(db, due, now);
+    due = await stillWaiting(db, due, now, rules);
     for (var i = 0; i < due.length && passed < PASS_AT_ONCE && !late(); i++) {
       if (await passOne(db, due[i], rules, env, mayOf, late)) { passed++; }
     }
@@ -74,13 +77,13 @@ async function passOn(db, rules, env, now, late) {
   return passed;
 }
 async function passOne(db, p, rules, env, mayOf, late) {
-  var rule = rules[p.what]; var row = alertRow(p.what);
-  if (!mayOf[p.what]) { mayOf[p.what] = await mayGet(db, p.what, rule.next); }
+  var rule = rules[p.what]; var row = rule.own || alertRow(p.what);
+  if (!mayOf[p.what]) { mayOf[p.what] = rule.own ? await mayHave(db, ownNeeds(rule.own.rule), rule.next) : await mayGet(db, p.what, rule.next); }
   var may = mayOf[p.what];
   if (!row || !may) { return false; } // not known: looked at again in 10 minutes
   var to = rule.next.filter(function (id) { return may[id] === true && p.got.indexOf(id) === -1 && id !== p.actor && id !== p.never && (!p.only || p.only.indexOf(id) !== -1); });
   if (!to.length) { return false; }
-  var pushTo = function (url) { return passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, url: url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') }); };
+  var pushTo = function (url) { return passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, inside: p.last.inside, hours: rule.own ? rule.own.rule.pass : 2, url: url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') }); };
   // a task: the link is worked out again for each person, because not everybody can open what the first person could
   var parts = p.task ? (await taskLinks(db, p.task, to)).map(function (g) { return { ids: g[1], push: pushTo(g[0]) }; }) : null;
   if (parts && parts.length > 1) { var event = Date.now() + '-p'; parts.forEach(function (x) { x.push.event = event; }); }
@@ -117,7 +120,7 @@ async function ringOnce(db, m, to, push, env, actorId, late) {
 }
 // Take out what was dealt with without the alert being opened: a wire that was signed or stopped, a question that was answered or
 // closed, a ticket that was closed. What cannot be read is left for the next run.
-async function stillWaiting(db, due, now) {
+async function stillWaiting(db, due, now, rules) {
   var asAlerts = due.map(function (p) { return { subject: p.subject, what: p.what, at: p.started, done_at: null }; });
   var facts = await alertFacts(db, null, asAlerts.filter(function (a) { var c = alertCloses(a.what); return c === 'sign' || c === 'answer'; }));
   var settled = settleAlerts(asAlerts, facts);
@@ -149,9 +152,13 @@ async function stillWaiting(db, due, now) {
   }
   // a task that was finished without the alert being opened is not passed on
   var tasks = due.some(function (p) { return /^TASK:/.test(p.subject); }) ? await openTasks(db, now) : null;
+  // the same for the owner's own alerts
+  var mine = due.filter(function (p) { return /^OWN:/.test(p.subject); }).map(function (p) { return p.subject; });
+  var ownOpen = mine.length ? await ownStillOpen(db, rules || {}, mine, now) : null;
   var out = [];
   due.forEach(function (p, i) {
     if (settled[i].done_at) { return; }
+    if (/^OWN:/.test(p.subject) && !(ownOpen && ownOpen(p.subject, p.rang, rules[p.what].pass_ms))) { return; } // done meanwhile, its clock started again, or it could not be read
     if (/^TASK:/.test(p.subject)) { p.task = tasks && tasks.get(p.subject); if (!p.task) { return; } } // finished, or it could not be read
     if (p.what === 'bill_check' && !bills) { return; } // none left, or it could not be read
     var closes = alertCloses(p.what); var id = p.subject.replace(/^[A-Z]{2,6}:/, '');
@@ -246,6 +253,16 @@ function lateTo(t, rule, who, may) {
   return t.is_confidential === true ? own : whoGets('ticket_late', rule, own, { may: may }).people;
 }
 
+// 4 · v55.83-AIP — the owner's own alerts: ringing, and passing on. Read and rung beside the others, never before them: whatever happens
+// here, the alerts above have their full time.
+async function ownAlerts(db, env, now, tooLate) {
+  var none = function () { return 0; };
+  var own = await readOwn(db); // not there yet, or not readable: nothing of his own rings
+  if (!own.list.some(function (a) { return a.on; })) { return { any: false, passed: 0, rang: 0 }; }
+  var both = await Promise.all([passOn(db, asRules(own.list), env, now, tooLate).catch(none), ringOwn(db, own.list, env, now, claim, tooLate).catch(none)]);
+  return { any: true, passed: both[0], rang: both[1] };
+}
+
 // The whole look. Answers { ok, note, passed, bills, late } (and tasks, when a task alert is on) and never throws.
 // beganMs = when the job began (Date.now()); nothing new is begun more than WATCH_START_MS after it.
 export async function watchAlerts(db, env, nowMs, beganMs) {
@@ -254,20 +271,27 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
     if (!pushKeys(env).ready) { out.note = 'no_keys'; return out; } // no phone can ring: nothing is written down as rung
     var now = Number(nowMs) || Date.now();
     var began = Number(beganMs) || Date.now();
-    var tooLate = function () { return Date.now() - began >= WATCH_START_MS; };
-    if (tooLate()) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
+    var started = Date.now();
+    // asked again right before anything is written down as rung: the time of the ring counts, not the time the job began
+    var tooLate = function () { return Date.now() - began >= WATCH_START_MS || !inTheDay(etHour(new Date(now + Date.now() - started + NIGHT_MARGIN_MS))); };
+    if (Date.now() - began >= WATCH_START_MS) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
     var saved = await readRules(db);
     if (!saved.known) { out.note = saved.missing ? 'not_ready' : 'read'; return out; }
-    if (!Object.keys(saved.rules).length) { out.note = 'no_rules'; return out; }
     if (!inTheDay(etHour(new Date(now)))) { out.note = 'night'; return out; } // no phone rings at night
-    var done = await Promise.all([
+    var has = Object.keys(saved.rules).length > 0;
+    var others = !has ? [] : [
       passOn(db, saved.rules, env, now, tooLate).catch(function () { return 0; }),
       newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
       lateTickets(db, saved.rules.ticket_late, env, now, tooLate).catch(function () { return 0; }),
       taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
-    ]);
-    out.passed = done[0]; out.bills = done[1]; out.late = done[2];
+    ];
+    var mine = inTime(ownAlerts(db, env, now, tooLate), Math.max(1000, WATCH_WAIT_MS - 5000 - (Date.now() - began))).catch(function () { return { any: true, passed: 0, rang: 0, slow: true }; });
+    var done = await Promise.all(others); var own = await mine;
+    if (!has && !own.any) { out.note = 'no_rules'; return out; }
+    out.passed = (done[0] || 0) + own.passed; out.bills = done[1] || 0; out.late = done[2] || 0;
     if (done[3]) { out.tasks = done[3]; }
+    if (own.rang) { out.own = own.rang; }
+    if (own.slow) { out.note = 'own_slow'; }
     return out;
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }
