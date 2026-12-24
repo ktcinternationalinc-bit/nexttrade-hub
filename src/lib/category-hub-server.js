@@ -15,6 +15,7 @@
 import { randomUUID } from 'crypto';
 import { waveLines, waveTotals, isMissing } from './tax-pack-server';
 import { waveAccountsFor } from './statement-compare';
+import { ktcAmexDisplayCopies } from './ktc-amex-display';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { PAYROLL_RE } from './tax-pack-reports';
@@ -246,17 +247,27 @@ export async function ktcWaveAccounts(db) {
     var fours = []; mine.forEach(function (x) { var f = String(x.mask || ''); if (/^\d{4}$/.test(f) && fours.indexOf(f) < 0) { fours.push(f); } });
     mine.forEach(function (x) {
       var pick = waveAccountsFor(t.rows, String(x.mask || ''), kind, fours);
-      byAccount[x.plaid_account_id] = { kind: kind, names: pick.names, why: pick.why || null };
+      byAccount[x.plaid_account_id] = { kind: kind, mask: String(x.mask || ''), names: pick.names, why: pick.why || null };
       pick.names.forEach(function (n) { (byName[n] = byName[n] || []).push(x.plaid_account_id); });
     });
   });
   return { byAccount: byAccount, byName: byName, totals: t.rows };
 }
-async function hubLinesOf(db, accountIds, from, to) {
+// Display only. Select the saved posting period, including corrections that crossed a
+// month/year boundary. A restricted viewer must clear both dates' history limits.
+export function ktcBookPeriod(query, from, to, floor) {
+  var start = floor && from < floor ? floor : from;
+  if (floor) { query = query.gte('date', floor); }
+  return query.or('and(posted_date.gte.' + start + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + start + ',date.lte.' + to + ')');
+}
+async function hubLinesOf(db, accountIds, from, to, display) {
+  var cols = display ? HUB_COLS + ', bank_source, authorized_date, iso_currency, category_verified, linked_type, matched_invoice_id, linked_id, amex_display_owner:raw->>account_owner' : HUB_COLS;
   var all = [];
   for (var p = 0; p < 30; p++) {
-    var r = await db.from('bank_transactions').select(HUB_COLS).eq('wave_business_id', US_WAVE_BUSINESS_ID).in('account_id', accountIds)
-      .gte('date', addDays(from, -5)).lte('date', addDays(to, 5)).order('date', { ascending: true }).order('id', { ascending: true }).range(p * PAGE, p * PAGE + PAGE - 1);
+    var query = db.from('bank_transactions').select(cols).eq('wave_business_id', US_WAVE_BUSINESS_ID).in('account_id', accountIds);
+    query = display ? ktcBookPeriod(query, addDays(from, -5), addDays(to, 5), display.floor)
+      : query.gte('date', addDays(from, -5)).lte('date', addDays(to, 5));
+    var r = await query.order('date', { ascending: !display }).order('id', { ascending: true }).range(p * PAGE, p * PAGE + PAGE - 1);
     if (r.error) { return { error: r.error }; }
     all = all.concat(r.data || []); if ((r.data || []).length < PAGE) { return { rows: all }; }
   }
@@ -264,10 +275,20 @@ async function hubLinesOf(db, accountIds, from, to) {
 }
 function groupKey(names) { return names.slice().sort().join('|'); }
 // One period: Hub lines of the accounts ↔ the Wave record's lines of the same accounts, one to one. → pairs [{ hub, wave, side }]
-async function pairPeriod(db, acc, accountIds, from, to) {
-  var wl = await waveLines(db, from, to);
+async function pairPeriod(db, acc, accountIds, from, to, display) {
+  var wl = await waveLines(db, display && display.floor && from < display.floor ? display.floor : from, display ? minDate(to, CATEGORY_SYNC_LAST_DAY) : to);
   if (wl.error || !wl.complete) { return { error: wl.error || { message: 'The tax record could not be read in full.' } }; }
-  var hl = await hubLinesOf(db, accountIds, from, to); if (hl.error) { return { error: hl.error }; }
+  var hl = await hubLinesOf(db, accountIds, from, to, display); if (hl.error) { return { error: hl.error }; }
+  if (display) {
+    // Exclude display copies BEFORE nearest-date pairing. Otherwise a hidden
+    // next-day import can win over a reviewed statement line.
+    var visible = hl.rows.filter(function (l) {
+      return l.wave_business_id === US_WAVE_BUSINESS_ID && l.review_status !== 'duplicate' &&
+        (!display.visibleAccount || display.visibleAccount(l.account_id)) && (!display.visibleLine || display.visibleLine(l));
+    });
+    var copies = ktcAmexDisplayCopies(visible, function (id) { return (acc.byAccount[id] || {}).mask; }, US_WAVE_BUSINESS_ID, display.hideAdditional);
+    hl.rows = visible.filter(function (l) { return !copies.has(l); });
+  }
   var groups = {};
   accountIds.forEach(function (id) { var a = acc.byAccount[id]; if (!a || !a.names.length) { return; } var k = groupKey(a.names); groups[k] = groups[k] || { names: a.names, kind: a.kind, hub: [], wave: [] }; });
   var hubById = {};
@@ -649,24 +670,30 @@ export async function ktcWaveMonth(db, o) {
   var acc = await ktcWaveAccounts(db); if (acc.error) { return { error: acc.error }; }
   var ids = Object.keys(acc.byAccount).filter(function (id) { return acc.byAccount[id].names.length > 0; });
   var pp = { pairs: [], rows: [], byTxn: {} };
-  if (ids.length) { pp = await pairPeriod(db, acc, ids, addDays(o.from, -NEAR), addDays(o.to, NEAR)); if (pp.error) { return { error: pp.error }; } }
+  if (ids.length) { pp = await pairPeriod(db, acc, ids, addDays(o.from, -NEAR), addDays(o.to, NEAR), o); if (pp.error) { return { error: pp.error }; } }
   else {
     var wl = await waveLines(db, o.from, o.to); if (wl.error || !wl.complete) { return { error: wl.error || { message: 'incomplete' } }; }
     pp.rows = wl.rows || []; (pp.rows).forEach(function (r) { if (r.wave_transaction_id) { (pp.byTxn[r.wave_transaction_id] = pp.byTxn[r.wave_transaction_id] || []).push(r); } });
   }
   var hubOf = {}; pp.pairs.forEach(function (p) { hubOf[waveId(p.wave)] = p.hub; });
-  var out = []; var pairedHub = {}; var leftPrivate = 0; var leftPayroll = 0;
+  var out = []; var pairedHub = {}; var hubPriority = {}; var leftPrivate = 0; var leftPayroll = 0;
   (pp.rows || []).forEach(function (r) {
     if (!isBankSide(r)) { return; }
-    var d = String(r.posted_date || '').substring(0, 10); if (d < o.from || d > o.to) { return; }
+    var d = String(r.posted_date || '').substring(0, 10);
+    var hub = hubOf[waveId(r)] || null;
+    var preferHub = hub && (lineDate(hub) !== d || hub.bank_source === '[CSV] PNC' ||
+      hub.category_verified || hub.category_source === 'classification' || hub.category_source === 'cleared');
+    if (preferHub) { d = lineDate(hub); }
+    if (d < o.from || d > o.to) { return; }
     var accIds = acc.byName[r.account_name] || [];
     if (accIds.length && o.visibleAccount && !accIds.some(o.visibleAccount)) { leftPrivate++; return; }
     var txn = r.wave_transaction_id ? (pp.byTxn[r.wave_transaction_id] || [r]) : [r];
     var side = r.wave_transaction_id ? waveSideOf(txn) : { kind: 'none', account: null, lines: [], others: [] };
     if (o.payroll !== true && (payrollName(side.account) || (side.accounts || []).some(payrollName) || payrollName(r.description) || payrollName(r.line_description) || payrollName(r.vendor))) { leftPayroll++; return; }
-    var hub = hubOf[waveId(r)] || null;
-    if (hub && o.visibleLine && !o.visibleLine(hub)) { hub = null; }
-    if (hub) { pairedHub[hub.id] = waveId(r); }
+    if (hub) {
+      pairedHub[hub.id] = waveId(r);
+      if (preferHub && side.kind !== 'split') { hubPriority[hub.id] = true; }
+    }
     var cents = waveCents(r);
     var wt = side.kind === 'none' && r.wave_transaction_id ? waveTransferOf(txn, r) : null; // v55.83-AHM — a transfer in the tax record
     out.push({ id: waveId(r), source: 'wave', date: d, wave_date: r.wave_posted_date ? String(r.wave_posted_date).substring(0, 10) : null, amount: Math.abs(cents) / 100, direction: cents >= 0 ? 'in' : 'out',
@@ -677,7 +704,7 @@ export async function ktcWaveMonth(db, o) {
       move: side.kind === 'one' ? { month: String(side.lines[0].month_start).substring(0, 10), row: Number(side.lines[0].source_row), lines: side.lines.length, account: side.account } : null });
   });
   out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
-  return { rows: out, pairedHub: pairedHub, left_private: leftPrivate, left_payroll: leftPayroll };
+  return { rows: out, pairedHub: pairedHub, hubPriority: hubPriority, left_private: leftPrivate, left_payroll: leftPayroll };
 }
 // One tax-record line's category, chosen in Tax portal → Transactions (a person, on the tax record's own line): the Hub line tied to it
 // takes the category, and the Wave transaction's income / expense side moves to the account the category is tied to — both, whatever

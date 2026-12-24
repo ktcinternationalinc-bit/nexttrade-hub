@@ -71,7 +71,7 @@ import { sales, salesInvoice, salesStatement, purchases, purchaseBill, vendorSta
 import { lineDocuments, lineFileOpen } from '../../../../lib/portal-line-docs-server'; // v55.83-AGZ
 import { CATEGORY_SYNC_LAST_DAY, CATEGORY_MAX_LINES } from '../../../../lib/category-hub'; // v55.83-AHI — one category, everywhere
 import { readHubSettings, recordCategoryChange, followKtcToWave, followWaveToHub, setKtcLine, setCompanyLine, historyRow, categoryPulse, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie,
-  categoryDecisions, decideCategory, ktcWaveMonth, setWaveRowCategory } from '../../../../lib/category-hub-server';
+  categoryDecisions, decideCategory, ktcBookPeriod, ktcWaveMonth, setWaveRowCategory } from '../../../../lib/category-hub-server';
 import { learnFromPick } from '../../../../lib/category-rules-server'; // v55.83-AHK — a pick here teaches a rule, as in the Hub
 
 export const dynamic = 'force-dynamic';
@@ -156,8 +156,8 @@ async function accountsOf(db, company) {
     (h.data || []).forEach(function (a) { if (a.plaid_account_id) { hidden[a.plaid_account_id] = true; } });
   }
   if (company === 'ktc') {
-    var privateAliases = new Set((r.data || []).filter(a => a.is_private && ['5952','4248','9704'].includes(a.mask)).map(a => a.mask));
-    masks.forEach((mask,id) => { if (privateAliases.has(mask)) priv[id] = true; });
+    var privateAliases = new Set((r.data || []).filter(function (a) { return a.is_private && ['5952','4248','9704'].includes(a.mask); }).map(function (a) { return a.mask; }));
+    masks.forEach(function (mask, id) { if (privateAliases.has(mask)) { priv[id] = true; } });
   }
   return { labels: labels, private: priv, hidden: hidden, masks: masks };
 }
@@ -230,11 +230,13 @@ export async function POST(req) {
       // Project only the owner value needed for pending Amex matching. It stays
       // on the server and is never included in the bank_lines response.
       var displayCols = company === 'ktc'
-        ? LINE_COLS + ', bank_source, authorized_date, iso_currency, amex_display_owner:raw->>account_owner'
+        ? LINE_COLS + ', bank_source, authorized_date, iso_currency, category_verified, amex_display_owner:raw->>account_owner'
         : LINE_COLS;
       for (var pg = 0; pg * PAGE < MAX_LINES; pg++) {
-        var r = await pv.db.from('bank_transactions').select(displayCols).eq('wave_business_id', COMPANY_IDS[company]).or('review_status.is.null,review_status.neq.duplicate')
-          .gte('date', company === 'ktc' && useFrom > '2025-06-03' && useFrom <= '2026-12-01' ? clampFrom(new Date(Date.parse(useFrom)-86400000).toISOString().slice(0,10),floor) : useFrom).lte('date', to).order('date', { ascending: false }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
+        var bankQuery = pv.db.from('bank_transactions').select(displayCols).eq('wave_business_id', COMPANY_IDS[company]).or('review_status.is.null,review_status.neq.duplicate');
+        var readFrom = company === 'ktc' && useFrom > '2025-06-03' && useFrom <= '2026-12-01' ? clampFrom(new Date(Date.parse(useFrom)-86400000).toISOString().slice(0,10),floor) : useFrom;
+        bankQuery = company === 'ktc' ? ktcBookPeriod(bankQuery, readFrom, to, floor) : bankQuery.gte('date', useFrom).lte('date', to);
+        var r = await bankQuery.order('date', { ascending: false }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
         if (r.error) { return fail('The bank lines could not be read — nothing was shown.', 503); }
         out = out.concat(r.data || []);
         if (!r.data || r.data.length < PAGE) { break; }
@@ -250,9 +252,10 @@ export async function POST(req) {
         return true;
       });
       if (company === 'ktc') {
-        var hideAdditional = !who.privateAll && Object.keys(ac.private || {}).some(id => ac.private[id] && ac.masks.get(id)==='2035');
+        var hideAdditional = !who.privateAll && Object.keys(ac.private || {}).some(function (id) { return ac.private[id] && ac.masks.get(id) === '2035'; });
         var copies = ktcAmexDisplayCopies(visible, function (id) { return ac.masks.get(id); }, US_WAVE_BUSINESS_ID, hideAdditional);
-        visible = visible.filter(function (l) { return !copies.has(l) && l.date >= useFrom; });
+        visible = visible.filter(function (l) { return !copies.has(l) && (l.posted_date || l.date) >= useFrom; })
+          .map(function (l) { return l.posted_date && l.posted_date !== l.date ? Object.assign({}, l, { date: l.posted_date }) : l; });
       }
       var lines = visible.map(function (l) {
         var ck = categoryOfLine(company, l);
@@ -273,12 +276,14 @@ export async function POST(req) {
       lines.forEach(function (l) { l.source = 'feed'; });
       if (company === 'ktc' && useFrom <= CATEGORY_SYNC_LAST_DAY && body.view === 'book') { // the screen asks for the book view (view: 'feed' = the bank feed only)
         var wTo = to < CATEGORY_SYNC_LAST_DAY ? to : CATEGORY_SYNC_LAST_DAY;
-        var wm = await ktcWaveMonth(pv.db, { from: useFrom, to: wTo, payroll: who.payroll === true,
+        var wm = await ktcWaveMonth(pv.db, { from: useFrom, to: wTo, floor: floor, hideAdditional: hideAdditional, payroll: who.payroll === true,
           visibleAccount: function (aid) { return !ac.hidden[aid] && (who.privateAll || !ac.private[aid]); },
           visibleLine: function (hl) { return !(hl.account_id && (ac.hidden[hl.account_id] || (!who.privateAll && ac.private[hl.account_id]))) && (who.payroll === true || !pv.isPayrollLine(hl)); } });
         if (wm.error) { return fail('KTC’s tax record (the Wave record, up to 31 Oct 2026) could not be read — nothing was shown.', 503); }
         privLeft += wm.left_private; payLeft += wm.left_payroll;
         var hubMatched = {}; lines.forEach(function (l) { if (l.matched) { hubMatched[l.id] = true; } });
+        // Keep the real Hub id for retained imports and corrections. Archive-only
+        // entries and untouched ties continue to use the historical detail view.
         var waveRows = wm.rows.map(function (w) {
           var ckW = w.hub_category_key;
           return Object.assign(w, { category_key: ckW, category: ckW ? (label[ckW] || ckW) : null, account: w.account_id ? (ac.labels[w.account_id] || w.wave_account) : w.wave_account,
@@ -288,10 +293,24 @@ export async function POST(req) {
         // tax_account, which a category change checks against)
         var fbh = await followByHub(pv.db, useFrom, wTo);
         if (fbh && !fbh.error) { waveRows.forEach(function (w) { var fp = w.hub_id ? fbh[w.hub_id] : null; if (fp) { w.tax_follow = followSummary(fp); } }); }
-        lines = waveRows.concat(lines.filter(function (l) { return !wm.pairedHub[l.id]; }).map(function (l) { if (String(l.posted_date || l.date) <= CATEGORY_SYNC_LAST_DAY) { l.not_in_wave = true; } return l; }));
+        var retained = {};
+        waveRows = waveRows.filter(function (w) {
+          if (!w.hub_id || !wm.hubPriority[w.hub_id]) { return true; }
+          retained[w.hub_id] = w;
+          return false;
+        });
+        lines = waveRows.concat(lines.filter(function (l) { return !wm.pairedHub[l.id] || retained[l.id]; }).map(function (l) {
+          var tie = retained[l.id];
+          if (tie) {
+            // Keep customer allocations and unclassified transfer descriptions.
+            if (tie.tax_follow) { l.tax_follow = tie.tax_follow; }
+            if (!l.category_key && tie.tax_transfer) { l.tax_transfer = true; l.tax_transfer_account = tie.tax_transfer_account; }
+          } else if (String(l.posted_date || l.date) <= CATEGORY_SYNC_LAST_DAY) { l.not_in_wave = true; }
+          return l;
+        }));
         lines.sort(function (a, b) { var da = String(a.posted_date || a.date); var dbb = String(b.posted_date || b.date); return da < dbb ? 1 : da > dbb ? -1 : 0; });
         var hsW = await readHubSettings(who.db);
-        waveNote = { last_day: CATEGORY_SYNC_LAST_DAY, wave_lines: waveRows.length, tied: Object.keys(wm.pairedHub).length, sync_on: !hsW.error && hsW.sync.on === true };
+        waveNote = { last_day: CATEGORY_SYNC_LAST_DAY, wave_lines: wm.rows.length, tied: Object.keys(wm.pairedHub).length, sync_on: !hsW.error && hsW.sync.on === true };
       }
       // the lines marked as duplicates in the period (never shown, only counted — the same private / hidden accounts left out)
       var dupLeft = 0;

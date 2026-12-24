@@ -2,6 +2,10 @@
 // No provider or ledger rows are changed. Equal-value occurrences get one slot each.
 import { pncStatementCopies } from './ktc-pnc-history';
 const oldMasks = {
+  'Visa Signature BusinessOptions (8097)': '8097',
+  'Business Checking (094)': '1094', 'Business Checking (107)': '1107',
+  'Business Checking (213)': '4213', 'Business Checking (221)': '4221',
+  'Business Checking (205)': '4205', 'Business Checking (301)': '4301',
   'Business Checking (248)': '4248',
   'PLAT BUS CHECKING (338)': '6338', 'PLAT BUS CHECKING (353)': '6353',
   'M. KANDIL (0718)': '3774', 'M. KANDIL (7416)': '3932',
@@ -86,7 +90,11 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) 
       reserved.add(a); matched.add(b);
       // Respect existing journals for history, bank categories after the handoff.
       // Transfers never become an income or expense via their other representation.
-      if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified ||
+      // A PNC statement fee can have the next day's date in saved history.
+      // Keep the bank date and the distinction between merchant and bank fees.
+      const statementFee = /^\[(PDF|CSV)\] PNC$/.test(b.bank_source) &&
+        ['bank_charges', 'bank_fee', 'bank_fees', 'merchant_account_fees'].includes(b.classification);
+      if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified || statementFee ||
           b.category_source === 'cleared') removed.add(txn(a));
       else skip.add(b);
     }

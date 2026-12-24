@@ -35,5 +35,14 @@ assert.deepEqual(run([],[csv,online]).bank,[csv]);
 assert.equal(run([],[csv,online,{...online,id:13}]).bank.length,2);
 assert.equal(run([],[csv,online],false).bank.length,0);
 assert.equal(run([],[online]).bank.length,1);
+for (const last of ['1094','1107','4213','4221','4205','4301','8097']) {
+  const name=last==='8097'?'Visa Signature BusinessOptions (8097)':'Business Checking ('+last.slice(-3)+')';
+  const ledger=archive('fee',name,'2026-01-01',-1500);
+  const fee={...bank('fee-id',last,'2025-12-31',-1500),bank_source:'[PDF] PNC',classification:'bank_charges'};
+  const check=combineKtcSources(ledger,[fee],{labels:{[last]:'PNC '+last}},true,'2026-10-31');
+  assert.equal(check.matched,1);assert.deepEqual(check.archive,[]);assert.deepEqual(check.bank,[fee]);
+  const internal=combineKtcSources(ledger,[{...fee,classification:'transfer'}],{labels:{[last]:'PNC '+last}},true,'2026-10-31');
+  assert.deepEqual(internal.archive,[]);assert.deepEqual(internal.bank,[]);
+}
 console.log('PASS saved history, KTC feed-only entries, occurrence matching, approvals, private history, transfers, date shifts and refunds');
 
