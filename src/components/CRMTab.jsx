@@ -1,11 +1,11 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { notifyClientAssigned, notifyFollowUp, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
 import EmailComposer from './EmailComposer';
-import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap } from './CrmActivityPanel'; // v55.83-RJ
+import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';
 import { fE, fmt } from '../lib/utils';
 
@@ -37,6 +37,10 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   const maskPhone = (ph) => { if (!ph) return '—'; return ph.substring(0, 3) + '•••••' + ph.substring(ph.length - 2); };
   const maskEmail = (em) => { if (!em) return '—'; const [u, d] = em.split('@'); return u.substring(0, 2) + '•••@' + (d || ''); };
   const [sel, setSel] = useState(null);
+  const clientRequest = useRef(0);
+  const [activityFilters, setActivityFilters] = useState(null);
+  const [noteWarning, setNoteWarning] = useState(false);
+  const visibleCustomers = useMemo(() => customers.filter(c => isAdmin || !c.restricted), [customers, isAdmin]);
   const [q, setQ] = useState('');
   const [groupF, setGroupF] = useState('all');
   const [catF, setCatF] = useState('all');
@@ -115,17 +119,23 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   };
 
   const loadClientData = async (client) => {
+    const request = ++clientRequest.current;
+    if (client?.id !== sel?.id) {
+      setNotes([]); setFollowUps([]); setContactLog([]); setPhoneCalls([]); setPhoneVoicemails([]); setNoteWarning(false);
+    }
     setSel(client);
     if (!client) return;
     const [n, fu, cl, pc, vm] = await Promise.all([
-      supabase.from('client_notes').select('*').eq('customer_id', client.id).order('created_at', { ascending: false }),
+      pageRows(() => supabase.from('client_notes').select('*').eq('customer_id', client.id).order('created_at', { ascending: false }).order('id', { ascending: false })),
       supabase.from('follow_ups').select('*').eq('customer_id', client.id).order('due_date', { ascending: true }),
-      supabase.from('contact_log').select('*').eq('customer_id', client.id).order('contacted_at', { ascending: false }).limit(50),
+      pageRows(() => supabase.from('contact_log').select('*').eq('customer_id', client.id).order('contacted_at', { ascending: false }).order('id', { ascending: false })),
       // Phase B: phone call history for this customer
       supabase.from('phone_calls').select('*').eq('customer_id', client.id).order('started_at', { ascending: false }).limit(50),
       // Phase B: voicemails left for this customer
       supabase.from('phone_voicemails').select('*').eq('customer_id', client.id).order('created_at', { ascending: false }).limit(20),
     ]);
+    if (request !== clientRequest.current) return;
+    setNoteWarning(Boolean(n.error || cl.error || n.capped || cl.capped));
     setNotes(n.data || []);
     setFollowUps(fu.data || []);
     setContactLog(cl.data || []);
@@ -175,8 +185,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   const canSeeSales = (c) => canViewAll || !c.assigned_rep || c.assigned_rep === myId;
 
   const filtered = useMemo(() => {
-    let arr = customers.filter(c => {
-      if (!isAdmin && c.restricted) return false;
+    let arr = visibleCustomers.filter(c => {
       if (q && !(c.name || '').includes(q) && !(c.name_en || '').toLowerCase().includes(q.toLowerCase())) return false;
       if (groupF !== 'all' && c.group_name !== groupF) return false;
       if (catF !== 'all' && c.industry !== catF) return false;
@@ -219,14 +228,17 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       return 0;
     });
     return arr;
-  }, [customers, q, groupF, catF, sortBy, invoices, allNotes]);
+  }, [visibleCustomers, q, groupF, catF, repF, stageF, sortBy, invoices, allNotes]);
 
-  const groups = [...new Set(customers.map(c => c.group_name).filter(Boolean))].sort();
+  const groups = [...new Set(visibleCustomers.map(c => c.group_name).filter(Boolean))].sort();
+
+  const saveClientNote = (customerId, text) =>
+    dbInsert('client_notes', { customer_id: customerId, note_text: text, created_by: myId || null }, myId);
 
   const handleAddClient = async () => {
     if (!f.name) return;
     try {
-      await dbInsert('customers', {
+      const created = await dbInsert('customers', {
         name: f.name, name_ar: f.nameAr || f.name, name_en: f.nameEn || '',
         phone: f.phone || '', email: f.email || '', address: f.address || '', city: f.city || '',
         group_name: f.group || '', client_type: f.clientType || '',
@@ -235,7 +247,20 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
         created_by: myId || null, // v55.83-RJ — who added the client (the database also stamps it)
       }, myId);
       await logActivity(myId, 'Created client: ' + f.name, 'crm');
-      setShowAdd(false); setF({}); onReload(); loadAllNotes();
+      setShowAdd(false); setF({}); onReload();
+      if (f.initialNotes?.trim()) {
+        try {
+          await saveClientNote(created.id, f.initialNotes);
+          setHistKey(k => k + 1);
+        } catch {
+          // The customer exists. Keep the unsaved draft on that record for retry.
+          loadClientData(created);
+          setShowNote(true); setF({ noteText: f.initialNotes });
+          const message = 'Client saved. The initial note could not be saved. Review the draft and try again.';
+          if (toast) toast.error(message); else alert(message);
+        }
+      }
+      loadAllNotes();
     } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
   };
 
@@ -263,9 +288,9 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   };
 
   const handleAddNote = async () => {
-    if (!f.noteText || !sel) return;
+    if (!f.noteText?.trim() || !sel) return;
     try {
-      await dbInsert('client_notes', { customer_id: sel.id, note_text: f.noteText, created_by: myId || null }, myId);
+      await saveClientNote(sel.id, f.noteText);
       await logActivity(myId, 'Added note to client: ' + sel.name, 'crm');
       if (sel.assigned_rep && sel.assigned_rep !== myId) {
         const { notify } = await import('../lib/notify');
@@ -332,7 +357,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       <div className="flex justify-between items-center mb-4">
         <div>
           <h2 className="text-xl font-extrabold tracking-tight">CRM</h2>
-          <p className="text-[11px] text-slate-400">{filtered.length} clients · {customers.filter(c=>(c.pipeline_stage||'lead')!=='won'&&(c.pipeline_stage||'lead')!=='lost').length} in pipeline</p>
+          <p className="text-[11px] text-slate-400">{filtered.length} clients · {visibleCustomers.filter(c=>(c.pipeline_stage||'lead')!=='won'&&(c.pipeline_stage||'lead')!=='lost').length} in pipeline</p>
         </div>
         <div className="flex gap-2 items-center">
           <div className="relative">
@@ -347,7 +372,9 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
 
       {/* v55.83-RJ (Max, Nov 9 11:16) — added & updated by period, open by default */}
       <CrmPeopleContext.Provider value={people}>
-        <CrmActivityPanel customers={customers.filter(c => isAdmin || !c.restricted)} users={users} lang={lang} isAdmin={isAdmin} canSeeContact={canSeeContact} onOpen={loadClientData} />
+        <CrmActivityPanel customers={visibleCustomers} users={users} lang={lang} isAdmin={isAdmin} canSeeContact={canSeeContact}
+          initialFilters={activityFilters} reloadKey={histKey} onRefresh={() => { onReload(); loadAllNotes(); }}
+          onOpen={(client, filters) => { setActivityFilters(filters || null); loadClientData(client); }} />
       </CrmPeopleContext.Provider>
 
       {/* Pipeline Visual */}
@@ -355,10 +382,10 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           <button onClick={() => setStageF('all')}
             className={'px-3 py-2.5 rounded-xl text-[10px] font-bold transition whitespace-nowrap ' + (stageF === 'all' ? 'bg-slate-800 text-white shadow-md' : 'bg-slate-50 text-slate-500 hover:bg-slate-100')}>
-            All ({customers.length})
+            All ({visibleCustomers.length})
           </button>
           {PIPELINE_STAGES.map(s => {
-            const count = customers.filter(c => (c.pipeline_stage || 'lead') === s.v).length;
+            const count = visibleCustomers.filter(c => (c.pipeline_stage || 'lead') === s.v).length;
             const isActive = stageF === s.v;
             return (
               <button key={s.v} onClick={() => setStageF(stageF === s.v ? 'all' : s.v)}
@@ -436,7 +463,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
           <div className="mt-2"><label className="text-[10px] font-semibold">Initial Notes / ملاحظات أولية</label>
             <textarea value={f.initialNotes||''} onChange={e=>setF({...f,initialNotes:e.target.value})} rows={2} className="w-full px-3 py-2 rounded border text-sm" /></div>
           <div className="flex gap-2 mt-3">
-            <button onClick={async () => { await handleAddClient(); if (f.initialNotes && f.name) { /* note added separately after client creation */ } }}
+            <button onClick={handleAddClient}
               className="px-4 py-2 bg-emerald-500 text-white rounded-lg text-sm font-semibold">Save / حفظ</button>
             <button onClick={()=>setShowAdd(false)} className="px-4 py-2 border border-slate-200 rounded-lg text-sm">Cancel / إلغاء</button>
           </div>
@@ -447,7 +474,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
         const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
         const cutoff = thirtyDaysAgo.toISOString();
-        const neglected = customers.filter(c => {
+        const neglected = visibleCustomers.filter(c => {
           if (!c.important) return false;
           const lastNote = getLastNote(c.id);
           if (!lastNote) return true;
@@ -567,7 +594,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
 
   return (
     <div>
-      <button onClick={()=>{setSel(null);setEditingClient(false);setF({});}} className="px-3 py-1 rounded border border-slate-200 text-xs font-semibold mb-3">← Back / رجوع</button>
+      <button onClick={()=>{loadClientData(null);setEditingClient(false);setShowNote(false);setShowFollowUp(false);setShowEmailComposer(false);setF({});}} className="px-3 py-1 rounded border border-slate-200 text-xs font-semibold mb-3">← Back / رجوع</button>
       <div className="bg-white rounded-xl p-4 mb-3">
         {editingClient ? (
           <div className="grid grid-cols-2 gap-3">
@@ -755,6 +782,9 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
           })}
         </div>
       )}
+      {noteWarning && <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+        Some notes or contacts could not be loaded. <button className="underline" onClick={() => loadClientData(sel)}>Try again</button>
+      </p>}
       {notes.length > 0 && (
         <div className="bg-white rounded-xl p-4 mb-3 border border-slate-200">
           <h4 className="text-sm font-bold mb-2">Notes / ملاحظات ({notes.length})</h4>
@@ -778,7 +808,6 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
           {contactLog.map(c => {
             const icons = { whatsapp: '💬', phone: '📞', email: '📧', visit: '🚗' };
             const colors = { whatsapp: 'text-green-600', phone: 'text-purple-600', email: 'text-slate-600', visit: 'text-cyan-600' };
-            const contactUser = users?.find(u => u.id === c.contacted_by);
             return (
               <div key={c.id} className="flex items-start gap-2 py-2 border-b border-slate-50">
                 <span className="text-sm">{icons[c.contact_type] || '📋'}</span>
@@ -788,7 +817,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
                     {c.notes && <span className="text-slate-600 ml-1">— {c.notes}</span>}
                   </div>
                   <div className="text-[10px] text-slate-500">
-                    {contactUser && <span className="font-semibold text-blue-500 mr-1">{contactUser.name}</span>}
+                    <span className="font-semibold text-blue-500 mr-1">{author(c.contacted_by)}</span>
                     {fmtET(c.contacted_at, 'datetime')}
                   </div>
                 </div>

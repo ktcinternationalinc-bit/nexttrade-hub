@@ -82,7 +82,12 @@ ok('3b: non-string items without a string .text are dropped, not rendered',
 
 // ── 4. Badge must equal the newest entry's version
 var page = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'page.jsx'), 'utf8');
-var badge = (page.match(/v55\.\d+-[A-Z]+<\/span>/) || [''])[0].replace('</span>', '');
+// The header now renders the imported history version. Evaluate only the
+// exact supported expression and keep checking the actual badge element.
+var binding = page.match(/<span[^>]*font-mono[^>]*>\{(BUILD_HISTORY\[0\]\.version)\}<\/span>/);
+var badge = binding && /import WhatsNewWidget, \{ BUILD_HISTORY \} from '\.\.\/components\/WhatsNewWidget'/.test(page)
+  ? vm.runInNewContext(binding[1], { BUILD_HISTORY: history })
+  : '';
 ok('4: page badge "' + badge + '" === BUILD_HISTORY[0].version "' + (history && history[0] && history[0].version) + '"',
   !!badge && Array.isArray(history) && history[0] && history[0].version === badge);
 

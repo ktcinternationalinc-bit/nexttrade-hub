@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIY', date: '2026-12-24', label: 'CRM team activity and latest notes', items: [
+    'Go to Team → CRM → Team activity. Customers updated shows each customer once, with their latest update, who made it, and how many edits and notes they had.',
+    'Choose 30 or 60 days, pick a team member, and sort newest or oldest first. Open Latest notes to read and search the full notes across customers, including notes from emails and visits.',
+    'Select a customer name to open the full CRM record. Back returns to your filters. Initial notes on new clients are now saved too.',
+    'من الفريق ← CRM افتح نشاط الفريق لمراجعة العملاء الذين تم تحديث بياناتهم خلال آخر ٣٠ أو ٦٠ يومًا. اختر الموظف أو افتح أحدث الملاحظات واضغط على اسم العميل لعرض ملفه بالكامل.'
+  ] },
   { version: 'v55.83-AIW', date: '2026-12-24', label: 'Bank statements for new KTC accounts and missing transactions', items: [
     'In Tax pack → Bank statements, open a month to compare the PDF with bank transactions. When Wave history is available, you can compare it separately and see where it differs.',
     'If the bank account is missing a transaction, use Add missing line when offered. Check the date, amount and description before confirming. The Hub checks again for duplicates and refreshes the comparison. The month stays open for review.',
