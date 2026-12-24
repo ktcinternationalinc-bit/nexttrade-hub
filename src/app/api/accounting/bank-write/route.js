@@ -728,16 +728,18 @@ export async function POST(req) {
           waveTodo.push({ invoice: invNumMap[fp.accounting_invoice_id] || fp.accounting_invoice_id, amount: fp.amount, wave_payment_id: fp.wave_payment_id || '(pushed manually)' });
         }
       }
-      await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'needs_wave_reversal' }).eq('bank_transaction_id', fbid);
-      await db.from('payment_matches').update({ voided: true }).eq('bank_transaction_id', fbid);
+      var fVoid = await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'needs_wave_reversal' }).eq('bank_transaction_id', fbid);
+      if (fVoid && fVoid.error) { return NextResponse.json({ ok: false, error: 'Could not reverse the payment, nothing was changed: ' + fVoid.error.message, api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
+      var fMatch = await db.from('payment_matches').update({ voided: true }).eq('bank_transaction_id', fbid);
       try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'open'); } catch (eC4) {}
       try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'applied_by_payment'); } catch (eC4b) {} // 4 Dec — a credit put on another invoice from this deposit: its payment was just voided above, so the applied row goes too
       try { await db.from('bank_transaction_splits').delete().eq('bank_transaction_id', fbid); } catch (eS4) {}
       try { await db.from('unapplied_deposits').update({ status: 'void' }).eq('bank_transaction_id', fbid).eq('status', 'open'); } catch (eU4) {}
       var fik = Object.keys(fInvIds); var fw;
       for (fw = 0; fw < fik.length; fw++) { await recompute(db, fik[fw]); }
-      await db.from('bank_transactions').update({ linked_type: null, linked_id: null, matched_invoice_id: null, review_status: 'unreviewed', reviewed_by: null, reviewed_at: null, updated_by: by }).eq('id', fbid);
-      await audit(db, by, 'match_reversed', 'bank_transaction', fbid, { invoices: fik.length, pushed_to_wave: waveTodo.length }); // v55.83-AJN — recorded like a plain unmatch, so open screens read again
+      var fLine = await db.from('bank_transactions').update({ linked_type: null, linked_id: null, matched_invoice_id: null, review_status: 'unreviewed', reviewed_by: null, reviewed_at: null, updated_by: by }).eq('id', fbid);
+      // v55.83-AJN — recorded like a plain unmatch, so open screens read again; only when all of it was saved
+      if (!(fMatch && fMatch.error) && !(fLine && fLine.error)) { await audit(db, by, 'match_reversed', 'bank_transaction', fbid, { invoices: fik.length, pushed_to_wave: waveTodo.length }); }
       return NextResponse.json({ ok: true, unmatched_invoices: fik.length, wave_reversal_needed: waveTodo, note: waveTodo.length ? 'Now delete these payment(s) inside Wave — the Hub has already reversed them here.' : 'Nothing was pushed to Wave — fully reversed here.', api_build_marker: API_BUILD_MARKER });
     }
 

@@ -47,13 +47,21 @@ export var ACCOUNTING_RELOAD_ACTIONS = [
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
   'bill_category_corrected', 'bill_category_rule_applied', 'nextrade_bill_category_split', 'nextrade_category_mapped',
   'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp',
-  'order_deposit_linked', 'order_deposit_unlinked', 'order_deposit_status_set', // AJN: a deposit matched, undone or decided on Orders
   'bill_extra_answered' // AJH: who paid the extra on a bill (the "Extra shipping charges" line of the open profit report)
 ];
 export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 'category_tie', 'category_sync_switch', 'category_decide',
   'archive_line_move', 'bulk_categorized', 'bank_classify', 'company_category_set', 'company_rules_applied', 'rule_applied_now',
   'rule_applied_on_categorize', 'transfer_paired', 'transfer_unpaired', 'category_pick_undone', 'category_removed', 'company_category_created',
   'company_category_edited'].concat(ACCOUNTING_RELOAD_ACTIONS);
+
+// AJN: what changes an order (its deposit, invoice or payments). The Orders screen reads the live warehouse each time, so it follows only
+// these and not the category work above.
+export var ORDER_CHANGE_ACTIONS = ['deposit_matched_to_invoice', 'deposit_split_saved', 'match_reversed', 'invoice_payment_reallocated',
+  'customer_credit_applied', 'customer_credit_restored_after_void', 'customer_credit_unapplied', 'customer_credit_reconciled',
+  'order_deposit_linked', 'order_deposit_unlinked', 'order_deposit_status_set',
+  'preload_invoice_created', 'preload_invoice_save', 'preload_invoice_confirm', 'us_invoice_edit', 'invoice_approved', 'invoice_delete', 'invoice_void',
+  'invoice_release_copied_from_po', 'invoice_settled', 'invoice_settle_undone',
+  'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo'];
 
 export var COMPANY_FIELDS = { ktc: 'classification', nextrade: 'company_category', rtm: 'company_category' };
 export function categoryField(company) { return COMPANY_FIELDS[company] || null; }

@@ -32,6 +32,7 @@ import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-d
 import { observeOrderFacts } from '../../../../lib/work-order-facts';
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
+import { orderPulse } from '../../../../lib/category-hub-server';
 import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
 
 export const maxDuration = 300; // v55.83-YR (Max, Nov 24): the warehouse sends its list slowly — wait up to 150 s for the WHOLE list instead of 40
@@ -501,6 +502,9 @@ export async function POST(req) {
       }
       return NextResponse.json({ ok: true, copied: done, skipped: skipped, api_build_marker: API_BUILD_MARKER });
     }
+    // as_of = the newest order change known BEFORE anything is read: the answer has it for certain, a later one perhaps not
+    var asOf = null;
+    if (action === 'report' || action === 'order') { asOf = (await orderPulse(db)).at || null; }
     if (action === 'report') {
       var all = await loadAll(db); if (all.error) { return bad(all.error, 503); }
       // v55.83-UC — archived rows leave the report (and so its counts); they are listed apart, with the order as it is NOW
@@ -540,7 +544,7 @@ export async function POST(req) {
         await countOther('archived', function () { return db.from('order_report_archive').select('id').neq('source', srcA).is('restored_at', null).order('id', { ascending: true }); });
       }
       var closeA = closingAllowed(all.cfg);
-      return NextResponse.json({ ok: true, rows: rows, archived: archived, untracked_fields: all.untracked, closing_allowed: closeA.ok, closing_blocked_why: closeA.ok ? null : closeA.why, other_copy: otherCopy, archive_ready: arch.ready, archive_sql_hint: arch.ready ? null : ARCHIVE_SQL_HINT, source: all.cfg.source, site: all.feed.site || null, generated_at: all.generated_at, tables_ready: all.tablesReady, sql_hint: all.tablesReady ? null : SQL_HINT, runs: runs, settings: settings, can_manage: canManage, is_super_admin: isSuper, history_in_feed: Array.isArray(all.feed.status_history), api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, rows: rows, archived: archived, untracked_fields: all.untracked, closing_allowed: closeA.ok, closing_blocked_why: closeA.ok ? null : closeA.why, other_copy: otherCopy, archive_ready: arch.ready, archive_sql_hint: arch.ready ? null : ARCHIVE_SQL_HINT, source: all.cfg.source, site: all.feed.site || null, generated_at: all.generated_at, as_of: asOf, tables_ready: all.tablesReady, sql_hint: all.tablesReady ? null : SQL_HINT, runs: runs, settings: settings, can_manage: canManage, is_super_admin: isSuper, history_in_feed: Array.isArray(all.feed.status_history), api_build_marker: API_BUILD_MARKER });
     }
     if (action === 'order') {
       var one = await loadAll(db, { orderId: body.order_id }); if (one.error) { return bad(one.error, 503); }
@@ -553,7 +557,7 @@ export async function POST(req) {
         var cl = await db.from('order_closures').select('mode, reason, closed_at, written_to_nextrade, open_exceptions').eq('source', one.cfg.source).eq('order_id', ev.order.id).order('closed_at', { ascending: false }).limit(10); extra.closures = cl.data || [];
       }
       var closeO = closingAllowed(one.cfg);
-      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: ev.bills, overrides: ev.overrides, deposit_links: ev.deposit_links }), extra: extra, source: one.cfg.source, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: ev.bills, overrides: ev.overrides, deposit_links: ev.deposit_links }), extra: extra, source: one.cfg.source, as_of: asOf, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
     }
     if (!canManage && ['set_deposit_status', 'link_deposit', 'unlink_deposit', 'override', 'end_override', 'close_order', 'run_now', 'deposit_candidates', 'archive_row', 'unarchive_row', 'set_invoice_review'].indexOf(action) >= 0) { return bad('This needs the "Orders: Manage" permission — Settings → Module Access.', 403); }
     var cfgM = feedConfig(); if (cfgM.error) { return bad(cfgM.error, 503); }

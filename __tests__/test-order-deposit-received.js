@@ -42,7 +42,9 @@ d = dep('yes', '', 0);
 check('08: Yes without an amount → still “amount not set” (Nextrade needs it), and it says the deposit was received', d.status === 'unknown' && !d.blocked && /says the deposit was received, but its amount is not typed/.test(d.words), d);
 d = dep('', '', 0);
 check('09: nothing answered, nothing typed → “amount not set”, never “received”', d.status === 'unknown' && d.words === 'Deposit amount not set in Nextrade (Pre-load)', d);
-['na', 'N/A'].forEach(function (a) { d = dep(a, '900', 0); check('10: ' + a + ' with an amount left in the box → not required, not blocked', d.status === 'not_required' && d.blocked === false, d); });
+['na', 'N/A'].forEach(function (a) { d = dep(a, '900', 0); check('10: ' + a + ' with an amount left in the box → unchanged: it still waits for the deposit (nobody asked to change this)', d.status === 'not_received' && d.blocked === true, d); });
+d = dep('na', '', 0);
+check('10b: na without an amount → not required, not blocked', d.status === 'not_required' && d.blocked === false, d);
 d = dep('na', '900', 0, { status: 'required' });
 check('11: N/A, but a person said in the Hub that the deposit IS required → still blocked', d.status === 'not_received' && d.blocked === true, d);
 d = dep('no', '900', 0, { status: 'not_required', note: 'open account customer' });
@@ -62,6 +64,22 @@ check('15: “Left open in stages already reached” names the deposit only wher
 var evEnd = L.evaluateOrder({ order: order(9103, 'end_stage', { shipped_date: '2026-12-10 10:00:00' }), rows: { preload: { deposit_received: 'yes', deposit_amount: '5000' }, shipping_in_process: SIP },
   invoices: [{ id: 'i1', number: 'T-1', approval_status: 'approved', record_status: 'active', total: 9000, paid: 0 }] }, NOW);
 check('16: closing is not made easier: an unpaid invoice still keeps the order open', evEnd.closure.eligible === false && evEnd.closure.missing.some(function (m) { return /not fully paid/.test(m); }), evEnd.closure.missing);
+var DONE = { preload: { deposit_received: 'yes', deposit_amount: '5000' }, shipping_in_process: SIP, shipped: { item_shipped_scanned_out: 'yes' },
+  post_loading_documentation: { pre_shipping_docs: 'yes', final_doc_submitted_to_ff: 'yes', ktc_report_sent: 'yes', customer_email_all_paper_work: 'yes' },
+  end_stage: { final_bl_draft_to_customer: 'yes', release_requested: 'yes', final_document_to_customer: 'yes', final_payment: 'paid' } };
+function finished(extra) { return L.evaluateOrder(Object.assign({ order: order(9105, 'end_stage', { shipped_date: '2026-12-10 10:00:00' }), rows: DONE, bills: [{ bill_type: 'shipping', total: 1, paid: 1 }, { bill_type: 'trucking', total: 1, paid: 1 }],
+  invoices: [{ id: 'i1', number: 'T-1', approval_status: 'approved', record_status: 'active', total: 9000, paid: 0, settled: true }] }, extra), NOW); }
+var fin = finished();
+check('16b: everything else done, but the deposit is not matched in the bank → not “Ready to close”; it says what is missing; Deposit itself reads Received',
+  fin.closure.eligible === false && fin.closure.missing.length === 1 && /Deposit: no bank payment is matched/.test(fin.closure.missing[0]) && fin.readiness.words === 'Shipped — outstanding requirements' && /Before closing: Deposit/.test(fin.next_action) && fin.deposit.status === 'received', [fin.closure, fin.readiness, fin.next_action]);
+fin = finished({ depositLinks: [{ bank_transaction_id: 'b1', amount: 5000 }] });
+check('16c: matched → “Ready to close”', fin.closure.eligible === true && fin.readiness.words === 'Ready to close', fin.closure);
+fin = finished({ itemOverrides: [{ item_key: 'deposit', reason: 'open account', by_name: 'Owner' }] });
+check('16d: a person set Deposit to N/A → closing does not wait for it, as before', fin.closure.eligible === true, fin.closure);
+var gone = L.evaluateOrder({ order: order(9106, 'cancelled'), rows: { preload: { deposit_received: 'yes', deposit_amount: '5000' } } }, NOW);
+check('16e: a cancelled order reads Cancelled, not Received; the money the warehouse has in is still named', gone.deposit.status === 'cancelled' && gone.deposit.blocked === false && !gone.deposit.bank_open && /^The order is cancelled\. Received: marked Yes in Nextrade \(Pre-load\), \$5000\.00/.test(gone.deposit.words), gone.deposit);
+gone = L.evaluateOrder({ order: order(9107, 'cancelled'), rows: { preload: { deposit_received: 'no', deposit_amount: '5000' } } }, NOW);
+check('16f: a cancelled order without the money waits for nothing', gone.deposit.status === 'cancelled' && gone.deposit.words === 'The order is cancelled. No deposit is waited for.', gone.deposit);
 var mail = L.alertEmail(L.evaluateOrder({ order: order(9104, 'preload'), rows: { preload: { deposit_received: 'yes', deposit_amount: '5000' }, shipping_in_process: { load_date: '2026-12-25 09:00:00' } } }, NOW), 'https://hub.example.test/?order=9104');
 check('17: the 30-hour e-mail no longer says “Waiting for deposit” for an order marked Yes', !/Waiting for deposit/.test(mail.text), mail.text);
 
@@ -91,7 +109,7 @@ function seed() {
 }
 // [order, stage, answer, amount]
 var CASES = [[9201, 'shipping_in_process', 'yes', '5000'], [9203, 'preload', 'yes', '3000'], [9204, 'preload', '', '2500'], [9205, 'shipping_in_process', 'no', '1800'], [9206, 'preload', 'na', '900'],
-  [9207, 'preload', 'yes', ''], [9208, 'shipping_in_process', 'yes', '5000'], [9209, 'shipping_in_process', 'yes', '5000'], [9212, 'shipped', 'yes', '700']];
+  [9207, 'preload', 'yes', ''], [9208, 'shipping_in_process', 'yes', '5000'], [9209, 'shipping_in_process', 'yes', '5000'], [9212, 'shipped', 'yes', '700'], [9213, 'cancelled', 'yes', '700']];
 var FEED = { ok: true, source: 'nextrade-live', site: 'nextradeindustries.com', status_history: [], obsolete_orders: [], capabilities: { requirement_columns: ['deposit_received', 'deposit_amount', 'shipping_doc_type', 'order_payment_type', 'load_time_known'] },
   orders: CASES.map(function (c) { return order(c[0], c[1], c[1] === 'shipped' ? { shipped_date: '2026-12-18 10:00:00' } : {}); }), requirements: [] };
 CASES.forEach(function (c, i) {
@@ -111,13 +129,13 @@ function post(body) { return R.POST(new Request('http://x/api/accounting/order-m
   check('18: the report: Yes + amount → Received, not blocked, bank payment still to be matched (both stages)', is(9201, 'received', false, true) && is(9203, 'received', false, true) && by[9201].readiness.words !== 'Blocked — deposit' && by[9203].readiness.words !== 'Blocked — deposit', [rep.error, by[9201] && by[9201].deposit, by[9203] && by[9203].deposit]);
   check('19: the newest saved Pre-load answer decides (an older row says “no”)', by[9201].deposit.status === 'received');
   check('20: an empty answer and “no” stay blocked', is(9204, 'not_received', true, false) && is(9205, 'not_received', true, false) && by[9204].readiness.words === 'Blocked — deposit' && by[9205].readiness.words === 'Blocked — deposit', [by[9204] && by[9204].deposit, by[9205] && by[9205].deposit]);
-  check('21: N/A with an amount left in the box → not required, not blocked', is(9206, 'not_required', false, false));
+  check('21: N/A with an amount left in the box → still blocked, as before', is(9206, 'not_received', true, false));
   check('22: a payment matched to the order: all of it → nothing left to match; part of it → received, the rest still to be matched', is(9208, 'received', false, false) && is(9209, 'received', false, true), [by[9208] && by[9208].deposit, by[9209] && by[9209].deposit]);
   check('23: an order that already shipped with Yes: Deposit is not in its missing list', is(9212, 'received', false, true) && by[9212].outstanding.indexOf('Deposit') < 0, by[9212] && by[9212].outstanding);
   var one = await post({ action: 'order', order_id: 9201 });
   check('24: the order report carries the same answer and its words', one.ok && one.report.deposit.status === 'received' && /marked Yes in Nextrade \(Pre-load\), \$5000\.00/.test(one.report.deposit.words), one.error || one.report.deposit);
   var night = await R.GET(new Request('http://x/api/accounting/order-monitor?job=nightly', { headers: { authorization: 'Bearer cron-secret-for-tests' } })).then(function (r) { return r.json(); });
-  check('25: the overnight count of orders blocked by a deposit: the two real ones only', night.ok && night.summary.deposit_blocked === 2, night);
+  check('25: the overnight count of orders blocked by a deposit: the three real ones only', night.ok && night.summary.deposit_blocked === 3, night);
 
   // a match that is undone later: the order stays received (the warehouse says so), and the bank payment is to be matched again
   DB.t.order_deposit_links[0].voided = true; var undone = await post({ action: 'order', order_id: 9208 }); DB.t.order_deposit_links[0].voided = false;
@@ -144,6 +162,9 @@ function post(body) { return R.POST(new Request('http://x/api/accounting/order-m
   check('30: the Deposit filter keeps the ones whose bank payment is still to be matched, so nobody loses sight of them', /order 9201/.test(htmlF) && /order 9204/.test(htmlF) && !/order 9208/.test(htmlF));
   var htmlR = show({ rows: [by[9201]], report: one });
   check('31: the opened order report says where the answer comes from, with a full green bar', /Received: marked Yes in Nextrade \(Pre-load\), \$5000\.00\. No bank payment is matched to this order in the Hub yet\./.test(htmlR) && /width:100%;height:100%;background:#157347/.test(htmlR), (htmlR.match(/width:\d+%;height:100%;background:#\w+/g) || []));
+
+  var off = await post({ action: 'order', order_id: 9213 }); var htmlC = show({ rows: [], report: off });
+  check('32: a cancelled order opened from a link: its Deposit box says Cancelled', off.ok && />Cancelled<\/span>|>Cancelled</.test(htmlC.split('>Deposit<')[2] || '') && !/>Received</.test(htmlC), [off.error, (htmlC.split('>Deposit<')[2] || '').substring(0, 300)]);
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.error(e); process.exit(1); });

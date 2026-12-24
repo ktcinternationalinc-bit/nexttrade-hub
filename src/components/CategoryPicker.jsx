@@ -118,7 +118,8 @@ export function CategoryHistory(props) {
 }
 
 // every 30 seconds while the page is visible: ask() → { ok, at }; the first answer is the starting point, a newer one → onChange()
-export function useCategoryPulse(ask, onChange, enabled) {
+// hearFirst: the screen knows itself up to which change it has read, so it is told the first answer too
+export function useCategoryPulse(ask, onChange, enabled, hearFirst) {
   var last = useRef(null); var cb = useRef(onChange); cb.current = onChange;
   var askRef = useRef(ask); askRef.current = ask;
   useEffect(function () {
@@ -130,7 +131,7 @@ export function useCategoryPulse(ask, onChange, enabled) {
       Promise.resolve().then(function () { return askRef.current(); }).then(function (j) {
         if (stop || !j || !j.ok) { return; }
         var at = j.at || '';
-        if (last.current === null) { last.current = at; return; }
+        if (last.current === null && !hearFirst) { last.current = at; return; }
         if (at && at !== last.current) { last.current = at; if (cb.current) { cb.current(at); } }
       }).catch(function () { /* the next tick asks again */ }).finally(function () { reading = false; });
     }
@@ -164,8 +165,10 @@ function hubPulse() {
   }
   return checkingHub;
 }
-export function useAccountingRefresh(refresh, enabled) {
-  useCategoryPulse(hubPulse, refresh, !!enabled);
+function ordersPulse() { return postJson('/api/accounting/categories', { action: 'pulse', about: 'orders' }); }
+// about 'orders' = only what changes an order; without it, every category and accounting change
+export function useAccountingRefresh(refresh, enabled, about) {
+  useCategoryPulse(about === 'orders' ? ordersPulse : hubPulse, refresh, !!enabled, about === 'orders');
 }
 // the Hub's side: categories route (list, pulse, history, undo, ties, decisions)
 export function hubCategoryApi(company) {

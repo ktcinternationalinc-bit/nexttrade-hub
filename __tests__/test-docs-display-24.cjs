@@ -19,6 +19,7 @@ const Monitor = load('components/OrderMonitorTab.jsx', {
   react: {...React, useState: value => React.useState(initial.length ? initial.shift() : value)},
   '../lib/order-sections': load('lib/order-sections.js', {}),
   '../lib/supabase': {},
+  './CategoryPicker': { useAccountingRefresh() {} },
 }).default;
 const shipped = '2027-03-13T15:00:00.000Z'; // 10 AM EST
 const due = '2027-03-15T15:00:00.000Z'; // 11 AM EDT, 48 elapsed hours later

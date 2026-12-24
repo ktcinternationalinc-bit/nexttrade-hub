@@ -14,8 +14,8 @@ var STAGES = [['pending', 'Order created'], ['preload', 'Pre-load Ready'], ['shi
 var STATUS_WORDS = { done: 'Completed', missing: 'Missing', waiting: 'Waiting', na: 'Not applicable', untracked: 'Not tracked yet' }; // UU
 var INV_KEY = { current: 'done', in_approval: 'wait', draft_only: 'wait', awaiting: 'na', po_so_only: 'blocked', cancelled_only: 'blocked', missing_overdue: 'blocked' };
 var INV_WORDS = { current: 'Current', in_approval: 'In approval', draft_only: 'Draft only', awaiting: 'Awaiting invoice', po_so_only: 'In P.O./S.O. only', cancelled_only: 'Cancelled only', missing_overdue: 'Missing — overdue' };
-var DEP_KEY = { received: 'done', partial: 'blocked', not_received: 'blocked', not_required: 'na', unknown: 'wait' };
-var DEP_WORDS = { received: 'Received', partial: 'Partly received', not_received: 'Not received', not_required: 'Not required', unknown: 'Amount not set' };
+var DEP_KEY = { received: 'done', partial: 'blocked', not_received: 'blocked', not_required: 'na', unknown: 'wait', cancelled: 'na' };
+var DEP_WORDS = { received: 'Received', partial: 'Partly received', not_received: 'Not received', not_required: 'Not required', unknown: 'Amount not set', cancelled: 'Cancelled' };
 var DL_WORDS = { on_track: 'on track', due_soon: 'deadline soon', missed: '30-h deadline missed', overdue_unshipped: 'scheduled time passed', short_notice: 'short notice', reached: 'reached in time', reached_late: 'reached late', shipped: 'shipped', no_schedule: 'no load date/time', not_applicable: '' };
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -168,6 +168,7 @@ function InvoiceReview(p) {
 
 // v55.83-AJN (Max: the screens update by themselves) — at most one background read a minute: each one asks the live warehouse again
 var QUIET_GAP_MS = 60000;
+var LOOK_AGAIN_MS = 2000; // behind another screen: look every 2 seconds whether it is back in view (asks nobody anything)
 var READ_ACTIONS = { report: true, order: true, reconcile: true, deposit_candidates: true };
 export default function OrderMonitorTab(props) {
   var userProfile = props.userProfile; var toast = props.toast || { success: function () {}, error: function () {} };
@@ -185,10 +186,11 @@ export default function OrderMonitorTab(props) {
   var s11 = useState(null); var archF = s11[0]; var setArchF = s11[1]; // v55.83-UC — { id, choice, note }: the row being marked Non issue / Corrected
   var s12 = useState(null); var backF = s12[0]; var setBackF = s12[1]; // v55.83-UC — { id, note }: the archived row being put back
   const orderRead = useRef(0);
-  const listRead = useRef({ asked: 0, shown: 0, at: 0 }); // the newest answer wins, whichever read finished last; at = when the server read it
-  const writes = useRef(0);                         // moves with every save made here: a background answer from before it is thrown away
-  const quiet = useRef({ running: false, again: null, at: 0, timer: null, why: null, stop: false });
-  const quietNow = useRef(null);
+  const listRead = useRef({ asked: 0, shown: 0 }); // the newest request wins, whichever answer comes last
+  const repRead = useRef({ asked: 0, shown: 0 });  // the same for the open order
+  const writes = useRef(0);                        // moves with every save made here: a background answer from before it is read again
+  // newest = the last order change this screen has heard of; list, report = up to which change each of the two has been read
+  const sync = useRef({ newest: '', list: '', report: '', source: null, failed: '', running: false, at: 0, timer: null, stop: false });
   const openForms = useRef({});                     // rows with an invoice review being written → the filter they are open in
   const screen = useRef(null);
   const openRep = useRef(null); openRep.current = openId && rep;
@@ -205,11 +207,19 @@ export default function OrderMonitorTab(props) {
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; })
       .then(function (j) { if (!READ_ACTIONS[payload.action]) { writes.current++; } return j; });
   }
+  function heard(at) { if (at && at > sync.current.newest) { sync.current.newest = at; } }
   function showList(n, j) {
     if (n < listRead.current.shown) { return; }
     listRead.current.shown = n;
-    listRead.current.at = Date.parse(j.generated_at) || 0;
+    sync.current.list = j.as_of || '';
+    sync.current.source = j.source;
+    heard(j.as_of);
     setData(j);
+  }
+  function showReport(result) {
+    sync.current.report = result.as_of || '';
+    heard(result.as_of);
+    setRep(result);
   }
   // UC (Codex QA 12:05) — load() returns the fresh report (or null when it could not be read), so callers can wait for it
   function load() { var n = ++listRead.current.asked; setBusy(true); setErr(''); return call({ action: 'report' }).then(function (j) { if (j && j.ok) { showList(n, j); return j; } setErr((j && j.error) || 'Could not load the orders.'); return null; }).finally(function () { setBusy(false); }); }
@@ -217,81 +227,86 @@ export default function OrderMonitorTab(props) {
     const request = ++orderRead.current;
     setOpenId(id);
     setRep(null);
+    openRep.current = null;
     setForm({});
     call({ action: 'order', order_id: id }).then(result => {
       if (request !== orderRead.current) return;
       const changed = expected && (result?.source !== expected.source || Number(result?.report?.id) !== id ||
         String(result?.report?.release_number || '').trim() !== expected.release);
       if (result?.ok && !changed) {
-        setRep(result);
+        showReport(result);
       } else {
         setErr(result?.error || (changed ? 'The Warehouse order or source changed. Return to the Work Feed and refresh.' : 'Could not load the order.'));
         setOpenId(null);
       }
     });
   }
-  // The open report is read again without closing it: what somebody is typing in it stays. The answer is used only while the same order
-  // is still open, from the same warehouse copy.
+  // The open order is read again without closing it: what somebody is typing in it stays. The answer is used only while the same order is
+  // still open, from the same warehouse copy, and never over a newer answer.
   function rereadReport() {
     const open = openRep.current;
     if (!open) { return Promise.resolve(); }
     const request = orderRead.current;
     const saves = writes.current;
+    const n = ++repRead.current.asked;
     return call({ action: 'order', order_id: open.report.id }).then(result => {
-      if (request !== orderRead.current) { return; }
-      if (saves !== writes.current) { quiet.current.again = {}; return; }
+      if (sync.current.stop || request !== orderRead.current || n < repRead.current.shown) { return; }
+      if (saves !== writes.current) { return rereadReport(); }
       if (result?.ok && result.source === open.source && Number(result.report?.id) === Number(open.report.id)) {
-        setRep(result);
+        repRead.current.shown = n;
+        showReport(result);
       } else {
         setErr(result?.error || 'the open order could not be read again');
       }
     });
   }
-  // A match, an undo or another change made on a different screen (or by a colleague): the list, its counts and the open report are read
-  // again in the background. Nothing is greyed out and no form is closed. why.changed = when that change was made: a list read after it
-  // already has it. why.now = straight away (somebody just came back to this screen).
-  function quietRefresh(why) {
-    const st = quiet.current;
-    if (st.stop || (why.changed && Date.parse(why.changed) < listRead.current.at - 5000)) { return; }
-    if (st.running) { st.again = why; return; }
-    // behind another screen: not read there, it is read on the way back
-    if (!why.now && screen.current && !screen.current.getClientRects().length) { return; }
-    const wait = why.now ? 0 : st.at + QUIET_GAP_MS - Date.now();
-    if (wait > 0) {
-      st.why = why;
-      if (!st.timer) { st.timer = setTimeout(() => { st.timer = null; quietNow.current(st.why); }, wait); }
-      return;
-    }
-    clearTimeout(st.timer);
-    Object.assign(st, { running: true, again: null, at: Date.now(), timer: null });
+  function rereadList() {
     const n = ++listRead.current.asked;
     const saves = writes.current;
-    const source = data.source;
-    call({ action: 'report' }).then(j => {
-      if (st.stop) { return; }
-      if (saves !== writes.current) { st.again = {}; return; }
-      if (n > listRead.current.shown) {
-        if (!j?.ok || j.source !== source) {
-          setErr(j?.ok ? 'the Hub now reads another warehouse copy' : (j?.error || 'Could not load the orders.'));
-          return;
-        }
-        showList(n, j);
-        setErr('');
+    const source = sync.current.source;
+    return call({ action: 'report' }).then(j => {
+      if (sync.current.stop || n < listRead.current.shown) { return; }
+      if (saves !== writes.current) { return rereadList(); }
+      if (!j?.ok || j.source !== source) {
+        setErr(j?.ok ? 'the Hub now reads another warehouse copy' : (j?.error || 'Could not load the orders.'));
+        return;
       }
-      return rereadReport();
-    }).finally(() => {
-      st.running = false;
-      if (st.again && !st.stop) { quietNow.current(st.again); }
+      showList(n, j);
+      setErr('');
     });
   }
-  quietNow.current = quietRefresh;
-  useAccountingRefresh(at => quietRefresh({ changed: at }), !!data && !busy);
+  // A match, an undo or another change made on a different screen (or by a colleague): whichever of the two is behind it, the list or the
+  // open order, is read again in the background. Nothing is greyed out and no form is closed. Behind another screen it waits until it is
+  // in view again. A read that fails is not repeated for the same change: the screen says so, and ↻ Refresh or the next change reads again.
+  function catchUp() {
+    const st = sync.current;
+    const listBehind = () => st.list < st.newest;
+    const reportBehind = () => !!openRep.current && st.report < st.newest;
+    if (st.stop || st.running) { return; }
+    clearTimeout(st.timer);
+    if (st.failed === st.newest || !(listBehind() || reportBehind())) { return; }
+    const away = document.visibilityState === 'hidden' || (screen.current && !screen.current.getClientRects().length);
+    const wait = away ? LOOK_AGAIN_MS : st.at + QUIET_GAP_MS - Date.now();
+    if (wait > 0) { st.timer = setTimeout(catchUp, wait); return; }
+    const change = st.newest;
+    st.running = true;
+    st.at = Date.now();
+    (listBehind() ? rereadList() : Promise.resolve()).then(() => {
+      if (st.list < change) { st.failed = change; return; }
+      if (!reportBehind()) { return; }
+      const request = orderRead.current;
+      return rereadReport().then(() => { if (request === orderRead.current && st.report < change) { st.failed = change; } });
+    }).finally(() => {
+      st.running = false;
+      catchUp();
+    });
+  }
+  useAccountingRefresh(at => { heard(at); catchUp(); }, !!data && !busy, 'orders');
+  useEffect(catchUp, [data, rep]); // eslint-disable-line react-hooks/exhaustive-deps -- an answer that was already old when it came
   useEffect(() => {
-    const st = quiet.current;
+    const st = sync.current;
     st.stop = false;
-    function onBack(e) { if (e.detail?.sub === 'orders') { quietNow.current({ now: true }); } }
-    window.addEventListener('nt-acct-returned', onBack);
-    return () => { st.stop = true; clearTimeout(st.timer); st.timer = null; window.removeEventListener('nt-acct-returned', onBack); };
+    return () => { st.stop = true; clearTimeout(st.timer); };
   }, []);
   useEffect(function () {
     load();

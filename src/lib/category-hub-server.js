@@ -21,7 +21,7 @@ import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { PAYROLL_RE } from './tax-pack-reports';
 import { ieTargetsFromWave } from './portal-income-expenses';
 import { categorizeLine, partyName } from './nextrade-bills-server';
-import { CATEGORY_SETTINGS_KEY, CATEGORY_SYNC_LAST_DAY, CATEGORY_CHANGE_ACTIONS, ACCOUNTING_RELOAD_ACTIONS, CATEGORY_MATCH_DAYS, addDays, lineDate, hubCents, waveCents,
+import { CATEGORY_SETTINGS_KEY, CATEGORY_SYNC_LAST_DAY, CATEGORY_CHANGE_ACTIONS, ACCOUNTING_RELOAD_ACTIONS, ORDER_CHANGE_ACTIONS, CATEGORY_MATCH_DAYS, addDays, lineDate, hubCents, waveCents,
   waveId, pairOneToOne, waveSideOf, waveTransferOf, isBankSide, categoriesForAccount, decisionRows, isLoneTransfer, isPnlKind, tieSuggestions, screenOf,
   categoryField } from './category-hub';
 
@@ -173,6 +173,12 @@ async function latestStatementChange(db) {
     return q.data && q.data[0] && q.data[0].at || '';
   }));
   return results.sort().pop();
+}
+// when somebody last changed something an order shows (Orders screen only)
+export async function orderPulse(db) {
+  var r = await db.from('hub_audit_log').select('at').in('action', ORDER_CHANGE_ACTIONS).order('at', { ascending: false }).limit(1);
+  if (r.error) { return { error: r.error }; }
+  return { at: r.data && r.data[0] ? r.data[0].at : null };
 }
 export async function categoryPulse(db) {
   var r = await db.from('hub_audit_log').select('at').in('action', CATEGORY_CHANGE_ACTIONS).order('at', { ascending: false }).limit(1);

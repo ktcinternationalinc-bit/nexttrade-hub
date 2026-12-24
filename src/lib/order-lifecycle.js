@@ -164,8 +164,8 @@ export function sameCustomer(a, b) {
 // links = [{ bank_transaction_id, amount }] payments matched straight to this order (proforma deposits), non-voided
 // A bank transaction is counted ONCE (the larger of its two uses). Unmatched customer money never counts.
 // Max 24 Dec 2026 ("We did receive a deposit, and it says it right in the system"): the warehouse’s own answer decides. Deposit Received
-// = yes with its amount → received, also when no bank payment is matched in the Hub yet (bank_open says so, it blocks nothing); N/A → not
-// needed, also when an amount was left in the box. An empty answer is not a "no", but it is not a yes: then the matched money decides.
+// = yes with its amount → received, also when no bank payment is matched in the Hub yet (bank_open says so: shipping is not stopped, only
+// closing waits for the match, see evaluateOrder). An empty answer is not a "no", but it is not a yes: then the matched money decides.
 export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   var h = hub || {}; var p = pre || {};
   if (h.status === 'not_required') { return { status: 'not_required', note: h.note || null, required: 0, matched: 0, blocked: false, words: h.note ? 'Not required — ' + h.note : 'Not required — a note is needed', complete: !!h.note }; }
@@ -176,9 +176,11 @@ export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   var matched = loose + r2(Number(importedPaid) || 0);
   Object.keys(byTx).forEach(function (k) { matched = r2(matched + Math.max(byTx[k].inv, byTx[k].link)); });
   var ntx = lc(p.deposit_received);
-  if (required > 0 && matched + 0.005 >= required) { return { status: 'received', required: required, matched: matched, blocked: false, words: '$' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' matched to this order', complete: true }; }
-  if ((ntx === 'na' || ntx === 'n/a') && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write in the Hub why no deposit is needed', complete: false }; }
-  if (!(required > 0)) { return { status: 'unknown', required: null, matched: matched, blocked: false, words: ntx === 'yes' ? 'Nextrade says the deposit was received, but its amount is not typed (Pre-load)' : 'Deposit amount not set in Nextrade (Pre-load)', complete: false }; }
+  if (!(required > 0)) {
+    if (ntx === 'na' && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write in the Hub why no deposit is needed', complete: false }; }
+    return { status: 'unknown', required: null, matched: matched, blocked: false, words: ntx === 'yes' ? 'Nextrade says the deposit was received, but its amount is not typed (Pre-load)' : 'Deposit amount not set in Nextrade (Pre-load)', complete: false };
+  }
+  if (matched + 0.005 >= required) { return { status: 'received', required: required, matched: matched, blocked: false, words: '$' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' matched to this order', complete: true }; }
   if (ntx === 'yes') {
     return { status: 'received', required: required, matched: matched, blocked: false, bank_open: true, complete: true, words: 'Received: marked Yes in Nextrade (Pre-load), $' + required.toFixed(2) + '. '
       + (matched > 0 ? 'Only $' + matched.toFixed(2) + ' of it is matched to a bank payment in the Hub so far ($' + r2(required - matched).toFixed(2) + ' still to match).' : 'No bank payment is matched to this order in the Hub yet.') };
@@ -256,8 +258,12 @@ export function evaluateOrder(input, nowMs) {
   var rank = stageRank(o.status);
   function group(stages) { var g = items.filter(function (it) { return stages.indexOf(it.stage) >= 0 && it.applies; }); var d = g.filter(function (it) { return it.status === 'done'; }).length; return { done: d, total: g.length, na: items.filter(function (it) { return stages.indexOf(it.stage) >= 0 && !it.applies; }).length }; }
   var outstanding = items.filter(function (it) { return it.applies && it.status === 'missing'; });
-  var shippedOutstanding = rank >= R_SHIPPED && rank < R_CLOSED && (outstanding.length > 0 || invoice.severe);
+  // the warehouse's Yes is enough to ship, not to close: closing waits for the bank payment, as before (unless a person set Deposit to N/A)
+  var bankOpen = !!deposit.bank_open && !(x.itemOverrides || []).some(function (ov) { return ov.item_key === 'deposit'; });
+  var shippedOutstanding = rank >= R_SHIPPED && rank < R_CLOSED && (outstanding.length > 0 || invoice.severe || bankOpen);
   var blockers = (x.blockers || []).slice();
+  if (bankOpen) { blockers.push('Deposit: no bank payment is matched to all of it in the Hub yet'); }
+  if (o.status === 'cancelled') { deposit = Object.assign({}, deposit, { status: 'cancelled', blocked: false, bank_open: false, words: 'The order is cancelled. ' + (deposit.status === 'received' ? deposit.words : 'No deposit is waited for.') }); }
   var closure = closureCheck(o, items, invoice, x.bills, !!x.exw, blockers, x.closeOverride);
   // readiness label (kept apart from the stage)
   var readiness;

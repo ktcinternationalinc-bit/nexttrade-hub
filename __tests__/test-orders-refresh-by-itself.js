@@ -42,12 +42,13 @@ var FEED = { ok: true, source: SOURCE, site: 'nextradeindustries.com', status_hi
   FEED.requirements.push({ id: id * 10 + 1, order_id: id, order_status: 'preload', deposit_received: 'no', deposit_amount: '1800', updated_at: '2026-12-19 09:00:00' });
   FEED.requirements.push(Object.assign({ id: id * 10 + 2, order_id: id, order_status: 'shipping_in_process', updated_at: '2026-12-19 09:00:00' }, SIP));
 });
+var nextId = 0;
 function seed() {
   var db = new FakeDb({}); var orig = db.from;
   db.from = function (t) {
     var x = orig(t); x.single = x.maybeSingle = function () { x._one = true; x.one = true; return x; };
     var ex = x.exec; x.exec = function () { var out = ex.call(x); if (x._one && out && Array.isArray(out.data)) { out.data = out.data[0] || null; } return out; };
-    var own = { hub_audit_log: { at: new Date().toISOString() }, order_deposit_links: { voided: false } }[t]; // what the database fills in itself
+    var own = { hub_audit_log: { at: new Date().toISOString() }, order_deposit_links: { voided: false }, order_report_archive: { id: '00000000-0000-4000-8000-' + String(++nextId).padStart(12, '0') } }[t]; // what the database fills in itself
     if (own) { var ins = x.insert; x.insert = function (row) { return ins.call(x, Object.assign({}, own, row)); }; }
     return x;
   };
@@ -166,19 +167,26 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   check('22: the Hub was switched to the other warehouse copy → the screen is not swapped under the person, it says so', /another warehouse copy/.test(ui.text()) && /LIVE WAREHOUSE/.test(ui.text()) && /Not received/.test(ui.text(report())), ui.text().substring(0, 500));
   FEED.source = SOURCE; process.env.NEXTRADE_FEED_URL = 'https://nextradeindustries.com/api/hub-feed/shipping';
 
-  offline = true; await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); await later(100); offline = false;
+  offline = true; var tries = reads('report'); await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); await later(300); offline = false;
   check('23: a background read that fails says so, and what is on the screen stays', /The last refresh failed/.test(ui.text()) && !!row(9301), ui.text().substring(0, 400));
+
+  check('23b: and it is not tried over and over for the same change', reads('report') === tries + 1, reads('report') - tries);
 
   console.log('Behind another screen');
   ui.box.getClientRects = function () { return []; };
   var hidden = reads('report');
   await bank(MATCH); await later(120);
   check('24: while Orders is hidden behind another screen it does not read the warehouse', reads('report') === hidden);
+  ui.box.getClientRects = function () { return [1]; }; // the menu or the tab strip shows it again: no "returned" message is sent
+  await later(5);
+  check('25: back by the menu or the tab strip → the change made meanwhile is read, once: Received, and the failed-refresh line is gone', reads('report') === hidden + 1 && /Received/.test(ui.text(row(9301))) && />?Received/.test(ui.text(report())) && !/Not received/.test(ui.text(report())) && !/The last refresh failed/.test(ui.text()), [reads('report') - hidden, ui.text(row(9301))]);
+  ui.box.getClientRects = function () { return []; }; await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(10000);
   ui.box.getClientRects = function () { return [1]; };
-  fire('nt-acct-returned', { sub: 'bank' }); await ui.settle();
-  check('25: a return to another screen is not its business', reads('report') === hidden);
-  fire('nt-acct-returned', { sub: 'orders' }); await ui.settle();
-  check('26: coming back reads it at once: Received, and the failed-refresh line is gone', reads('report') === hidden + 1 && /Received/.test(ui.text(row(9301))) && !/The last refresh failed/.test(ui.text()), ui.text(row(9301)));
+  var pulses = reads('pulse'); fire('nt-acct-returned', { sub: 'orders' }); await ui.settle();
+  check('26: Back within the same minute → it asks at once whether something changed, but the warehouse is not read again yet', reads('pulse') === pulses + 1 && reads('report') === hidden + 1, [reads('pulse') - pulses, reads('report') - hidden]);
+  await later(60);
+  check('26b: and reads it once when the minute is over', reads('report') === hidden + 2 && /Not received/.test(ui.text(row(9301))) && /Not received/.test(ui.text(report())), reads('report') - hidden);
+  await bank(MATCH); await later(70);
 
   console.log('Refresh and leaving');
   await later(100);
@@ -190,9 +198,93 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' }); await later(10);
   var own = reads('report'); ui.press(ui.button('↻ Refresh')); await later(100);
   check('28: ↻ Refresh just after a change reads the list once, not twice', reads('report') === own + 1, [own, reads('report')]);
+
+  console.log('The open order never stays on an older answer than the list');
+  function both(words) { return [row(9301), report()].every(function (n) { var t = ui.text(n); return (words === 'Received') === !/Not received/.test(t) && t.indexOf(words) >= 0; }); }
+  await later(100);
+  hold = { action: 'order' }; late = hold;
+  await bank(MATCH); await later(35);
+  var held = typeof late.go === 'function';
+  await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(5000);
+  ui.press(ui.button('↻ Refresh')); await ui.settle();
+  late.go(); await ui.settle();
+  check('30: a slow older answer for the open order does not replace a newer one', held && both('Not received'), [held, ui.text(report()).substring(0, 300)]);
+
+  await later(100);
+  check('31: (order 9302 is in the archive)', !row(9302));
+  await bank(MATCH); mock.timers.tick(8000);
+  ui.press(ui.button(/Archived ·/)); ui.press(ui.button('↩ Put back')); ui.press(ui.button('Put back')); await ui.settle();
+  ui.press(ui.button('All open')); await later(65);
+  check('31b: “Put back” reads the list again → the open order follows', !!row(9302) && both('Received'), [ui.text(row(9301)), ui.text(report()).substring(0, 300)]);
+
+  DB.t.accounting_invoices.push({ id: 'i3-long-enough', invoice_number: 'T-3', wave_business_id: 'US', currency: 'USD', release_number: '', po_so_number: '1002-9302', accounting_customer_id: 'c1', total_amount: 10, wave_imported_paid: 0, record_status: 'active', approval_status: 'approved', invoice_date: '2026-12-18' });
+  ui.press(ui.button('↻ Refresh')); await ui.settle(); await later(65);
+  await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(8000);
+  ui.press(ui.button('copy to Release #', row(9302))); await ui.settle(); await later(65);
+  check('32: “copy to Release #” reads the list again → the open order follows', both('Not received'), [ui.text(row(9301)), ui.text(report()).substring(0, 300)]);
+
+  ui.press(ui.button('↻ Refresh')); await ui.settle(); await later(65);
+  held = both('Not received');
+  await bank(MATCH); mock.timers.tick(8000);
+  hold = { action: 'order' }; late = hold;
+  ui.press(ui.button('↻ Refresh')); await ui.settle();
+  ui.press(ui.button('Non issue', row(9302))); ui.press(ui.button('Archive', row(9302))); await ui.settle();
+  late.go(); await ui.settle(); await later(65);
+  check('33: another order is archived while the answer for the open order is on its way → it is asked again, not dropped', held && both('Received'), [ui.text(row(9301)), ui.text(report()).substring(0, 300)]);
+
+  await later(65);
+  FEED.orders[0].country = 'Kenya'; mock.timers.tick(8000); // a change made in the warehouse itself: only ↻ Refresh knows of it
+  hold = { action: 'order' }; late = hold;
+  ui.press(ui.button('↻ Refresh')); await ui.settle();
+  ui.press(ui.button(/Archived ·/)); ui.press(ui.button('↩ Put back')); ui.press(ui.button('Put back')); await ui.settle();
+  late.go(); await ui.settle(); ui.press(ui.button('All open'));
+  check('33b: the same after a change made in the warehouse', /Kenya/.test(ui.text(row(9301))) && /Kenya/.test(ui.text(report())), ui.text(report()).substring(0, 300));
+
+  await later(65);
+  hold = { action: 'order' }; late = hold;
+  ui.press(ui.button('Open report', row(9301))); await ui.settle();
+  await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); await later(65);
+  late.go(); await ui.settle(); await later(65);
+  check('34: an order opened just before a change, its answer comes after the list was read again → it is read again', both('Not received'), ui.text(report()).substring(0, 300));
+
+  console.log('How often the live warehouse and the database are read');
+  await later(65);
+  var l0 = reads('report'), o0 = reads('order'), i;
+  for (i = 0; i < 90; i++) { DB.t.hub_audit_log.push({ id: 'c' + i, at: new Date().toISOString(), action: i % 2 ? 'bank_classify' : 'category_change' }); await later(40); }
+  check('35: an hour of category work on the bank lines → not one read here', reads('report') === l0 && reads('order') === o0, [reads('report') - l0, reads('order') - o0]);
+  for (i = 0; i < 6; i++) { await bank(i % 2 ? { action: 'unmatch', bank_transaction_id: 'b1' } : MATCH); await later(20); }
+  await later(65);
+  check('36: six matches and undos in two minutes → at most one read a minute, and the last state is shown', reads('report') - l0 <= 4 && reads('report') > l0 && both('Not received'), reads('report') - l0);
+  l0 = reads('report'); o0 = reads('order');
+  ui.press(ui.button('Match a deposit to this order…', report())); await ui.settle();
+  ui.all(function (n) { return n.type === 'input' && n.props.type === 'radio'; })[0].props.onChange(); await ui.settle();
+  ui.press(ui.button('Match it')); await ui.settle(); await later(125);
+  check('37: a deposit matched here by the person: the list and the order are read once each, not twice', both('Received') && reads('report') === l0 + 1 && reads('order') === o0 + 1, [reads('report') - l0, reads('order') - o0]);
+
   ui.close(); var end = asked.length;
   await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(300000); await new Promise(function (r) { setImmediate(r); });
-  check('29: after leaving the screen nothing is asked any more', asked.length === end && (listeners['nt-acct-returned'] || []).length === 0, [asked.length - end, listeners]);
+  check('38: after leaving the screen nothing is asked any more', asked.length === end && (listeners['nt-acct-returned'] || []).length === 0, [asked.length - end, listeners]);
+
+  console.log('A change made while the very first list is on its way');
+  DB.t.order_deposit_links = [];
+  hold = { action: 'report' }; late = hold;
+  ui = mount(React.createElement(Tab, { userProfile: { id: 'u1', name: 'Owner' }, toast: { success: function () {}, error: function () {} } })); await ui.settle();
+  mock.timers.tick(1000); await bank(MATCH); late.go(); await ui.settle(); await later(35);
+  check('39: it shows by itself', !!row(9301) && !/Not received/.test(ui.text(row(9301))), row(9301) && ui.text(row(9301)));
+  ui.close();
+
+  console.log('“Unmatch anyway” that could not be saved');
+  var lines = DB.t.hub_audit_log.length;
+  function alive() { return DB.t.accounting_invoice_payments.filter(function (p) { return p.voided !== true; }).length; }
+  DB.fail = { accounting_invoice_payments: { update: 'disk full' } };
+  var bad = await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
+  check('40: the payment could not be reversed → it says so, nothing changed, and no line in the history', bad.ok === false && /disk full/.test(bad.error) && alive() === 1 && DB.t.hub_audit_log.length === lines && DB.t.payment_matches.some(function (p) { return p.voided !== true; }), [bad, alive(), DB.t.hub_audit_log.length - lines]);
+  DB.fail = { bank_transactions: { update: 'disk full' } };
+  await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
+  check('41: the bank line could not be set back → no line in the history either', DB.t.hub_audit_log.length === lines, DB.t.hub_audit_log.length - lines);
+  DB.fail = {};
+  bad = await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
+  check('42: once it goes through, there is one line', bad.ok === true && DB.t.hub_audit_log.length === lines + 1);
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.error(e); process.exit(1); });

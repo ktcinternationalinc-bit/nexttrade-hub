@@ -40,7 +40,7 @@ import { CATEGORY_SYNC_LAST_DAY } from '../../../../lib/category-hub';
 import { listRules, saveRule, switchRule, pastLines, applyPast, runRulesFor } from '../../../../lib/category-rules-server'; // v55.83-AHK
 import { transferCheck, transferSides, pairLines, unpairGroup, recategorize, recordOther, TRANSFERS_SQL_MISSING } from '../../../../lib/transfer-check-server'; // v55.83-AHL
 import { transferCounts } from '../../../../lib/transfer-check';
-import { CATEGORY_COMPANY_IDS, readHubSettings, categoryPulse, changedLines, lineHistory, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie, setSync, categoryDecisions,
+import { CATEGORY_COMPANY_IDS, readHubSettings, categoryPulse, orderPulse, changedLines, lineHistory, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie, setSync, categoryDecisions,
   decideCategory } from '../../../../lib/category-hub-server';
 
 export const dynamic = 'force-dynamic';
@@ -82,7 +82,7 @@ export async function POST(req) {
 
     // the pulse names no line and no amount: any signed-in Hub person may ask it
     if (action === 'pulse') {
-      var pl = await categoryPulse(db);
+      var pl = body.about === 'orders' ? await orderPulse(db) : await categoryPulse(db);
       if (pl.error) { return fail('Could not check for changes.', 503); }
       return ok({ at: pl.at });
     }
