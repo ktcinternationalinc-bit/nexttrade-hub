@@ -385,6 +385,7 @@ export function readStatement(pages, options) {
           account.opening = summary.error ? null : summary.opening;
           account.closing = summary.error ? null : summary.closing;
           account.checked = !summary.error;
+          if (!summary.error && summary.activity < 0 && !account.lines.length) account.verifiedNoActivity = true;
         }
       }
       result.accounts.push(account);

@@ -256,6 +256,9 @@ export function autoReconcilePlan(read, d) {
   if (pdf.length !== (read.lines || []).length) { reasons.push('the PDF contains an invalid date or amount'); }
   var pairs = [];
   if (!pdf.length) {
+    if (d.company === 'ktc' && !card && /\bPNC\b/i.test(d.account?.bank_name || '') && read.verifiedNoActivity !== true) {
+      reasons.push('the PNC statement must confirm zero deposits and withdrawals before automatic reconciliation');
+    }
     if (inPeriod.length) { reasons.push('the PDF shows no activity, but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
   } else if (!inPeriod.length && !hub.length) {
     reasons.unshift('PDF present. ' + pdf.length + ' statement ' + (pdf.length === 1 ? 'entry' : 'entries') + ', 0 Hub transactions for ' + st.period_from + ' to ' + st.period_to + '. Sync the bank or import the transactions for this account and retry.');

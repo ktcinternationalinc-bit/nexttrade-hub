@@ -38,6 +38,12 @@ export const BUILD_HISTORY = [
     'You can record why you reviewed a difference. If the figures change, the warning comes back. Reviewing a difference leaves invoices and payments unchanged.',
     'في الفاتورة الأمريكية، اختار مين بيدفع النقل البري ومين بيدفع الشحن. في قائمة العمل تقدر تقارن التقدير بالفاتورة والمبلغ المدفوع وتسجّل سبب المراجعة.',
   ] },
+  { version: 'v55.83-AIW', date: '2026-12-24', label: 'Bank statements for new KTC accounts and missing transactions', items: [
+    'In Tax pack → Bank statements, open a month to compare the PDF with bank transactions. When Wave history is available, you can compare it separately and see where it differs.',
+    'If the bank account is missing a transaction, use Add missing line when offered. Check the date, amount and description before confirming. The Hub checks again for duplicates and refreshes the comparison. The month stays open for review.',
+    'For KTC accounts opened during the year, Use PDF opening fills in the first balance for review. A PNC month with no transactions needs proof of zero deposits and withdrawals.',
+    { superAdminOnly: true, text: 'Reconcile all months can save and approve a verified opening from the first KTC statement, even when the account opened midyear. Check the account before running it. Months with unresolved differences stay open.' }
+  ]},
   { version: 'v55.83-AIT', date: '2026-12-24', label: 'Customer ledger: who was invoiced and who paid, by week', items: [
     'The Customer ledger has a second view, In & out. It shows who was invoiced and who paid in a week, a month or any dates you pick.',
     'Where: left menu → USA · Money in → Customers & balances → Customer ledger → In & out. Press a customer to see every invoice and every payment on its own line, with what is owed after each one.',

@@ -404,6 +404,7 @@ var MANIFEST = [
   { f: 'test-us-bank-statement-pdf.js', label: 'new', why: 'US bank PDF statements reconcile against printed balances and use the existing import route with account and duplicate checks' },
   { f: 'test-transaction-pdf-batch.js', label: 'new', why: 'One-account PDF transaction batches check masks, reject duplicate files and resume partial imports without splitting a posting date' },
   { f: 'test-pnc-statement-summary.cjs', label: 'new', why: 'Verify PNC balances for Reconcile and transaction imports, including quiet periods' },
+  { f: 'test-statement-missing-line.cjs', label: 'new', why: 'Verified openings, alternate Wave comparison and confirmed single-line bank imports' },
   { f: 'test-statement-grid-missing-pdf.cjs', label: 'new', why: 'Show an archive warning alongside the actual reconciliation status' },
   { f: 'test-expense-rule-feedback.cjs', label: 'new', why: 'Show failed batches and successful changes separately on bank rules' },
   { f: 'test-crm-who.js', label: 'new', why: 'Check CRM author identity, no guessed author and restricted access' },
