@@ -187,7 +187,6 @@
   {"d":"treasury","k":"Function","t":"+ New Transaction (modal)"},
   {"d":"treasury","k":"Function","t":"+ Warehouse Advance"},
   {"d":"treasury","k":"Function","t":"Export / Export Excel"},
-  {"d":"treasury","k":"Function","t":"Wake Nadia / Sleep Nadia"},
   {"d":"treasury","k":"Function","t":"Filters: category, subcategory, description, Inbound Ref #, dates"},
   {"d":"treasury","k":"Function","t":"Link / unlink transaction to invoice"},
   {"d":"treasury","k":"Function","t":"Split payment / split bank deposit modal"},

@@ -56,7 +56,7 @@ import AIAssistant from '../components/AIAssistant';
 import AIGreeter, { PERSONALITIES } from '../components/AIGreeter';
 import VoiceController from '../components/VoiceController';
 import NadiaActionBridge from '../components/NadiaActionBridge';
-import NadiaFloatingOverlay from '../components/NadiaFloatingOverlay';
+// v55.83-AJI — the floating "Wake Nadia" pill is no longer mounted (Max 24 Dec 2026: "Please remove the Wake Nadia that's available on the bottom of every page. There's no need for it anymore."). The component file stays on disk.
 import ShippingRatesTab from '../components/ShippingRatesTab';
 import ErrorBoundary, { SafeSection } from '../components/ErrorBoundary';
 import { DashboardSkeleton, TableSkeleton, CardGridSkeleton } from '../components/LoadingSkeleton';
@@ -824,6 +824,8 @@ function HubApp() {
   // (per Max May 11 2026 spec), and only appears when the user explicitly
   // clicks "Wake Nadia" on the Treasury tab. Resets on tab change so each
   // visit to Treasury starts in suppressed mode again.
+  // v55.83-AJI — the floating pill and the Treasury buttons are gone, so nothing
+  // sets the treasury flag any more; the dashboard flag (old Home) is still used.
   const [nadiaWokenInTab, setNadiaWokenInTab] = useState({});
   // v55.82-F — Reset effect. Without this, clicking "Wake Nadia" on
   // Treasury, then navigating to Sales (or any other tab), then coming
@@ -5863,53 +5865,12 @@ function HubApp() {
         Engine's chips and executes them (draft email, create reminder, flag
         invoice, etc.). Headless component, safe to mount once globally. */}
     <NadiaActionBridge userId={userProfile?.id} toast={toast} />
-    {/* S17 — Floating Nadia overlay. Visible on every tab EXCEPT the
-        dashboard (where Nadia lives in her original home spot for login
-        greetings and briefing cards). Shared muted state means toggling
-        on one instance also silences the other.
-        User can mute/unmute via button in the pill. Starts collapsed. */}
-    {greeterSettings.enabled && !greeterDismissed && tab !== 'dashboard' && (() => {
-      // v55.82-F — Compute Nadia suppression for the current view.
-      // Three independent reasons to suppress:
-      //   1. ANY blocking Treasury modal is open (Add Treasury, pending-
-      //      invoice "Order # not found", duplicate-confirmation). Without
-      //      this, Nadia's floating panel (z-index 9998) covers form
-      //      fields on the modal (z-index 50). Auto-expand on new
-      //      assistant messages used to fire mid data-entry too.
-      //   2. The user is on the Treasury tab and has NOT explicitly
-      //      clicked "Wake Nadia" yet. Per Max's spec ("Nadia disabled
-      //      by default inside the Treasury module"), Nadia stays gone
-      //      until invited. nadiaWokenInTab resets per-session so each
-      //      page reload starts clean.
-      //   3. The Edit Treasury modal is open. Same reason as #1 — would
-      //      cover the form.
-      // suppressed=true → NadiaFloatingOverlay returns null + cancels any
-      // active speech.
-      var anyTreasuryModalOpen = !!(showAddTreasury || pendingTreasuryRecord || duplicateConfirm || editTreasuryModal);
-      var inTreasuryAndNotWoken = tab === 'treasury' && !nadiaWokenInTab.treasury;
-      var suppressNadia = anyTreasuryModalOpen || inTreasuryAndNotWoken;
-      return (
-      <NadiaFloatingOverlay
-        user={user} userProfile={userProfile} users={teamUsers}
-        tickets={dashTickets} invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} treasury={seeEgypt ? treasury : NO_EGYPT_ROWS}
-        checks={seeEgypt ? pendingChecks : NO_EGYPT_ROWS} loginHistory={lastLoginInfo} loginHistoryLoaded={loginHistoryLoaded}
-        lang={lang} personality={greeterSettings.personality}
-        greeterLang={greeterSettings.language}
-        enabled={greeterSettings.enabled}
-        hasGreeted={greeterHasGreeted} onGreeted={handleGreeted}
-        sessionMessages={greeterMessages} onMessagesUpdate={setGreeterMessages}
-        onToggle={(on) => { if (!on) setGreeterDismissed(true); }}
-        toast={toast}
-        contextTab={tab}
-        contextSelectedCustomer={selectedCustomer}
-        contextSelectedInvoice={selectedInvoice}
-        contextOpenTicketId={openTicketId}
-        externalMuted={nadiaMuted}
-        onMutedChange={setNadiaMuted}
-        suppressed={suppressNadia}
-      />
-      );
-    })()}
+    {/* v55.83-AJI (Max 24 Dec 2026: "Please remove the Wake Nadia that's
+        available on the bottom of every page. There's no need for it
+        anymore.") — the floating pill that sat at the bottom right of every
+        screen except Home is no longer mounted, so nothing of it loads, on
+        any screen, for anybody. Its file (components/NadiaFloatingOverlay.jsx)
+        stays on disk. The assistant box on the old Home is not touched. */}
     <div className="min-h-screen" style={{background:'#000000', color: '#e4e4e7', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif'}}>
       {/* Terminal grid background — subtle dot pattern, never moves, low opacity.
           Adds depth without distraction. CSS-only, no JS cost. */}
@@ -5952,7 +5913,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJG — newest build (Tickets: four daily lists at 8 AM, due tomorrow, due today, all overdue, closed by somebody else); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJI — newest build (the Wake Nadia button at the bottom of every page is removed); the badge above reads BUILD_HISTORY[0]. */}
               {/* v55.83-AJF — (Messages: a box for every message, the side opens by itself and blinks, who acknowledged, opened and replied) */}
               {/* Live clock — also bumped to readable amber. */}
               <span
@@ -13551,31 +13512,9 @@ function HubApp() {
                 }} className="px-3 py-1.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold hover:bg-slate-200">
                   📥 Export
                 </button>
-                {/* v55.82-F — Wake Nadia button. Only shown when Nadia is
-                    SUPPRESSED in Treasury (default state). Per Max's spec:
-                    "in Treasury, Nadia should only appear if the user clicks
-                    a clear button such as Wake Nadia or Open Nadia Assistant."
-                    Click flips nadiaWokenInTab.treasury → suppressNadia goes
-                    false → overlay re-renders. Resets on tab change so the
-                    next visit defaults back to suppressed. The mute button
-                    inside Nadia's panel still works to silence audio without
-                    hiding her. */}
-                {greeterSettings.enabled && !greeterDismissed && !nadiaWokenInTab.treasury && (
-                  <button
-                    onClick={() => setNadiaWokenInTab(function(prev) { return Object.assign({}, prev, { treasury: true }); })}
-                    title="Bring Nadia back into Treasury — she'll stay until you switch tabs"
-                    className="px-3 py-1.5 bg-indigo-500 text-white rounded-lg text-xs font-semibold hover:bg-indigo-600">
-                    🤖 Wake Nadia
-                  </button>
-                )}
-                {greeterSettings.enabled && !greeterDismissed && nadiaWokenInTab.treasury && (
-                  <button
-                    onClick={() => setNadiaWokenInTab(function(prev) { var n = Object.assign({}, prev); delete n.treasury; return n; })}
-                    title="Hide Nadia again — she won't pop up while you work"
-                    className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-300">
-                    😴 Sleep Nadia
-                  </button>
-                )}
+                {/* v55.83-AJI — the two Treasury buttons that brought the floating
+                    pill up and put it away again are gone with the pill: they
+                    would have done nothing. */}
               </div>
             </div>
             <div className="mb-3">

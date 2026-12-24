@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJI', date: '2026-12-24', label: 'Wake Nadia button removed from every page', items: [
+    'The purple Wake Nadia button at the bottom right of every screen is gone. It is no longer needed.',
+    'In Treasury, the Wake Nadia and Sleep Nadia buttons beside Export are gone too: they only brought that same button up.',
+    'Nothing else changed. Messages, alerts, tickets and the phone button are where they were.',
+    'زر Wake Nadia اللي كان تحت في كل صفحة اتشال. مفيش حاجة تانية اتغيرت.',
+  ] },
   { version: 'v55.83-AJG', date: '2026-12-24', label: 'Tickets: four reminders every morning at 8', items: [
     'At 8 AM Eastern a box opens on any screen, or when you sign in: your tickets due tomorrow, your tickets due today, and all your overdue tickets with how many days late each one is. If your phone alerts are on, the phone rings too.',
     'The overdue list comes every day except Sunday, until the tickets are closed or get a new due date. Press OPEN TICKET beside a ticket to open the whole ticket: answer it, close it or give it a new date. Remind me in 30 minutes brings the box back; Close for today puts it away until the next morning.',
