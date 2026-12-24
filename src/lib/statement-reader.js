@@ -241,7 +241,27 @@ function nearestColumn(tok, cols) {
 }
 
 // ── one account's slice of the PDF ──────────────────────────────────────────────────────────────────────────────────────────
-function readSegment(lines, isCard, docPeriod) {
+// PNC prints up to three independent checks on one baseline. Each has its
+// own posting date, check number, optional gap marker, amount and reference.
+// Never treat a date in a description or a running balance as a second check.
+function pncCheckCells(words, period, columns) {
+  var rows = []; var i = 0;
+  while (i < words.length) {
+    var start = i;
+    if (rows.length >= columns || !/^\d{1,2}\/\d{1,2}$/.test(words[i].s)) { return null; }
+    var date = dateWithYear(rowDate(words[i++].s), period);
+    if (!date || !words[i] || !/^\d+\*?$/.test(words[i].s)) { return null; }
+    var number = words[i++].s;
+    if (!/\*$/.test(number) && words[i] && words[i].s === '*') { i++; }
+    var amount = words[i] && parseMoney(words[i++].s);
+    if (!amount || !amount.cents || amount.cr || !words[i] || !/^\d+$/.test(words[i].s)) { return null; }
+    i++;
+    rows.push({ date: date, amount: -amount.cents, text: rowWords(words.slice(start, i), 0) });
+  }
+  return rows;
+}
+
+function readSegment(lines, isCard, docPeriod, pnc) {
   var texts = lines.map(function (l) { return lineText(l.words); });
   var period = findPeriod(texts) || docPeriod;
   var opening = null; var closing = null;
@@ -289,11 +309,27 @@ function readSegment(lines, isCard, docPeriod) {
 
   // transactions
   var section = null; var cols = null; var signedTable = false;
-  var out = []; var unread = 0;
+  var out = []; var unread = 0; var checkColumns = 0;
   lines.forEach(function (l, i) {
     var w = l.words; var t = texts[i];
     var trimmed = t.replace(/\s+/g, ' ').trim();
     if (!w.length) { return; }
+    if (pnc && section === 'out') {
+      if (/^Date Check Amount Reference(?: Date Check Amount Reference){1,2}$/i.test(trimmed) &&
+          i > 0 && lines[i - 1].page === l.page && /^Checks and Substitute Checks(?: \* Gap in check sequence)?$/i.test(texts[i - 1])) {
+        checkColumns = w.length / 4;
+        return;
+      }
+      if (checkColumns && lines[i - 1].page !== l.page) { checkColumns = 0; }
+      if (checkColumns && /^posted number number(?: posted number number){1,2}$/i.test(trimmed)) { return; }
+      if (checkColumns && rowDate(w[0].s)) {
+        var cells = pncCheckCells(w, period, checkColumns);
+        if (!cells) { unread++; return; }
+        out = out.concat(cells);
+        return;
+      }
+    }
+    checkColumns = 0;
     var figs = w.filter(function (x) { return parseMoney(x.s); });
     var dIx = -1;
     for (var k = 0; k < Math.min(3, w.length); k++) {
@@ -398,7 +434,7 @@ export function readStatement(pages, options) {
     }
     // 2) sections / columns, per account
     order.forEach(function (four) {
-      var seg = readSegment(preamble.concat(byFour[four]), isCard, docPeriod);
+      var seg = readSegment(preamble.concat(byFour[four]), isCard, docPeriod, !isCard && result.bank === 'pnc');
       var account = finish(seg, four, kind, 'sections');
       // The transaction reader checks the original segment itself, including conflicting balances.
       if (!isCard && result.bank === 'pnc' && order.length === 1 && !(options && options.forImport)) {

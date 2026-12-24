@@ -73,4 +73,29 @@ for (const [i, pair] of bad.entries()) {
   assert.ok(tx.error && !tx.noActivity && !tx.rows.length, 'blocked import case ' + i);
 }
 assert.equal(read(active.filter(s => !s.startsWith('Page')), details.slice(1)).item.checked, false);
+
+// Two independently posted checks can share a PDF baseline. The star is a
+// sequence-gap footnote. Preserve both debits and keep the returned item separate.
+const checkSummary = [...heading, 'For the period 02/28/2026 to 03/31/2026', ...summary, '100.00|43.00|65.00|78.00'];
+const checkPage = ['Page 2 of 2', 'Total|2|43.00|Total|4|65.00', 'Activity Detail',
+  'Deposits and Other Additions', '03/19|40.00|Reverse Check 0000000101', '03/30|3.00|Deposit',
+  'Checks and Other Deductions', 'Checks and Substitute Checks * Gap in check sequence',
+  'Date Check Amount Reference|Date Check Amount Reference|Date Check Amount Reference',
+  'posted number number|posted number number|posted number number',
+  '03/24|102|10.00|123451002', '03/18|101|40.00|123451001|03/31|104 *|14.00|123451004',
+  'Service Charges and Fees', '03/19|1.00|Returned Item Fee (nsf)'];
+const multi = read(checkSummary, checkPage);
+assert.equal(multi.item.checked, true);
+assert.deepEqual(multi.tx.rows.map(r => [r.date, r.direction, r.amount_abs]), [
+  ['2026-03-19','in',40], ['2026-03-30','in',3], ['2026-03-24','out',10],
+  ['2026-03-18','out',40], ['2026-03-31','out',14], ['2026-03-19','out',1]
+]);
+assert.match(multi.tx.rows[3].name, /^101 .*1001$/);
+assert.match(multi.tx.rows[4].name, /^104 \* .*1004$/);
+assert.ok(!multi.tx.rows[3].name.includes('104') && !multi.tx.rows[4].name.includes('12345'));
+for (const changed of ['03/31|104|14.00', '04/02|104 *|14.00|123451004', '03/31|104 *|15.00|123451004']) {
+  const broken = read(checkSummary, checkPage.map(s => s.replace('03/31|104 *|14.00|123451004', changed)));
+  assert.equal(broken.item.checked, false);
+  assert.ok(broken.tx.error && !broken.tx.rows.length);
+}
 console.log('PNC statement checks passed for balance summaries, periods, activity, approval and ' + bad.length + ' rejected cases.');

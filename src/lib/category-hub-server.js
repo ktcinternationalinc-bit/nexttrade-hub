@@ -103,7 +103,7 @@ export async function saveTie(db, by, key, accountKey, mayPayroll) {
     var t = tg.rows.filter(function (x) { return x.key === accountKey; })[0];
     if (!t) { return { error: 'Pick one of the tax record’s income or expense accounts. Nothing was changed.', status: 400 }; }
     var want = cat.kind === 'income' || cat.kind === 'other_income' ? 'income' : 'expense';
-    if (String(t.group || '').toLowerCase().indexOf(want) < 0) { return { error: (want === 'income' ? 'An income category goes with an income account.' : 'An expense category goes with an expense account.') + ' Nothing was changed.', status: 400 }; }
+    if (!(cat.kind === 'cogs' && t.group === 'cogs') && String(t.group || '').toLowerCase().indexOf(want) < 0) { return { error: (want === 'income' ? 'An income category goes with an income account.' : 'An expense category goes with an expense account.') + ' Nothing was changed.', status: 400 }; }
     after = { account_key: t.key, account_name: t.label, by: by || null, at: nowIso() };
     s.ties[cat.key] = after;
   } else {
@@ -134,6 +134,9 @@ export async function recordCategoryChange(db, by, o) {
   var changeId = randomUUID(); var screen = screenOf(o.screen); var company = String(o.company || '');
   var rows = changed.map(function (l) {
     var d = { company: company, before: l.before || null, after: after, screen: screen, change_id: changeId };
+    // Mark explicit edits independently of the accountant's verification flag.
+    // Old rules, suggestions and other companies never receive this marker.
+    if (company === 'ktc' && by && after && !o.undo_of) { d.cash_pick = true; }
     if (o.undo_of) { d.undo_of = o.undo_of; }
     return { actor_id: by || null, action: 'category_change', entity: 'bank_transaction', entity_id: String(l.id), details: d };
   });
@@ -280,13 +283,13 @@ async function pairPeriod(db, acc, accountIds, from, to, display) {
   if (wl.error || !wl.complete) { return { error: wl.error || { message: 'The tax record could not be read in full.' } }; }
   var hl = await hubLinesOf(db, accountIds, from, to, display); if (hl.error) { return { error: hl.error }; }
   if (display) {
-    // Exclude display copies BEFORE nearest-date pairing. Otherwise a hidden
-    // next-day import can win over a reviewed statement line.
+    // The same retained occurrence must win for display and both edit directions.
+    var view = display;
     var visible = hl.rows.filter(function (l) {
       return l.wave_business_id === US_WAVE_BUSINESS_ID && l.review_status !== 'duplicate' &&
-        (!display.visibleAccount || display.visibleAccount(l.account_id)) && (!display.visibleLine || display.visibleLine(l));
+        (!view.visibleAccount || view.visibleAccount(l.account_id)) && (!view.visibleLine || view.visibleLine(l));
     });
-    var copies = ktcAmexDisplayCopies(visible, function (id) { return (acc.byAccount[id] || {}).mask; }, US_WAVE_BUSINESS_ID, display.hideAdditional);
+    var copies = ktcAmexDisplayCopies(visible, function (id) { return (acc.byAccount[id] || {}).mask; }, US_WAVE_BUSINESS_ID, view.hideAdditional);
     hl.rows = visible.filter(function (l) { return !copies.has(l); });
   }
   var groups = {};
@@ -334,7 +337,7 @@ export async function matchKtcLines(db, lines, acc) {
     var ms = months[keys[i]];
     var ids = []; ms.forEach(function (l) { if (ids.indexOf(l.account_id) < 0) { ids.push(l.account_id); } });
     var from = addDays(keys[i], -NEAR); var to = minDate(addDays(monthEnd(keys[i]), NEAR), addDays(CATEGORY_SYNC_LAST_DAY, NEAR));
-    var pp = await pairPeriod(db, acc, ids, from, to); if (pp.error) { return { error: pp.error }; }
+    var pp = await pairPeriod(db, acc, ids, from, to, {}); if (pp.error) { return { error: pp.error }; }
     var wantIds = {}; ms.forEach(function (l) { wantIds[String(l.id)] = true; });
     pp.pairs.forEach(function (p) { if (wantIds[String(p.hub.id)]) { byHub[String(p.hub.id)] = { wave: p.wave, side: p.side }; } });
   }
@@ -445,7 +448,16 @@ export async function followKtcToWave(db, o) {
     if (!lines.length) { return out; }
     var tie = o.key ? s.ties[o.key] : null;
     if (!tie) { out.not_tied = lines.length; return out; }
-    if (lines.length > FOLLOW_MAX) { out.left = lines.length - FOLLOW_MAX; lines = lines.slice(0, FOLLOW_MAX); }
+    // Process every selected line, keeping each match query bounded.
+    if (lines.length > FOLLOW_MAX) {
+      for (var start = 0; start < lines.length; start += FOLLOW_MAX) {
+        var part = await followKtcToWave(db, Object.assign({}, o, { lines: lines.slice(start, start + FOLLOW_MAX), settings: s }));
+        ['moved','same','split','none','unmatched','not_tied','left'].forEach(function (k) { out[k] += part[k]; });
+        out.refused = out.refused.concat(part.refused);
+        if (part.error) { out.error = part.error; out.left += Math.max(0, lines.length - start - FOLLOW_MAX); break; }
+      }
+      return out;
+    }
     var acc = await ktcWaveAccounts(db);
     if (acc.error) { out.error = 'The tax record could not be read — the Hub change is saved; the tax record was not moved.'; return out; }
     var m = await matchKtcLines(db, lines, acc);
@@ -490,7 +502,7 @@ export async function followWaveToHub(db, o) {
     var accIds = acc.byName[bank[0].account_name] || [];
     if (!accIds.length) { out.why = 'no_account'; return out; }
     var d = String(bank[0].posted_date || '').substring(0, 10);
-    var pp = await pairPeriod(db, acc, accIds, addDays(d, -NEAR), addDays(d, NEAR)); if (pp.error) { out.why = 'read'; return out; }
+    var pp = await pairPeriod(db, acc, accIds, addDays(d, -NEAR), addDays(d, NEAR), {}); if (pp.error) { out.why = 'read'; return out; }
     var want = waveId(bank[0]);
     var p = pp.pairs.filter(function (x) { return waveId(x.wave) === want; })[0];
     if (!p) { out.why = 'unmatched'; return out; }
@@ -585,7 +597,7 @@ export async function categoryDecisions(db, o) {
   if (ids.length && from <= to) {
     for (var q = monthStart(from); q <= to; q = addDays(monthEnd(addDays(q, 62)), 1)) {
       var qEnd = minDate(monthEnd(addDays(q, 62)), to); var qFrom = q < from ? from : q;
-      var pp = await pairPeriod(db, acc, ids, addDays(qFrom, -NEAR), addDays(qEnd, NEAR));
+      var pp = await pairPeriod(db, acc, ids, addDays(qFrom, -NEAR), addDays(qEnd, NEAR), {});
       if (pp.error) { return { error: pp.error }; }
       pp.pairs.forEach(function (p) { var d = lineDate(p.hub); if (d >= qFrom && d <= qEnd) { pairs.push(p); } });
     }
@@ -731,7 +743,7 @@ export async function setWaveRowCategory(db, o) {
   var accIds = acc.byName[r.account_name] || [];
   var hub = null; var side;
   if (accIds.length) {
-    var pp = await pairPeriod(db, acc, accIds, addDays(d, -NEAR), addDays(d, NEAR)); if (pp.error) { return { error: 'The Hub lines could not be read. Nothing was changed.', status: 503 }; }
+    var pp = await pairPeriod(db, acc, accIds, addDays(d, -NEAR), addDays(d, NEAR), { floor: o.floor }); if (pp.error) { return { error: 'The Hub lines could not be read. Nothing was changed.', status: 503 }; }
     var p = pp.pairs.filter(function (x) { return waveId(x.wave) === String(o.wave_ref); })[0];
     if (p) { hub = p.hub; side = p.side; }
     if (!side) { var tx = r.wave_transaction_id ? (pp.byTxn[r.wave_transaction_id] || [r]) : [r]; side = r.wave_transaction_id ? waveSideOf(tx) : { kind: 'none', lines: [] }; }

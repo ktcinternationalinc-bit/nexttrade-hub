@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJC', date: '2026-12-24', label: 'PNC check columns and KTC category changes', items: [
+    'PNC statements can print several checks on one line. The reader now checks each column separately, including check numbers with a gap marker. It still requires the statement to balance.',
+    'KTC category changes in either direction now use the same retained transaction as the Tax Portal. Large selections continue after the first 150 entries.',
+    'Cash reports use a new category you select on a matched, simple transaction even when the saved historical accounts have no equivalent. Split entries and invoice allocations keep their separate checks.',
+  ] },
   { version: 'v55.83-AIZ', date: '2026-12-24', label: 'KTC statement dates and categories in the Tax Portal', items: [
     'The Tax Portal uses the saved KTC transaction when a bank import and a statement cover the same payment. Open that line to see the saved category and posting date, even when a correction changes the month or year.',
     'Cash reports match seven more PNC account names to their saved history. This keeps the same bank fee from counting twice and keeps matched internal transfers out of income and expenses.',

@@ -6,7 +6,9 @@ require('sucrase/register');
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://fixture.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'fixture';
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'fixture';
-const { ktcWaveMonth, ktcBookPeriod } = require('../src/lib/category-hub-server');
+const { ktcWaveMonth, ktcBookPeriod, followKtcToWave, followWaveToHub } = require('../src/lib/category-hub-server');
+const { applyCashPicks } = require('../src/lib/ktc-cash-server');
+const { combineKtcSources } = require('../src/lib/ktc-cash-reconciliation');
 const { ktcAmexDisplayCopies } = require('../src/lib/ktc-amex-display');
 const { US_WAVE_BUSINESS_ID } = require('../src/lib/business-of');
 const { CATEGORY_SYNC_LAST_DAY } = require('../src/lib/category-hub');
@@ -73,6 +75,29 @@ function read(from,to,feed=[bank,alias],history=[archive('2026-10-01')],options=
   const transfer=await read('2026-09-01','2026-10-31',[{...bank,classification:null},alias],[transaction,clearing]);
   assert.deepEqual(transfer.map(r=>[r.id,r.tax_transfer,r.tax_transfer_account]),[['statement',true,'Transfer Clearing']]);
   const part={...clearing,account_group:'Expense',account_type:'Expense',account_name:'Fixture A'};
+  const settings={sync:{on:true},ties:{vendor_payment:{account_name:'Fixture A',account_key:'fixture'}}};
+  const db={
+    from(table){
+      if(table==='plaid_accounts')return query([{plaid_account_id:'a',mask:'9704',type:'depository'}]);
+      if(table==='hub_audit_log')return query([{entity_id:bank.id,details:{company:'ktc',after:'vendor_payment',cash_pick:true}}]);
+      assert.equal(table,'bank_transactions');return query([bank,alias]);
+    },
+    rpc(name) {
+      if(name==='wave_history_ledger_totals')return {data:[acc]};
+      assert.equal(name,'wave_history_ledger_lines');return {data:[transaction,part]};
+    }
+  };
+  const reverse=await followWaveToHub(db,{settings,month:transaction.month_start,row:2,account:'Fixture A'});
+  assert.equal(reverse.hub_id,'statement');assert.equal(reverse.same,1);
+  const forward=await followKtcToWave(db,{settings,key:'vendor_payment',lines:[bank,...Array.from({length:151},(_,i)=>({...bank,id:'other'+i}))]});
+  assert.deepEqual([forward.same,forward.unmatched,forward.left],[1,151,0]);
+  const pick={...bank,category_verified:false,category_source:'classification'},stale={...alias,category_source:'classification',classification:'other_expense'};
+  await applyCashPicks(db,[pick,stale]);
+  assert(pick.cashPick && !stale.cashPick && !pick.category_verified);
+  const projectCash=rows=>combineKtcSources(rows,[pick],{labels:{a:'Bank 9704'}},true,CATEGORY_SYNC_LAST_DAY);
+  const cashBank={...transaction,account_name:'Business Checking Plus (704)'};
+  assert.deepEqual(projectCash([cashBank,part]).bank,[pick]);
+  assert.equal(projectCash([cashBank,part,{...part,source_row:3}]).bank.length,0);
   const tied=await read('2026-09-01','2026-10-31',undefined,[transaction,part]);
   assert.deepEqual(tied.map(r=>[r.id,r.source,r.category_key,r.tax_kind,r.tax_account]),
     [['statement','feed','vendor_payment','one','Fixture A']]);

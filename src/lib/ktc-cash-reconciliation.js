@@ -80,6 +80,11 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) 
     }
   }
   const matched = new Set();
+  const journalSizes = new Map(), pnl = new Set();
+  for (const line of archive) {
+    journalSizes.set(txn(line), (journalSizes.get(txn(line)) || 0) + 1);
+    if (line.account_group === 'Income' || line.account_group === 'Expense') pnl.add(txn(line));
+  }
   for (const diff of [0,1,2,3,4]) {
     const options = pairs.get(diff) || [];
     for (const [a,b] of options) {
@@ -94,7 +99,9 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) 
       // Keep the bank date and the distinction between merchant and bank fees.
       const statementFee = /^\[(PDF|CSV)\] PNC$/.test(b.bank_source) &&
         ['bank_charges', 'bank_fee', 'bank_fees', 'merchant_account_fees'].includes(b.classification);
-      if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified || statementFee ||
+      // Never replace an entire multi-line allocation with one category pick.
+      const picked = b.cashPick === true && journalSizes.get(txn(a)) === 2 && pnl.has(txn(a));
+      if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified || statementFee || picked ||
           b.category_source === 'cleared') removed.add(txn(a));
       else skip.add(b);
     }

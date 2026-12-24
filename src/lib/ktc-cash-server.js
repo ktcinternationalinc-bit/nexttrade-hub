@@ -11,6 +11,34 @@ const failed = message => ({ fail: message, status: 503 });
 const money = cents => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const inRange = (l, s) => (l.posted_date || l.date) >= s.from && (l.posted_date || l.date) <= s.to;
 
+// A category can be new to the Hub and have no matching historical account.
+// Use only explicit, audited picks which still agree with the saved transaction.
+// Read only the authorized bank rows, never write back a reporting decision.
+export async function applyCashPicks(db, lines) {
+  const candidates = lines.filter(l => l.category_source === 'classification' && l.classification &&
+    !l.category_verified && !l.transfer_group_id && !l.pending && l.review_status !== 'duplicate' &&
+    l.bank_source !== 'American Express' && (l.posted_date || l.date) <= KTC_WAVE_LAST_DAY);
+  for (let i = 0; i < candidates.length; i += 100) {
+    const batch = candidates.slice(i, i + 100);
+    const remaining = new Map(batch.map(l => [l.id, l]));
+    for (let page = 0; remaining.size; page++) {
+      const r = await db.from('hub_audit_log').select('entity_id,details,at,id')
+        .eq('entity','bank_transaction').eq('action','category_change')
+        .in('entity_id',batch.map(l => l.id)).order('at',{ascending:false}).order('id',{ascending:false})
+        .range(page * 500, page * 500 + 499);
+      if (r.error || !Array.isArray(r.data)) return failed('Could not check saved KTC category changes. Refresh the report.');
+      for (const a of r.data) {
+        const line = remaining.get(a.entity_id);
+        if (!line) continue;
+        remaining.delete(a.entity_id);
+        if (a.details?.company === 'ktc' && a.details.cash_pick === true && a.details.after === line.classification) line.cashPick = true;
+      }
+      if (r.data.length < 500) break;
+    }
+  }
+  return { ok: true };
+}
+
 async function load(db, who, s) {
   // Include neighbours of the requested dates to catch postings at month and year boundaries.
   const shift = (date, n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0,10);
@@ -37,6 +65,8 @@ async function load(db, who, s) {
   const allowed = l => who.privateAll || (!accounts.private[l.account_id] &&
     !(privateAdditional && l.bank_source === 'American Express' && String(l.card_owner || '').endsWith('2035')));
   const visible = eligible.filter(l => allowed(l) && inRange(l, s)).map(l => ({ ...l }));
+  const picks = await applyCashPicks(db, visible);
+  if (picks.fail) return picks;
   const byId = new Map(visible.map(l => [l.id, l]));
   const ids = Array.from(byId.keys());
   // Limit concurrency while checking every split. Never count both a parent and its parts.
