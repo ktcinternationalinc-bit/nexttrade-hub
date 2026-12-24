@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIX', date: '2026-12-24', label: 'Apply a statement suggestion or choose your own correction', items: [
+    'In Tax pack → Bank statements, open a month to review each difference. Open linked accounts start with Hub bank transactions. The saved Wave history is available separately.',
+    'Apply suggestion shows the proposed change before you confirm. You can correct a date, amount, direction or saved closing, or remove a confirmed duplicate from reconciliation. The original bank record stays available.',
+    'Choose Edit this line for your own correction. If a transaction is missing, you can correct an unmatched entry or use Add missing line when available. Review the refreshed comparison before you reconcile.'
+  ]},
   { version: 'v55.83-AIY', date: '2026-12-24', label: 'CRM team activity and latest notes', items: [
     'Go to Team → CRM → Team activity. Customers updated shows each customer once, with their latest update, who made it, and how many edits and notes they had.',
     'Choose 30 or 60 days, pick a team member, and sort newest or oldest first. Open Latest notes to read and search the full notes across customers, including notes from emails and visits.',

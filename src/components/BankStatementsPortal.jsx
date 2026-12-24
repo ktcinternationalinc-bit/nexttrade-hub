@@ -157,11 +157,11 @@ function compareSavedStatement(d, read, ledger) {
       prior_to: d.prior ? d.prior.period_to : null, hub_opening: ledger.hub_opening, hub_opening_words: ledger.hub_opening_words } });
 }
 
-function verifiedSegment(d, pdf) {
+function verifiedSegment(d, pdf, checkSavedClosing = true) {
   var s = d.statement;
   return !!(pdf && pdf.checked && !pdf.unread && (pdf.lines?.length || pdf.verifiedNoActivity === true) && pdf.lastFour === d.account.last_four &&
     pdf.kind === d.account.kind && pdf.periodFrom === s.period_from && pdf.periodTo === s.period_to &&
-    Number.isSafeInteger(pdf.opening) && Number.isSafeInteger(pdf.closing) && pdf.closing === s.closing_minor);
+    Number.isSafeInteger(pdf.opening) && Number.isSafeInteger(pdf.closing) && (!checkSavedClosing || pdf.closing === s.closing_minor));
 }
 
 // Compare against one book at a time. The prior statement supplies the opening,
@@ -176,7 +176,7 @@ export function statementComparison(d, pdf, ledger, prefer) {
     can_fix: false, can_reconcile_wave: false, bank_view: true });
   var feed = { j: bank, c: compareSavedStatement(d, pdf, bank) };
   if (ledger.source === 'feed') return feed;
-  var useBank = prefer === 'feed' || (!prefer &&
+  var useBank = prefer === 'feed' || (!prefer && ledger.bank_available && s.status === 'open' && !d.archive?.reconciled) || (!prefer &&
     (s.reconciled_basis === 'lines' || (s.status === 'open' && !(d.archive && d.archive.reconciled))) &&
     verifiedSegment(d, pdf) && !d.chain_break && !d.gap &&
     (feed.c.status === 'agrees' || (original.c.status !== 'agrees' && feed.c.counts.match > original.c.counts.match)));
@@ -297,7 +297,7 @@ async function reconcileReadyMonth(d, read, ask) {
   }
   if (result.kind === 'recheck' && !canVerifyAfterOpen(d) && !(d.archive && d.archive.reconciled) && validPdf && d.company === 'ktc' && !d.chain_break && !d.gap) {
     var ledger = await ask({ action: 'compare_lines', statement_id: s.id });
-    if (ledger && ledger.ok && ledger.can_reconcile_wave && ledger.hub_opening === read.opening && compareSavedStatement(d, read, ledger).status === 'agrees') {
+    if (ledger && ledger.ok && !ledger.bank_available && ledger.can_reconcile_wave && ledger.hub_opening === read.opening && compareSavedStatement(d, read, ledger).status === 'agrees') {
       return finishBulkReconcile(ask, d, 'reconcile_wave', 'Reconciled and locked on KTC’s Wave record.');
     }
   }
@@ -1020,6 +1020,7 @@ function StatementPanel(props) {
   var [cmpMsg, setCmpMsg] = useState('');
   var [cmpBusy, setCmpBusy] = useState(false);
   var comparedFor = useRef(null);
+  var recheckBank = useRef(null);
   var [neighbourReads, setNeighbourReads] = useState({}); // v55.83-AHH — the statements before / after, read here (their words stay in this browser)
   var [fixBusy, setFixBusy] = useState(false);
   var [fixMsg, setFixMsg] = useState('');
@@ -1046,11 +1047,14 @@ function StatementPanel(props) {
     return api(Object.assign({ statement_id: props.id, revision: d.statement.revision }, body)).then(function (j) {
       setWorking(false);
       if (j && j.ok) {
-        if (body.action === 'correct_line') { setEditLine(null); comparedFor.current = null; setCmp(null); setShowHistory(true); }
+        if (body.action === 'correct_line' || body.action === 'set_closing') {
+          if (body.action === 'correct_line') recheckBank.current = props.id;
+          setEditLine(null); comparedFor.current = null; setCmp(null); setShowHistory(true);
+        }
         setMsgBad(false); if (after) { setMsg(after); } props.onChanged(); return load();
       }
       setMsgBad(true); setMsg((j && j.error) || 'Not done.');
-      if (j && j.code === 'revision') { setEditLine(null); load(); }
+      if (j && j.code === 'revision') { setEditLine(null); comparedFor.current = null; setCmp(null); load(); }
       return j;
     });
   }
@@ -1150,7 +1154,8 @@ function StatementPanel(props) {
     Promise.all([readP, api({ action: 'compare_lines', statement_id: props.id })]).then(function (both) {
       var seg = both[0]; var j = both[1];
       if (!j || !j.ok) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((j && j.error) || 'no answer from the Hub') + '.'); return; }
-      var view = statementComparison(dd, seg, j);
+      var view = statementComparison(dd, seg, j, recheckBank.current === props.id ? 'feed' : undefined);
+      recheckBank.current = null;
       var c = view.c;
       setCmp(Object.assign(view, { read: seg, file: newest.id, at: new Date().toISOString() })); setCmpMsg('');
       if (c.groups.extra.length && (j.neighbours || []).length) { readNeighbours(j.neighbours, dd.account.last_four); }
@@ -1226,6 +1231,13 @@ function StatementPanel(props) {
     if (r === null) { return null; }
     if (r.trim().length < 10) { setFixMsg('Give a reason of at least 10 characters. Nothing was changed.'); return null; }
     return r.trim().substring(0, 500);
+  }
+  function applyOffer(x) {
+    if (!cmp || cmpBusy || fixBusy || working || editLine || pendingCount || st.id !== props.id) return;
+    var offer = statementOffer(x, d, cmp, editable, card);
+    if (!offer || !window.confirm(accountTitle(d) + '\n' + offer.preview +
+      '\n\nApply this to reconciliation only? The original bank record stays unchanged. The month stays open.')) return;
+    act(offer.body, 'Suggestion applied to reconciliation. Check the updated comparison and audit history.');
   }
   function doFix(s) {
     if (!s || fixBusy) { return; }
@@ -1393,7 +1405,7 @@ function StatementPanel(props) {
         {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
-        detail={d} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
+        detail={d} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
       <div style={{ fontSize: 14, marginTop: 16 }}>
@@ -1493,7 +1505,9 @@ function CompareView(props) {
   var color = c.status === 'agrees' ? C.green : c.status === 'unreadable' ? C.grey : C.red;
   var src = j.source === 'wave' ? 'KTC’s Wave record kept in the Hub' + (j.wave_accounts.length ? ' (' + j.wave_accounts.join(' / ') + ')' : '')
     : j.source === 'wave+feed' ? 'KTC’s Wave record kept in the Hub up to ' + j.wave_last_day + ', then the Hub bank feed' : 'the Hub bank feed';
-  var srcNote = j.bank_view && cm.alternate ? (cm.alternate.c.status === 'differs' ? ' Wave history differs. Compare with Wave archive to review it separately.' : ' Wave is available separately for historical review.') : j.company === 'ktc' && j.source === 'feed' && j.wave_last_day && c.period.from <= j.wave_last_day
+  var srcNote = j.bank_view && cm.alternate && !j.hub.some(l => l.date >= c.period.from && l.date <= c.period.to) && c.counts.missing > 0
+    ? ' No bank entries for this period. Check coverage before adding a line. The saved archive is available separately.'
+    : j.bank_view && cm.alternate ? (cm.alternate.c.status === 'differs' ? ' Wave history differs. Compare with Wave archive to review it separately.' : ' Wave is available separately for historical review.') : j.company === 'ktc' && j.source === 'feed' && j.wave_last_day && c.period.from <= j.wave_last_day
     ? (j.wave_why === 'ambiguous' ? ' KTC’s Wave record has more than one account that could be this one, so the bank feed is used.' : ' No KTC Wave account ends in these digits, so the bank feed is used.') : '';
   var crossNote = j.source !== 'feed' ? (j.cross_from ? ' The bank feed of this account starts ' + j.cross_from + '; from then each line also says whether it is in the bank feed.' : ' This account has no bank feed lines.') : '';
   function rowMoney(v) { return v === null || v === undefined ? '—' : centsText(v); }
@@ -1548,6 +1562,9 @@ function CompareView(props) {
     {(props.diag || []).length > 0 && <div style={{ marginTop: 10 }}>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({props.diag.length}) — biggest first, each with why and the suggested fix</div>
       {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix}
+        offer={statementOffer(x, props.detail, cm, props.editable, card)} onApply={props.onApply}
+        alternatives={j.source === 'feed' && x.kind === 'missing' && !x.editTarget ? c.groups.extra.map(r => r.hub[0])
+          .filter(h => { var l = props.editable.get(h.id); return l && l.amount === h.amount && l.date === h.date; }) : []}
         editable={props.editable} onEdit={props.onEdit} editBusy={props.editing || props.pendingCount || props.busy} />; })}
     </div>}
     {(j.fixes || []).length > 0 && <div data-fixes="1" style={{ marginTop: 10 }}>
@@ -1579,6 +1596,46 @@ function CompareView(props) {
 // v55.83-AHH — one item of "To look at": what differs, why, the suggested fix (a button when it can be done from here), and the other ways
 var GREEN_BTN = Object.assign({}, btn, { background: C.green, color: '#fff', border: '1px solid ' + C.green, fontWeight: 700 });
 var AMBER_BTN = Object.assign({}, btn, { background: C.amber, color: '#000', border: '1px solid ' + C.amber, fontWeight: 700 });
+// Only propose specific changes to an identified, currently editable line.
+// The same revision, source state and permission checks run for manual corrections.
+export function statementOffer(x, d, cm, editable, card) {
+  if (!d || !cm || !cm.read || !d.rights?.reconcile || d.statement.status !== 'open' ||
+      d.statement.changed_lines || d.archive?.reconciled || d.too_many_lines) return null;
+  var st = d.statement, pdf = cm.read;
+  if (x.kind === 'saved_closing' && verifiedSegment(d, pdf, false) && !cm.c.concerns.some(v => ['pdf_sum','unread','no_lines'].includes(v.kind))) {
+    return { preview: 'Change saved closing from ' + money(st.closing_minor) + ' to the PDF closing ' + money(pdf.closing) + '.',
+      body: { action: 'set_closing', source: 'read', minor: pdf.closing } };
+  }
+  if (!verifiedSegment(d, pdf) || !editable || !x.row || cm.j.source !== 'feed' ||
+      cm.c.concerns.some(v => ['pdf_sum','no_lines','unread'].includes(v.kind))) return null;
+  var h = x.editTarget || (x.row.hub.length === 1 && x.row.hub[0]);
+  var line = h && h.source === 'feed' && editable.get(h.id);
+  if (!line || line.date !== h.date || line.amount !== h.amount) return null;
+  var body = { action:'correct_line', line_id:line.id, expected_minor:line.amount, expected_day:line.date,
+    expected_state:line.correction || null };
+  function describe(l) {
+    return l.date + ' · ' + lineKind(l.amount, card) + ' ' + money(Math.abs(l.amount)) +
+      (l.text ? ' · ' + l.text : '') + ' · ref ' + String(l.id).slice(-8);
+  }
+  if (x.kind === 'extra' && x.keepForReview) {
+    var keep = x.keepForReview;
+    if (!d.lines.some(l => l.id === keep.id && l.date === keep.date && l.amount === keep.amount &&
+      !l.pending && !l.duplicate && !l.payroll_hidden && l.in_period) || !line.in_period) return null;
+    body.mode = 'remove';
+    body.reason = 'Confirmed duplicate against the statement. Kept bank entry ' + keep.id + '.';
+    return { preview: 'Remove only the possible duplicate ' + describe(h) + '. Keep ' + describe(keep) + '.', body };
+  }
+  if (!['date_off','outside','amount_off'].includes(x.kind) && !x.directionCheck) return null;
+  var p = x.row.pdf.length === 1 && x.row.pdf[0];
+  if (!p || !Number.isSafeInteger(p.amount) || !p.amount || p.date < st.period_from || p.date > st.period_to ||
+      (p.date === line.date && p.amount === line.amount) ||
+      d.lines.some(l => l.id !== line.id && !l.duplicate && l.date === p.date && l.amount === p.amount)) return null;
+  body.mode = 'edit'; body.day = p.date; body.minor = p.amount;
+  body.reason = 'Confirmed date, amount and direction against the statement PDF for ' + p.date + '.';
+  return { preview: 'Change ' + describe(h) + ' to ' + p.date + ' · ' + lineKind(p.amount, card) + ' ' +
+    money(Math.abs(p.amount)) + ' for reconciliation.', body };
+}
+
 function DiagItem(props) {
   var x = props.x; var ls = LEVEL_STYLE[x.level] || LEVEL_STYLE.info; var s = x.suggest;
   var candidate = x.editTarget || (x.row && x.row.hub && x.row.hub.length === 1 ? x.row.hub[0] : null);
@@ -1592,8 +1649,21 @@ function DiagItem(props) {
     </div>
     {x.why ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><b>Why: </b>{x.why}</div> : null}
     {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
+    {props.open && props.alternatives?.length > 0 && <div style={{ marginTop: 6 }}>
+      <select style={{...ctl,maxWidth:'100%'}} value="" aria-label="Correct an existing unmatched transaction" disabled={props.busy || !!props.editBusy}
+        onChange={e => { if (e.target.value) props.onEdit(e.target.value); }}>
+        <option value="">My correction · edit an unmatched line instead…</option>
+        {props.alternatives.map(l => <option key={l.id} value={l.id}>{l.date} · {money(l.amount)} · {l.text} · {String(l.id).slice(-8)}</option>)}
+      </select>
+    </div>}
+    {props.offer && <div style={{ marginTop: 6, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+      <div style={{ marginBottom: 5 }}>{props.offer.preview}</div>
+      <button type="button" style={GREEN_BTN} disabled={!!props.editBusy || props.busy}
+        onClick={() => props.onApply(x)}>Apply suggestion</button>
+      <span style={{ color: C.dim, marginLeft: 8 }}>Reconciliation only · original bank record preserved</span>
+    </div>}
     {(canEdit || canDo || (s && (s.action === 'open_prior' || s.action === 'bank_view' || (props.open && s.action === 'add_line'))) || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
-      {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line</button>}
+      {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line · My correction</button>}
       {s && s.action === 'add_line' && props.open ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Add missing line</button> : null}
       {s && s.action === 'bank_view' ? <button type="button" style={btn} disabled={props.busy} onClick={function () { props.onFix(s); }}>Use bank transactions</button> : null}
       {canDo ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Do the suggested fix</button> : null}

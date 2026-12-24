@@ -364,6 +364,9 @@ export function diagnose(c, ctx) {
           it.suggest = excludeFix(outL, keepL, 'Take out the ' + outL.date + ' copy' + (outL.category ? ' booked to ' + outL.category : '') + ' (same money as the ' + keepL.date + ' line)', effect);
         } else {
           it.editTarget = outL;
+          if (outL.source === 'feed' && keepL.source === 'feed' && twins.length === 1 && outL.id !== keepL.id) {
+            it.keepForReview = keepL;
+          }
           it.suggest = { action: 'none', label: outL.source === 'feed' ? 'Compare both entries with the PDF. If the ' + outL.date + ' entry is a duplicate, remove only that copy from reconciliation.' : 'Take out the ' + outL.date + ' copy — it cannot be done from here (outside 1 Jan – 31 Oct 2026, or no right to fix).' };
         }
         it.alts = others(h).concat(outL !== h ? others(outL).filter(function (a) { return a.action === 'date'; }) : []).concat([noteAlt]);
@@ -424,6 +427,7 @@ export function diagnose(c, ctx) {
       if (flip) {
         it.why = 'The Hub has the same ' + amt(p.amount) + ' the other way round (' + hubWords(flip.hub[0]) + '): booked as ' + lineKind(-p.amount, card) + ' instead of ' + lineKind(p.amount, card) + '.';
         it.editTarget = flip.hub[0];
+        it.directionCheck = true;
         it.suggest = { action: 'none', label: flip.hub[0].source === 'feed'
           ? 'If these are the same transaction, check the PDF and change the direction to ' + lineKind(p.amount, card) + '.'
           : 'Verify the direction against the PDF and request a correction to the Wave record if needed.' };

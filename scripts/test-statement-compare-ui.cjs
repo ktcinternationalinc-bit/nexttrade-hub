@@ -32,6 +32,13 @@ window.apiFetch=async(url,options)=>{let b=JSON.parse(options.body);calls.push(b
 if(b.action==='detail')data=structuredClone(d);
 else if(b.action==='open_start')data={ok:true,parts:1,bytes:${pdf.length},sha256:'${digest}',ticket:'fixture',expires_at:0};
 else if(b.action==='open_part')return new Response(new Uint8Array(${JSON.stringify([...pdf])}),{headers:{'content-type':'application/octet-stream'}});
+else if(b.action==='correct_line'){
+ const row=d.lines.find(l=>l.id===b.line_id);
+ if(!row||b.revision!==d.statement.revision||row.date!==b.expected_day||row.amount!==b.expected_minor)throw Error('stale edit');
+ if(b.mode==='edit')Object.assign(row,{date:b.day,amount:b.minor,correction:'edited'});
+ if(b.mode==='remove')Object.assign(row,{duplicate:true,correction:'removed'});
+ cmp.bank_lines=d.lines.filter(l=>!l.duplicate);d.statement.revision++;data={ok:true};
+}
 else if(b.action==='add_statement_line'){
  const added={date:b.date,amount:b.amount,id:'new',text:b.description,source:'feed',in_period:true,ref:{}};
  d.lines.push(added);cmp.bank_lines.push(added);data={ok:true};
@@ -98,6 +105,27 @@ try{
    assert.equal(result.adds.length,1);const b=result.adds[0];assert.equal(b.amount,-4000);assert.equal(b.file_id,'pdf1');
    assert.equal(b.bank_view,true);assert.equal(b.description,'FIXTURE CARD WORDS');assert.equal(b.confirmed,true);assert.equal(result.status,'open');
    assert.ok(b.read.lines.every(l=>Object.keys(l).join()==='date,amount'));assert.equal(await addButton.count(),0);
+ });
+ await page.evaluate(()=>{
+   cmp.bank_available=true;
+   d.lines[1].amount=-3960;cmp.bank_lines=d.lines.slice();mount();
+ });
+ const apply=page.getByRole('button',{name:'Apply suggestion',exact:true});
+ await apply.waitFor({timeout:8000});
+ await check('Hub is primary and the suggested amount applies only to its exact bank line',async()=>{
+   page.once('dialog',dg=>dg.accept());await apply.click();
+   await page.getByText(/^Agrees: all 2 statement lines match/).waitFor({timeout:8000});
+   const b=await page.evaluate(()=>calls.filter(x=>x.action==='correct_line').at(-1));
+   assert.equal(b.mode,'edit');assert.equal(b.line_id,'new');assert.equal(b.minor,-4000);assert.equal(b.expected_minor,-3960);
+ });
+ await page.evaluate(()=>{d.lines.push({...d.lines[1],id:'copy',date:'2026-01-21',correction:null});cmp.bank_lines=d.lines.slice();mount()});
+ await apply.waitFor({timeout:8000});
+ await check('duplicate preview names both records and removes just the approved copy',async()=>{
+   let msg;page.once('dialog',dg=>{msg=dg.message();return dg.accept()});await apply.click();
+   await page.getByText(/^Agrees: all 2 statement lines match/).waitFor({timeout:8000});
+   assert.match(msg,/copy/);assert.match(msg,/Keep .*new/);
+   const b=await page.evaluate(()=>calls.filter(x=>x.action==='correct_line').at(-1));
+   assert.equal(b.mode,'remove');assert.equal(b.line_id,'copy');
  });
  assert.deepEqual(errors,[]);console.log(count+' browser checks passed; screenshots: '+output);
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
