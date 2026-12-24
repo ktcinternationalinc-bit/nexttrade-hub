@@ -407,7 +407,11 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   ld.tables.tickets[0].due_date = '2026-12-16'; NOW = T0 + DAY; var l3 = await AW.watchAlerts(ld, ENV, NOW); NOW = T0;
   check('a new due date that passes rings again (with the one that was due that day)', l3.late === 2);
   ld = hub(); rule(ld, 'ticket_late', { people: null }); ld.tables.tickets = [ticket({ due_date: '2026-12-15', assigned_to: GONE })]; await AW.watchAlerts(ld, ENV, T0);
-  check('the person who has it left: the one who opened it is told', rangTo(ld) === 'Dana');
+  // v55.83-AJK (Max 24 Dec 2026: "I should only get the tickets that I've been assigned to ... not the ones I open"): the person who
+  // opened it is no longer told in their place; the names added on the row still are
+  var goneNobody = rangTo(ld);
+  ld = hub(); rule(ld, 'ticket_late', { people: [REX] }); ld.tables.tickets = [ticket({ due_date: '2026-12-15', assigned_to: GONE })]; await AW.watchAlerts(ld, ENV, T0);
+  check('the person who has it left: the one who opened it is not told in their place, the added names are', goneNobody === '' && rangTo(ld) === 'Rex', [goneNobody, rangTo(ld)]);
   ld = hub(); rule(ld, 'ticket_late', { people: [REX] }); ld.tables.tickets = [ticket({ due_date: '2026-12-15', is_confidential: true })]; await AW.watchAlerts(ld, ENV, T0);
   check('a confidential ticket: only the person who has it', rangTo(ld) === 'Lee');
   ld = hub(); rule(ld, 'ticket_late', { people: null }); for (var li = 0; li < 27; li++) { ld.tables.tickets.push(ticket({ id: '30000000-0000-4000-8000-0000000000' + (10 + li), due_date: '2026-12-15' })); }

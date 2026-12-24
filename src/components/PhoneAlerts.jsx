@@ -64,6 +64,8 @@ export function markMyAlertOpened(id) {
     alertsBox.list = alertsBox.list.map(function (a) {
       if (!a || a.id !== id || a.opened_at) { return a; }
       // v55.83-AIC.3: an alert that only has to be opened is completed by that (it moves to Completed at once)
+      // v55.83-AJK: put to sleep, it stays open until its work is finished (the Hub closes it), so opening it here does not complete it
+      if (a.slept_at) { return Object.assign({}, a, { opened_at: when }); }
       return Object.assign({}, a, { opened_at: when }, !a.done_at && alertCloses(a.what) === 'open' ? { done_at: when, done_how: ALERT_DONE.opened } : {});
     });
     tellAlerts();
@@ -819,8 +821,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [deskDone, setDeskDone] = useState(false); // v55.83-AJK: alerts were just switched on in the computer box: it now gives the steps for the phone
   var deskAsk = useRef(false); // the press came from the computer box
   var [deskSlow, setDeskSlow] = useState(false); // the browser's question did not come, or stayed unanswered: nobody is left stuck behind the box
-  var deskTimer = useRef(null);
-  useEffect(function () { return function () { clearTimeout(deskTimer.current); }; }, []);
+  var [unsure, setUnsure] = useState(false); // the Hub could not say whether this computer is on (its check failed): the box does not ask on a guess
   var [settled, setSettled] = useState(false); // the first check of this device has finished (the bar waits for it, so it never flashes while a phone reconnects)
   var [reach, setReach] = useState({ loading: false, list: null, counts: null, error: '' });
   var [armed, setArmed] = useState(''); // the device whose Remove was pressed once (a second press removes it)
@@ -951,6 +952,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
           // owner = it stays off until a person presses Turn on here.
           var on = !!(r && r.ok && !r.off);
           setSubscribed(on);
+          setUnsure(!(r && r.ok)); // v55.83-AJK: the Hub did not answer: the computer box waits for the next check
           setOffReason(r && r.ok && r.off ? String(r.reason || '') : '');
           return null;
         });
@@ -1045,11 +1047,11 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       return callRef.current({ action: 'subscribe', subscription: sub.toJSON(), touch: !!(device && (device.isIos || device.isAndroid)) });
     }).then(function (j) {
       if (!j || !j.ok) { throw new Error((j && j.error) || 'This device could not be saved.'); }
-      setOffReason('');
+      setOffReason(''); setUnsure(false);
       setSubscribed(true); setMine(typeof j.mine === 'number' ? j.mine : null); setNote(deskAsk.current ? '' : 'Alerts are on for this device. Send yourself a test alert to see it.');
       if (deskAsk.current) { setDeskDone(true); } // v55.83-AJK: the computer box goes on to the phone steps
       if (isOwner && open) { peopleRef.current(); }
-    }).catch(fail).then(function () { deskAsk.current = false; clearTimeout(deskTimer.current); deskTimer.current = null; finish(); });
+    }).catch(fail).then(function () { deskAsk.current = false; finish(); });
   };
 
   // the owner only (the Hub side refuses everyone else): switch THIS device off. Only the Hub's line is marked.
@@ -1097,7 +1099,15 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
   var showBar = gate !== 'none' && mounted;
   // v55.83-AJK — the same demand on a computer; once switched on there, the box stays for the phone steps until it is closed
-  var desk = !open && mounted ? (deskDone ? 'done' : (known && settled && !hidden ? deskGateState(facts) : 'none')) : 'none';
+  var desk = !open && mounted ? (deskDone ? 'done' : (known && settled && !hidden && !unsure ? deskGateState(facts) : 'none')) : 'none';
+  // a press that is still waiting for the browser's answer, wherever it was made (this box, or the Phone alerts panel that was then
+  // closed): after DESK_SLOW_MS the box says where to click and offers Later, so nobody is left behind a button that cannot be pressed
+  var deskWaiting = desk === 'turn_on' && busy === 'on';
+  useEffect(function () {
+    if (!deskWaiting) { return undefined; }
+    var t = setTimeout(function () { setDeskSlow(true); }, DESK_SLOW_MS);
+    return function () { clearTimeout(t); };
+  }, [deskWaiting]);
 
   // while the bar shows, the page gets room underneath so the bar never sits on top of the last line of a screen
   useEffect(function () {
@@ -1113,7 +1123,6 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         onPress={function () {
           if (busy) { return; }
           deskAsk.current = true; setDeskSlow(false);
-          clearTimeout(deskTimer.current); deskTimer.current = setTimeout(function () { setDeskSlow(true); }, DESK_SLOW_MS);
           turnOn();
         }}
         onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}

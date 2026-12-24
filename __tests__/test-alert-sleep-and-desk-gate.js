@@ -13,7 +13,7 @@
 //   5. after that close a new ring is a new alert;
 //   6. the box on a computer: who is asked, the steps, when "Later" is offered, the phone steps afterwards;
 //   7. what did not change: the bar on a phone, the people of a late task, Open it / Remind me later;
-//   8. sixteen deliberate breaks are each caught.
+//   8. nineteen deliberate breaks are each caught.
 //   node __tests__/test-alert-sleep-and-desk-gate.js
 var fs = require('fs');
 var path = require('path');
@@ -157,21 +157,21 @@ async function run(mods) {
 
   // 3. the server: Sleep
   var s = makeDb(); var mineRing = s.ring(BOSS, WORK, 'task_late'); var danaRing = s.ring(DANA, WORK, 'task_late'); var tkt = s.ring(BOSS, 'TKT:9f6f0c1e-1111-4222-8333-444455556666', 'ticket_assigned', { url: '' });
-  var no1 = await SRV.sleepAlert(s, DANA, 'employee', danaRing.id);
-  var no2 = await SRV.sleepAlert(s, DANA, 'admin', danaRing.id);
+  var no1 = await SRV.sleepAlert(s, DANA, 'employee', danaRing.id, s.clock + 2000);
+  var no2 = await SRV.sleepAlert(s, DANA, 'admin', danaRing.id, s.clock + 2000);
   ok('staff cannot put an alert to sleep, not even their own', no1.ok === false && no1.why === 'not_owner' && no2.ok === false && lines(s, 'slept').length === 0);
-  var no3 = await SRV.sleepAlert(s, BOSS, 'super_admin', danaRing.id);
+  var no3 = await SRV.sleepAlert(s, BOSS, 'super_admin', danaRing.id, s.clock + 2000);
   ok('the owner cannot put somebody else\'s alert to sleep', no3.ok === false && no3.why === 'not_yours' && lines(s, 'slept').length === 0);
-  var no4 = await SRV.sleepAlert(s, BOSS, 'super_admin', tkt.id);
+  var no4 = await SRV.sleepAlert(s, BOSS, 'super_admin', tkt.id, s.clock + 2000);
   ok('a ticket alert is refused', no4.ok === false && no4.why === 'kind' && lines(s, 'slept').length === 0);
-  var no5 = [await SRV.sleepAlert(s, BOSS, 'super_admin', 'x'), await SRV.sleepAlert(s, BOSS, 'super_admin', 0), await SRV.sleepAlert(s, BOSS, 'super_admin', 99999), await SRV.sleepAlert(s, '', 'super_admin', mineRing.id)];
+  var no5 = [await SRV.sleepAlert(s, BOSS, 'super_admin', 'x', s.clock + 2000), await SRV.sleepAlert(s, BOSS, 'super_admin', 0, s.clock + 2000), await SRV.sleepAlert(s, BOSS, 'super_admin', 99999, s.clock + 2000), await SRV.sleepAlert(s, '', 'super_admin', mineRing.id, s.clock + 2000)];
   ok('nonsense is refused', no5.every(function (r) { return r.ok === false; }) && lines(s, 'slept').length === 0);
-  s.down = { insert: true }; var no6 = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id); s.down = {};
+  s.down = { insert: true }; var no6 = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id, s.clock + 2000); s.down = {};
   ok('not saved is said so', no6.ok === false && no6.why === 'write' && lines(s, 'slept').length === 0);
-  var yes = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id);
+  var yes = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id, s.clock + 2000);
   var one = lines(s, 'slept')[0] || {};
   ok('the owner\'s own late task: one line, with who, which work and which alert', yes.ok === true && lines(s, 'slept').length === 1 && one.subject === WORK && one.person_id === BOSS && one.actor_id === BOSS && (one.data || {}).what === 'task_late' && (one.data || {}).rang === mineRing.id && (one.data || {}).via === 'hub');
-  var twice = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id);
+  var twice = await SRV.sleepAlert(s, BOSS, 'super_admin', mineRing.id, s.clock + 2000);
   ok('pressed twice: still one line', twice.ok === true && twice.already === true && lines(s, 'slept').length === 1);
   var got = await SRV.myAlerts(s, BOSS, s.clock + 5000);
   var gotRow = (got.list || []).filter(function (a) { return a.subject === WORK; })[0] || {};
@@ -186,6 +186,7 @@ async function run(mods) {
   ok('the open work could not be read: nothing is written', (await SRV.closeSleptAlerts(s, s.clock + 60000, reader(null))) === 0 && (await SRV.closeSleptAlerts(s, s.clock + 60000, function () { return Promise.reject(new Error('away')); })) === 0 && (await SRV.closeSleptAlerts(s, s.clock + 60000, null)) === 0 && s.rows.length === before);
   s.down = { select: true }; var blind = await SRV.closeSleptAlerts(s, s.clock + 60000, reader(new Map())); s.down = {};
   ok('the history could not be read: nothing is written', blind === 0 && s.rows.length === before);
+  ok('an empty answer about the open work is not trusted: nothing is written', (await SRV.closeSleptAlerts(s, s.clock + 60000, reader(new Map()))) === 0 && s.rows.length === before);
   var closed = await SRV.closeSleptAlerts(s, s.clock + 60000, reader(new Map([[WORK2, {}]])));
   var doneLine = lines(s, 'slept_done')[0] || {};
   ok('the work is no longer open: one closing line, for the owner, by the Hub', closed === 1 && lines(s, 'slept_done').length === 1 && doneLine.subject === WORK && doneLine.person_id === BOSS && doneLine.actor_id === null && (doneLine.data || {}).what === 'task_late' && (doneLine.data || {}).slept === one.id);
@@ -201,10 +202,18 @@ async function run(mods) {
   var again = s.ring(BOSS, WORK, 'task_late');
   var l5 = (await SRV.myAlerts(s, BOSS, s.clock + 5000)).list; var newRow = l5.filter(function (a) { return a.subject === WORK; })[0] || {};
   ok('the work comes back late: a new alert, awake', newRow.id === again.id && !newRow.slept_at && !newRow.done_at && pops(l5).indexOf(again.id) >= 0);
-  var yes2 = await SRV.sleepAlert(s, BOSS, 'super_admin', again.id);
+  var yes2 = await SRV.sleepAlert(s, BOSS, 'super_admin', again.id, s.clock + 2000);
   var l6 = (await SRV.myAlerts(s, BOSS, s.clock + 5000)).list.filter(function (a) { return a.subject === WORK; })[0] || {};
   ok('and it can be put to sleep again', yes2.ok === true && !yes2.already && lines(s, 'slept').length === 2 && !!l6.slept_at && !l6.done_at);
-  ok('the history was only added to', s.wrong.length === 0 && db.wrong.length === 0);
+  // a line that put it to sleep more than two weeks ago no longer keeps the box away, so Sleep must be able to write a new one
+  var old = makeDb(); old.clock = T0 - 20 * 24 * 60 * 60 * 1000;
+  var oldRing = old.ring(BOSS, WORK, 'task_due_soon'); old.add({ subject: WORK, kind: 'slept', actor_id: BOSS, person_id: BOSS, data: { via: 'hub', rang: oldRing.id, what: 'task_due_soon' } });
+  old.clock = T0; var newRing = old.ring(BOSS, WORK, 'task_due_soon');
+  var listOld = (await SRV.myAlerts(old, BOSS, T0 + 5000)).list;
+  var againOld = await SRV.sleepAlert(old, BOSS, 'super_admin', newRing.id, T0 + 5000);
+  var listNew = (await SRV.myAlerts(old, BOSS, old.clock + 5000)).list;
+  ok('an old Sleep that has run out does not block a new one', listOld.length === 1 && !listOld[0].slept_at && againOld.ok === true && !againOld.already && lines(old, 'slept').length === 2 && !!listNew[0].slept_at);
+  ok('the history was only added to', s.wrong.length === 0 && db.wrong.length === 0 && old.wrong.length === 0);
 
   // 6. the boxes
   var alertRow = { id: 7, subject: WORK, what: 'task_late', title: 'KTC Hub · Orange boxes after shipping is late', body: 'Order 1002-9001. It was due today, 9:00 AM.', url: '/?order=9001', at: iso(T0), times: 1, devices: 1, delivered: 1, on: ['iPhone'], opened_at: null, done_at: null, done_how: '' };
@@ -253,7 +262,9 @@ var BREAKS = [
   ['somebody else\'s alert can be put to sleep', 'phone-alerts-server.js', "ring.person_id !== userId) { return { ok: false, why: 'not_yours' }; }\n    var what = String((ring.data || {}).what || '');", "ring.person_id === null) { return { ok: false, why: 'not_yours' }; }\n    var what = String((ring.data || {}).what || '');"],
   ['Sleep writes a line every time it is pressed', 'phone-alerts-server.js', "if (last && last.kind === SLEPT) { return { ok: true, already: true }; }", ''],
   ['work that is still open closes the alert', 'phone-alerts-server.js', 'if (open.has(e.subject)) { continue; } // still open: it keeps sleeping', ''],
-  ['open work that could not be read counts as finished', 'phone-alerts-server.js', "if (!open || typeof open.has !== 'function') { return 0; } // not known: they keep sleeping", "if (!open || typeof open.has !== 'function') { open = new Map(); }"],
+  ['open work that could not be read counts as finished', 'phone-alerts-server.js', "if (!open || typeof open.has !== 'function') { return 0; } // not known: they keep sleeping", "if (!open || typeof open.has !== 'function') { open = new Map([['TASK:something-else', {}]]); }"],
+  ['an empty answer about the open work closes everything', 'phone-alerts-server.js', 'if (!open.size) { return 0; }', ''],
+  ['an old Sleep blocks a new one for ever', 'phone-alerts-server.js', ".in('kind', [SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: false }).limit(40);", ".in('kind', [SLEPT, SLEPT_DONE]).order('id', { ascending: false }).limit(40);"],
   ['the close is written again at every run', 'phone-alerts-server.js', 'if (e.kind === SLEPT_DONE) { delete asleep[key]; } else if (!asleep[key]) { asleep[key] = e; }', 'if (e.kind !== SLEPT_DONE && !asleep[key]) { asleep[key] = e; }'],
   ['my alerts forget what was put to sleep', 'phone-alerts-server.js', ".in('kind', ['rang', 'opened', SLEPT, SLEPT_DONE])", ".in('kind', ['rang', 'opened'])"],
   ['the Sleep button is gone from the box', 'PhoneAlerts.jsx', '            {onSleep ? (\n              <button type="button" data-phone-alerts="pop-sleep"', '            {false ? (\n              <button type="button" data-phone-alerts="pop-sleep"'],
@@ -279,17 +290,19 @@ var BREAKS = [
   console.log('\n9. The text of the changed files');
   var lib = rd('src/lib/phone-alerts.js'); var srv = rd('src/lib/phone-alerts-server.js'); var route = rd('src/app/api/phone-alerts/route.js');
   var box = rd('src/components/PhoneAlerts.jsx'); var watch = rd('src/lib/alert-watch-server.js'); var work = rd('src/lib/work-alerts-server.js');
-  check('the route: Sleep goes by the sign-in (person and role), never by what the screen sends', route.indexOf("if (action === 'alert_sleep') {") > 0 && route.indexOf('await sleepAlert(db, who.userId, who.role, body.id)') > 0 && route.indexOf('body.userId') < 0 && route.indexOf('body.role') < 0 && /why === 'not_owner'\) \{ return answer\(\{ ok: false, error: 'Only the owner can put an alert to sleep\.' \}, 403\); \}/.test(route));
+  check('the route: Sleep goes by the sign-in (person and role), never by what the screen sends', route.indexOf("if (action === 'alert_sleep') {") > 0 && route.indexOf('await sleepAlert(db, who.userId, who.role, body.id, Date.now())') > 0 && route.indexOf('body.userId') < 0 && route.indexOf('body.role') < 0 && /why === 'not_owner'\) \{ return answer\(\{ ok: false, error: 'Only the owner can put an alert to sleep\.' \}, 403\); \}/.test(route));
   check('reading my alerts is unchanged (no extra read every 30 seconds)', route.indexOf('await myAlerts(db, who.userId, Date.now())') > 0 && route.indexOf('work-alerts-server') < 0 && srv.indexOf('work-alerts-server') < 0);
-  check('the 10-minute job closes sleeping alerts after the alerts, in every case, and never holds them up', watch.indexOf('closeSleptAlerts(db, Number(nowMs) || Date.now(), openTasks)') > 0 && watch.indexOf('return watchAlerts(db, env, nowMs, beganMs); }).then(wake).then(end,') > 0 && /function \(\) \{ return out; \}\);\n    \};/.test(watch));
+  check('the 10-minute job closes sleeping alerts after the alerts, by day, in the time that is left, asking strictly for the open work', watch.indexOf('return closeSleptAlerts(db, nowW, strict); })') > 0 && watch.indexOf('return watchAlerts(db, env, nowMs, beganMs); }).then(wake).then(end,') > 0 && watch.indexOf('var strict = function (d, n) { return openTasks(d, n, true); };') > 0 && watch.indexOf('if (room < 2000 || !inTheDay(etHour(new Date(nowW)))) { return out; }') > 0 && watch.indexOf('var over = setTimeout(function () { done(out); }, room);') > 0 && work.indexOf('if(strict && !work) return null;') > 0);
   check('the page: Sleep only for the owner, only on a task alert, and it is armed like the other buttons', box.indexOf('var sleep = alertsBox.maySleep && alertSleeps(a.what) ? function () { if (armed) { sleepMyAlert(a.id); } } : null;') > 0 && box.indexOf('useEffect(function () { alertsBox.maySleep = !!signedIn && !!isOwner; tellAlerts(); }, [signedIn, isOwner]);') > 0 && box.indexOf('onSleep={sleep}') > 0);
   check('Sleep that could not be saved brings the box back; signing out forgets it', box.indexOf("return c({ action: 'alert_sleep', id: id }); }).then(function (j) { return j && j.ok ? true : undo(); }).catch(undo);") > 0 && box.indexOf('alertsBox.maySleep = false; alertsBox.slept = {};') > 0);
-  check('the box on a computer: drawn by the page whenever the Hub is open, behind the alert boxes', box.indexOf("var desk = !open && mounted ? (deskDone ? 'done' : (known && settled && !hidden ? deskGateState(facts) : 'none')) : 'none';") > 0 && box.indexOf('return createPortal(box, document.body);') > 0 && /data-phone-alerts="desk-veil" style=\{\{ position: 'fixed', inset: 0, zIndex: 880,/.test(box) && /data-phone-alerts="pop-veil"[^\n]*zIndex: 99\d/.test(box));
-  check('"Later" only after a failed press, or when the browser asked nothing for 8 seconds', box.indexOf("onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}") > 0 && box.indexOf('deskTimer.current = setTimeout(function () { setDeskSlow(true); }, DESK_SLOW_MS);') > 0 && /export var DESK_SLOW_MS = 8000;/.test(lib));
+  check('the box on a computer: drawn by the page whenever the Hub is open, behind the alert boxes', box.indexOf("var desk = !open && mounted ? (deskDone ? 'done' : (known && settled && !hidden && !unsure ? deskGateState(facts) : 'none')) : 'none';") > 0 && box.indexOf('setUnsure(!(r && r.ok));') > 0 && box.indexOf('return createPortal(box, document.body);') > 0 && /data-phone-alerts="desk-veil" style=\{\{ position: 'fixed', inset: 0, zIndex: 880,/.test(box) && /data-phone-alerts="pop-veil"[^\n]*zIndex: 99\d/.test(box));
+  check('"Later" only after a failed press, or when the browser asked nothing for 8 seconds', box.indexOf("onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}") > 0 && box.indexOf("var deskWaiting = desk === 'turn_on' && busy === 'on';") > 0 && box.indexOf('var t = setTimeout(function () { setDeskSlow(true); }, DESK_SLOW_MS);') > 0 && box.indexOf('}, [deskWaiting]);') > 0 && /export var DESK_SLOW_MS = 8000;/.test(lib));
   check('switched on in that box: it goes on to the phone steps', box.indexOf('if (deskAsk.current) { setDeskDone(true); }') > 0 && box.indexOf('onClose={function () { setDeskDone(false); setNote(\'\'); setError(\'\'); }}') > 0);
   var PA = require('../src/lib/phone-alerts');
   var phone = { signedIn: true, serverReady: true, isAndroid: true, isIos: false, standalone: false, hasSW: true, hasPush: true, hasNotification: true, permission: 'default', subscribed: false };
   check('unchanged: the bar on a phone asks as before, and a computer gets no bar', PA.gateState(phone) === 'turn_on' && PA.gateState(Object.assign({}, phone, { phoneOn: true })) === 'none' && PA.gateState(Object.assign({}, phone, { isAndroid: false })) === 'none' && box.indexOf("var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';") > 0);
+  check('a sleeping alert opened from Home is not shown as completed', box.indexOf("if (a.slept_at) { return Object.assign({}, a, { opened_at: when }); }\n      return Object.assign({}, a, { opened_at: when }, !a.done_at && alertCloses(a.what) === 'open'".split('\n').join(box.indexOf('\r\n') > 0 ? '\r\n' : '\n')) > 0);
+  check('the older late-ticket alert no longer falls back to the person who opened the ticket', watch.indexOf("ticketPeople({ created_by: t.created_by }, null, 'reply')") < 0 && /function lateTo\(t, rule, who, may, daily\) \{\n  var own = ticketPeople\(t, null, 'assigned'\)\.filter\(function \(id\) \{ return who\.active\[id\]; \}\);\n  var all = /.test(watch));
   check('unchanged: who gets a late task (its people, and the owner)', work.indexOf("base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;") > 0);
   check('unchanged: Open it and Remind me later are in the box as before', box.indexOf('data-phone-alerts="pop-open"') > 0 && box.indexOf('data-phone-alerts="pop-later"') > 0 && box.indexOf('Remind me later closes this box.') > 0);
   check('the history takes the two new kinds of line (lower-case letters and underscores, 2 to 30)', /^[a-z_]{2,30}$/.test(PA.SLEPT) && /^[a-z_]{2,30}$/.test(PA.SLEPT_DONE) && /^[A-Z]{2,6}:.{1,80}$/.test(WORK));

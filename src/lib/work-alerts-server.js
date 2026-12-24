@@ -27,9 +27,12 @@ export function ringing(kind,items,since,now) {
 // What an alert about this piece of work is called in the list of alerts.
 export const taskSubject=item=>alertSubject(taskPush('task_late',item,'',0));
 // The work that is still open, by that name: only this is passed on to the next person. null = it could not be read.
-export async function openTasks(db,now) {
+// strict (v55.83-AJK): also null when the open work itself could not be read. Without it that case answers an empty list, which is
+// safe for passing on (nothing is passed on) but would close every sleeping alert.
+export async function openTasks(db,now,strict) {
   try {
     const [work,{ownView}]=await Promise.all([readCalendars(db).then(people=>openWork(db,people,[],now)),readSettings(db)]);
+    if(strict && !work) return null;
     return new Map((work?.open||[]).map(item=>[taskSubject(item),{...item,ownView}]));
   } catch { return null; }
 }

@@ -131,7 +131,7 @@ export async function myAlerts(db, userId, nowMs) {
 // again ... it remains on the open until the other person closes it. That's only for the super admin."). One "slept" line is added:
 // the history is add-only and nothing in it is changed. Only the owner (role comes from the sign-in), only an alert that rang for
 // them, only the kinds that can sleep, and once per alert.
-export async function sleepAlert(db, userId, role, id) {
+export async function sleepAlert(db, userId, role, id, nowMs) {
   try {
     var n = Number(id);
     if (!maySleepAlerts(role)) { return { ok: false, why: 'not_owner' }; }
@@ -142,7 +142,9 @@ export async function sleepAlert(db, userId, role, id) {
     if (!ring || ring.kind !== 'rang' || ring.person_id !== userId) { return { ok: false, why: 'not_yours' }; }
     var what = String((ring.data || {}).what || '');
     if (!alertSleeps(what)) { return { ok: false, why: 'kind' }; }
-    var seen = await db.from(ALERT_LOG).select('id, kind, data').eq('person_id', userId).eq('subject', ring.subject).in('kind', [SLEPT, SLEPT_DONE]).order('id', { ascending: false }).limit(40);
+    // only the lines my alerts still read (ALERTS_DAYS): an older one no longer keeps the box away, so it must not stop a new line either
+    var since = new Date((Number(nowMs) || Date.now()) - ALERTS_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    var seen = await db.from(ALERT_LOG).select('id, kind, data').eq('person_id', userId).eq('subject', ring.subject).in('kind', [SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: false }).limit(40);
     if (!seen || seen.error) { return { ok: false, why: 'read' }; }
     var last = (seen.data || []).filter(function (e) { return String((e.data || {}).what || '') === what; })[0];
     if (last && last.kind === SLEPT) { return { ok: true, already: true }; } // it sleeps already
@@ -153,7 +155,7 @@ export async function sleepAlert(db, userId, role, id) {
 }
 
 // v55.83-AJK — "it closes on its own when the other person closes it": the 10-minute job asks which pieces of work are still open
-// (openTasks(db, nowMs): a Map by alert name, or null when it could not be read) and writes one "slept_done" line for every
+// (openTasks(db, nowMs): a Map by alert name, or null when it could not be read; the job asks it strictly) and writes one "slept_done" line for every
 // sleeping alert whose work is not among them. Nothing sleeps = one small read and nothing else. Not read = nothing is written,
 // and it is tried again 10 minutes later. Answers how many were closed.
 export var SLEPT_AT_ONCE = 50;
@@ -173,6 +175,7 @@ export async function closeSleptAlerts(db, nowMs, openTasks) {
     if (!waiting.length || typeof openTasks !== 'function') { return 0; }
     var open = await openTasks(db, now);
     if (!open || typeof open.has !== 'function') { return 0; } // not known: they keep sleeping
+    if (!open.size) { return 0; } // no open work at all is far more likely a read that came back empty than the truth: nothing is closed on that
     var count = 0;
     for (var i = 0; i < waiting.length && count < SLEPT_AT_ONCE; i++) {
       var e = waiting[i];

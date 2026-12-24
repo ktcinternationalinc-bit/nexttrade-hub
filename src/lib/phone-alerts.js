@@ -620,7 +620,8 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
 // if it's late."
 // Only an alert about a piece of work that somebody else has to finish can be put to sleep, and only by the owner. A sleeping alert
 // never pops up again, on any device and after any sign-in (one add-only history line, kind 'slept'). It keeps waiting in the list
-// and is completed when that piece of work is no longer open. Opening it still completes it at once, as before.
+// and is completed when that piece of work is no longer open: the Hub's 10-minute job writes a 'slept_done' line then. Put to sleep,
+// opening it no longer completes it. Not put to sleep, Open it completes it at once, as before.
 export var SLEEP_KINDS = ['task_started', 'task_due_soon', 'task_late'];
 export var SLEPT = 'slept';
 export var SLEPT_DONE = 'slept_done'; // written by the Hub's 10-minute job when the work behind a sleeping alert is no longer open

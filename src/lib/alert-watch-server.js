@@ -19,6 +19,7 @@ import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the 
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
 export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest
+export var WAKE_MAX_MS = 8000;     // v55.83-AJK: closing sleeping alerts gets this long at most, after the alerts
 export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 export var PASS_AT_ONCE = 30;      // the same for alerts passed on
@@ -252,10 +253,11 @@ async function lateTickets(db, rule, env, now, tooLate, daily) {
   }
   return n;
 }
-// who hears that a ticket is late: the people who have it (nobody active has it: the person who opened it) and the added names
+// who hears that a ticket is late: the people who have it and the added names. v55.83-AJK (Max 24 Dec 2026: "I should only get the
+// tickets that I've been assigned to ... not the ones I open"): no longer the person who opened it when nobody active has it; the
+// same people as holders() in ticket-reminders.js, so nobody is taken off here for a daily list they do not get.
 function lateTo(t, rule, who, may, daily) {
   var own = ticketPeople(t, null, 'assigned').filter(function (id) { return who.active[id]; });
-  if (!own.length) { own = ticketPeople({ created_by: t.created_by }, null, 'reply').filter(function (id) { return who.active[id]; }); }
   var all = t.is_confidential === true ? own : whoGets('ticket_late', rule, own, { may: may }).people;
   return daily ? all.filter(function (id) { return own.indexOf(id) === -1; }) : all;
 }
@@ -314,10 +316,19 @@ export function watchAlertsSoon(db, env, waitMs, nowMs, beganMs) {
     var settled = false;
     var end = function (v) { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
     var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, left);
-    // v55.83-AJK — after the alerts, in every case (also at night, when no phone rings): an alert the owner put to sleep closes when
-    // its work is no longer open. It never throws and never holds an alert up; cut short by the wait, it is done 10 minutes later.
+    // v55.83-AJK — after the alerts: an alert the owner put to sleep closes when its work is no longer open. By day only (the open
+    // work is not read at night for it), only in the time that is left, and the answer of the alerts is never changed or held up by
+    // it: what does not fit is done 10 minutes later. It never throws.
+    var startedAt = Date.now();
     var wake = function (out) {
-      return closeSleptAlerts(db, Number(nowMs) || Date.now(), openTasks).then(function (n) { if (n && out) { out.woke = n; } return out; }, function () { return out; });
+      var nowW = Number(nowMs) || Date.now();
+      var room = Math.min(WAKE_MAX_MS, left - (Date.now() - startedAt) - 2000);
+      if (room < 2000 || !inTheDay(etHour(new Date(nowW)))) { return out; }
+      return new Promise(function (done) {
+        var over = setTimeout(function () { done(out); }, room);
+        var strict = function (d, n) { return openTasks(d, n, true); };
+        Promise.resolve().then(function () { return closeSleptAlerts(db, nowW, strict); }).then(function (n) { if (n && out) { out.woke = n; } clearTimeout(over); done(out); }, function () { clearTimeout(over); done(out); });
+      });
     };
     Promise.resolve().then(function () { return watchAlerts(db, env, nowMs, beganMs); }).then(wake).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
   });

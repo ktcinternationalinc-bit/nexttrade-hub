@@ -67,7 +67,7 @@ export async function POST(req) {
   // v55.83-AJK — Sleep: the owner's box for that alert never comes back; the alert closes by itself when its work is finished.
   // The person and the role are the signed-in ones, never anything the screen sends.
   if (action === 'alert_sleep') {
-    var sl = await sleepAlert(db, who.userId, who.role, body.id);
+    var sl = await sleepAlert(db, who.userId, who.role, body.id, Date.now());
     if (!sl.ok) {
       if (sl.why === 'not_owner') { return answer({ ok: false, error: 'Only the owner can put an alert to sleep.' }, 403); }
       if (sl.why === 'kind') { return answer({ ok: false, error: 'This kind of alert cannot be put to sleep.' }, 400); }
