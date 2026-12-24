@@ -7,9 +7,10 @@
 // Credits/deductions tables do not exist yet -> shown as 0 with an honest note.
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import RestrictedNotice from './RestrictedNotice';
+import CustomerInOut from './CustomerInOut'; // v55.83-AIT — In & out
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { isArEligible } from '../lib/ar-eligibility';
-import { canViewCustomerAr, canViewInvoices } from '../lib/bank-permissions';
+import { canViewCustomerAr, canViewInvoices, canViewArInvoiceBalances } from '../lib/bank-permissions';
 import { canSeeInsight } from '../lib/accounting-access'; // Max 9 Dec — the summary TOTALS need Managerial accounting insight
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, canWriteToWaveBusiness } from '../lib/wave-business';
 import { isPaymentVoid as isPaymentVoidCanonical } from '../lib/payment-matching';
@@ -34,7 +35,7 @@ function statusLabel(inv) {
 }
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 
-export default function CustomerLedger(props) {
+function CustomerStatement(props) {
   var userProfile = props.userProfile;
   var modulePerms = props.modulePerms || {};
   var isSuperAdmin = props.isSuperAdmin === true;
@@ -503,3 +504,20 @@ export default function CustomerLedger(props) {
   );
 }
 
+
+// v55.83-AIT (Max, 23 Dec 2026) — two views on one page: the Statement above, unchanged, and In & out (who was invoiced and who paid in a
+// week, a month or any dates). The open view is the white button. The page opens on the view this person used last on this computer. Only the open view loads its data.
+var VIEW_KEY = 'ktc_customer_ledger_view';
+function lastView() { try { return window.localStorage.getItem(VIEW_KEY) === 'inout' ? 'inout' : 'statement'; } catch (e) { return 'statement'; } }
+export default function CustomerLedger(props) {
+  var perms = props.modulePerms || {};
+  var canInOut = props.isSuperAdmin === true || canViewArInvoiceBalances(props.isSuperAdmin === true, perms);
+  var sv = useState(lastView); var view = canInOut ? sv[0] : 'statement'; var setView = sv[1];
+  function go(v) { setView(v); try { window.localStorage.setItem(VIEW_KEY, v); } catch (e) { /* a private window: the choice is just not remembered */ } }
+  if (!canInOut) { return <CustomerStatement {...props} />; }
+  function tab(v, label, note) { var on = view === v; return <button type="button" aria-pressed={on} onClick={function () { go(v); }} className="px-4 py-2 text-left" style={{ background: on ? '#ffffff' : '#0f172a', color: on ? '#0f172a' : '#ffffff', border: '2px solid #ffffff' }}><span className="block text-sm font-extrabold">{label}</span><span className="block text-[11px]">{note}</span></button>; }
+  return <div>
+    <div className="flex flex-wrap gap-2 px-3 pt-3">{tab('statement', 'Statement', 'One customer, all invoices')}{tab('inout', 'In & out', 'Who was invoiced and who paid, by dates')}</div>
+    {view === 'inout' ? <CustomerInOut {...props} /> : <CustomerStatement {...props} />}
+  </div>;
+}
