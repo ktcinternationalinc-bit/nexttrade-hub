@@ -87,7 +87,7 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   function box(id) { return ui.all(function (n) { return n.type === 'input' && n.props.id === id; })[0]; }
   function report() { return ui.all(function (n) { return n.type === 'div' && n.props.id === 'nt-order-report'; })[0]; }
   function waiting() { return Number((ui.text().match(/(\d+) Waiting for deposit — blocked/) || [])[1]); }
-  function reads(a) { return asked.filter(function (x) { return x === a; }).length; }
+  var o9; function reads(a) { return asked.filter(function (x) { return x === a; }).length; }
   function bank(body) { return ask(BANK, body); }
   var MATCH = { action: 'match_invoice', txn: { id: 'b1', amount_abs: 1800, review_status: 'unreviewed', date: '2026-12-22' }, invoice: { id: 'i1', total_amount: 9000, accounting_customer_id: 'c1', invoice_number: 'T-1' }, amount: 1800 };
 
@@ -240,6 +240,12 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   late.go(); await ui.settle(); ui.press(ui.button('All open'));
   check('33b: the same after a change made in the warehouse', /Kenya/.test(ui.text(row(9301))) && /Kenya/.test(ui.text(report())), ui.text(report()).substring(0, 300));
 
+  ui.press(ui.button('Non issue', row(9302))); ui.press(ui.button('Archive', row(9302))); await ui.settle(); await later(65);
+  FEED.orders[0].country = 'Togo'; o9 = reads('order');
+  ui.press(ui.button(/Archived ·/)); ui.press(ui.button('↩ Put back')); ui.press(ui.button('Put back')); await ui.settle();
+  ui.press(ui.button('All open'));
+  check('33c: “Put back” on another order reads the open order too, at once and only once', /Togo/.test(ui.text(row(9301))) && /Togo/.test(ui.text(report())) && reads('order') === o9 + 1, [reads('order') - o9, ui.text(report()).substring(0, 300)]);
+
   await later(65);
   hold = { action: 'order' }; late = hold;
   ui.press(ui.button('Open report', row(9301))); await ui.settle();
@@ -261,6 +267,28 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   ui.press(ui.button('Match it')); await ui.settle(); await later(125);
   check('37: a deposit matched here by the person: the list and the order are read once each, not twice', both('Received') && reads('report') === l0 + 1 && reads('order') === o0 + 1, [reads('report') - l0, reads('order') - o0]);
 
+  console.log('Cash, archived invoices and the marks set on Orders itself');
+  DB.t.order_deposit_links = []; // what the two database functions of Cash on Hand write: the payment, and one line in the history
+  DB.t.accounting_invoice_payments = [{ id: 'cash1', accounting_invoice_id: 'i1', amount: 1800, bank_transaction_id: 'cashline', voided: false }];
+  DB.t.hub_audit_log.push({ id: 'cash1', at: new Date().toISOString(), action: 'cash_receive_invoice' }); await later(65);
+  held = both('Received'); DB.t.accounting_invoice_payments[0].voided = true;
+  DB.t.hub_audit_log.push({ id: 'cash2', at: new Date().toISOString(), action: 'cash_undo' }); await later(65);
+  check('43: a cash payment is undone in Cash on Hand → the list and the open order stop saying Received', held && both('Not received'), [held, ui.text(row(9301)), ui.text(report()).substring(0, 300)]);
+  var source = function (f) { return require('fs').readFileSync(path.join(root, f), 'utf8'); };
+  var cashSql = source('sql/v55-83-YF-cash-on-hand.sql'), lifecycle = source('src/app/api/accounting/invoice-lifecycle/route.js'), monitor = source('src/app/api/accounting/order-monitor/route.js');
+  var written = {
+    cash_receive_invoice: cashSql.indexOf("'cash_' || p_action") > 0 && cashSql.indexOf("hub_cash_finish(p, 'receive_invoice'") > 0, cash_undo: cashSql.indexOf("'cash_undo', 'cash_entry'") > 0 };
+  ['archive', 'cancel', 'restore'].forEach(function (a) { written['invoice_' + a] = lifecycle.indexOf("audit(db, userId, kind + '_' + action") > 0 && new RegExp('ACTIONS = \\{[^}]*\\b' + a + ': 1').test(lifecycle); });
+  ['order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set'].forEach(function (a) { written[a] = monitor.indexOf("audit(db, userId, '" + a + "'") > 0; });
+  var deaf = [];
+  for (var name of Object.keys(written)) {
+    l0 = reads('report'); o0 = reads('order');
+    DB.t.hub_audit_log.push({ id: 'n-' + name, at: new Date().toISOString(), action: name }); await later(125);
+    if (reads('report') !== l0 + 1 || reads('order') !== o0 + 1) { deaf.push(name); }
+  }
+  check('44: each of the ten changes makes the list and the open order read again, once', deaf.length === 0, deaf);
+  check('44b: and each name is the one the code really writes', Object.keys(written).length === 10 && Object.keys(written).every(function (a) { return written[a]; }), written);
+
   ui.close(); var end = asked.length;
   await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(300000); await new Promise(function (r) { setImmediate(r); });
   check('38: after leaving the screen nothing is asked any more', asked.length === end && (listeners['nt-acct-returned'] || []).length === 0, [asked.length - end, listeners]);
@@ -271,20 +299,46 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   ui = mount(React.createElement(Tab, { userProfile: { id: 'u1', name: 'Owner' }, toast: { success: function () {}, error: function () {} } })); await ui.settle();
   mock.timers.tick(1000); await bank(MATCH); late.go(); await ui.settle(); await later(35);
   check('39: it shows by itself', !!row(9301) && !/Not received/.test(ui.text(row(9301))), row(9301) && ui.text(row(9301)));
+
+  console.log('“Unmatch anyway” that could not be saved, or only partly');
+  var lines = DB.t.hub_audit_log.length, FORCE = { action: 'force_unmatch_wave', bank_transaction_id: 'b1' };
+  function alive() { return DB.t.accounting_invoice_payments.filter(function (p) { return p.voided !== true; }).length; }
+  function last() { return DB.t.hub_audit_log[DB.t.hub_audit_log.length - 1]; }
+  function rowSays(words) { return ui.text(row(9301)).indexOf(words) >= 0; }
+  DB.fail = { accounting_invoice_payments: { update: 'disk full' } };
+  var bad = await bank(FORCE); await later(65);
+  check('40: the payment could not be reversed → it says so, nothing changed, and no line in the history', bad.ok === false && /disk full/.test(bad.error) && alive() === 1 && DB.t.hub_audit_log.length === lines && DB.t.payment_matches.some(function (p) { return p.voided !== true; }) && !rowSays('Not received'), [bad, alive(), DB.t.hub_audit_log.length - lines]);
+  DB.fail = { bank_transactions: { update: 'disk full' } };
+  bad = await bank(FORCE); await later(65);
+  check('41: the bank line could not be set back → the answer names it, there is a line in the history, and Orders stops saying Received', bad.ok === true && /the bank line could not be saved: disk full/.test(bad.warning) && !/match record/.test(bad.warning) && DB.t.hub_audit_log.length === lines + 1 && last().action === 'match_reversed' && rowSays('Not received'), [bad, DB.t.hub_audit_log.length - lines, ui.text(row(9301))]);
+  DB.fail = {}; await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); await bank(MATCH); await later(65);
+  held = !rowSays('Not received'); lines = DB.t.hub_audit_log.length; DB.fail = { payment_matches: { update: 'disk full' } };
+  bad = await bank(FORCE); await later(65);
+  check('41b: the match record could not be set back → the same, with its own name', held && bad.ok === true && /the match record could not be saved: disk full/.test(bad.warning) && !/bank line/.test(bad.warning) && DB.t.hub_audit_log.length === lines + 1 && rowSays('Not received'), [held, bad, DB.t.hub_audit_log.length - lines]);
+  DB.fail = { payment_matches: { update: 'disk full' }, bank_transactions: { update: 'disk full' } };
+  bad = await bank(FORCE);
+  check('41c: both → both are named', /the match record and the bank line could not be saved/.test(bad.warning) && JSON.stringify(last().details.not_saved) === '["the match record","the bank line"]', [bad, last()]);
+  DB.fail = {}; lines = DB.t.hub_audit_log.length;
+  bad = await bank(FORCE);
+  check('42: once it goes through, there is one line and no warning', bad.ok === true && !bad.warning && DB.t.hub_audit_log.length === lines + 1 && !last().details.not_saved, [bad, last()]);
   ui.close();
 
-  console.log('“Unmatch anyway” that could not be saved');
-  var lines = DB.t.hub_audit_log.length;
-  function alive() { return DB.t.accounting_invoice_payments.filter(function (p) { return p.voided !== true; }).length; }
-  DB.fail = { accounting_invoice_payments: { update: 'disk full' } };
-  var bad = await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
-  check('40: the payment could not be reversed → it says so, nothing changed, and no line in the history', bad.ok === false && /disk full/.test(bad.error) && alive() === 1 && DB.t.hub_audit_log.length === lines && DB.t.payment_matches.some(function (p) { return p.voided !== true; }), [bad, alive(), DB.t.hub_audit_log.length - lines]);
-  DB.fail = { bank_transactions: { update: 'disk full' } };
-  await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
-  check('41: the bank line could not be set back → no line in the history either', DB.t.hub_audit_log.length === lines, DB.t.hub_audit_log.length - lines);
-  DB.fail = {};
-  bad = await bank({ action: 'force_unmatch_wave', bank_transaction_id: 'b1' });
-  check('42: once it goes through, there is one line', bad.ok === true && DB.t.hub_audit_log.length === lines + 1);
+  // the two buttons that ask for it: the REAL functions of the two screens, with a stand-in for the answer
+  async function press(file, name, end, warning) {
+    var text = source(file).replace(/\r\n/g, '\n'), a = text.indexOf('  function ' + name + '('), said = [];
+    var toast = { success: function (m) { said.push('OK ' + m); }, error: function (m) { said.push('ERROR ' + m); } }, none = function () {};
+    var scope = { toast: toast, window: { confirm: function () { return true; }, alert: none }, console: { error: none }, setBusy: none, setMErr: none, setMPanel: none, load: none, onReload: none, setSel: none, supabase: {}, userProfile: {}, mayMatch: true,
+      isLocked: function () { return false; }, matchesByTxn: { b1: [{}] }, paysByTxn: {}, splitCountByTxn: {}, getActiveWaveBusiness: function () { return 'US'; }, bankSessionHeaders: function () { return Promise.resolve({}); },
+      bankWrite: function (act) { return act === 'unmatch' ? Promise.reject(new Error('This payment was already pushed to Wave.')) : Promise.resolve({ ok: true, warning: warning, wave_reversal_needed: [] }); },
+      fetch: function () { return Promise.resolve({ json: function () { return Promise.resolve({ ok: true, warning: warning }); } }); } };
+    Function(Object.keys(scope).join(','), text.slice(a, text.indexOf(end, a)) + '\nreturn ' + name + ';').apply(null, Object.keys(scope).map(function (k) { return scope[k]; }))({ id: 'b1' }, true);
+    for (var k = 0; k < 12; k++) { await Promise.resolve(); }
+    return said;
+  }
+  for (var btn of [['Bank Review', 'src/components/BankReviewTab.jsx', 'unmatch', '\n  // v55.83-KD'], ['All Transactions', 'src/components/AllTransactionsTab.jsx', 'doUnmatch', '\n  // v55.83-QY']]) {
+    var w = await press(btn[1], btn[2], btn[3], 'The bank line could not be saved.'), fine = await press(btn[1], btn[2], btn[3], null);
+    check('45: ' + btn[0] + ' shows the warning instead of “Unmatched”, and “Unmatched” when all is well', w.length === 1 && /^ERROR The bank line could not be saved/.test(w[0]) && fine.length === 1 && /^OK Unmatched/.test(fine[0]), [w, fine]);
+  }
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.error(e); process.exit(1); });

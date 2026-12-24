@@ -789,7 +789,8 @@ export default function BankReviewTab(props) {
                 var lines = todo.map(function (w) { return '• Invoice ' + w.invoice + ' — ' + w.amount + ' (Wave payment: ' + w.wave_payment_id + ')'; });
                 window.alert('Unmatched here. NOW DELETE THESE PAYMENT(S) INSIDE WAVE:\n\n' + lines.join('\n') + '\n\nUntil you do, Wave shows this money as paid and the Hub does not.');
               }
-              toast.success('Unmatched — invoice balances restored. ' + (todo.length ? todo.length + ' payment(s) to delete in Wave.' : ''));
+              if (j && j.warning) { toast.error(j.warning + ' Refresh; if it stays, screenshot for Claude.'); }
+              else { toast.success('Unmatched — invoice balances restored. ' + (todo.length ? todo.length + ' payment(s) to delete in Wave.' : '')); }
               onReload(); load(); setSel(null);
             })
             .catch(function (e2) { toast.error('Unmatch anyway failed: ' + ((e2 && e2.message) || 'unknown') + ' — screenshot for Claude.'); })

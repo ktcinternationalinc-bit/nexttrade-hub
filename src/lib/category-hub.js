@@ -61,7 +61,10 @@ export var ORDER_CHANGE_ACTIONS = ['deposit_matched_to_invoice', 'deposit_split_
   'order_deposit_linked', 'order_deposit_unlinked', 'order_deposit_status_set',
   'preload_invoice_created', 'preload_invoice_save', 'preload_invoice_confirm', 'us_invoice_edit', 'invoice_approved', 'invoice_delete', 'invoice_void',
   'invoice_release_copied_from_po', 'invoice_settled', 'invoice_settle_undone',
-  'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo'];
+  'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
+  'cash_receive_invoice', 'cash_undo', // written by the Cash on Hand functions in the database
+  'invoice_archive', 'invoice_cancel', 'invoice_restore', // invoice-lifecycle: 'invoice_' + the action
+  'order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set'];
 
 export var COMPANY_FIELDS = { ktc: 'classification', nextrade: 'company_category', rtm: 'company_category' };
 export function categoryField(company) { return COMPANY_FIELDS[company] || null; }

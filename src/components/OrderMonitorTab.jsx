@@ -368,7 +368,7 @@ export default function OrderMonitorTab(props) {
       // UC (Codex QA 12:05) — the entry left the archive (the server said so); whether the order is back on the OPEN report, and the
       // counts, are only stated after the report is read again — never from the copy cached when the archive list was loaded
       setData(function (d) { if (!d) { return d; } return Object.assign({}, d, { archived: (d.archived || []).filter(function (x) { return x.archive.id !== a.archive.id; }) }); });
-      if (openId && Number(openId) === Number(a.archive.order_id)) { openOrder(openId); }
+      if (openId && Number(openId) === Number(a.archive.order_id)) { openOrder(openId); } else { rereadReport(); }
       if (j.audit_warning) { toast.error(j.audit_warning); }
       var label = a.archive.release_number || ('Order ' + a.archive.order_id);
       return load().then(function (fresh) {

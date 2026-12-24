@@ -738,9 +738,13 @@ export async function POST(req) {
       var fik = Object.keys(fInvIds); var fw;
       for (fw = 0; fw < fik.length; fw++) { await recompute(db, fik[fw]); }
       var fLine = await db.from('bank_transactions').update({ linked_type: null, linked_id: null, matched_invoice_id: null, review_status: 'unreviewed', reviewed_by: null, reviewed_at: null, updated_by: by }).eq('id', fbid);
-      // v55.83-AJN — recorded like a plain unmatch, so open screens read again; only when all of it was saved
-      if (!(fMatch && fMatch.error) && !(fLine && fLine.error)) { await audit(db, by, 'match_reversed', 'bank_transaction', fbid, { invoices: fik.length, pushed_to_wave: waveTodo.length }); }
-      return NextResponse.json({ ok: true, unmatched_invoices: fik.length, wave_reversal_needed: waveTodo, note: waveTodo.length ? 'Now delete these payment(s) inside Wave — the Hub has already reversed them here.' : 'Nothing was pushed to Wave — fully reversed here.', api_build_marker: API_BUILD_MARKER });
+      // v55.83-AJN — the payment is reversed by now, so this is always recorded (open screens read again); a part that was not saved is named
+      var fLeft = []; var fWhy = null;
+      if (fMatch && fMatch.error) { fLeft.push('the match record'); fWhy = fMatch.error.message; }
+      if (fLine && fLine.error) { fLeft.push('the bank line'); fWhy = fWhy || fLine.error.message; }
+      var fWarn = fLeft.length ? 'The payment is reversed, but ' + fLeft.join(' and ') + ' could not be saved: ' + fWhy + '. This deposit may still look matched.' : null;
+      await audit(db, by, 'match_reversed', 'bank_transaction', fbid, Object.assign({ invoices: fik.length, pushed_to_wave: waveTodo.length }, fLeft.length ? { not_saved: fLeft } : {}));
+      return NextResponse.json({ ok: true, warning: fWarn, unmatched_invoices: fik.length, wave_reversal_needed: waveTodo, note: waveTodo.length ? 'Now delete these payment(s) inside Wave — the Hub has already reversed them here.' : 'Nothing was pushed to Wave — fully reversed here.', api_build_marker: API_BUILD_MARKER });
     }
 
     if (action === 'unmatch') {

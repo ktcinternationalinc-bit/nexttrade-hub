@@ -38,6 +38,7 @@ export const BUILD_HISTORY = [
     'An order where the question is empty, or answered No, stays blocked as before until the money is matched. An order still closes only when the bank payment is matched, as before.',
     'An order in Shipping In Process whose load date has passed now says “Load date passed — not marked Shipped” instead of “On track”.',
     'Orders now updates by itself, like the other accounting screens. When a payment is matched, changed or undone on the Bank screen, the list, the counts and the open order show it, usually within a minute or two. What you are typing stays.',
+    'A deposit answer typed in Nextrade shows on Orders after you press ↻ Refresh.',
     'Audit trail: “Unmatch anyway” and a changed match on the Bank screen now leave a line with the name and the time. They left none before.',
     'الطلبات: لو Nextrade مكتوب فيه إن العربون وصل ومعاه المبلغ، الهب هيقول Received ومش هيوقف الطلب. لو التحويل البنكي لسه مش مربوط بالطلب هتلاقي سطر صغير بيقول كده.',
     'شاشة الطلبات بقت تتحدث لوحدها: لما تحويل يتربط أو يتفك من شاشة البنك، القايمة والطلب المفتوح بيتغيروا من غير Refresh، واللي بتكتبه بيفضل مكانه.',

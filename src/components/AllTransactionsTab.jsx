@@ -471,7 +471,7 @@ export default function AllTransactionsTab(props) {
       return fetch('/api/accounting/bank-write', { method: 'POST', headers: h,
         body: JSON.stringify({ action: force ? 'force_unmatch_wave' : 'unmatch', bank_transaction_id: t.id, user_id: userProfile && userProfile.id }) });
     }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j && j.ok) { setMErr(''); toast.success('Unmatched ✓ — balances restored; match it again or split it however you need.'); setMPanel(null); load(); }
+      if (j && j.ok) { setMErr(''); if (j.warning) { toast.error(j.warning + ' Refresh; if it stays, screenshot for Claude.'); } else { toast.success('Unmatched ✓ — balances restored; match it again or split it however you need.'); } setMPanel(null); load(); }
       else if (j && j.wave_pushed) {
         if (window.confirm('This payment was already pushed to Wave.\n\nUnmatch anyway? The hub reverses it here and shows the exact payment(s) you must then delete inside Wave.')) { doUnmatch(t, true); }
       } else { setMErr((j && j.error) || 'Unmatch failed.'); toast.error((j && j.error) || 'Unmatch failed.'); }
