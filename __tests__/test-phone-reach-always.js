@@ -368,7 +368,7 @@ async function call(body, ua) { var res = await ROUTE.POST(ask(body, ua)); var j
   await Promise.all(w6);
   check('with no old address to go by it does nothing and does not fail (the next Hub page load saves it)', s6.log.subscribedWith === null && s6.log.posted.length === 0);
   check('the page saves the new address when it is told', boxText.indexOf("if (d && d.type === 'hub-resubscribe') { if (checkRef.current) { checkRef.current(); } return; }") > 0);
-  check('the alerts program still does only alerts: no fetch handler, no page or request kept (AIC.1: only the link of a tapped alert is written down)', swText.indexOf("addEventListener('fetch'") < 0 && swText.split('caches.').length - 1 === 1 && swText.indexOf('caches.open(TAP_STORE)') > 0 && swText.indexOf('.addAll(') < 0 && swText.indexOf('.match(') < 0 && swText.indexOf('fetch(') < 0 && swText.indexOf('importScripts') < 0);
+  check('the alerts program still does only alerts: no fetch handler, no page or request kept (AIC.1: only the link of a tapped alert is written down; v55.83-AJA: the only thing it sends is the tick)', swText.indexOf("addEventListener('fetch'") < 0 && swText.split('caches.').length - 1 === 1 && swText.indexOf('caches.open(TAP_STORE)') > 0 && swText.indexOf('.addAll(') < 0 && swText.indexOf('.match(') < 0 && swText.split('fetch(').length - 1 === 1 && swText.indexOf("return fetch('/api/phone-receipt', {") > 0 && swText.indexOf('importScripts') < 0);
 
   console.log('\n9. The page');
   var page = rd('src/app/page.jsx');

@@ -88,6 +88,7 @@ async function nameOf(db, userId) {
 }
 // The bell, and since v55.83-AIA the same people's phones (push). Best effort: a failed alert never undoes the question or the answer.
 // The number returned is still the bell's. The phone alert is an extra on top and cannot change it.
+// asker = who sent this alert, the person who asked or (v55.83-AJA) who answered: that person sees whether it reached the phone.
 async function ring(db, userIds, alert, push, asker) {
   // v55.83-AIJ: only the question itself has a list (Set-up, Alerts & messages). Switched off there = nobody is alerted; it still waits on Home.
   const told = push && push.kind === 'preload_ask' ? (await alertPeople(db, 'preload_ask', userIds, { skip: [asker] })).people : userIds;
@@ -99,7 +100,7 @@ async function ring(db, userIds, alert, push, asker) {
       ({ user_id: id, type: alert.type, title: alert.title, body: alert.body, read: false })));
     rang = result && result.error ? 0 : ids.length;
   } catch { rang = 0; }
-  if (push) { try { await ringPeople(db, ids, push); } catch { /* the phone alert is an extra */ } }
+  if (push) { try { await ringPeople(db, ids, push, undefined, { actorId: asker }); } catch { /* the phone alert is an extra */ } }
   return rang;
 }
 async function owners(db) {
@@ -202,7 +203,7 @@ export async function POST(req) {
         answered_at: new Date().toISOString() })
         .eq('id', asked.id).is('answer', null).is('closed_at', null).select(askColumns));
       if (!Array.isArray(saved) || saved.length !== 1) throw new Stop('This question was already answered or closed.', 409);
-      const alerted = await ring(db, [asked.asked_by].filter(id => id !== actor), answerAlert(draft, body.answer), answerPush(draft, body.answer));
+      const alerted = await ring(db, [asked.asked_by].filter(id => id !== actor), answerAlert(draft, body.answer), answerPush(draft, body.answer), actor);
       return reply({ ok: true, ask: askView(saved[0], draft), alerted });
     }
 

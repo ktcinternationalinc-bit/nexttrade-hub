@@ -275,7 +275,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('a list with Boss and Kim: Kim cannot open invoices, so only Boss', await askRing(d1, { kind: 'preload_ask' }, ownersNow) === 'Boss | Boss');
   d1 = hub(); rule(d1, 'preload_ask', { is_on: false });
   check('OFF: no bell and no phone; and the ANSWER to a question is never touched by this', await askRing(d1, { kind: 'preload_ask' }, ownersNow) === ' | ' && await askRing(d1, { kind: 'preload_answer' }, [DANA]) === 'Dana | Dana');
-  check('the route hands over who asked, and only for the question', askSrc.indexOf('askPush(draft, askerName), actor);') > 0 && askSrc.indexOf('answerPush(draft, body.answer));') > 0);
+  check('the route hands over who asked (v55.83-AJA: and who answered, for the ticks); the list of people is still only for the question', askSrc.indexOf('askPush(draft, askerName), actor);') > 0 && askSrc.indexOf('answerPush(draft, body.answer), actor);') > 0 && askSrc.indexOf("push && push.kind === 'preload_ask' ? (await alertPeople(") > 0);
 
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n3. Saving');

@@ -190,7 +190,7 @@ function tap(store, windows, url) {
   var st9 = makeStore();
   await tap(st9, [], '/?ask=4127'); await tap(st9, [], '/?ask=4131');
   check('one small note: the next tap replaces it', Object.keys(st9.data).length === 1 && st9.note().url === '/?ask=4131');
-  check('the alerts program still keeps no page and no request, and has no fetch handler', swText.indexOf("addEventListener('fetch'") < 0 && swText.split('caches.').length - 1 === 1 && swText.indexOf('.addAll(') < 0 && swText.indexOf('.match(') < 0 && swText.indexOf('fetch(') < 0 && swText.indexOf('importScripts') < 0);
+  check('the alerts program still keeps no page and no request, and has no fetch handler; the only thing it sends is the tick (v55.83-AJA)', swText.indexOf("addEventListener('fetch'") < 0 && swText.split('caches.').length - 1 === 1 && swText.indexOf('.addAll(') < 0 && swText.indexOf('.match(') < 0 && swText.split('fetch(').length - 1 === 1 && swText.indexOf("return fetch('/api/phone-receipt', {") > 0 && swText.indexOf('importScripts') < 0);
 
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n4. The restart, end to end (what happened on the iPhone)');

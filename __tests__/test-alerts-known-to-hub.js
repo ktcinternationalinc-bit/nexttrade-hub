@@ -173,8 +173,10 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   var rung = await SRV.ringPeople(db, [OWNER, OWNER2], askAlert, ENV);
   var log = db.tables.hub_loop_events;
   check('an Ask Max alert rings the owner\'s two devices (one refuses) and answers as before', rung.ready === true && rung.people === 2 && rung.devices === 2 && rung.delivered === 1 && sent.length === 2, rung);
-  check('and is written down for BOTH owners: the one with phones (rang, sent, refused) and the one with none (rang)', log.length === 4 && log.filter(function (l) { return l.kind === 'rang'; }).length === 2 && log.filter(function (l) { return l.person_id === OWNER2; }).length === 1 && log.some(function (l) { return l.kind === 'refused' && l.data.device === 'Android phone'; }), log.map(function (l) { return l.kind; }));
-  check('in one go (one added batch), and nothing in the history is ever changed or deleted by this code', db.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length === 1 && db.calls.filter(function (c) { return c.table === 'hub_loop_events' && (c.op === 'update' || c.op === 'delete'); }).length === 0);
+  var AJ = 2; // v55.83-AJA: before the alert leaves, one "armed" line for each of the two devices (the fingerprint of its one-time token)
+  check('before it leaves, one line for each device that can report back; it holds a fingerprint, never the token', log.slice(0, AJ).every(function (l) { return l.kind === 'armed' && l.person_id === OWNER && /^[0-9a-f]{64}$/.test(l.token_hash) && TABLE_KIND.test(l.kind) && TABLE_SUBJECT.test(l.subject) && JSON.stringify(Object.keys(l.data)) === '["ring","device"]'; }), log.slice(0, AJ));
+  check('and is written down for BOTH owners: the one with phones (rang, sent, refused) and the one with none (rang)', log.length === 4 + AJ && log.filter(function (l) { return l.kind === 'rang'; }).length === 2 && log.filter(function (l) { return l.person_id === OWNER2; }).length === 1 && log.some(function (l) { return l.kind === 'refused' && l.data.device === 'Android phone'; }), log.map(function (l) { return l.kind; }));
+  check('in two goes (before it leaves, and after), and nothing in the history is ever changed or deleted by this code', db.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length === 2 && db.calls.filter(function (c) { return c.table === 'hub_loop_events' && (c.op === 'update' || c.op === 'delete'); }).length === 0);
   var mineO = await SRV.myAlerts(db, OWNER, db.clock);
   check('the owner reads their own list: the alert, NEW, with the page it opens', mineO.ok && mineO.list.length === 1 && mineO.list[0].url === '/?ask=4127' && mineO.list[0].opened_at === null && mineO.list[0].delivered === 1 && mineO.list[0].devices === 2, mineO);
   var readCall = db.calls.filter(function (c) { return c.table === 'hub_loop_events' && c.op === 'select'; }).pop(); // (v55.83-AIC.3: the list read may be followed by a look at the question's own record)
@@ -183,7 +185,7 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   var notMine = await SRV.markAlertOpened(db, DANA, ringId);
   var badId = await SRV.markAlertOpened(db, OWNER, 'x');
   var notRing = await SRV.markAlertOpened(db, OWNER, log.filter(function (l) { return l.kind === 'sent'; })[0].id);
-  check('nobody can mark another person\'s alert, a line that is not an alert, or a made-up number', notMine.ok === false && notMine.why === 'not_yours' && badId.ok === false && notRing.ok === false && log.length === 4, [notMine, badId, notRing]);
+  check('nobody can mark another person\'s alert, a line that is not an alert, or a made-up number', notMine.ok === false && notMine.why === 'not_yours' && badId.ok === false && notRing.ok === false && log.length === 4 + AJ, [notMine, badId, notRing]);
   var op1 = await SRV.markAlertOpened(db, OWNER, ringId);
   var op2 = await SRV.markAlertOpened(db, OWNER, ringId);
   var openedLines = log.filter(function (l) { return l.kind === 'opened'; });
@@ -214,11 +216,11 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   check('the two new questions sit after the sign-in check and before the "switched on" check', myAt > route.indexOf('var who = await requireSignedIn(req);') && opAt > myAt && gateAt > opAt);
   check('the person is the signed-in person, never an id from the screen', route.indexOf('await myAlerts(db, who.userId, Date.now())') > 0 && route.indexOf('await markAlertOpened(db, who.userId, body.id)') > 0 && route.indexOf('body.userId') < 0 && route.indexOf('body.person') < 0);
   check('the list comes with the Hub server\'s own time (a phone\'s clock may be wrong)', /return answer\(\{ ok: true, list: mineA\.list, known: mineA\.ok, now: Date\.now\(\) \}\);/.test(route));
-  check('a test alert and a team message are written down too, after they were sent', route.indexOf('await noteRing(db, [who.userId], testPush(), tr.per, who.userId);') > route.indexOf('var tr = await ringDevices(db, t.data, testPush(), k);') && route.indexOf('await noteRing(db, people, teamMessagePush(msg, senderName), rr.per, who.userId);') > route.indexOf('var rr = await ringDevices('));
+  check('a test alert and a team message are written down too, after they were sent', route.indexOf('await noteRing(db, [who.userId], testPush(), tr.per, who.userId);') > route.indexOf('var tr = await ringDevices(db, t.data, testPush(), k);') && route.indexOf('var rr = await ringPeople(db, people, teamMessagePush(msg, senderName), process.env, { actorId: who.userId, subs: subs.data || [] });') > 0); // v55.83-AJA: the team message goes through ringPeople, which writes it down
   check('the route still deletes nothing', route.indexOf('.delete(') < 0);
   check('the Hub tells the page how many of this person\'s devices are a phone or tablet', route.indexOf("minePhones: mine.phones") > 0 && route.indexOf("select('id, device_label')") > 0 && route.indexOf('isCarried(x.device_label)') > 0);
   var srv = rd('src/lib/phone-alerts-server.js');
-  check('ringPeople writes the ring down after sending, for the people it was asked to ring', /out\.devices = r\.devices; out\.delivered = r\.delivered;\n[^\n]*\n    out\.noted = await noteRing\(db, ids, payload, r\.per, opts && opts\.actorId\);/.test(srv) && srv.indexOf('.update(') === srv.lastIndexOf('.update(') && srv.indexOf('.delete(') < 0);
+  check('ringPeople writes the ring down after sending, for the people it was asked to ring', /out\.devices = r\.devices; out\.delivered = r\.delivered;\n[^\n]*\n    out\.noted = await noteRing\(db, ids, payload, r\.per, opts && opts\.actorId, ring\);/.test(srv) && srv.indexOf('.update(') === srv.lastIndexOf('.update(') && srv.indexOf('.delete(') < 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n6. The bar and the box: "It should know whether I have the app on my phone or not"');

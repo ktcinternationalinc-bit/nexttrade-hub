@@ -1,6 +1,7 @@
 // KTC Hub — phone alerts (v55.83-AHZ). This small program lets a phone show a Hub alert while the Hub is closed.
 // It does ONLY that: it does not store, change or stand in front of any Hub page or request (there is no "fetch" handler here).
 // The one thing it writes down is the link of an alert that was tapped (v55.83-AIC.1, see keepTap below).
+// The one thing it sends is a tick: this alert arrived, or was tapped (v55.83-AJA, see tellHub below).
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (event) { event.waitUntil(self.clients.claim()); });
 
@@ -31,6 +32,19 @@ function keepTap(url) {
   return Promise.race([saved, new Promise(function (resolve) { setTimeout(resolve, 400); })]);
 }
 
+// v55.83-AJA — Max 20 Dec 2026: "The sender cannot see whether a message reached the phone or was open. That's important."
+// An alert may carry its own one-time token (r). The phone hands it back when the alert arrives and when it is tapped: one small message
+// to the Hub with the token and one word, no sign-in, no cookies, nothing about the person. It never holds up or changes an alert.
+function tokenOf(r) { return typeof r === 'string' && /^[A-Za-z0-9_-]{40}$/.test(r) ? r : ''; }
+function tellHub(r, what) {
+  var t = tokenOf(r);
+  if (!t || typeof fetch !== 'function') { return Promise.resolve(null); }
+  try {
+    return fetch('/api/phone-receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: t, k: what }), keepalive: true, credentials: 'omit' })
+      .then(function () { return null; }, function () { return null; });
+  } catch (e) { return Promise.resolve(null); }
+}
+
 self.addEventListener('push', function (event) {
   // v55.83-AIC.1: an alert the phone already holds ready-made (it says by itself what to show and open) is left to the phone
   if (!event.data && event.notification) { return; }
@@ -45,13 +59,14 @@ self.addEventListener('push', function (event) {
     requireInteraction: !!d.urgent,
     icon: '/icon-192.png',
     badge: '/icon-badge.png',
-    data: { url: safePath(d.url) },
+    data: { url: safePath(d.url), r: tokenOf(d.r) },
   };
   // v55.83-AIC.1: an alert sent with the part "the phone opens this page by itself" keeps that when this program shows it
   if (d.notification && typeof d.notification === 'object' && typeof d.notification.navigate === 'string' && options.data.url !== '/') {
     options.navigate = self.location.origin + options.data.url;
   }
   event.waitUntil(self.registration.showNotification(title, options));
+  if (options.data.r) { event.waitUntil(tellHub(options.data.r, 'reached')); } // apart from the alert itself, which is already on its way up
 });
 
 self.addEventListener('notificationclick', function (event) {
@@ -73,6 +88,8 @@ self.addEventListener('notificationclick', function (event) {
     }
     return self.clients.openWindow(url);
   }));
+  var r = tokenOf(event.notification && event.notification.data && event.notification.data.r);
+  if (r) { event.waitUntil(tellHub(r, 'tapped')); } // apart from the way to the Hub, which started first
 });
 
 // v55.83-AIC — the phone changed this device's alert address by itself (it happens rarely). Take the new address at once and tell any

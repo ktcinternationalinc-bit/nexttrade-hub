@@ -4,10 +4,14 @@
 // One list of the team messages the Hub has loaded (the newest 20): who each one went to, who acknowledged and when, and who
 // has not. Problems first: the ones still waiting on somebody. Read only: nothing is sent, changed or archived from here.
 // Opened from the new Home → Also here → "Team messages · who acknowledged", for the people who can send a team message.
+// v55.83-AJA (Max 20 Dec 2026: "The sender cannot see whether a message reached the phone or was open. That's important."): under a
+// message one short line for each person who has not acknowledged it yet: how far the alert on their phone got. The Hub answers only
+// about messages this person sent (the owner: all); a message from before the ticks says only what is known about it.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { teamMessageBoardRows, teamMessageLevel } from '../lib/team-messages';
+import { TickLines, useAlertTicks } from './AlertTicks';
 
 var C = { bg: '#000000', panel: '#0b0d10', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', amber: '#ffb020', green: '#3ddc97', idle: '#8b97a6' };
@@ -21,8 +25,18 @@ export function boardStateBlock(row) {
   return { label: 'All acknowledged', bg: C.green };
 }
 
+// The messages worth asking about: still waiting on somebody. And the lines of one message: the people it waits for, by the names of this list.
+export function phoneSubjects(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.state === 'waiting'; }).map(function (r) { return 'MSG:' + r.id; });
+}
+export function phoneLines(row, phones) {
+  var known = {};
+  ((phones && row && phones['MSG:' + row.id]) || []).forEach(function (x) { known[x.id] = x.t; });
+  return row && row.state === 'waiting' ? (row.waitingPeople || []).filter(function (p) { return !!known[p.id]; }).map(function (p) { return { id: p.id, name: p.name, t: known[p.id] }; }) : [];
+}
+
 // The list itself (no portal): exported so the tests can render it.
-export function TeamMessageBoardPanel({ rows, fmtWhen, onClose }) {
+export function TeamMessageBoardPanel({ rows, fmtWhen, onClose, phones }) {
   var list = Array.isArray(rows) ? rows : [];
   var when = function (iso) { try { return iso ? (fmtWhen ? fmtWhen(iso) : String(iso).slice(0, 16).replace('T', ' ')) : ''; } catch (e) { return ''; } };
   var waitingCount = list.filter(function (r) { return r.state === 'waiting'; }).length;
@@ -54,6 +68,7 @@ export function TeamMessageBoardPanel({ rows, fmtWhen, onClose }) {
                 <div dir="auto" style={{ font: '700 15px/1.35 ' + SANS, color: C.text, marginTop: 8, overflowWrap: 'anywhere' }}>{r.message.title}</div>
                 <div style={{ font: '400 12px/1.5 ' + SANS, color: C.mute, marginTop: 2 }}>To {r.to} · from {r.from}{when(r.message.created_at) ? ' · ' + when(r.message.created_at) : ''}</div>
                 {r.waiting.length > 0 && <div data-team-board="waiting" style={{ font: '600 13px/1.5 ' + SANS, color: C.amber, marginTop: 6 }}>Not acknowledged: {r.waiting.join(', ')}</div>}
+                {phoneLines(r, phones).length > 0 && <div data-team-board="phones" style={{ margin: '8px 0', borderLeft: '2px solid ' + C.line2, paddingLeft: 10 }}><TickLines list={phoneLines(r, phones)} fmtWhen={when} /></div>}
                 {r.acked.length > 0 && <div data-team-board="acked" style={{ font: '500 13px/1.5 ' + SANS, color: C.green, marginTop: 4 }}>
                   Acknowledged: {r.acked.map(function (k) { return k.name + (when(k.at) ? ' (' + when(k.at) + ')' : ''); }).join(', ')}</div>}
               </div>
@@ -61,7 +76,7 @@ export function TeamMessageBoardPanel({ rows, fmtWhen, onClose }) {
           })}
         </div>
         <div style={{ padding: '10px 16px', font: '400 11.5px/1.4 ' + SANS, color: C.mute }}>
-          This list only shows. To send a message use Message the team.
+          This list only shows. To send a message use Message the team. For a message you sent, the small lines show how far each phone alert got.
         </div>
       </div>
     </div>
@@ -77,8 +92,10 @@ export default function TeamMessageBoard({ open, onClose, announcements, acks, t
     window.addEventListener('keydown', onKey);
     return function () { window.removeEventListener('keydown', onKey); };
   }, [open, onClose]);
+  var rows = open ? teamMessageBoardRows(announcements, acks, teamUsers) : [];
+  var phones = useAlertTicks(phoneSubjects(rows)); // nothing is asked while the list is closed
   if (!open) return null;
-  var panel = <TeamMessageBoardPanel rows={teamMessageBoardRows(announcements, acks, teamUsers)} fmtWhen={fmtWhen} onClose={onClose} />;
+  var panel = <TeamMessageBoardPanel rows={rows} fmtWhen={fmtWhen} onClose={onClose} phones={phones} />;
   if (mounted && typeof document !== 'undefined' && document.body) return createPortal(panel, document.body);
   return panel;
 }

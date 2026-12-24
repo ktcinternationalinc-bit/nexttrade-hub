@@ -39,8 +39,9 @@ export function teamMessageProgress(a, acks, teamUsers) {
   }
   var nameOf = function (u) { return String((u && u.name) || 'Someone'); };
   var acked = people.filter(function (u) { return ackedIds[u.id]; }).map(nameOf);
-  var waiting = people.filter(function (u) { return !ackedIds[u.id]; }).map(nameOf);
-  return { total: people.length, acked: acked, waiting: waiting };
+  var open = people.filter(function (u) { return !ackedIds[u.id]; });
+  // waitingPeople (v55.83-AJA): the same people with their ids, so the list can say how far the alert on each phone got
+  return { total: people.length, acked: acked, waiting: open.map(nameOf), waitingPeople: open.map(function (u) { return { id: u.id, name: nameOf(u) }; }) };
 }
 
 // The solid block that says how important a message is (same three levels as the send form).
@@ -71,6 +72,7 @@ export function teamMessageBoardRows(announcements, acks, teamUsers) {
       total: p.total,
       acked: p.acked.map(function (n) { return { name: n, at: when[n] || null }; }),
       waiting: p.waiting,
+      waitingPeople: p.waitingPeople,
     };
   });
   var stateOrder = { waiting: 0, done: 1, archived: 2 };

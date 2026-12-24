@@ -20,6 +20,9 @@ var pass = 0, fail = 0;
 function check(name, ok, info) { if (ok) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + (info !== undefined ? '  → ' + JSON.stringify(info).slice(0, 600) : '')); } }
 function rd(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n'); }
 
+// v55.83-AJA: the list also asks the Hub how far the phone alerts got; here nothing is asked of a network
+var hfPath = require.resolve('../src/lib/hub-fetch');
+require.cache[hfPath] = { id: hfPath, filename: hfPath, loaded: true, exports: { hubFetch: function () { return Promise.reject(new Error('no network in this test')); } } };
 var TM = require('../src/lib/team-messages');
 var POP = require('../src/components/TeamMessagePopup');
 var BOARD = require('../src/components/TeamMessageBoard');

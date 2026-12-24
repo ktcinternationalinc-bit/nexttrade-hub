@@ -438,6 +438,7 @@ export function alertOpens(url) {
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
 // devices took it), and one "sent" or "refused" line per device. people = the ids that were rung; per = [{ user_id, ok, label }],
 // one per device tried; mark = a few random letters that name this ring. Every line has the same fields (they are added together).
+// v55.83-AJA: per may also say tells: true = that device can report back that the alert arrived (lib/alert-receipts-server.js).
 export function alertLines(payload, people, per, actorId, nowMs, mark) {
   var subject = alertSubject(payload);
   if (!subject) { return []; }
@@ -464,8 +465,10 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
     if (p.via === 'copy' || p.via === 'passed') { rang.data.via = p.via; } // v55.83-AIJ — to a person who asked to be told / to the next person after 2 hours
     rows.push(rang);
     tried.forEach(function (d) {
-      // blind: this alert carries nothing the phone could report back with, so "sent" is all the Hub can say about that device
-      rows.push({ subject: subject, kind: d.ok === true ? 'sent' : 'refused', actor_id: null, person_id: id, data: { ring: ring, device: String(d.label || 'Device').substring(0, 40), blind: true } });
+      // blind: that device cannot report back about this alert, so "sent" is all the Hub can say about it
+      var dev = { ring: ring, device: String(d.label || 'Device').substring(0, 40) };
+      if (d.tells !== true) { dev.blind = true; }
+      rows.push({ subject: subject, kind: d.ok === true ? 'sent' : 'refused', actor_id: null, person_id: id, data: dev });
     });
   });
   return rows;

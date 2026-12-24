@@ -7,6 +7,7 @@ import { sanitizeRichText, isHtmlComment, richTextToPlain } from '../lib/utils';
 import { fmtET, todayET } from '../lib/et-time';
 import RichCommentComposer from './RichCommentComposer';
 import PriorityBoard from './PriorityBoard';
+import AlertTicks, { RANG_EVENT } from './AlertTicks'; // v55.83-AJA — how far the phone alert got, for the person who assigned or answered
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-AIG — a ticket assigned or answered also rings the phone and pops up in the Hub
 
 // v55.83-AIG (Max 20 Dec 2026: "1 and 2") — tell the Hub that this person just assigned or answered a ticket. The Hub reads the
@@ -15,7 +16,9 @@ import { hubFetch } from '../lib/hub-fetch'; // v55.83-AIG — a ticket assigned
 function ringTicket(id, what, to) {
   try {
     if (!id) return;
-    hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ticket_event', id: id, what: what, to: to || undefined }) }).catch(function () { /* an extra */ });
+    hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ticket_event', id: id, what: what, to: to || undefined }) })
+      .then(function () { window.dispatchEvent(new Event(RANG_EVENT)); }) // v55.83-AJA: the ticks under the ticket are read again
+      .catch(function () { /* an extra */ });
   } catch (e) { /* an extra */ }
 }
 
@@ -1213,6 +1216,9 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
             </div>
           )}
         </div>
+
+        {/* v55.83-AJA — for the person who assigned or answered: did the alert arrive, was it opened (Max 20 Dec). Nobody else sees it, except the owner. */}
+        <AlertTicks key={'ticks-' + sel.id} about={'TKT:' + String(sel.id).toLowerCase()} fmtWhen={fmtDate} ar />
 
         {/* LAST UPDATED INFO */}
         {sel.updated_at && (

@@ -257,7 +257,7 @@ async function main() {
 
   var routeText = rd('src/app/api/accounting/preload-invoices/ask/route.js');
   check('the number the route answers is still the bell\'s', /let rang = 0;[\s\S]{0,400}return rang;/.test(routeText));
-  check('the phone ring sits behind its own try, after the bell', /catch \{ rang = 0; \}\n  if \(push\) \{ try \{ await ringPeople\(db, ids, push\); \} catch \{/.test(routeText));
+  check('the phone ring sits behind its own try, after the bell', /catch \{ rang = 0; \}\n  if \(push\) \{ try \{ await ringPeople\(db, ids, push, undefined, \{ actorId: asker \}\); \} catch \{/.test(routeText));
   check('the route allows time for the phones', /export const maxDuration = 30;/.test(routeText));
   var paRoute = rd('src/app/api/phone-alerts/route.js');
   check('the phone-alerts route uses the same shared sender (one copy of the key check and the sending)',

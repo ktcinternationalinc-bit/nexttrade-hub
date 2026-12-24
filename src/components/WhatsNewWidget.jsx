@@ -32,6 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJA', date: '2026-12-24', label: 'See whether your alert arrived and was opened', items: [
+    'When you assign or answer a ticket, or ask Max about a draft, you now see one short line for each person who was alerted: Sent, On the phone, Tapped or Opened, with the time.',
+    'On a ticket the lines are under the box with the assignees. On a draft they are in the Ask Max box, while the question waits.',
+    'For a team message they are in Home → Also here → Team messages · who acknowledged, for everyone who has not acknowledged yet.',
+    'No phone means that person has no phone with alerts on. The alert still waits for them in the Hub.',
+    'An iPhone shows an alert about a ticket or a draft by itself and cannot report that it arrived. Then the line stays on Sent until the person opens it in the Hub. For a team message an iPhone can report it.',
+    'A phone starts to report after the Hub was opened on it once. Alerts from before today show only what is known about them. The lines renew by themselves about once a minute.',
+    'جديد: لما تبعت أو ترد على تذكرة، أو تسأل ماكس عن مسودة، هتشوف سطر لكل شخص: اتبعت، على الموبايل، ضغط عليه، اتفتح، ومعاه الوقت. «مفيش موبايل» يعني الشخص ده مش مشغّل التنبيهات على موبايل، والتنبيه مستنيه جوه الهَب. الآيفون ساعات مابيقولش إن التنبيه وصل، فالسطر بيفضل «اتبعت» لحد ما يفتحه.',
+    { superAdminOnly: true, text: 'You see these lines for every ticket and every team message, whoever sent it. Staff see only the alerts they sent themselves.' },
+    { superAdminOnly: true, text: 'How. Every alert carries a one-time code for each phone. The phone hands it back when the alert arrives and when it is tapped, and one line is added to the alert history. The code works for that one alert only, for two weeks, and nothing can be read with it. No database change. A tap alone does not complete an alert or stop the 2-hour passing on: only opening it in the Hub does.' }
+  ] },
   { version: 'v55.83-AJB', date: '2026-12-24', label: 'Finish a first statement from the month itself', items: [
     'The first month shows whether the opening balance still needs to be saved or approved. When the PDF verifies the opening, a super admin can save it, approve it and run reconciliation in one click. The month stays open if the checks fail.',
     'For a KTC statement that ends before the first bank transaction, the comparison starts with the saved Wave history when available. You can still switch to bank transactions.',

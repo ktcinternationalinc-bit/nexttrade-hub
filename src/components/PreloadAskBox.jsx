@@ -5,6 +5,7 @@
 // Confirm invoice works with or without it. Staff only: nothing here is printed or sent to a customer.
 import React, { useEffect, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
+import AlertTicks from './AlertTicks';
 
 const route = '/api/accounting/preload-invoices/ask';
 const eastern = new Intl.DateTimeFormat('en-US', {
@@ -46,6 +47,12 @@ export function askStatus(ask, revision) {
       '. This is revision ' + revision + '.' };
   }
   return { tone: ask.state === 'looks_good' ? 'good' : 'change', text: said };
+}
+
+// v55.83-AJA: whose phone alert is worth a line now? For the maker the open question; for the owner the answer that was given.
+// '' = none, and then the Hub is not asked. The Hub itself only answers about alerts this person sent.
+export function ticksWorthShowing(asks, mayAnswer) {
+  return (asks || []).filter(ask => mayAnswer ? !!ask.answered_at : ask.state === 'waiting').map(ask => ask.id).join(',');
 }
 
 // True when a question is still waiting on the draft's current revision.
@@ -140,6 +147,7 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
   // On a posted invoice, or for someone who can neither ask nor answer, the box appears only when there is something to read.
   if (!asks.length && !mayAsk && !error) return null;
   const askedThisRevision = waitingOnRevision(data);
+  const rang = Number(orderId) > 0 ? ticksWorthShowing(asks, mayAnswer) : '';
 
   return (
     <section aria-label="Ask Max" className="my-3 rounded-lg border border-amber-400 bg-slate-900 p-3 text-xs text-slate-200 print:hidden">
@@ -171,6 +179,8 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
               <div className="mt-1 text-[11px] text-slate-400">Neither button posts the invoice. Only Confirm invoice does.</div>
             </div>)} />)}
       </ol>}
+      {/* v55.83-AJA — did the alert about the question (for the owner: about the answer) arrive, was it opened */}
+      {rang && <div className="mt-2"><AlertTicks about={'ASK:' + Number(orderId)} again={rang} fmtWhen={when} /></div>}
       {mayAsk && askedThisRevision && <p className="mt-2 text-slate-300">Max has been asked about this revision. Change the draft and press Ask Max again to ask about the new one.</p>}
       {mayAsk && (
           <label className="mt-2 block">

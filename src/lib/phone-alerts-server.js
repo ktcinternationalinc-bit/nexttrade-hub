@@ -8,6 +8,7 @@ import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPho
 import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
+import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
 
 export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active, device_label'; // v55.83-AIC.1: + what kind of device it is (an iPhone gets the link it opens by itself)
 
@@ -24,7 +25,8 @@ export function pushKeys(env) {
 }
 
 // send one payload to a list of saved devices and write the result on each line
-export async function ringDevices(db, subs, alert, k) {
+// v55.83-AJA — ring (from armRing): each device then gets its own one-time token in its own copy of the alert, to report back with
+export async function ringDevices(db, subs, alert, k, ring) {
   var payload = Object.assign({}, alert); delete payload.inside; // v55.83-AIP — the owner's own words never leave the Hub: no phone company gets them, no lock screen shows them
   var text = JSON.stringify(payload);
   // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
@@ -33,8 +35,11 @@ export async function ringDevices(db, subs, alert, k) {
   // Max 20 Dec: not every alert is urgent. Only an alert that says so (urgent: true, a 'Now') is sent as urgent; the rest go as normal alerts.
   var urgentFlag = !!(payload && payload.urgent === true);
   var nowIso = new Date().toISOString();
+  var tokens = (ring && ring.tokens) || {};
   var results = await Promise.all((subs || []).map(function (s) {
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, phoneOpensIt(s) ? textPhone : text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
+    var words = phoneOpensIt(s) ? textPhone : text;
+    if (tokens[s.id]) { words = JSON.stringify(Object.assign(JSON.parse(words), { r: tokens[s.id] })); }
+    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, words, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
       .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
   }));
   var delivered = 0;
@@ -47,16 +52,17 @@ export async function ringDevices(db, subs, alert, k) {
     return db.from(PUSH_TABLE).update(patch).eq('id', x.sub.id).eq('active', true).then(function () { return null; }, function () { return null; });
   }));
   // v55.83-AIC.2: + what happened on each device (whose it is, taken or not, what kind of device), for the alert's own history line
-  var per = results.map(function (x) { return { user_id: x.sub.user_id, ok: !!x.r.ok, label: String(x.sub.device_label || 'Device') }; });
+  var per = results.map(function (x) { return { user_id: x.sub.user_id, ok: !!x.r.ok, label: String(x.sub.device_label || 'Device'), tells: deviceTells(x.sub, payload, ring) }; });
   return { devices: (subs || []).length, delivered: delivered, per: per };
 }
 
 // v55.83-AIC.2 — every alert is written down (see ALERT_LOG in phone-alerts.js): one "rang" line per person, so the Hub page can
 // open the newest alert by itself and list them on Home. An extra, like the alert itself: it never throws and undoes nothing.
 // Where the history table is not there, nothing is written and nothing else changes.
-export async function noteRing(db, people, payload, per, actorId) {
+// ring (v55.83-AJA) = the ring armRing made: its lines carry the same name as the phones' reports about it.
+export async function noteRing(db, people, payload, per, actorId, ring) {
   try {
-    var rows = alertLines(payload, people, per, actorId, Date.now(), randomBytes(6).toString('hex'));
+    var rows = alertLines(payload, people, per, actorId, ring ? ring.started : Date.now(), ring ? ring.mark : randomBytes(6).toString('hex'));
     if (!rows.length) { return false; }
     var w = await db.from(ALERT_LOG).insert(rows);
     return !(w && w.error);
@@ -164,10 +170,11 @@ export async function ringPeople(db, userIds, payload, env, opts) {
     out.ready = true;
     var dev = opts && Array.isArray(opts.subs) ? { ok: true, subs: opts.subs } : await devicesOf(db, ids);
     if (!dev.ok) { return out; }
-    var r = await ringDevices(db, dev.subs, payload, k);
+    var ring = await armRing(db, dev.subs, payload, opts && opts.actorId, env || process.env); // v55.83-AJA: the one-time tokens, written down before the alert leaves
+    var r = await ringDevices(db, dev.subs, payload, k, ring);
     out.devices = r.devices; out.delivered = r.delivered;
     out.per = r.per; // v55.83-AIH: which person's device took it (a conversation shows "on the phone" from this)
-    out.noted = await noteRing(db, ids, payload, r.per, opts && opts.actorId); // v55.83-AIC.2: written down for each person, with or without a phone
+    out.noted = await noteRing(db, ids, payload, r.per, opts && opts.actorId, ring); // v55.83-AIC.2: written down for each person, with or without a phone
     return out;
   } catch (err) { return out; }
 }

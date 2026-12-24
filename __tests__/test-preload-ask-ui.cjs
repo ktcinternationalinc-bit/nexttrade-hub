@@ -37,7 +37,8 @@ function mount(states = []) {
   const hubFetch = async (url, init) => { calls.push([url, init.body ? JSON.parse(init.body) : null]); return answer(); };
   const exports = {};
   vm.runInNewContext(code, { React, exports, AbortController, Intl, Date, Number, JSON, encodeURIComponent,
-    require: dep => dep === 'react' ? hooks : dep === '../lib/hub-fetch' ? { hubFetch } : assert.fail('unexpected import ' + dep) });
+    require: dep => dep === 'react' ? hooks : dep === '../lib/hub-fetch' ? { hubFetch }
+      : dep === './AlertTicks' ? { default: ({ about }) => 'phone ticks for ' + about } : assert.fail('unexpected import ' + dep) });
   // Expand the box and each question line into plain elements.
   function expand(node) {
     if (Array.isArray(node)) return node.map(expand);

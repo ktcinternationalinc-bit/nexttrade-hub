@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-ticks-for-the-sender.js', label: 'new', why: 'v55.83-AJA (Max 20 Dec: "The sender cannot see whether a message reached the phone or was open. That\'s important."): ticks for the sender. The rules, the one-time token of each device, the phone\'s report without a sign-in, who may read the ticks, every older reader of the history unchanged, the alerts program, the three screens.' },
   { f: 'test-ktc-portal-canonical-bank.cjs', label: 'new', why: 'KTC Tax Portal keeps statement dates, categories and access limits when matching saved history.' },
   { f: 'test-ktc-reconcile.cjs', label: 'new', why: 'Match saved bank entries once, including PNC checking accounts and card payments.' },
   // Run the offline PostgreSQL checks separately with node __tests__/test-shipping-migrations.cjs.
