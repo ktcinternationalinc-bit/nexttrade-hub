@@ -184,9 +184,10 @@ check('11: the lines are a ledger table — Date | Description | Category | Acco
 check('11b: amounts right aligned, green in / red out; matched → customer; Match in Bank Review; PENDING tag', /color:#3ddc97;[^"]*text-align:right[^>]*>\+\$18,450\.00/.test(table) && /color:#ff5d5d;[^"]*text-align:right[^>]*>-\$2,350\.00/.test(table) && /Matched → Sample Paper Co/.test(table) && /unmatch in Bank Review →/.test(table) && /Match in Bank Review →/.test(table) && />PENDING</.test(table) && /Chase ··3774/.test(table));
 check('12: none of the old light classes (bg-white rounded-xl, bg-*-50, bg-*-100) in the Bank screen', !/bg-white|bg-(amber|green|red|blue|slate|emerald)-(50|100)\b|rounded-xl|rounded-2xl/.test(html), (html.match(/bg-white|bg-(amber|green|red|blue|slate|emerald)-(50|100)\b|rounded-xl|rounded-2xl/g) || []).slice(0, 8));
 // account rows: the warning is about the LINK
-var q = /CHASE CHECKING<\/span><span[^>]*> ··6337<\/span>[^]*?<\/details>/.exec(html);
-check('13: a quiet account (··6337, last line 9 Nov, link pulled today) shows its last line in plain grey and NO warning tag', !!q && /last line 2026-11-09/.test(q[0]) && !/data-link-tag/.test(q[0]) && !/Behind \d+ days/.test(html), q && q[0].substring(0, 600));
-var mt = /M&amp;T BUSINESS CHECKING[^]*?<\/details>/.exec(html);
+// CHANGED ON PURPOSE 23 Dec (AIV): the account is one row with its own columns; the last line stands under "Last line"
+var q = [block(html, 'data-account-row="6337"')];
+check('13: a quiet account (··6337, last line 9 Nov, link pulled today) shows its last line in plain grey and NO warning tag', /CHASE CHECKING/.test(q[0]) && />··6337</.test(q[0]) && />2026-11-09</.test(q[0]) && !/data-link-tag/.test(q[0]) && !/Behind \d+ days/.test(html), q && q[0].substring(0, 600));
+var mt = [block(html, 'data-account-row="8303"')];
 check('13b: an account whose LINK the bank stopped sending to shows an amber tag that says so', !!mt && /data-link-tag="amber"[^>]*>Bank not sending since /.test(mt[0]), mt && mt[0].substring(0, 600));
 var tg = OL.accountLinkTag;
 check('13c: helper — fine link: none; pull 3 days old: amber; failed pull: red; sign-in needed: red; quiet bank: amber; manual / archived: none',
@@ -196,7 +197,7 @@ check('13c: helper — fine link: none; pull 3 days old: amber; failed pull: red
   && tg({ status: 'active', last_sync_status: 'error', last_sync_error: 'ITEM_LOGIN_REQUIRED' }, { now: NOW }).text === 'Bank needs a new sign-in'
   && tg({ status: 'active', last_sync_status: 'ok', last_sync_error: 'The bank has not sent anything new to this link since Tue Dec 1.', last_successful_plaid_sync_at: new Date(NOW).toISOString() }, { now: NOW, linkNewest: '2026-12-01' }).text === 'Bank not sending since 2026-12-01'
   && tg({ status: 'manual' }, { now: NOW }) === null && tg({ status: 'archived', last_sync_status: 'error' }, { now: NOW }) === null);
-check('13d: the account row no longer computes "Behind N days" from the line date; the card keeps its newest-line date', !/'Behind ' \+/.test(TB) && /accountLinkTag\(c, /.test(TB) && /' · last line ' \+ newestD/.test(TB) && /Newest line: <b/.test(TB));
+check('13d: the account row no longer computes "Behind N days" from the line date; the card keeps its newest-line date', !/'Behind ' \+/.test(TB) && /accountLinkTag\(c, /.test(TB) && /\{newestD \|\| 'no lines yet'\}/.test(TB) && /Newest line: <b/.test(TB));
 // RTM view
 var rtm = render({ company: RTM });
 check('14: the RTM_BOOKS view still renders: RTM accounts, no duplicate-lines check (hidden for RTM as before), no SiloBanner', rtm.indexOf('CRASH') !== 0 && /RTM bank accounts/.test(rtm) && /RTM OPERATING/.test(rtm) && !/Duplicate bank lines/.test(rtm) && !/Current Accounting Silo/.test(rtm) && /1 needs a look/.test(rtm) && /RTM FUNDING DEPOSIT/.test(rtm), rtm.substring(0, 400));

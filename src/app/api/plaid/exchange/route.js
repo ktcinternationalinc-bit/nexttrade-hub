@@ -1,6 +1,7 @@
 import { authorizePlaidOperation, plaidJson, plaidError } from '../_auth';
 import { readBankJson } from '../../../../lib/bank-visibility';
 import { bankCompanyId, registeredBankCompany } from '../../../../lib/bank-company-directory';
+import { keepCopiesPrivate } from '../../../../lib/bank-private-copies'; // v55.83-AIV
 // Keep existing account IDs assigned. A new ID needs its own confirmed owner.
 
 const PLAID_BASE = {
@@ -106,6 +107,7 @@ export async function POST(req) {
           const storedAccounts = await supabase.from('plaid_accounts').upsert(accRows, { onConflict: 'plaid_account_id' });
           if (storedAccounts?.error) return plaidJson({ error: 'Account ownership could not be verified. No transactions were requested. Review this link before syncing.' }, { status: 409 });
           if (!bankOnly) {
+            await keepCopiesPrivate(supabase, accRows.map(a => a.plaid_account_id)); // v55.83-AIV: a new link of a private account starts private
             const lookup = await supabase.from('plaid_accounts').select('plaid_account_id,wave_business_id,excluded_wave_business_id').eq('connection_id',conn.id);
             if(lookup.error || !lookup.data)throw new Error('Could not confirm account owners.');
             const owners=new Map(lookup.data.map(a=>[a.plaid_account_id,a]));

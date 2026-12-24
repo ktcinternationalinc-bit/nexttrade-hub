@@ -9,6 +9,7 @@
 export var CRM_PERIODS = [
   { key: '7d', label: 'Last 7 days', days: 7 },
   { key: '30d', label: 'Last 30 days', days: 30 },
+  { key: '60d', label: 'Last 60 days', days: 60 },
   { key: '3m', label: 'Last 3 months', months: 3 },
   { key: '6m', label: 'Last 6 months', months: 6 },
   { key: '1y', label: 'Last 12 months', months: 12 },
@@ -26,6 +27,28 @@ export function periodStart(key, nowMs) {
   return d.toISOString();
 }
 export function inPeriod(iso, startIso) { return !!iso && String(iso) >= String(startIso); }
+
+// Group after filtering for the team member. Reversing the list changes only
+// the display order, never which activity is considered a customer's latest.
+export function activityByCustomer(events, order) {
+  var groups = new Map();
+  events.forEach(function (event) {
+    if (event.kind === 'deleted' || !event.cid) return;
+    var key = String(event.cid);
+    var group = groups.get(key);
+    if (!group) {
+      group = { latest: event, notes: 0, edits: 0 };
+      groups.set(key, group);
+    }
+    if (Date.parse(event.at) > Date.parse(group.latest.at)) group.latest = event;
+    if (event.kind === 'note') group.notes++;
+    else group.edits++;
+  });
+  return Array.from(groups.values()).sort(function (a, b) {
+    var diff = Date.parse(a.latest.at) - Date.parse(b.latest.at);
+    return (order === 'asc' ? diff : -diff) || String(a.latest.cid).localeCompare(String(b.latest.cid));
+  });
+}
 
 // clients added in the window, newest first; unknown dates never count
 export function addedIn(customers, startIso) {

@@ -28,9 +28,9 @@ console.log('RJ — CRM: date added, who added it, and every update, by period')
 var H = loadEsm(R('src/lib/crm-history.js'));
 var NOW = Date.parse('2026-11-09T10:00:00Z');
 
-// ── 1. the five periods
-ok('1a: exactly the periods asked for: 7 days, 30 days, 3 months, 6 months, 1 year — 30 days by default',
-  H.CRM_PERIODS.map(function (p) { return p.key; }).join() === '7d,30d,3m,6m,1y' && H.CRM_DEFAULT_PERIOD === '30d');
+// ── 1. the original five periods plus the requested 60-day team review
+ok('1a: 7 days, 30 days, 60 days, 3 months, 6 months, 1 year — 30 days by default',
+  H.CRM_PERIODS.map(function (p) { return p.key; }).join() === '7d,30d,60d,3m,6m,1y' && H.CRM_DEFAULT_PERIOD === '30d');
 ok('1b: period starts are right (7 days back, calendar months back)',
   H.periodStart('7d', NOW).substring(0, 10) === '2026-11-02' && H.periodStart('30d', NOW).substring(0, 10) === '2026-10-10' &&
   H.periodStart('3m', NOW).substring(0, 10) === '2026-08-09' && H.periodStart('6m', NOW).substring(0, 10) === '2026-05-09' && H.periodStart('1y', NOW).substring(0, 10) === '2025-11-09');
@@ -63,7 +63,8 @@ ok('2d: phone / email changes stay hidden from someone who may not see the clien
 // ── 3. on screen
 var P = R('src/components/CrmActivityPanel.jsx'); var T = R('src/components/CRMTab.jsx');
 ok('3a: "by default" — the Added & Updated panel sits at the top of the CRM list and opens expanded',
-  T.indexOf('<CrmActivityPanel customers={customers.filter(c => isAdmin || !c.restricted)}') > 0 && P.indexOf('var s4 = useState(true); var open = s4[0]') > 0 &&
+  T.indexOf('const visibleCustomers = useMemo(() => customers.filter(c => isAdmin || !c.restricted)') > 0 &&
+  T.indexOf('<CrmActivityPanel customers={visibleCustomers}') > 0 && P.indexOf('var s4 = useState(true); var open = s4[0]') > 0 &&
   T.indexOf('<CrmActivityPanel') < T.indexOf('{/* Pipeline Visual */}'));
 ok('3b: "who created it" — the added list shows date & time added, the client, ADDED BY, rep and stage; filter by the person who added',
   ['Date added', 'Added by', "{view === 'added' ? 'Added by ' : 'Updated by '}"].every(function (k) { return P.indexOf(k) > 0; }) && P.indexOf("c.created_by === who") > 0);

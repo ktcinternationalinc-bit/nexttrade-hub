@@ -18,6 +18,7 @@ import {useTransactionPages} from './TransactionPages';
 import BankAccountHistory from './BankAccountHistory';
 import StatementImport from './StatementImport'; // v55.83-QC — CSV import when Plaid can't get the history
 import { signInCards, linkStatus, newerLinkHolding, quietOlderLinkText, syncShortLine, isLive, accountLinkTag, linkNewestDate } from '../lib/bank-one-link'; // 5 Dec — one card per bank sign-in
+import { bankKeys, sectionsByBank, sortAccounts, isClosedAccount, linesComeFrom, CASH_KEY } from '../lib/bank-sections'; // v55.83-AIV — one section per bank
 import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 // These operational projections deliberately omit provider tokens and balances.
@@ -66,6 +67,11 @@ const BK_TD = { padding: '6px 8px', fontSize: 12, color: BK.ink, borderBottom: '
 const BK_TOPIC = { width: '100%', textAlign: 'left', background: 'none', border: 0, color: BK.ink, padding: '9px 2px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13 };
 const BK_TAB = (on, tone) => ({ background: on ? (tone === 'amber' ? BK.amber : BK.ink) : BK.panel2, color: on ? '#000000' : (tone === 'amber' ? BK.amber : BK.ink2), border: '1px solid ' + (on ? (tone === 'amber' ? BK.amber : BK.ink) : BK.line2), borderRadius: 2, padding: '5px 11px', fontSize: 12, fontWeight: 800, cursor: 'pointer' });
 const BK_SYNC = { background: 'none', color: BK.gold, border: '1px solid ' + BK.gold, borderRadius: 2, padding: '6px 11px', font: '800 12px Inter, system-ui, sans-serif', cursor: 'pointer' };
+// v55.83-AIV (Max, 23 Dec: one section per bank, aligned columns; on the phone two lines per account) — the same cells, two layouts
+const BK_ROWS_CSS = '.bkb-row{display:grid;grid-template-columns:minmax(150px,1.5fr) 64px 168px minmax(140px,1fr) 58px 92px 84px;column-gap:14px;align-items:center;padding:7px 12px;border-top:1px solid #303a46;font-size:13px;color:#fff}'
+  + '.bkb-head{padding:5px 12px;font-size:11px;font-weight:800;color:#8b97a6;text-transform:uppercase;letter-spacing:.05em}.bkb-r{text-align:right;font-variant-numeric:tabular-nums}.bkb-ph{display:none}.bkb-wide{grid-column:1 / -1;padding:8px 0 4px}'
+  + '@media(max-width:760px){.bkb-head{display:none}.bkb-row{grid-template-columns:56px minmax(0,1fr) auto;grid-template-areas:"m n d" "m s c" "m t g";column-gap:10px;row-gap:3px;padding:10px 12px;align-items:start}'
+  + '.bkb-n{grid-area:n}.bkb-m{grid-area:m;font-size:15px}.bkb-t{grid-area:t}.bkb-s{grid-area:s}.bkb-c{grid-area:c}.bkb-d{grid-area:d}.bkb-g{grid-area:g}.bkb-ph{display:inline}.bkb-t:empty,.bkb-g:empty{display:none}}';
 // "today 9:02 AM ET" for today, otherwise the ET date and time
 const lastPullWords = (iso) => {
   if (!iso) { return 'never'; }
@@ -90,7 +96,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   // 5 Dec (Max: "make it user friendly and clean and sharp") — a sync answer is ONE short line on the bank; the long explanation sits behind Details
   const [syncShort, setSyncShort] = useState('');
   // 5 Dec (Max: "I don't know how to sync anything") — ONE "Sync all banks" button; its answer is one line under the header
-  const [syncAll, setSyncAll] = useState(null); // { busy, at, n, ok, text }
+  const [syncAll, setSyncAll] = useState(null); // { busy, at, n, ok, text, sec } — sec: the one bank section it was pressed on (its answer shows there)
+  const [bankFold, setBankFold] = useState({}); // v55.83-AIV — { section key: true } = folded
+  const [mngOpen, setMngOpen] = useState({}); // v55.83-AIV — { account id: true } = its Manage row is open
   // 5 Dec (Max: "Put it under one heading ... where I can drill down") — Housekeeping and its topics start closed
   const [hkOpen, setHkOpen] = useState(false);
   const [hkTopic, setHkTopic] = useState({});
@@ -141,10 +149,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     privCall({ action: 'list' }).then(function (j) { if (j && j.ok) { var m = {}; (j.private || []).forEach(function (id) { m[id] = true; }); setPrivAcc(m); setPrivNote(j.setup_needed ? j.sql_hint : ''); } }).catch(function () {});
   }, [isSuperAdmin]); // eslint-disable-line
   const togglePrivate = (a) => {
-    var on = !privAcc[a.plaid_account_id];
+    var on = privateState(a) !== 'all'; // v55.83-AIV — the server marks every copy of the account (its statements and its bank link)
     if (!window.confirm(on ? 'Make account ··' + (a.mask || a.plaid_account_id) + ' PRIVATE? Its transactions will be hidden from everyone except you and people you give "Bank: See private accounts".' : 'Make account ··' + (a.mask || a.plaid_account_id) + ' visible to the team again?')) { return; }
     privCall({ action: 'set', plaid_account_id: a.plaid_account_id, private: on }).then(function (j) {
-      if (j && j.ok) { setPrivAcc(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = on; return n; }); putPrivMsg(a.plaid_account_id, { ok: true, text: on ? '✓ Now private — the team no longer sees its transactions.' : '✓ Visible to the team again.' }); }
+      if (j && j.ok) { setPrivAcc(function (p) { var n = Object.assign({}, p); [a.plaid_account_id].concat(j.copies || []).forEach(function (id) { n[id] = on; }); return n; }); putPrivMsg(a.plaid_account_id, { ok: true, text: on ? '✓ Now private — the team no longer sees its transactions.' : '✓ Visible to the team again.' }); }
       else { putPrivMsg(a.plaid_account_id, { ok: false, text: '⛔ Not changed: ' + ((j && j.error) || 'the server refused.') }); }
     }).catch(function (e) { putPrivMsg(a.plaid_account_id, { ok: false, text: '⛔ Not changed: ' + ((e && e.message) || 'could not reach the server.') }); });
     putPrivMsg(a.plaid_account_id, { ok: true, text: 'saving…' });
@@ -285,6 +293,16 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     try {
       const res = await fetch('/api/accounting/bank-write', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify({ action: 'assign_account_silo', connection_id:a.connection_id, initial_assignment:!a.wave_business_id, plaid_account_id: a.plaid_account_id, wave_business_id: bizId, user_id: (userProfile && userProfile.id) || null }) });
       const j = await res.json();
+      // v55.83-AIV — the same account kept from statements moves with it (one row on the screen, one company)
+      if (j && j.ok && a.wave_business_id) {
+        for (const id of statementCopies(a)) {
+          const copy = acctById[id];
+          const res2 = await fetch('/api/accounting/bank-write', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify({ action: 'assign_account_silo', connection_id: copy.connection_id, initial_assignment: false, plaid_account_id: id, wave_business_id: bizId, user_id: (userProfile && userProfile.id) || null }) });
+          const j2 = await res2.json();
+          if (!j2 || !j2.ok) { throw new Error('the bank link moved, but its statement lines did not: ' + ((j2 && j2.error) || 'unknown') + '. Press the button again.'); }
+          j.restamped = (j.restamped || 0) + (j2.restamped || 0);
+        }
+      }
       if (!j || !j.ok) { setError('Account assign failed: ' + ((j && j.error) || 'unknown')); }
       else { setNotice('Account ··' + (a.mask || a.plaid_account_id) + ' assigned to ' + bizLabel(bizId) + (j.assigned ? '. The next history check will import available dates.' : ' — ' + (j.restamped || 0) + ' transaction(s) restamped.')); await loadData(); }
     } catch (e) { setError('Account assign failed: ' + ((e && e.message) || e)); }
@@ -636,6 +654,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       if (Number(data.duplicates_removed) > 0) { msg += ' 🧹 ' + data.duplicates_removed + ' line(s) that arrived a second time through another connection of the same account were removed automatically (kept on file — “Check for duplicates” → removed list → Restore).'; }
       if (Number(data.duplicates_to_review) > 0) { msg += ' 🔍 ' + data.duplicates_to_review + ' possible duplicate(s) need a person — press “Check for duplicates”.'; }
       if (Number(data.manual_deduped) > 0) { msg += ' 🚩 ' + data.manual_deduped + ' duplicate(s) already on the Hub (CSV import or the earlier bank link) — ignored, nothing doubled.'; }
+      // v55.83-AIV — the statement and the bank link date the same payment one day apart
+      if (Number(data.one_day_apart) > 0) { msg += ' ' + data.one_day_apart + ' of them stood one day earlier or later on an uploaded statement.'; }
+      if (Number(data.same_amount_to_check) > 0) { msg += ' 🔍 ' + data.same_amount_to_check + ' new line(s) have the same amount as a statement line one day away, but other words. They were added; look at them under Housekeeping → Duplicate bank lines.'; }
       // v55.83-QB (Max, Nov 7 11:40: "where is the rest of the history... something
       // is not right") — a DEEP re-pull that comes back with Plaid total 0 for the
       // whole window is NOT "no recent activity": right after a connect/reconnect
@@ -656,12 +677,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
   // 5 Dec (Max: "I don't know how to sync anything") — Sync all banks: the same Sync as each card, for every live bank card of this company,
   // one after another; then ONE plain line: how many new lines, per bank, or the first problem. The per-card Sync buttons stay.
-  const syncAllBanks = async (targets) => {
+  const syncAllBanks = async (targets, sec) => {
     if (!targets || !targets.length || syncing || (syncAll && syncAll.busy)) { return; }
     const perBank = {}; const order = []; let total = 0; let okN = 0; let firstErr = ''; let waiting = '';
     for (let i = 0; i < targets.length; i++) {
       const c = targets[i]; const name = c.institution_name || 'Bank';
-      setSyncAll({ busy: true, at: i + 1, n: targets.length, text: 'Syncing ' + name + ' (' + (i + 1) + ' of ' + targets.length + ')…' });
+      setSyncAll({ sec: sec || null, busy: true, at: i + 1, n: targets.length, text: 'Syncing ' + name + ' (' + (i + 1) + ' of ' + targets.length + ')…' });
       const r = await syncTransactions(c.id, 0, false, true);
       if (perBank[name] == null) { perBank[name] = 0; order.push(name); }
       if (r && r.ok) { okN++; const nl = r.data && r.data.new_lines != null ? Number(r.data.new_lines) || 0 : 0; perBank[name] += nl; total += nl; }
@@ -674,7 +695,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (waiting) { text += ' ' + waiting; }
     if (firstErr) { text += (text ? ' ' : '') + 'Not synced — ' + firstErr; }
     text = text.trim();
-    setSyncAll({ busy: false, ok: !firstErr, text: text });
+    setSyncAll({ sec: sec || null, busy: false, ok: !firstErr, text: text });
   };
 
   // v55.83-GU/GX — in-tab quick-match REMOVED. The old /api/plaid/match route only
@@ -716,7 +737,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   // A connection is only FULLY superseded when ALL its accounts are aliases of a newer link — so a
   // genuinely DIFFERENT account in an older link is never hidden (the KI/KH institution-level risk).
   const connById = {}; connections.forEach(c => { connById[c.id] = c; });
-  const instOf = (c) => (c && (c.institution_id || c.institution_name || c.id)) || '?';
+  // v55.83-AIV — a bank is its NAME (a link's bank id is read through the names seen with it): PNC's link and PNC's statements are one bank
+  const bankKeyOf = bankKeys(connections.concat(archivedConns));
+  const instOf = (c) => bankKeyOf(c);
   const acctKey = (a) => JSON.stringify([accountCompany(a, connById[a.connection_id]), instOf(connById[a.connection_id]), a.mask || a.plaid_account_id]);
   const excludedAccountIds = new Set(plaidAccts.filter(a => accountIsUnlinked(a, connById[a.connection_id])).map(a => a.plaid_account_id));
   const keptRtmAccountIds = new Set(plaidAccts.filter(a =>
@@ -732,12 +755,18 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   // day its last good pull reached; a failed pull does not count — lib/bank-one-link signInCards), never the latest "last synced"
   // stamp: a pull that brings nothing still stamps that, which is how the silent KTC Chase link of 17 Nov kept being picked.
   const oneLink = signInCards(connections, linkedAccounts, transactions);
-  linkedAccounts.filter(a => activeConnIds[a.connection_id]).sort((a, b) => (oneLink.canonical[b.plaid_account_id] ? 1 : 0) - (oneLink.canonical[a.plaid_account_id] ? 1 : 0)).forEach(a => {
+  // v55.83-AIV — the row of an account that has both stands on the bank link; its statement copy is the second one
+  const keptByHand = (a) => connById[a.connection_id]?.status === 'manual';
+  linkedAccounts.filter(a => activeConnIds[a.connection_id]).sort((a, b) => (keptByHand(a) ? 1 : 0) - (keptByHand(b) ? 1 : 0)).sort((a, b) => (oneLink.canonical[b.plaid_account_id] ? 1 : 0) - (oneLink.canonical[a.plaid_account_id] ? 1 : 0)).forEach(a => {
     const k = acctKey(a);
     if (!aliasIdsByKey[k]) { aliasIdsByKey[k] = []; }
     aliasIdsByKey[k].push(a.plaid_account_id);
     if (canonicalByKey[k]) { supersededAcctIds[a.plaid_account_id] = true; } else { canonicalByKey[k] = a.plaid_account_id; }
   });
+  // v55.83-AIV — a statement copy of an account whose row stands on the bank link: { copy id: the row's id }. All its lines stay in view.
+  const stmtTwinOf = {}; linkedAccounts.forEach(a => { if (supersededAcctIds[a.plaid_account_id] && keptByHand(a)) { stmtTwinOf[a.plaid_account_id] = canonicalByKey[acctKey(a)]; } });
+  const statementCopies = (a) => Object.keys(stmtTwinOf).filter(id => stmtTwinOf[id] === a.plaid_account_id);
+  const privateState = (a) => { const ids = aliasIdsByKey[acctKey(a)] || [a.plaid_account_id]; const n = ids.filter(id => privAcc[id]).length; return !n ? '' : n === ids.length ? 'all' : 'some'; };
   const connHasCanonical = {}; linkedAccounts.forEach(a => { if (!supersededAcctIds[a.plaid_account_id]) { connHasCanonical[a.connection_id] = true; } });
   const supersededConnIds = {}; connections.forEach(c => { const has = linkedAccounts.some(a => a.connection_id === c.id); if (has && !connHasCanonical[c.id]) { supersededConnIds[c.id] = true; } });
   // newest posted date across ALL aliases of a real account (so the canonical row tells the true freshness).
@@ -747,6 +776,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const effAcctFilter = (function () {
     if (acctFilter === 'all') { return 'all'; }
     if (keptRtmAccountIds.has(acctFilter)) { return acctFilter; }
+    if (stmtTwinOf[acctFilter]) { return stmtTwinOf[acctFilter]; } // v55.83-AIV — picked by its statement copy: the one row holds both
     if (supersededAcctIds[acctFilter]) { return 'all'; }
     if (excludedAccountIds.has(acctFilter) || hiddenRtmAccountIds.has(acctFilter)) { return 'all'; }
     var _a = null; plaidAccts.forEach(function (x) { if (x.plaid_account_id === acctFilter) { _a = x; } });
@@ -790,6 +820,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const bankRows = oldLinkView.rows;
   const reconciledTxns = bankRows.map(t => {
     if (!t.account_id || !supersededAcctIds[t.account_id]) { return t; }
+    if (stmtTwinOf[t.account_id]) { return Object.assign({}, t, { account_id: stmtTwinOf[t.account_id] }); } // v55.83-AIV — statement lines: always shown, under the one row
     var dup = !!canonFp[txnFp(t)];
     if (dup && !t.matched_invoice_id) { reconHiddenDup++; return null; } // clean re-pulled duplicate → drop
     if (t.matched_invoice_id) { reconKeptMatched++; } else { reconKeptUnique++; }
@@ -867,6 +898,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   var cardsFor = function (list) { var seen = {}; var out = []; list.forEach(function (c) { var card = cardOf[c.id]; if (card && !seen[card.key]) { seen[card.key] = true; out.push(card); } }); return out; };
   var activeCards = cardsFor(thisSilo.concat(dupConns));
   var otherCards = cardsFor(otherSilo);
+  // v55.83-AIV (Max, 23 Dec: "why arent these going under their respective banks in separate sections") — one section per bank
+  var bankSections = sectionsByBank(activeCards, bankKeyOf);
 
   // the live links "Sync all banks" pulls: the live link of each bank card of this company (never an older, removed or statement-only link)
   const syncTargets = bankOnly ? extraLinks.filter(isLive) : activeCards.map(function (card) { return card.primary; }).filter(function (c) { return c && isLive(c) && !supersededConnIds[c.id] && (!!c.wave_business_id || acctsByConn(c).length > 0); });
@@ -990,7 +1023,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
             </tr>;
           })}</tbody></table>{cardReport.length===0 && <p>No connected credit cards.</p>}</div>}
       </details>}
-      {syncAll && (syncAll.busy || syncAll.text) && (
+      {syncAll && !syncAll.sec && (syncAll.busy || syncAll.text) && (
         <div role="status" style={{ ...BK_LINE, borderColor: syncAll.busy ? BK.line2 : syncAll.ok ? BK.green : BK.red, color: syncAll.busy ? BK.ink2 : syncAll.ok ? BK.green : BK.red }}>
           <span style={{ flex: 1 }}>{syncAll.text}</span>
           {!syncAll.busy && <button type="button" onClick={() => setSyncAll(null)} style={BK_LINK}>dismiss</button>}
@@ -1114,13 +1147,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
             <div key={i} style={{ marginTop: 6 }}>{a.name || a.type} ··{a.mask} · {a.iso_currency}</div>)}
         </div>)}
       </section> : <>
-      {/* 2. BANK CARDS — 5 Dec (Max: "This is such a spaghetti mess ... make it user friendly and clean and sharp"). ONE card per bank
-          sign-in: links of the same bank whose accounts share a last 4 are one card, and each account is shown once, from the link that
-          really receives its lines (lib/bank-one-link signInCards). Card header: bank, one status word, newest line, one Sync button.
-          One clean row per account. Everything long (sync details, link notes, duplicate accounts, older links) sits behind a small ▸,
+      {/* 2. BANKS — v55.83-AIV (Max, 23 Dec: "why arent these going under their respective banks in separate sections"). ONE section per
+          bank: its sign-ins and the accounts kept from statements together, every account once, in aligned columns (lib/bank-sections).
+          Inside, as since 5 Dec, links of the same bank whose accounts share a last 4 are one sign-in, and each account is shown from the
+          link that really receives its lines (lib/bank-one-link signInCards). Heading: bank, accounts, one status word, newest line, Sync. Everything long (sync details, link notes, duplicate accounts, older links) sits behind a small ▸,
           collapsed. Display only: every line stays where it is, and every button is still there, one click deeper. */}
       <div data-testid="bank-sign-ins" style={{ marginTop: 12, color: BK.ink }}>
-        {siloSel === 'RTM_BOOKS' && <h3 style={{ font: '800 11px Inter, system-ui, sans-serif', color: BK.ink3, margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>RTM bank accounts</h3>}
+        <style dangerouslySetInnerHTML={{ __html: BK_ROWS_CSS }} />
 
         {connections.length === 0 ? (
           <div className="text-center py-6" style={{ color: BK.ink3 }}>
@@ -1178,7 +1211,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
               </>
             );
           };
-          var accountRow = function (a, c) {
+          // v55.83-AIV — one account, one row, the same columns in every bank. a = the copy the row stands on (the bank link when there is one)
+          var accountRow = function (a, c, mode) {
             var nm = a.name || a.official_name || (a.subtype ? (String(a.subtype).charAt(0).toUpperCase() + String(a.subtype).slice(1)) : 'Account');
             var cnt = reconciledTxns.filter(function (t) { return t.account_id === a.plaid_account_id; }).length;
             var oldCnt = reconciledTxns.filter(function (t) { return t._oldLink && t.account_id === a.plaid_account_id; }).length; // GM 4 Dec — included in cnt, shown apart
@@ -1186,133 +1220,184 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
             // 5 Dec (GM: Max read "Behind 26 days" as out of sync) — a quiet account is not a broken one: the row shows its last line in plain
             // grey; a warning tag shows only when the LINK itself is not pulling, failed, or needs a new sign-in (lib/bank-one-link accountLinkTag)
             var linkTag = accountLinkTag(c, { now: Date.now(), fmtDate: function (x) { return fmtET(x, 'date'); }, linkNewest: linkNewestDate(c, transactions.filter(function (t) { return t.connection_id === c.id; })) });
+            var from = linesComeFrom(aliasIdsByKey[acctKey(a)] || [a.plaid_account_id], isLive(c), transactions);
+            var priv = privateState(a);
+            var closed = isClosedAccount(a);
+            if (closed) { nm = nm.replace(/\s*[([]?\bclosed\b[)\]]?\s*/i, ' ').trim() || nm; } // the tag says it
+            var cash = instOf(c) === CASH_KEY;
+            var mayManage = canManageLinks && effSilo(a, c) === activeBiz;
+            var open = mayManage && mngOpen[a.plaid_account_id] === true;
             return (
-              <div key={a.plaid_account_id} className="flex items-center justify-between gap-2 flex-wrap" style={{ borderTop: '1px solid ' + BK.line, padding: '7px 2px' }}>
-                <div style={{ fontSize: 13, color: BK.ink }}>
-                  <span style={{ fontWeight: 700 }}>{nm}</span>{a.mask ? <span style={{ fontFamily: 'ui-monospace, monospace', color: BK.ink2 }}> ··{a.mask}</span> : null}
-                  <span style={BK_TAG.company}>{bizLabel(effSilo(a, c))}</span>
-                  {privAcc[a.plaid_account_id] && <span style={BK_TAG.red}>Private</span>}
-                  {privMsg[a.plaid_account_id] && <span className="ml-2 text-[11px] font-bold" style={{ color: privMsg[a.plaid_account_id].ok ? BK.green : BK.red }}>{privMsg[a.plaid_account_id].text}</span>}
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span style={{ fontSize: 12, color: BK.ink3 }}>{cnt + ' line' + (cnt === 1 ? '' : 's') + (newestD ? (' · last line ' + newestD) : ' · no lines yet')}</span>
+              <div key={a.plaid_account_id} data-account-row={a.mask || ''} className="bkb-row" style={closed ? { color: BK.ink2 } : undefined}>
+                <span className="bkb-n" style={{ fontWeight: 700 }}>{nm}{mode === 'other' && <span style={BK_TAG.company}>{bizLabel(effSilo(a, c))}</span>}</span>
+                <span className="bkb-m" style={{ fontFamily: 'ui-monospace, monospace', fontWeight: 700, color: BK.ink }}>{a.mask && !cash ? '··' + a.mask : '—'}</span>
+                <span className="bkb-t">{(priv || closed || linkTag || oldCnt > 0) ? <span className="flex items-center gap-1 flex-wrap">
+                  {priv === 'all' && <span style={{ ...BK_TAG.red, marginLeft: 0 }}>Private</span>}
+                  {priv === 'some' && <span style={BK_TAG.amber} title="This account is in the Hub twice (its statements and its bank link) and only one of the two is private. Press Manage, then Make private: it covers both.">Partly private</span>}
+                  {closed && <span style={{ ...BK_STATUS.muted, padding: '1px 6px' }}>Closed</span>}
                   {linkTag && <span data-link-tag={linkTag.tone} style={linkTag.tone === 'red' ? { ...BK_TAG.red, marginLeft: 0 } : BK_TAG.amber} title={linkTag.title}>{linkTag.text}</span>}
                   {oldCnt > 0 && <button type="button" onClick={function () { setAcctFilter(a.plaid_account_id); setView('oldlink'); }} title="These lines still sit on a removed bank link for this account. They already count in the reports. Click to list them." style={BK_TAG.amberBtn}>{oldCnt} on an old link</button>}
-                  {canManageLinks && effSilo(a,c)===activeBiz && <details style={{ fontSize: 11 }}>
-                    <summary style={BK_SUMMARY}>Manage</summary>
-                    <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 4 }}>
-                      {isSuperAdmin && <button type="button" onClick={function () { togglePrivate(a); }} title={privNote || 'Only you (and people you give “Bank: See private accounts”) see a private account’s transactions'} style={privAcc[a.plaid_account_id] ? BK_BTN.red : BK_BTN.plain}>{privAcc[a.plaid_account_id] ? '🔒 Private' : 'Make private'}</button>}
-                      <select value={acctAssignSel[a.plaid_account_id] || a.wave_business_id || ''} onChange={function (e) { var v = e.target.value; setAcctAssignSel(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = v; return n; }); }} style={BK_SELECT} title="Move this account and its transactions to another company">
-                        <option value="">— company —</option>
-                        {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : '')}</option>; })}
-                      </select>
-                      <button onClick={function () { var bizId = acctAssignSel[a.plaid_account_id] || a.wave_business_id; if (!bizId) { setError('Choose a company for this account.'); return; } if (window.confirm('Move account ··' + (a.mask || a.plaid_account_id) + ' to ' + bizLabel(bizId) + ' and re-tag its ' + cnt + ' transaction(s)?')) { assignAccount(a); } }} disabled={assigning} style={BK_BTN.amber} title="Move this account to the chosen company and re-tag its existing transactions">{assigning ? '…' : 'Move account to this company'}</button>
-                      {unlinkAccountButton(a, c)}
-                    </div>
-                  </details>}
-                </div>
+                </span> : null}</span>
+                <span className="bkb-s" style={{ fontSize: 12, color: BK.ink2 }}>{cash ? 'Typed by hand' : from}</span>
+                <span className="bkb-c bkb-r" style={{ fontSize: 12, color: BK.ink2 }}>{cnt}<span className="bkb-ph">{cnt === 1 ? ' line' : ' lines'}</span></span>
+                <span className="bkb-d bkb-r" style={{ fontSize: 12, color: BK.ink }}>{newestD || 'no lines yet'}</span>
+                <span className="bkb-g bkb-r">{mayManage ? <button type="button" aria-expanded={open} onClick={function () { setMngOpen(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = !open; return n; }); }} style={BK_SUMMARY_BTN}>{'Manage ' + (open ? '▾' : '▸')}</button> : null}</span>
+                {privMsg[a.plaid_account_id] && <div className="bkb-wide" style={{ fontSize: 12, fontWeight: 700, color: privMsg[a.plaid_account_id].ok ? BK.green : BK.red }}>{privMsg[a.plaid_account_id].text}</div>}
+                {open && <div className="bkb-wide flex items-center gap-1 flex-wrap">
+                  <button type="button" onClick={function () { viewAccountHistory(a.plaid_account_id); }} style={BK_BTN.plain}>Show its lines</button>
+                  {isSuperAdmin && <button type="button" onClick={function () { togglePrivate(a); }} title={privNote || 'Only you (and people you give “Bank: See private accounts”) see a private account’s transactions'} style={priv === 'all' ? BK_BTN.red : BK_BTN.plain}>{priv === 'all' ? '🔒 Private' : 'Make private'}</button>}
+                  <select value={acctAssignSel[a.plaid_account_id] || a.wave_business_id || ''} onChange={function (e) { var v = e.target.value; setAcctAssignSel(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = v; return n; }); }} style={BK_SELECT} title="Move this account and its transactions to another company">
+                    <option value="">— company —</option>
+                    {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : '')}</option>; })}
+                  </select>
+                  <button onClick={function () { var bizId = acctAssignSel[a.plaid_account_id] || a.wave_business_id; if (!bizId) { setError('Choose a company for this account.'); return; } if (window.confirm('Move account ··' + (a.mask || a.plaid_account_id) + ' to ' + bizLabel(bizId) + ' and re-tag its ' + cnt + ' transaction(s)?')) { assignAccount(a); } }} disabled={assigning} style={BK_BTN.amber} title="Move this account to the chosen company and re-tag its existing transactions">{assigning ? '…' : 'Move account to this company'}</button>
+                  {unlinkAccountButton(a, c)}
+                </div>}
               </div>
             );
           };
-          // ONE card per bank sign-in. `c` = the card's live link (the one that receives the lines).
-          var renderConnCard = function (c, dimmed, mode) {
-            var card = cardOf[c.id] || { key: 'card:' + c.id, institution_name: c.institution_name || 'Bank', primary: c, links: [c], older: [] };
+          // what one sign-in (card) holds for this area: its rows, its older copies, its newest line and its status word
+          var signIn = function (card, mode) {
+            var c = card.primary;
             var scopes = card.links.map(function (l) { return { l: l, s: linkScope(l, mode) }; });
             var rows = []; var dupRows = [];
             scopes.forEach(function (x) { x.s.accts.forEach(function (a) { rows.push({ a: a, c: x.l }); }); x.s.duplicateAccounts.forEach(function (a) { dupRows.push({ a: a, c: x.l }); }); });
             var cardNewest = ''; rows.forEach(function (r) { var d = newestForKey(acctKey(r.a)); if (d > cardNewest) { cardNewest = d; } });
             if (!cardNewest && c.last_successful_posted_date) { cardNewest = String(c.last_successful_posted_date).slice(0, 10); }
             var st = linkStatus(c, cardNewest || null, { now: nowMs });
-            var older = card.older.filter(function (o) { return mode === 'other' ? connHasOther(o) : connHasActive(o); });
-            var anyCompanyAccounts = scopes.some(function (x) { return x.s.companyAccounts.length > 0; });
+            return { card: card, c: c, rows: rows, dupRows: dupRows, newest: cardNewest, st: st,
+              older: card.older.filter(function (o) { return mode === 'other' ? connHasOther(o) : connHasActive(o); }),
+              anyCompanyAccounts: scopes.some(function (x) { return x.s.companyAccounts.length > 0; }), shared: scopes.some(function (x) { return isSharedLink(x.l); }) };
+          };
+          var WORSE = { reconnect: 0, failed: 1, partial: 2, waiting: 3 };
+          // the long part of one sign-in: its own dates and notes, Reconnect, Re-pull, Delete, duplicate accounts, older links
+          var signInDetails = function (si, several, mode) {
+            var c = si.c, st = si.st, older = si.older, dupRows = si.dupRows;
             return (
-              <div key={card.key} style={{ background: dimmed ? BK.panel2 : BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '10px 12px' }}>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span style={{ font: '800 15px Inter, system-ui, sans-serif', color: BK.ink }}>{card.institution_name}</span>
-                  <span style={BK_STATUS[st.tone] || BK_STATUS.muted}>{st.word}</span>
-                  <span style={{ fontSize: 12, color: BK.ink2 }}>Newest line: <b style={{ color: BK.ink }}>{cardNewest || 'none yet'}</b></span>
-                  <span style={{ flex: 1 }} />
-                  {canManageLinks && (st.key === 'reconnect' || st.key === 'failed') && (
-                    <button type="button" onClick={() => reconnectBank(c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.red}>Reconnect</button>
+              <div key={si.card.key} style={several ? { borderTop: '1px solid ' + BK.line, padding: '8px 0' } : { padding: '4px 0' }}>
+                {several && <div className="flex items-center gap-2 flex-wrap" style={{ marginBottom: 4 }}><b style={{ color: BK.ink }}>{'Sign-in of ' + (si.rows.map(function (r) { return '··' + (r.a.mask || '?'); }).join(' ') || 'this bank')}</b><span style={BK_STATUS[st.tone] || BK_STATUS.muted}>{st.word}</span></div>}
+                <div>{'Connected ' + fmtDay(c.created_at) + ' · last pull ' + (c.last_synced ? fmtET(c.last_synced, 'datetime') : 'never') + ' · link ' + (c.status || 'unknown')}</div>
+                {linkNotes(c, null)}
+                <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 6 }}>
+                  {several && <button type="button" onClick={() => syncTransactions(c.id)} disabled={syncing || assigning} style={BK_BTN.plain}>{syncing && syncConn === c.id ? '⏳ Syncing…' : '🔄 Sync this sign-in'}</button>}
+                  {canManageLinks && (several || (st.key !== 'reconnect' && st.key !== 'failed')) && <button type="button" onClick={() => reconnectBank(c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.plain}>Reconnect</button>}
+                  {canViewAllAccounts && (
+                    <button onClick={() => { var s = backfillStartDate(); var e = new Date().toISOString().split('T')[0]; if (window.confirm('Re-pull history for ' + (c.institution_name || 'this bank') + '?\n\nBrings in lines from ' + s + ' to ' + e + ' (window: ' + backfillLabel() + ', change it under Housekeeping → Re-pull older history).\n\nSafe to repeat: existing lines and matches are kept, nothing is doubled.')) { syncTransactions(c.id, 0, true); } }} disabled={syncing} title="Bring in older history from the window chosen under Housekeeping → Re-pull older history. Safe to repeat." style={BK_BTN.plain}>
+                      ⏬ Re-pull history
+                    </button>
                   )}
-                  <button onClick={() => syncTransactions(c.id)} disabled={syncing || assigning} title="Bring in new lines for this bank (forward from the last date the Hub has)." style={BK_SYNC}>
-                    {syncing ? '⏳ Syncing…' : '🔄 Sync new transactions'}
-                  </button>
+                  {!isSharedLink(c) && deleteLinkButton(c)}
                 </div>
-                {scopes.some(x=>isSharedLink(x.l)) && <div style={{...BK_MSG.amber,marginTop:8}}>Shared login · Each account stays with its assigned company. Keep other companies’ accounts selected at the bank.</div>}
-                {syncAnswer(c)}
-                {!anyCompanyAccounts ? (
-                  <div style={{ ...BK_MSG.amber, marginTop: 8 }}>Account details pending — click “Sync new transactions” to pull account names &amp; masks.</div>
-                ) : (
-                  <div style={{ marginTop: 8 }}>{rows.map(function (r) { return accountRow(r.a, r.c); })}</div>
+                {canManageLinks && dupRows.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontWeight: 700, color: BK.ink }}>Duplicate accounts ({dupRows.length})</div>
+                    <div style={{ color: BK.ink3 }}>Older copies of the accounts above, on an older link. Their lines are already shown above, never twice.</div>
+                    {dupRows.map(r => <div key={r.a.plaid_account_id} className="flex items-center justify-between gap-2 py-1">
+                      <span>{(r.a.name || 'Account') + (r.a.mask ? ' ··' + r.a.mask : '') + ' · link connected ' + fmtDay(r.c.created_at)}</span>
+                      {unlinkAccountButton(r.a, r.c)}
+                    </div>)}
+                  </div>
                 )}
-                <div className="flex items-start gap-4 flex-wrap" style={{ marginTop: 6 }}>
-                  <details style={{ fontSize: 12, color: BK.ink2 }}>
-                    <summary style={BK_SUMMARY}>Details</summary>
+                {older.length > 0 && (
+                  <details style={{ fontSize: 12, color: BK.ink2, marginTop: 8 }}>
+                    <summary style={BK_SUMMARY}>{'Older links (' + older.length + ')'}</summary>
                     <div style={{ marginTop: 6 }}>
-                      <div>{'Connected ' + fmtDay(c.created_at) + ' · last pull ' + (c.last_synced ? fmtET(c.last_synced, 'datetime') : 'never') + ' · link ' + (c.status || 'unknown')}</div>
-                      {linkNotes(c, null)}
-                      <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 6 }}>
-                        {canManageLinks && st.key !== 'reconnect' && st.key !== 'failed' && <button type="button" onClick={() => reconnectBank(c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.plain}>Reconnect</button>}
-                        {canViewAllAccounts && (
-                          <button onClick={() => { var s = backfillStartDate(); var e = new Date().toISOString().split('T')[0]; if (window.confirm('Re-pull history for ' + (c.institution_name || 'this bank') + '?\n\nBrings in lines from ' + s + ' to ' + e + ' (window: ' + backfillLabel() + ', change it under Housekeeping → Re-pull older history).\n\nSafe to repeat: existing lines and matches are kept, nothing is doubled.')) { syncTransactions(c.id, 0, true); } }} disabled={syncing} title="Bring in older history from the window chosen under Housekeeping → Re-pull older history. Safe to repeat." style={BK_BTN.plain}>
-                            ⏬ Re-pull history
-                          </button>
-                        )}
-                        {!isSharedLink(c) && deleteLinkButton(c)}
-                      </div>
-                      {canManageLinks && dupRows.length > 0 && (
-                        <div style={{ marginTop: 8 }}>
-                          <div style={{ fontWeight: 700, color: BK.ink }}>Duplicate accounts ({dupRows.length})</div>
-                          <div style={{ color: BK.ink3 }}>Older copies of the accounts above, on an older link. Their lines are already shown above, never twice.</div>
-                          {dupRows.map(r => <div key={r.a.plaid_account_id} className="flex items-center justify-between gap-2 py-1">
-                            <span>{(r.a.name || 'Account') + (r.a.mask ? ' ··' + r.a.mask : '') + ' · link connected ' + fmtDay(r.c.created_at)}</span>
-                            {unlinkAccountButton(r.a, r.c)}
-                          </div>)}
-                        </div>
-                      )}
+                      {older.map(function (o) {
+                        var replacedBy = newerLinkHolding(o, connections, linkedAccounts);
+                        var os = linkScope(o, mode);
+                        var ost = linkStatus(o, null, { now: nowMs, replacedBy: replacedBy });
+                        return (
+                          <div key={o.id} style={{ borderTop: '1px solid ' + BK.line, padding: '7px 0' }}>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span style={{ fontWeight: 700, color: BK.ink }}>{'Connected ' + fmtDay(o.created_at)}</span>
+                              <span style={BK_STATUS[ost.tone] || BK_STATUS.muted}>{ost.word}</span>
+                              <span>{'last pull ' + (o.last_synced ? fmtET(o.last_synced, 'datetime') : 'never') + (os.companyAccounts.length ? ' · accounts ··' + os.companyAccounts.map(a => a.mask || '?').join(' ··') : '')}</span>
+                            </div>
+                            {replacedBy && <div style={{ marginTop: 4, color: BK.ink2 }}>{quietOlderLinkText(replacedBy, fmtDay)}</div>}
+                            {linkNotes(o, replacedBy)}
+                            {syncAnswer(o)}
+                            <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 4 }}>
+                              <button onClick={() => syncTransactions(o.id)} disabled={syncing || assigning} style={BK_BTN.plain}>{syncing && syncConn === o.id ? '⏳ Syncing…' : '🔄 Sync this link'}</button>
+                              {canManageLinks && !replacedBy && <button type="button" onClick={() => reconnectBank(o)} disabled={syncing || assigning} style={BK_BTN.plain}>Reconnect</button>}
+                              {!isSharedLink(o) && deleteLinkButton(o)}
+                              {os.companyAccounts.map(a => <span key={a.plaid_account_id} className="flex items-center gap-1">{unlinkAccountButton(a, o)}</span>)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div style={{ marginTop: 4, color: BK.ink3 }}>Removing an older link safely (its matched lines moved first) is done under Housekeeping → “Duplicate bank links”.</div>
                     </div>
                   </details>
-                  {older.length > 0 && (
-                    <details style={{ fontSize: 12, color: BK.ink2 }}>
-                      <summary style={BK_SUMMARY}>{'Older links (' + older.length + ')'}</summary>
-                      <div style={{ marginTop: 6 }}>
-                        {older.map(function (o) {
-                          var replacedBy = newerLinkHolding(o, connections, linkedAccounts);
-                          var os = linkScope(o, mode);
-                          var oNewest = ''; os.companyAccounts.forEach(function (a) { var d = newestForKey(acctKey(a)); if (d > oNewest) { oNewest = d; } });
-                          var ost = linkStatus(o, null, { now: nowMs, replacedBy: replacedBy });
-                          return (
-                            <div key={o.id} style={{ borderTop: '1px solid ' + BK.line, padding: '7px 0' }}>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span style={{ fontWeight: 700, color: BK.ink }}>{'Connected ' + fmtDay(o.created_at)}</span>
-                                <span style={BK_STATUS[ost.tone] || BK_STATUS.muted}>{ost.word}</span>
-                                <span>{'last pull ' + (o.last_synced ? fmtET(o.last_synced, 'datetime') : 'never') + (os.companyAccounts.length ? ' · accounts ··' + os.companyAccounts.map(a => a.mask || '?').join(' ··') : '')}</span>
-                              </div>
-                              {replacedBy && <div style={{ marginTop: 4, color: BK.ink2 }}>{quietOlderLinkText(replacedBy, fmtDay)}</div>}
-                              {linkNotes(o, replacedBy)}
-                              {syncAnswer(o)}
-                              <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 4 }}>
-                                <button onClick={() => syncTransactions(o.id)} disabled={syncing || assigning} style={BK_BTN.plain}>{syncing && syncConn === o.id ? '⏳ Syncing…' : '🔄 Sync this link'}</button>
-                                {canManageLinks && !replacedBy && <button type="button" onClick={() => reconnectBank(o)} disabled={syncing || assigning} style={BK_BTN.plain}>Reconnect</button>}
-                                {!isSharedLink(o) && deleteLinkButton(o)}
-                                {os.companyAccounts.map(a => <span key={a.plaid_account_id} className="flex items-center gap-1">{unlinkAccountButton(a, o)}</span>)}
-                              </div>
-                            </div>
-                          );
-                        })}
-                        <div style={{ marginTop: 4, color: BK.ink3 }}>Removing an older link safely (its matched lines moved first) is done under Housekeeping → “Duplicate bank links”.</div>
-                      </div>
-                    </details>
-                  )}
-                </div>
+                )}
               </div>
             );
           };
+          // ONE section per bank: its sign-ins and its accounts kept from statements
+          var renderBankSection = function (sec, dimmed, mode) {
+            var live = sec.live.map(function (card) { return signIn(card, mode); });
+            var kept = sec.kept.map(function (card) { return signIn(card, mode); });
+            var rows = []; live.concat(kept).forEach(function (si) { rows = rows.concat(si.rows); });
+            var newest = ''; live.concat(kept).forEach(function (si) { if (si.newest > newest) { newest = si.newest; } });
+            var worst = live.slice().sort(function (x, y) { return (WORSE[x.st.key] === undefined ? 9 : WORSE[x.st.key]) - (WORSE[y.st.key] === undefined ? 9 : WORSE[y.st.key]); })[0];
+            var st = worst ? worst.st : { key: 'kept', word: 'Kept by hand', tone: 'muted' };
+            var broken = live.filter(function (si) { return si.st.key === 'reconnect' || si.st.key === 'failed'; });
+            var c = live.length ? live[0].c : null;
+            var foldKey = mode + '|' + sec.key; var folded = bankFold[foldKey] === true;
+            var several = live.length > 1;
+            var pending = live.filter(function (si) { return !si.anyCompanyAccounts; });
+            return (
+              <section key={foldKey} data-bank-section={sec.key} aria-label={sec.label} style={{ background: dimmed ? BK.panel2 : BK.panel, border: '1px solid ' + BK.line2, borderRadius: 2 }}>
+                <div className="flex items-center gap-2 flex-wrap" style={{ padding: '10px 12px', background: BK.panel2, borderBottom: '1px solid ' + BK.line2 }}>
+                  <button type="button" aria-expanded={!folded} onClick={function () { setBankFold(function (p) { var n = Object.assign({}, p); n[foldKey] = !folded; return n; }); }} title={folded ? 'Show the accounts of this bank' : 'Hide the accounts of this bank'}
+                    style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: BK.ink, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 800, width: 12 }}>{folded ? '▸' : '▾'}</span>
+                    <span style={{ font: '800 16px Inter, system-ui, sans-serif', color: BK.ink }}>{sec.label}</span>
+                  </button>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: BK.ink2 }}>{rows.length + ' account' + (rows.length === 1 ? '' : 's')}</span>
+                  <span style={BK_STATUS[st.tone] || BK_STATUS.muted}>{st.word}</span>
+                  <span style={{ fontSize: 12, color: BK.ink2 }}>Newest line: <b style={{ color: BK.ink }}>{newest || 'none yet'}</b></span>
+                  <span style={{ flex: 1 }} />
+                  {canManageLinks && broken.map(function (si) { return (
+                    <button key={si.c.id} type="button" onClick={() => reconnectBank(si.c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.red}>{'Reconnect' + (several ? ' ' + si.rows.map(function (r) { return '··' + (r.a.mask || '?'); }).join(' ') : '')}</button>
+                  ); })}
+                  {live.length > 0 && <button onClick={() => { if (several) { syncAllBanks(live.map(function (si) { return si.c; }), foldKey); } else { syncTransactions(c.id); } }} disabled={syncing || assigning || !!(syncAll && syncAll.busy)} title="Bring in new lines for this bank (forward from the last date the Hub has)." style={BK_SYNC}>
+                    {syncing ? '⏳ Syncing…' : '🔄 Sync new transactions'}
+                  </button>}
+                </div>
+                {live.some(function (si) { return si.shared; }) && <div style={{...BK_MSG.amber,margin:'8px 12px'}}>Shared login · Each account stays with its assigned company. Keep other companies’ accounts selected at the bank.</div>}
+                {syncAll && syncAll.sec === foldKey && (syncAll.busy || syncAll.text) && <div role="status" style={{ ...(syncAll.busy || syncAll.ok ? BK_MSG.green : BK_MSG.red), margin: '8px 12px' }}>{syncAll.text}</div>}
+                <div style={{ padding: '0 12px' }}>{live.map(function (si) { return <div key={si.c.id}>{syncAnswer(si.c)}</div>; })}</div>
+                {pending.map(function (si) { return <div key={si.c.id} style={{ ...BK_MSG.amber, margin: '8px 12px' }}>Account details pending — click “Sync new transactions” to pull account names &amp; masks.</div>; })}
+                {!folded && <>
+                  {rows.length > 0 && <div className="bkb-row bkb-head" style={{ borderTop: 0 }}>
+                    <span>Account</span><span>Ends in</span><span /><span>Lines come from</span><span className="bkb-r">Lines</span><span className="bkb-r">Last line</span><span />
+                  </div>}
+                  {sortAccounts(rows).map(function (r) { return accountRow(r.a, r.c, mode); })}
+                  {(live.length > 0 || canManageLinks) && <details style={{ fontSize: 12, color: BK.ink2, padding: '8px 12px', borderTop: '1px solid ' + BK.line }}>
+                    <summary style={BK_SUMMARY}>Details</summary>
+                    <div style={{ marginTop: 4 }}>
+                      {live.map(function (si) { return signInDetails(si, several, mode); })}
+                      {kept.length > 0 && <div style={{ marginTop: 6 }}>
+                        <div style={{ fontWeight: 700, color: BK.ink }}>{(sec.cash ? 'Kept by hand' : 'Accounts kept from statements') + ' (' + kept.length + ')'}</div>
+                        {kept.map(function (si) { return si.rows.concat(si.dupRows).map(function (r) { return (
+                          <div key={r.a.plaid_account_id} className="flex items-center justify-between gap-2 flex-wrap" style={{ borderTop: '1px solid ' + BK.line, padding: '5px 0' }}>
+                            <span>{(r.a.name || 'Account') + (r.a.mask && !sec.cash ? ' ··' + r.a.mask : '') + ' · added ' + fmtDay(r.c.created_at) + (stmtTwinOf[r.a.plaid_account_id] ? ' · shown above in one row with the bank link' : '')}</span>
+                            {!isSharedLink(r.c) && deleteLinkButton(r.c)}
+                          </div>
+                        ); }); })}
+                      </div>}
+                    </div>
+                  </details>}
+                </>}
+              </section>
+            );
+          };
+          var nAccounts = 0; activeCards.forEach(function (card) { nAccounts += signIn(card, 'active').rows.length; });
+          var howMany = ' · ' + bankSections.length + ' bank' + (bankSections.length === 1 ? '' : 's') + ' · ' + nAccounts + ' account' + (nAccounts === 1 ? '' : 's');
           return (
             <div className="space-y-3">
-              {activeBiz !== 'RTM_BOOKS' && <div style={{ fontSize: 11, fontWeight: 800, color: BK.ink3, letterSpacing: '0.06em', textTransform: 'uppercase' }}>Bank accounts for {bizLabel(activeBiz)}</div>}
-              {activeCards.length === 0 ? <div style={{ fontSize: 12, color: BK.ink3 }}>No bank accounts for this company yet. Press “+ Connect bank” at the top (choose this company), or use “Manage” on an account of another company.</div> : activeCards.map(function (card) { var c = card.primary; return renderConnCard(c, false, 'active'); })}
+              <h3 style={{ font: '800 12px Inter, system-ui, sans-serif', color: BK.ink2, margin: 0, letterSpacing: '0.06em', textTransform: 'uppercase' }}>{activeBiz === 'RTM_BOOKS' ? 'RTM bank accounts' : <>Bank accounts for {bizLabel(activeBiz)}</>}{activeCards.length > 0 && howMany}</h3>
+              {activeCards.length === 0 ? <div style={{ fontSize: 12, color: BK.ink3 }}>No bank accounts for this company yet. Press “+ Connect bank” at the top (choose this company), or use “Manage” on an account of another company.</div> : bankSections.map(function (sec) { return renderBankSection(sec, false, 'active'); })}
               {activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo.length > 0 && (
                 <div style={{ borderTop: '1px solid ' + BK.line, paddingTop: 8 }}>
                   <button onClick={() => setShowOtherSilos(!showOtherSilos)} style={BK_SUMMARY_BTN}>
@@ -1321,7 +1406,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   {showOtherSilos && (
                     <div className="space-y-3 mt-2">
                       <div style={{ fontSize: 11, color: BK.ink3 }}>These accounts belong to other companies. Check the company name on each account before you change anything.</div>
-                      {otherCards.map(function (card) { var c = card.primary; return renderConnCard(c, true, 'other'); })}
+                      {sectionsByBank(otherCards, bankKeyOf).map(function (sec) { return renderBankSection(sec, true, 'other'); })}
                     </div>
                   )}
                 </div>
@@ -1472,7 +1557,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       {/* 5. FILTERS (they change only what you see, never what is pulled) */}
       {transactions.length > 0 && (
         <div id="bank-transaction-filters" className="flex items-center gap-2 flex-wrap" style={{ marginTop: 12, background: BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '8px 10px' }}>
-          <select value={acctFilter} onChange={e => setAcctFilter(e.target.value)} style={BK_SELECT} title="Show only transactions for one bank account">
+          <select value={effAcctFilter} onChange={e => setAcctFilter(e.target.value)} style={BK_SELECT} title="Show only transactions for one bank account">
             {canViewAllAccounts && <option value="all">All accounts</option>}
             {(function () {
               // v55.83-GI — only list accounts present in THIS silo's (already-scoped) transactions,

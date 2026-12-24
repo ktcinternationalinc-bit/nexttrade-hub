@@ -33,6 +33,7 @@ function match(r, f) {
   if (f[0] === 'gte') { return v != null && String(v) >= String(f[2]); }
   if (f[0] === 'lte') { return v != null && String(v) <= String(f[2]); }
   if (f[0] === 'in') { return f[2].map(String).indexOf(String(v)) >= 0; }
+  if (f[0] === 'not_like') { return v != null && !match(r, ['like', f[1], f[2]]); } // 23 Dec 2026 (AIV): as the database does, an empty value is not returned
   if (f[0] === 'not_is') { return f[2] === null ? !(v === null || v === undefined) : v !== f[2]; }
   if (f[0] === 'like' || f[0] === 'ilike') { var re = new RegExp('^' + String(f[2]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', f[0] === 'ilike' ? 'i' : ''); return re.test(String(v == null ? '' : v)); }
   if (f[0] === 'or') {

@@ -91,7 +91,7 @@ var notes = [
 ];
 function screen(view, who, lookup) {
   var detail = view === 'detail';
-  state = detail ? [history, true, ''] : ['30d', view, who, true, history, notes, true, ''];
+  state = detail ? [history, true, ''] : ['30d', view, who, true, history, notes, true, '', '', { rows: [], incomplete: false }, false, 0, 'desc'];
   var props = { customers: [customer], client: customer, users: users, canSeeContact: function () { return false; } };
   return render(React.createElement(components.CrmPeopleContext.Provider, { value: { map: lookup } },
     React.createElement(detail ? components.CrmClientHistory : components.default, props)));

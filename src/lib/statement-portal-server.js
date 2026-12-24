@@ -1011,6 +1011,7 @@ async function compareLinesAction(who, body, target) {
   // the bank feed of this account (pending and duplicate lines are never counted)
   var feed = [];
   var ids = (acc.feed_ids || []).filter(function (x) { return !!x; });
+  out.bank_available = ids.length > 0;
   out.can_add_line = !!(ids.length === 1 && s.status === 'open' && sr.rights.reconcile &&
     sr.rights.upload && !bankCompanyId(co) && (!acc.currency || acc.currency === 'USD') && who.canImport);
   if (target && out.can_add_line) { target.id = ids[0]; target.revision = Number(s.revision); }

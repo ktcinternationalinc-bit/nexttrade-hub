@@ -44,6 +44,52 @@ const pdf = {periodFrom:statement.period_from,periodTo:statement.period_to,kind:
 const bank = {...fee,source:'feed',id:'fee'};
 const ledger = {company:'ktc',source:'wave',hub:[],hub_opening:87941,bank_lines:[bank],
   cross:[bank],cross_from:'2025-11-03',can_reconcile_wave:true,can_fix:true};
+test('a linked open account starts on the bank side even when the archive looks closer',()=>{
+  const v=ui.statementComparison(d,pdf,{...ledger,hub:[bank],hub_opening:47941,bank_available:true,bank_lines:[]});
+  assert.equal(v.j.bank_view,true);
+  assert.equal(v.alternate.c.status,'agrees');
+  assert.equal(v.c.counts.missing,1);
+});
+test('specific edits require bank evidence and an unchanged editable target',()=>{
+  const choices=[{amount:-1199},{date:'2026-01-09'},{amount:1200}];
+  for (const changes of choices){
+    const line={...bank,...changes,in_period:true};
+    const cm={...ui.statementComparison(d,pdf,{source:'feed',hub:[line]}),read:pdf};
+    const map=new Map([[line.id,line]]);
+    const items=diagnose(cm.c,{source:'feed'});
+    const x=items.find(i=>i.directionCheck||['date_off','amount_off'].includes(i.kind));
+    assert.ok(x,JSON.stringify(changes));
+    const offer=ui.statementOffer(x,d,cm,map,false);
+    assert.equal(offer.body.minor,fee.amount);assert.equal(offer.body.day,fee.date);
+    assert.equal(offer.body.expected_minor,line.amount);
+    assert.equal(ui.statementOffer(x,d,cm,new Map(),false),null);
+    assert.equal(ui.statementOffer(x,d,{...cm,read:{...pdf,unread:1}},map,false),null);
+    assert.equal(ui.statementOffer(x,{...d,statement:{...statement,status:'reconciled'}},cm,map,false),null);
+    assert.equal(ui.statementOffer(x,{...d,lines:[{...bank,id:'other'}]},cm,map,false),null);
+  }
+});
+test('never select the first of several possible opposite-direction corrections',()=>{
+  const refunds=[{...bank,amount:1200},{...bank,id:'second',amount:1200}];
+  for (const [lines,hub] of [[[fee],refunds],[[fee,fee],refunds.slice(0,1)]]) {
+    const c=ui.statementComparison(d,{...pdf,lines,closing:pdf.opening-1200*lines.length},{source:'feed',hub}).c;
+    const missing=diagnose(c,{source:'feed',canAdd:true}).filter(x=>x.kind==='missing');
+    assert.equal(missing.length,lines.length);
+    for(const x of missing){
+      assert.equal(x.editTarget,undefined);assert.equal(x.directionCheck,undefined);
+      assert.equal(x.suggest.action,'none');assert.match(x.why,/More than one/);
+    }
+  }
+});
+test('a duplicate removal requires a retained entry on the actual statement date',()=>{
+  for (const day of ['09','02']) {
+    const rows=[{...bank,date:'2026-01-'+day,in_period:true},{...bank,id:'second',date:day==='02'?'2026-01-03':'2026-01-10',in_period:true}];
+    const detail={...d,lines:rows};
+    const cm={...ui.statementComparison(detail,pdf,{source:'feed',hub:rows}),read:pdf};
+    const offers=diagnose(cm.c,{source:'feed'}).map(x=>ui.statementOffer(x,detail,cm,new Map(rows.map(r=>[r.id,r])),false)).filter(Boolean);
+    assert.equal(offers.length,day==='02'?1:0);
+    if(offers.length)assert.equal(offers[0].body.line_id,'second');
+  }
+});
 test('bank side wins when it matches. Preserve the $412 Wave discrepancy separately',()=>{
   const v=ui.statementComparison(d,pdf,ledger);
   assert.equal(v.c.status,'agrees');
