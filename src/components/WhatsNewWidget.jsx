@@ -38,6 +38,11 @@ export const BUILD_HISTORY = [
     'You can record why you reviewed a difference. If the figures change, the warning comes back. Reviewing a difference leaves invoices and payments unchanged.',
     'في الفاتورة الأمريكية، اختار مين بيدفع النقل البري ومين بيدفع الشحن. في قائمة العمل تقدر تقارن التقدير بالفاتورة والمبلغ المدفوع وتسجّل سبب المراجعة.',
   ] },
+  { version: 'v55.83-AIS', date: '2026-12-24', label: 'Work grades: your score for the day, 0 to 10', items: [
+    { superAdminOnly: true, text: 'Admin → Attendance & Idle Time → Work grades → Rate the day: give anybody a score from 0 to 10. No score, or 5, changes nothing. Lower takes points off the whole grade, higher adds points. You can add a note that only you see, and change a score later. Every change is kept.' },
+    { superAdminOnly: true, text: 'Your score counts strongly, good or bad: each step from 5 moves that day’s whole grade by up to 25 points. A 3 takes up to 50 points off the day, 8.3 off a six-day week and 1.9 off a 26-workday month. A 7 adds the same. It is counted after the four parts, so Attendance, Productivity, Efficiency and Quality still show the work itself. The grade stays between 0 and 100. Report cards leave the score out until you tick it. A score for a team member does not touch the manager’s own grade.' },
+    { superAdminOnly: true, text: 'How. The score is saved as before, (score − 5) × 5, and counts five times (scoreStrength in work-quality.js); supabase/work-day-score.sql widens one check. The five earlier buttons keep their meaning: Very bad is 1, Bad is 3, Nothing is 5, Good is 6, Great is 7.' },
+  ] },
   { version: 'v55.83-AIP', date: '2026-12-23', label: 'New alerts for work that is still not done', items: [
     'The owner of the company can now make alerts himself: when something happens (a load date is typed, an order ships, a bill is entered) and something is still not done after some hours, the Hub tells the people he picked. When nobody opens it, it goes on to the next person.',
     'If you get one, press it: it opens that order. Finish the work and it does not go on to anybody else.',

@@ -1,5 +1,5 @@
-import { combine, labels, rounded, scoreChecks } from './work-grades';
-import { qualityPeriod, qualityStart, qualityWeights } from './work-quality';
+import { labels, rounded, scoreChecks, scoredGrade } from './work-grades';
+import { qualityPeriod, qualityStart } from './work-quality';
 import { activityShares, minuteET, percentage, targetSeconds } from './supervisor-time';
 
 const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit'});
@@ -30,8 +30,7 @@ export function dailyLines(person,work,today) {
       delete scores.timely;
       scores.quality=quality.score;
     }
-    let {coverage,overall}=combine(scores,quality ? qualityWeights : undefined);
-    if(quality?.adjustment && overall!=null) overall=rounded(Math.min(100,Math.max(0,overall+quality.adjustment)));
+    const {coverage,overall}=scoredGrade(scores,quality);
     const shares=activityShares(r?.active,r?.idle);
     const line={
       'Date ET':date,Status:status,'First login ET':t?.overnight?'Already signed in':first!=null?clock.format(first):null,

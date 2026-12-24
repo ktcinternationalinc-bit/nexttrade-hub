@@ -14,7 +14,14 @@ export const okayScore=85;
 export const priorityDays={critical:1,high:3,medium:5,low:10};
 export const mistakeCost={bill_reopened:5,invoice_reopened:10,check_failed:5};
 export const minimumChecks=5;
-export const ratingChoices=[[10,'Great'],[5,'Good'],[0,'Nothing'],[-10,'Bad'],[-20,'Very bad']];
+// The manager's score for one person on one day, 0 to 10. No score, or 5, changes nothing.
+// Saved as (score - 5) x 5. The owner wants a score he takes the time to give to count five times as much:
+// every step away from 5 moves that day's whole grade by 25 points.
+export const scoreStrength=5;
+export const gradeMove=points=>points*scoreStrength;
+export const scoreOf=points=>points/5+5;
+export const pointsOf=score=>(score-5)*5;
+export const isDayPoints=points=>Number.isInteger(points) && Math.abs(points)<=25 && points%5===0;
 
 const HOUR=3600000;
 const wall=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',hourCycle:'h23',
@@ -426,5 +433,5 @@ export function qualityPeriod(q,from,to,workdays=0) {
   const ratings=(q.ratings||[]).filter(r=>r.points && inside(r.date,from,to));
   const total=ratings.reduce((sum,r)=>sum+r.points,0);
   return {score:points,weight,parts,lines,examples,good,bad,ticketDays:tickets.length,ticketList,
-    ratings,adjustment:ratings.length ? total/Math.max(ratings.length,workdays) : 0};
+    ratings,adjustment:ratings.length ? gradeMove(total)/Math.max(ratings.length,workdays) : 0};
 }

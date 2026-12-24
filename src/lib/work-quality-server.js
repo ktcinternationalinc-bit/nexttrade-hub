@@ -1,6 +1,6 @@
 // Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 14, 2026.
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
-import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords } from './work-quality';
+import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords, isDayPoints } from './work-quality';
 import { startingHistory, taskList, ruleOn, checkRule, newTaskKey, warehouseKind } from './work-tasks';
 import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
@@ -560,7 +560,7 @@ export async function saveTask(db,person,body,now=Date.now()) {
 export async function saveRating(db,person,body,now=Date.now()) {
   const {member,day,points}=body, note=typeof body.note==='string' ? body.note.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim() : '';
   if(!uuid.test(member??'') || !/^\d{4}-\d\d-\d\d$/.test(day??'') || day<qualityStart || day>etDay(now)) return refuse(400,'Choose a person and a day from '+startWords+' to today.');
-  if(![-20,-10,0,5,10].includes(points)) return refuse(400,'Choose Great, Good, Nothing, Bad or Very bad.');
+  if(!isDayPoints(points)) return refuse(400,'Choose a score from 0 to 10.');
   if(note.length>500) return refuse(400,'The note can have up to 500 characters.');
   const user=await db.from('users').select('id').eq('active',true).eq('id',member).maybeSingle();
   if(user.error) throw user.error;

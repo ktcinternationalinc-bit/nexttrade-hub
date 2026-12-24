@@ -1,5 +1,5 @@
-import { shift, rolloutDate, targetSeconds, excusedDay } from './supervisor-time';
-import { qualityPeriod, qualityWeights, isSunday } from './work-quality';
+import { shift, rolloutDate, targetSeconds, excusedDay, dayOff } from './supervisor-time';
+import { qualityPeriod, qualityWeights } from './work-quality';
 
 export const weights = { attendance:35, productivity:30, efficiency:20, quality:5, timely:10 };
 export const names = { attendance:'Attendance & activity', productivity:'Productivity', efficiency:'Efficiency',
@@ -48,6 +48,13 @@ export function combine(scores,shares=weights) {
   }
   return { coverage, overall:coverage>0
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
+}
+// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is a quarter
+// of the grade and stops at 0 and 100, so most of a strong score would be lost there. The grade itself stays between 0 and 100.
+export function scoredGrade(scores,quality) {
+  const plain=combine(scores,quality ? qualityWeights : weights);
+  if(!quality?.adjustment || plain.overall==null) return plain;
+  return {...plain,beforeRating:plain.overall,overall:rounded(Math.min(100,Math.max(0,plain.overall+quality.adjustment)))};
 }
 function median(list) {
   if (!list.length) return null;
@@ -266,7 +273,7 @@ function dayProductivity(d,prior,meanCredit,peer,complete) {
 // The days a person was expected in a period. The owner's daily rating moves one day, so it is spread over these.
 function scheduledDays(member,from,to) {
   let count=0;
-  for(let date=from;date && date<=to;date=shift(date,1)) if(!isSunday(date) && !excusedDay(member,date)) count++;
+  for(let date=from;date && date<=to;date=shift(date,1)) if(!dayOff(member,date)) count++;
   return count;
 }
 
@@ -359,11 +366,7 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
     scores.quality=quality.score;
     sample.quality=quality;
   }
-  const result=combine(scores,quality ? qualityWeights : weights);
-  if(quality?.adjustment && result.overall!=null) {
-    result.beforeRating=result.overall;
-    result.overall=rounded(Math.min(100,Math.max(0,result.overall+quality.adjustment)));
-  }
+  const result=scoredGrade(scores,quality);
   return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
     ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
     complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||

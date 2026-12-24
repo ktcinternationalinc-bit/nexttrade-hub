@@ -114,7 +114,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   const sums=card=>{ near(card.lowered.reduce((s,l)=>s+l.cost,0),100-card.grade,'what lowered it',.35); near(card.parts.reduce((s,x)=>s+x.earned,0),card.grade,'points earned',.25); near(card.parts.reduce((s,x)=>s+x.weight,0),100,'weights',.15);
     for(const l of card.lowered) { const sum=l.examples.reduce((s,e)=>s+e.cost,0); assert.ok(sum<=l.cost+.06*l.examples.length+.1,l.area+' '+sum+' of '+l.cost); } };
   const card=buildCard(row,person,{period,tasks:facts.tasks});
-  sums(card); assert.equal(card.grade,row.beforeRating,'without the rating'); assert.deepEqual(card.ratings,[]); assert.ok(!/never shown|private words|Ben|Cam/.test(JSON.stringify(card)));
+  sums(card); assert.equal(card.grade,row.beforeRating,'without the rating'); assert.ok(Math.abs(card.parts.find(x=>x.key==='quality').score-row.sample.quality.score)<=.05 && row.scores.quality===row.sample.quality.score,'Quality on the card is the work itself'); assert.deepEqual(card.ratings,[]); assert.ok(!/never shown|private words|Ben|Cam/.test(JSON.stringify(card)));
   assert.match(card.lowered.find(l=>l.area==='Tickets').examples[0].text,/^T-9: \d+ workdays past its due date \(Tue, Dec 1\), no update for \d+ workdays$/); assert.match(card.next[0],/^Close or update T-9\. It loses points every workday\.$/); const paper=card.lowered.find(l=>l.area==='Invoice and client documents');
   assert.match(paper.examples[0].text,/^Order 1009-41: Due Dec 25, 8:30 AM\. Finished Dec 26, 2:30 PM$/); assert.equal(paper.examples[0].line,'invoice_docs|o41'); assert.match(paper.note,/your share is 70%/);
   assert.ok(card.next.some(t=>t.startsWith('Weekly yard photos: Press Done in My tasks')) && card.next.length<=5); assert.ok(/^Mon, Dec 14: started at 10:05 AM, finished at 4:10 PM, 6\.0 hours logged instead of 8$/.test(card.lowered.find(l=>l.area==='Attendance').examples.find(e=>e.text.includes('Dec 14')).text));
@@ -124,6 +124,12 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   // the manager's card keeps the 80/20 rule
   const boss={...row,id:'m',overall:row.beforeRating,beforeRating:undefined}; addManagement([boss,{...row,id:'t'}],{id:'m',team:['t']});
   const lead=buildCard(boss,person,{period}); near(lead.grade,.8*lead.team.own+.2*lead.team.score,'80/20',.11);
+  // a manager with a score of their own: the card says what it did to the grade at the top, 80% of the personal move
+  const chief={...row,id:'m2',overall:80,beforeRating:100,management:{personal:80,score:50}}, shown=buildCard(chief,person,{period,showRating:true}), hidden=buildCard(chief,person,{period});
+  assert.equal(shown.grade,74); assert.equal(hidden.grade,90); assert.equal(shown.rated,-16); assert.equal(shown.team.own,80); assert.equal(hidden.rated,0); assert.deepEqual(hidden.ratings,[]);
+  // two scores that cancel each other
+  const even=buildCard({...row,beforeRating:undefined,sample:{...row.sample,quality:{...row.sample.quality,adjustment:0,ratings:[{date:'2026-12-22',points:-10},{date:'2026-12-23',points:10}]}}},person,{period,showRating:true});
+  assert.equal(even.rated,0); assert.equal(even.ratings.length,2); assert.equal(even.grade,row.overall);
   // what is saved is only what a card may hold
   assert.deepEqual(cleanCard({...card,secret:'x',grade:950,parts:[{...card.parts[0],note:'x'}]}).grade,100); assert.ok(!('secret' in cleanCard({...card,secret:'x'})));
   assert.equal(cleanCard({...card,from:'x'}),null); assert.equal(cleanCard(null),null); assert.equal(cleanCard({...card,name:'<img onerror=1>'}).name,'img onerror=1');

@@ -112,12 +112,13 @@ const advice={
 };
 
 // p = one row of the grade screen (workReport, and addManagement for the manager). tasks = the owner's list, for the advice.
-// showRating = the owner allows the person to see the daily rating. If not, the card shows the grade without it, so the numbers add up.
+// showRating = the owner allows the person to see the manager's score of each day. If not, the card shows the grade without it, so the numbers add up.
 export function buildCard(p,person,{period,tasks=[],showRating=false}) {
+  // The parts and the lost points are always the work itself. The manager's score is one sentence of its own.
   const q=p.sample.quality, shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(p.scores[k]));
   const ownBase=p.management?.personal??p.overall, own=!showRating && p.beforeRating!=null ? p.beforeRating : ownBase;
   const team=p.management?.score!=null ? p.management.score : null;
-  const final=own==null ? null : rounded(team==null ? own : (80*own+20*team)/100);
+  const mixed=n=>n==null ? null : rounded(team==null ? n : (80*n+20*team)/100), final=mixed(own);
   const total=keys.reduce((sum,k)=>sum+shares[k],0);
   const parts=keys.map(k=>{
     const weight=100*shares[k]/total;
@@ -156,7 +157,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   }
   const ratings=showRating ? (q?.ratings||[]).map(r=>({date:r.date,points:r.points})) : [];
   return cleanCard({person:p.id,name:p.name,kind:period.kind,title:period.name,from:period.from,to:period.to,grade:final,parts,lowered,helped,next,
-    team:team==null || own==null ? null : {score:team,own:rounded(own)},ratings,rated:ratings.length ? rounded(p.overall==null ? 0 : ownBase-p.beforeRating) : 0});
+    team:team==null || own==null ? null : {score:team,own:rounded(own)},ratings,rated:ratings.length && final!=null && p.beforeRating!=null ? rounded(final-mixed(p.beforeRating)) : 0});
 }
 
 const words=(value,limit)=>typeof value==='string' ? value.replace(/[\u0000-\u001f\u007f<>]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit) : '';
@@ -183,7 +184,7 @@ export function cleanCard(raw) {
       examples:apart(list(l?.examples,80).map(e=>({...(words(e?.line,160) ? {line:words(e.line,160)} : {}),text:words(e?.text,240),cost:number(e?.cost)})),'text')})),'area'),
     helped:list(raw.helped,20).map(t=>words(t,200)).filter(Boolean),next:list(raw.next,8).map(t=>words(t,300)).filter(Boolean),
     team:raw.team ? {score:number(raw.team.score),own:number(raw.team.own)} : null,
-    ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-20,10)})),rated:number(raw.rated,-100,100)??0};
+    ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-25,25)})),rated:number(raw.rated,-100,100)??0};
   return card.name && card.title && card.parts.length ? card : null;
 }
 // Every sentence of a card a person can disagree with, and the piece of work behind it.

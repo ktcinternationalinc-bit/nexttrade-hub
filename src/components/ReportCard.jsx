@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react';
 import { grade } from '../lib/work-grades';
 import { sentenceOf } from '../lib/work-cards';
+import { scoreOf } from '../lib/work-quality';
 
 const ink='#14202e', quiet='#44546a', rule='1px solid #c9d3de';
 const tones={A:'#0b6b3a',B:'#0b6b3a',C:'#8a5a00',D:'#a03a10',F:'#a31515'};
@@ -74,7 +75,7 @@ export default function ReportCard({card,note='',version=1,disagree,children}) {
       <table style={{borderCollapse:'collapse',width:'100%'}}><thead><tr>{['Part','Score','Letter','Points you earned'].map((h,i)=><th key={h} style={{...(i?cell:first),background:'#fff'}}><span style={{color:quiet,fontWeight:650}}>{h}</span></th>)}</tr></thead>
         <tbody>{card.parts.map(x=><tr key={x.key}><td style={first}><b>{x.name}</b></td><td style={cell}>{points(x.score)}</td><td style={{...cell,color:tones[grade(x.score)],fontWeight:750}}>{grade(x.score)}</td><td style={cell}>{points(x.earned)} of {Number.isInteger(x.weight)?x.weight:points(x.weight)}</td></tr>)}</tbody></table>
       {card.team && <p style={{margin:'8px 0 0'}}>Your own work is {points(card.team.own)} and counts for 80%. The results of the team you manage are {points(card.team.score)} and count for 20%.</p>}
-      {card.ratings.length>0 && <p style={{margin:'8px 0 0'}}>Rating of your days: {card.ratings.map(r=>day(r.date).replace(/, \d{4}$/,'')+' '+(r.points>0?'+':'−')+Math.abs(r.points)).join(', ')}. This moved your grade by {card.rated>=0?'+':'−'}{points(Math.abs(card.rated))}.</p>}
+      {card.ratings.length>0 && <p style={{margin:'8px 0 0'}}>Your manager’s score for the day: {card.ratings.map(r=>day(r.date).replace(/, \d{4}$/,'')+', '+scoreOf(r.points)+' of 10').join(' · ')}. 5 is normal. {card.rated ? 'This moved your grade by '+(card.rated>0?'+':'−')+points(Math.abs(card.rated))+'.' : 'This did not change your grade.'}</p>}
       {card.helped.length>0 && <><h3 style={head}>What helped your grade</h3><ul style={{margin:0,paddingLeft:20,listStyle:'disc'}}>{card.helped.map((t,i)=><li key={i}>{t}</li>)}</ul></>}
       <h3 style={head}>What lowered your grade{total ? ': '+points(total)+' points' : ''}</h3>
       {!card.lowered.length && <p style={{margin:0}}>Nothing. Every part is full.</p>}
