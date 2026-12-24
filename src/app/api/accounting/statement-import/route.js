@@ -25,6 +25,9 @@ import crypto from 'crypto';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { accountTwins } from '../../../../lib/account-twins-server'; // v55.83-QS
+import { pairAcrossDays, markAnswered, onePerPayment, shiftDay, dayOf } from '../../../../lib/bank-same-line'; // v55.83-AIV
+import { pairKey } from '../../../../lib/duplicate-detect'; // v55.83-AIV
+import { oneTargetPerAccount } from '../../../../lib/bank-sections'; // v55.83-AIV
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { companyById } from '../../../../lib/companies'; // v55.83-TW
 import { autoMatchSentWires } from '../../../../lib/wire-auto-match'; // v55.83-RZ
@@ -58,7 +61,7 @@ export async function POST(req) {
       var accs = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id, excluded_wave_business_id');
       if (accs.error?.code === '42703') accs = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id');
       if (accs.error) { return NextResponse.json({ ok: false, error: accs.error.message }, { status: 400 }); }
-      var conns = await d.from('bank_connections').select('id, institution_name, status, wave_business_id');
+      var conns = await d.from('bank_connections').select('id, institution_id, institution_name, status, wave_business_id, created_at');
       if (conns.error) return NextResponse.json({ ok: false, error: conns.error.message }, { status: 400 });
       var cMap = {}; ((conns.data) || []).forEach(function (c) { cMap[c.id] = c; });
       var out = (accs.data || []).filter(function (a) {
@@ -70,7 +73,11 @@ export async function POST(req) {
           institution: c.institution_name || '(bank)', connection_status: c.status || '',
           wave_business_id: a.wave_business_id || c.wave_business_id || null };
       }).filter(function (a) { return !!a.wave_business_id && !/^bc_/.test(a.wave_business_id) && (!body.company_scope || a.wave_business_id === body.company_scope); });
-      return NextResponse.json({ ok: true, accounts: out });
+      // v55.83-AIV — an account that is here twice (its statements and its bank link) is ONE choice. A private copy is the one that is
+      // used, so its lines stay hidden; which accounts are private is never sent to the screen.
+      var privT = await d.from('plaid_accounts').select('plaid_account_id').eq('is_private', true);
+      if (privT.error && !/is_private/.test(String(privT.error.message || ''))) { return NextResponse.json({ ok: false, error: privT.error.message }, { status: 400 }); }
+      return NextResponse.json({ ok: true, accounts: oneTargetPerAccount(out, conns.data || [], accs.data || [], (privT.data || []).map(function (p) { return p.plaid_account_id; })) });
     }
 
     // v55.83-QS (Max, Nov 8 01:00: "i need to be able to add a csv file for
@@ -163,7 +170,7 @@ export async function POST(req) {
         else if (!nm) { why = 'row ' + (i0 + 1) + ': empty description'; }
         if (why) { bad++; if (badWhy.length < 5) { badWhy.push(why); } return; }
         var altsIn = Array.isArray(r0.alts) ? r0.alts.slice(0, 20).map(function (a0) { return normDesc(String(a0 || '').substring(0, 120)); }).filter(Boolean) : [];
-        good.push({ date: dt, direction: dir, amount_abs: amt, name: nm, alts: altsIn, check_number: String(r0.check_number || '').trim() || null });
+        good.push({ date: dt, direction: dir, amount_abs: amt, name: nm, alts: altsIn, check_number: String(r0.check_number || '').trim() || null, two_payments: r0.two_payments === true });
       });
       if (!good.length) { return NextResponse.json({ ok: false, error: 'Every row failed validation. ' + badWhy.join(' · ') }, { status: 400 }); }
 
@@ -188,18 +195,19 @@ export async function POST(req) {
       // v55.83-RC — PAGED (a single request stops at 1,000 rows, so a big
       // re-import used to miss earlier lines and create duplicates), and rows
       // with no review status are no longer dropped from the comparison.
+      // v55.83-AIV — one day more on each side: some banks date the link line the day after the statement
       var exRows = [];
       for (var pgE = 0; pgE < 40; pgE++) {
         var exP = await d.from('bank_transactions')
-          .select('id, date, posted_date, amount_abs, direction, name, plaid_transaction_id, review_status, bank_source')
-          .in('account_id', twinsI[target] || [target]).eq('wave_business_id', silo).gte('date', minD).lte('date', maxD)
+          .select('id, account_id, date, posted_date, amount_abs, direction, name, check_number, iso_currency, pending, plaid_transaction_id, review_status, bank_source')
+          .in('account_id', twinsI[target] || [target]).eq('wave_business_id', silo).gte('date', shiftDay(minD, -1)).lte('date', shiftDay(maxD, 1))
           .order('id', { ascending: true }).range(pgE * 1000, pgE * 1000 + 999);
         if (exP.error) { return NextResponse.json({ ok: false, error: exP.error.message }, { status: 400 }); }
         exRows = exRows.concat(exP.data || []);
         if (!exP.data || exP.data.length < 1000) { break; }
       }
       exRows = exRows.filter(function (t0) { return t0.review_status !== 'duplicate'; });
-      var manualCount = {}; var plaidCount = {};
+      var manualCount = {};
       var manualByBase = {}; // v55.83-RC — earlier imports by date|amount|direction (for description repair)
       exRows.forEach(function (t0) {
         var base0 = (t0.posted_date || t0.date) + '|' + r2(t0.amount_abs).toFixed(2) + '|' + t0.direction;
@@ -207,7 +215,6 @@ export async function POST(req) {
           var k0 = base0 + '|' + normDesc(t0.name); manualCount[k0] = (manualCount[k0] || 0) + 1;
           (manualByBase[base0] = manualByBase[base0] || []).push(t0);
         }
-        else { plaidCount[base0] = (plaidCount[base0] || 0) + 1; }
       });
       // v55.83-RC (Max, Nov 8 13:59: "when you do an import for a bank you need
       // to include the transaction description. if i import the same file
@@ -218,10 +225,12 @@ export async function POST(req) {
       // description is repaired in place (one stored line per file line, its
       // category, matches and review untouched). Pass 3 — Plaid already
       // pulled it: kept. Only what is left is new.
-      var usedPlaid = {}; var insCount = {}; var toInsert = []; var skippedExisting = 0;
+      var insCount = {}; var toInsert = []; var skippedExisting = 0; var skippedOneDay = 0; var toCheck = [];
       var manualByKey = {}; var usedRow = {};
       Object.keys(manualByBase).forEach(function (b0) { manualByBase[b0].forEach(function (t1) { var k1 = b0 + '|' + normDesc(t1.name); (manualByKey[k1] = manualByKey[k1] || []).push(t1); }); });
       var leftover = [];
+      // a line a person just called a payment of its own waits until the others have found their stored line
+      good = good.filter(function (g) { return !g.two_payments; }).concat(good.filter(function (g) { return g.two_payments; }));
       good.forEach(function (g) { // pass 1 — same line, same words
         var k = g.date + '|' + g.amount_abs.toFixed(2) + '|' + g.direction + '|' + normDesc(g.name);
         var hit = (manualByKey[k] || []).filter(function (t1) { return !usedRow[t1.id]; })[0];
@@ -246,11 +255,29 @@ export async function POST(req) {
         }
         leftover2.push(g);
       });
-      var formatConflicts = [];
-      leftover2.forEach(function (g) {
+      // Pass 3 — the bank link already brought it in: the same day (whatever the words, as before), or one day apart with the same
+      // words (v55.83-AIV; lib/bank-same-line.js). The same amount one day apart with OTHER words is asked, never dropped.
+      function moneyOf(t0) { return r2(t0.amount_abs).toFixed(2) + '|' + t0.direction; }
+      function stored0(t0, i0) { return { id: 's' + i0, key: moneyOf(t0), day: dayOf(t0.posted_date || t0.date), row: t0, near: t0.pending !== true && (t0.iso_currency || 'USD') === 'USD' }; }
+      function fromStatement(t0) { return /^manual-/.test(String(t0.plaid_transaction_id || '')); }
+      var linkLines = onePerPayment(exRows.filter(function (t0) { return !fromStatement(t0); }).map(stored0), function () { return false; });
+      markAnswered(linkLines, exRows.filter(fromStatement).map(stored0));
+      // The bank link shows nothing before its first line. A line of that first day may be the statement's line of the day before, or a
+      // payment of its own whose twin the link never saw: a person says which.
+      if (linkLines.length) {
+        var firstL = await d.from('bank_transactions').select('date, posted_date').in('account_id', twinsI[target] || [target]).eq('wave_business_id', silo)
+          .not('plaid_transaction_id', 'like', 'manual-%').order('date', { ascending: true }).limit(1);
+        if (firstL.error) { return NextResponse.json({ ok: false, error: firstL.error.message }, { status: 400 }); }
+        var linkStart = firstL.data && firstL.data[0] ? dayOf(firstL.data[0].posted_date || firstL.data[0].date) : '';
+        linkLines.forEach(function (x0) { if (x0.near === true && x0.day <= linkStart) { x0.near = 'ask'; } });
+      }
+      var answers = pairAcrossDays(leftover2.map(function (g, i0) { return { id: 'r' + i0, key: moneyOf(g), day: g.date, row: g }; }), linkLines, null, 'statement');
+      var formatConflicts = []; var answered = [];
+      leftover2.forEach(function (g, gi) {
         var nk = g.date + '|' + g.amount_abs.toFixed(2) + '|' + g.direction;
         var k = nk + '|' + normDesc(g.name);
-        if ((usedPlaid[nk] || 0) < (plaidCount[nk] || 0)) { usedPlaid[nk] = (usedPlaid[nk] || 0) + 1; skippedExisting++; return; } // Plaid already pulled it (wording differs, money matches)
+        var ans = answers['r' + gi];
+        if (ans && ans.verdict === 'same') { skippedExisting++; if (ans.gap === 1) { skippedOneDay++; } return; } // the bank link already pulled it
         // PDF and CSV descriptions can differ even for the same bank entry.
         // Keep both records untouched when the date/amount match is inconclusive.
         var ambiguous = (manualByBase[nk] || []).some(function (stored) {
@@ -260,9 +287,14 @@ export async function POST(req) {
           if (formatConflicts.length < 5) { formatConflicts.push(g.date + ' · $' + g.amount_abs.toFixed(2) + (g.direction === 'out' ? ' out' : ' in')); }
           return;
         }
+        if (ans && ans.verdict === 'check' && !g.two_payments) {
+          toCheck.push({ date: g.date, name: g.name, direction: g.direction, amount_abs: g.amount_abs, check_number: g.check_number, hub_date: ans.stored.day, hub_name: ans.stored.row.name || '' });
+          return;
+        }
         insCount[k] = (insCount[k] || 0) + 1;
         var occ = (manualCount[k] || 0) + insCount[k]; // deterministic + collision-free vs existing manual ids
         var mid = 'manual-' + crypto.createHash('sha1').update(target + '|' + k + '|' + occ).digest('hex');
+        if (ans && ans.verdict === 'check') { answered.push({ ptid: mid, stored: ans.stored.row.id }); } // a person said: two payments
         toInsert.push({
           connection_id: acc.data.connection_id || null,
           business_id: conn.business_id || null,
@@ -307,7 +339,17 @@ export async function POST(req) {
         if (up.error) { return NextResponse.json({ ok: false, error: up.error.message }, { status: 500 }); }
         inserted = toInsert.length;
       }
-      await audit(d, userId, 'statement_rows_imported', 'plaid_account', target, { source_format: fromPdf ? 'pdf' : 'csv', imported: inserted, skipped_existing: skippedExisting, descriptions_updated: renamed, skipped_bad: bad, window: { from: minD, to: maxD } }); // v55.83-QI
+      if (answered.length) { // v55.83-AIV — "two payments" is remembered, so the duplicate list never asks the same question (fail-soft)
+        try {
+          var newR = await d.from('bank_transactions').select('id, plaid_transaction_id').in('plaid_transaction_id', answered.map(function (a0) { return a0.ptid; }));
+          var idOf = {}; ((newR && newR.data) || []).forEach(function (n0) { idOf[n0.plaid_transaction_id] = n0.id; });
+          var told = answered.filter(function (a0) { return idOf[a0.ptid]; }).map(function (a0) {
+            return { pair_key: pairKey(idOf[a0.ptid], a0.stored), a_id: idOf[a0.ptid], b_id: a0.stored, note: 'Two payments, said at the statement import', dismissed_by: userId };
+          });
+          if (told.length) { await d.from('bank_duplicate_dismissals').upsert(told, { onConflict: 'pair_key' }); }
+        } catch (eTP) { /* the lines are saved; the duplicate list may ask once more */ }
+      }
+      await audit(d, userId, 'statement_rows_imported', 'plaid_account', target, { source_format: fromPdf ? 'pdf' : 'csv', imported: inserted, skipped_existing: skippedExisting, skipped_one_day_apart: skippedOneDay, asked: toCheck.length, descriptions_updated: renamed, skipped_bad: bad, window: { from: minD, to: maxD } }); // v55.83-QI
       var dupC = null; // v55.83-SU — the duplicate check runs by itself after an upload (fail-soft; before wires are matched)
       if (inserted > 0) { try { dupC = await autoTwinCheck(d, { actorId: userId, budgetMs: 6000 }); } catch (eDu) { dupC = null; } }
       var wireM = null; // v55.83-RZ — imported lines may be the wires we sent: match them (fail-soft)
@@ -317,6 +359,7 @@ export async function POST(req) {
       var rtmW = null; // Max 6 Dec — an RTM wire set up before the bank line links itself when RTM's bank shows the money going out (fail-soft)
       if (inserted > 0 && silo === 'RTM_BOOKS') { try { rtmW = await autoLinkRtmWirePlans(d, { budgetMs: 8000 }); } catch (eRW) { rtmW = null; } }
       return NextResponse.json({ ok: true, imported: inserted, skipped_existing: skippedExisting, descriptions_updated: renamed, skipped_bad: bad,
+        skipped_one_day: skippedOneDay, to_check: toCheck, // v55.83-AIV — left out one day apart / not saved until a person says which it is
         rtm_wires_linked: rtmW && rtmW.linked ? rtmW.linked.length : 0,
         wires_matched: wireM ? wireM.matched.length : 0, vendor_wires_closed: wireV && wireV.closed ? wireV.closed.length : 0,
         duplicates_removed: dupC ? dupC.removed : 0, duplicates_to_review: dupC ? dupC.to_review : 0,

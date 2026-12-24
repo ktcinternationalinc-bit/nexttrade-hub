@@ -11,7 +11,8 @@
 // re-importing the same file adds nothing, overlap with Plaid is skipped.
 import { COMPANIES } from '../lib/companies'; // v55.83-TW
 import React, { useState } from 'react';
-import { readTransactionBatch, pdfState, importTransactionBatch } from '../lib/transaction-pdf-batch';
+import { readTransactionBatch, pdfState, importTransactionBatch, chunksByDate, markTwoPayments } from '../lib/transaction-pdf-batch';
+import { targetForStatement, accountInFileName, bankChoices, bankNameKey } from '../lib/bank-sections'; // v55.83-AIV — the file finds its own account
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { readPdfPagesInBrowser } from '../lib/pdf-statement-browser';
 import { readTransactionStatement } from '../lib/transaction-statement-reader';
@@ -98,6 +99,8 @@ export default function StatementImport(props) {
   var s9 = useState(null); var newAcct = s9[0]; var setNewAcct = s9[1]; // v55.83-QS — {institution, name, mask} while adding a manual account
   var s10 = useState(false); var reading = s10[0]; var setReading = s10[1];
   var selectedAccount = targets.find(function (account) { return account.plaid_account_id === target; });
+  const [autoPick, setAutoPick] = useState(null); // v55.83-AIV — { id }: the account read from the name of a CSV file
+  const [otherBank, setOtherBank] = useState(false); // the bank of a new account is typed, not picked from the buttons
   const [items, setItems] = useState([]);
   const [progress, setProgress] = useState('');
   const [preview, setPreview] = useState(null);
@@ -132,7 +135,7 @@ export default function StatementImport(props) {
   function resetFiles() {
     pauseBatch(false);
     setResult(null); setErr(''); setParsed(null); setMap(null);
-    setItems([]); setPreview(null); setProgress(''); setLocked(false);
+    setItems([]); setPreview(null); setProgress(''); setLocked(false); setAutoPick(null);
   }
   function setTarget(id) {
     setTargetId(id); setResult(null); setErr('');
@@ -141,23 +144,42 @@ export default function StatementImport(props) {
   function patchItem(id, values) {
     if (!stopped.current) setItems(prev => prev.map(item => item.id === id ? { ...item, ...values } : item));
   }
-  const ready = items.filter(item => pdfState(item, selectedAccount) === 'Ready');
+  // v55.83-AIV (Max, 23 Dec: "if I manually enter any type of statements, it should know to put it in under that grouping") — each PDF
+  // goes to the account printed on it; the account picked above counts when its last four agree, or when the PDF shows none.
+  const accountOf = item => {
+    const own = item.mask ? targetForStatement(targets, { mask: item.mask, bank: item.bank }) : null;
+    const fits = selectedAccount && String(selectedAccount.mask) === item.mask && (!item.bank || bankNameKey(selectedAccount.institution) === bankNameKey(item.bank));
+    return fits ? selectedAccount : own || selectedAccount;
+  };
+  const accountName = a => a ? a.institution + ' · ' + a.name + (a.mask ? ' ··' + a.mask : '') : '';
+  const ready = items.filter(item => pdfState(item, accountOf(item)) === 'Ready');
   const pending = ready.reduce((sum, item) => sum + item.chunks.slice(item.next).reduce((n, ch) => n + ch.length, 0), 0);
   const total = field => items.reduce((n, item) => n + item[field], 0);
   const saved = items.filter(item => item.done).length;
-  const quiet = items.filter(item => pdfState(item, selectedAccount) === 'No activity').length;
+  const quiet = items.filter(item => pdfState(item, accountOf(item)) === 'No activity').length;
   const toChoose = items.filter(item => !item.error && !item.noActivity && !item.done);
   const unready = items.length - ready.length - saved - quiet;
-  const pncMask = items.length && items[0].mask && items.every(item =>
-    item.pncChecking && !item.error && item.mask === items[0].mask) ? items[0].mask : '';
+  const noHome = loadingAccounts ? null : toChoose.filter(item => item.mask && !targets.some(a => String(a.mask) === item.mask))[0]; // its account is not in the Hub yet
+  const missing = noHome ? { bank: noHome.bank, mask: noHome.mask, pnc: !!noHome.pncChecking } : null;
+  const usedAccounts = Array.from(new Set(items.filter(item => item.done || item.next > 0).map(item => (accountOf(item) || {}).plaid_account_id).filter(Boolean)));
+  const landed = usedAccounts.length === 1 ? usedAccounts[0] : usedAccounts.length ? 'all' : target;
   const failed = ready.some(item => item.failure);
+  // v55.83-AIV — a line that waits for "Same payment" / "Two payments" is not saved. Nobody leaves it behind without knowing.
+  const waiting = items.reduce((n, item) => n + (item.toCheck || []).length, 0) + ((result && result.to_check) || []).length;
+  const mayLeave = () => !waiting || window.confirm((waiting === 1 ? '1 line still needs your answer. It is' : waiting + ' lines still need your answer. They are') + ' NOT saved in the Hub.\n\nPress Cancel to go back and answer, or OK to leave ' + (waiting === 1 ? 'it' : 'them') + ' out. Uploading the same statement again asks you again.');
+  React.useEffect(() => {
+    if (!waiting) return;
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [waiting > 0]);
   async function importPdfs() {
-    if (running.current || busy || reading || newAcct || !ready.length || !selectedAccount) return;
+    if (running.current || busy || reading || newAcct || !ready.length) return;
     running.current = true;
     pauseBatch(false);
     setBusy(true); setLocked(true); setErr('');
     try {
-      await importTransactionBatch(items, selectedAccount, api, item => patchItem(item.id, item), halt);
+      await importTransactionBatch(items, accountOf, api, item => patchItem(item.id, item), halt);
     } catch {
       setErr('The import stopped. Verify the results below before retrying.');
     } finally {
@@ -167,6 +189,42 @@ export default function StatementImport(props) {
         if (props.onImported) props.onImported(target);
       }
     }
+  }
+
+  // v55.83-AIV — a person answered "same payment" (nothing to save) or "two payments" (its dates go again with that line marked)
+  async function answerLine(line, two, rows, accountId, format, last4) {
+    if (!two) return { ok: true, imported: 0, to_check: null };
+    return api({ action: 'import_rows', target_plaid_account_id: accountId, source_format: format, statement_account_last4: last4 || '', rows: markTwoPayments(rows, line) });
+  }
+  // what is still open after an answer: the server asks again only about the lines of that group nobody has answered
+  function stillOpen(list, line, reply) {
+    const rest = list.filter(x => x !== line);
+    if (!reply.to_check) return rest;
+    const same = (a, b) => a.date === b.date && a.name === b.name && a.amount_abs === b.amount_abs && a.direction === b.direction;
+    const again = reply.to_check.slice();
+    return rest.filter(x => { if (x.chunk !== line.chunk) return true; const i = again.findIndex(y => same(x, y)); if (i < 0) return false; again.splice(i, 1); return true; });
+  }
+  async function answerPdf(item, line, two) {
+    if (running.current || busy) return;
+    running.current = true; setBusy(true); setErr('');
+    try {
+      const j = await answerLine(line, two, item.chunks[line.chunk], (accountOf(item) || {}).plaid_account_id, 'pdf', item.mask);
+      if (!j.ok) { setErr(j.error || 'This answer was not saved. Press the button again.'); return; }
+      patchItem(item.id, { toCheck: stillOpen(item.toCheck, line, j), imported: item.imported + (j.imported || 0), samePaid: (item.samePaid || 0) + (two ? 0 : 1) });
+      if (two && props.onImported) props.onImported(target);
+    } catch { setErr('This answer was not saved. Check the connection and press the button again.'); }
+    finally { running.current = false; if (!stopped.current) setBusy(false); }
+  }
+  async function answerCsv(line, two) {
+    if (running.current || busy) return;
+    running.current = true; setBusy(true); setErr('');
+    try {
+      const j = await answerLine(line, two, result.chunks[line.chunk], target, 'csv', '');
+      if (!j.ok) { setErr(j.error || 'This answer was not saved. Press the button again.'); return; }
+      setResult(r => ({ ...r, to_check: stillOpen(r.to_check, line, j), imported: r.imported + (j.imported || 0), same_paid: (r.same_paid || 0) + (two ? 0 : 1) }));
+      if (two && props.onImported) props.onImported(target);
+    } catch { setErr('This answer was not saved. Check the connection and press the button again.'); }
+    finally { running.current = false; if (!stopped.current) setBusy(false); }
   }
 
   function api(payload) {
@@ -185,14 +243,20 @@ export default function StatementImport(props) {
         var a = j.account;
         setTargets(function (prev) {
           var has = (prev || []).some(function (p) { return p.plaid_account_id === a.plaid_account_id; });
-          return has ? prev : (prev || []).concat([{ plaid_account_id: a.plaid_account_id, name: a.name, mask: a.mask, institution: a.institution || newAcct.institution, connection_status: 'manual' }]);
+          return has ? prev : (prev || []).concat([{ plaid_account_id: a.plaid_account_id, name: a.name, mask: a.mask, institution: a.institution || newAcct.institution, connection_status: 'manual', wave_business_id: newAcct.company || null }]);
         });
-        setTarget(a.plaid_account_id); setNewAcct(null);
+        setTarget(a.plaid_account_id); setNewAcct(null); setOtherBank(false);
         setResult(null); setErr('');
         if (j.existing) { setErr('ℹ ' + (j.note || 'That account already exists — selected it.')); }
       } else { setErr((j && j.error) || 'Could not add the account.'); }
     }).catch(function () { setErr('Account creation could not be confirmed. Check the account list before retrying.'); })
       .finally(function () { setBusy(false); });
+  }
+  // v55.83-AIV — the form opens with what the statement says: its bank and its last four digits
+  function startNewAccount(m) {
+    var hit = m && m.bank ? bankChoices(targets).filter(function (b) { return bankNameKey(b) === bankNameKey(m.bank); })[0] : '';
+    setOtherBank(!!(m && m.bank && !hit));
+    setNewAcct({ institution: hit || (m && m.bank) || '', name: m && m.pnc ? 'Business Checking' : '', mask: (m && m.mask) || '', company: props.companyId || '', card: false });
   }
   function openPanel() {
     setOpen(true); setErr(''); setResult(null); setLoadingAccounts(true);
@@ -214,6 +278,7 @@ export default function StatementImport(props) {
     const isPdf = file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
     if (files.length > 25) { setErr('Select up to 25 PDFs at once. Import the remaining statements in another group.'); return; }
     if (files.length > 1 && !files.every(isPdf)) { setErr('Select PDFs together or one CSV separately.'); return; }
+    if (!mayLeave()) return;
     resetFiles(); setReading(true);
     var f = files[0];
     if (isPdf(f)) {
@@ -222,7 +287,12 @@ export default function StatementImport(props) {
           file => file.arrayBuffer().then(readPdfPagesInBrowser).then(readTransactionStatement),
           (i, name) => setProgress('Reading PDF ' + i + ' of ' + files.length + ' · ' + name),
           halt);
-        if (!stopped.current) setItems(batch);
+        if (!stopped.current) {
+          setItems(batch);
+          // v55.83-AIV — one account in all the PDFs: it is picked in the list too
+          const found = Array.from(new Set(batch.filter(item => item.mask).map(item => (targetForStatement(targets, { mask: item.mask, bank: item.bank }) || {}).plaid_account_id || '')));
+          if (found.length === 1 && found[0]) setTargetId(found[0]);
+        }
       } finally {
         if (!stopped.current) { setProgress(''); setReading(false); }
       }
@@ -244,6 +314,10 @@ export default function StatementImport(props) {
       var creditCol = guessCol(headers, ['credit', 'deposit', 'money in']);
       var checkCol = guessCol(headers, ['check', 'cheque']);
       var mode = (debitCol >= 0 && creditCol >= 0 && amountCol < 0) ? 'debitcredit' : 'single';
+      // v55.83-AIV — a CSV has no heading of its own; many banks put the bank and the last four in the file's name
+      var named = accountInFileName(f.name, targets);
+      var home = named && targetForStatement(targets, named);
+      if (home && !target) { setTargetId(home.plaid_account_id); setAutoPick({ id: home.plaid_account_id }); }
       setParsed({ headers: headers, rows: rows.slice(1), fileName: f.name });
       setMap({ dateCol: dateCol, descCol: descCol, memoCol: memoCol, mode: mode, amountCol: amountCol, debitCol: debitCol, creditCol: creditCol, checkCol: checkCol, negIsOut: true });
     };
@@ -291,15 +365,18 @@ export default function StatementImport(props) {
     var all = normalizedAll();
     if (!all.rows.length) { setErr('No readable rows with the current column mapping — fix the dropdowns.'); return; }
     setBusy(true); setErr(''); setResult(null);
-    var chunks = [];
-    for (var i = 0; i < all.rows.length; i += 1000) { chunks.push(all.rows.slice(i, i + 1000)); }
-    var agg = { imported: 0, skipped_existing: 0, descriptions_updated: 0, skipped_bad: all.bad, from: null, to: null, dup_removed: 0, dup_review: 0 };
+    // v55.83-AIV — the lines of one day always go together: split over two requests, the second of two equal payments of that day looked
+    // like one the Hub already had, and was left out
+    var chunks = chunksByDate(all.rows);
+    if (!chunks) { setBusy(false); setErr('More than 2,000 lines on one date. Split this file by date and import the parts.'); return; }
+    var agg = { chunks: chunks, to_check: [], one_day: 0, count: all.rows.length, imported: 0, skipped_existing: 0, descriptions_updated: 0, skipped_bad: all.bad, from: null, to: null, dup_removed: 0, dup_review: 0 };
     var chain = Promise.resolve(true);
-    chunks.forEach(function (ch) {
+    chunks.forEach(function (ch, chI) {
       chain = chain.then(function (okSoFar) {
         if (!okSoFar) { return false; }
         return api({ action: 'import_rows', target_plaid_account_id: target, rows: ch, source_format: 'csv' }).then(function (j) {
           if (!j || !j.ok) { setErr((j && j.error) || 'Import failed part-way — what already imported stays (re-running is safe: nothing duplicates).'); return false; }
+          agg.one_day += j.skipped_one_day || 0; agg.to_check = agg.to_check.concat((j.to_check || []).map(function (l0) { return Object.assign({ chunk: chI }, l0); }));
           agg.imported += j.imported || 0; agg.skipped_existing += j.skipped_existing || 0; agg.descriptions_updated += j.descriptions_updated || 0; if (j.us_books === false) { agg.not_us = true; } agg.skipped_bad += j.skipped_bad || 0; agg.dup_removed += j.duplicates_removed || 0; agg.dup_review = j.duplicates_to_review || 0; /* v55.83-SU */
           if (j.window) { if (!agg.from || j.window.from < agg.from) { agg.from = j.window.from; } if (!agg.to || j.window.to > agg.to) { agg.to = j.window.to; } }
           return true;
@@ -333,29 +410,41 @@ export default function StatementImport(props) {
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>Import transactions{props.companyId && COMPANY_LIST.some(c => c.id === props.companyId) ? ' · ' + COMPANY_LIST.find(c => c.id === props.companyId).label : ''}</div>
       <div className="flex-1" />
-      <button disabled={reading || busy} onClick={function () { resetFiles(); setNewAcct(null); setOpen(false); if (props.onClose) props.onClose(); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
+      <button disabled={reading || busy} onClick={function () { if (!mayLeave()) return; resetFiles(); setNewAcct(null); setOpen(false); if (props.onClose) props.onClose(); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
     </div>
-    <div className="text-sm mb-3" style={{ color: '#475569' }}>Choose up to 25 bank PDFs for one account or a single CSV. Review the transactions before adding them to the register. PDFs must have selectable text.</div>
+    <div className="text-sm mb-3" style={{ color: '#475569' }}>Choose up to 25 bank PDFs or one CSV. The Hub reads the bank and the last four digits on each statement and picks the account. Lines the Hub already has are left out. PDFs must have selectable text.</div>
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <input type="file" multiple accept=".csv,text/csv,.pdf,application/pdf" aria-label="Bank statement PDF or CSV" disabled={reading || busy} onChange={onFile} className="text-sm max-w-full" style={{ color: '#334155' }} />
-      <select aria-label="Destination account" value={target} disabled={busy || locked || loadingAccounts || !!newAcct} onChange={function (e) { setTarget(e.target.value); }} className="px-2 py-2 max-w-full rounded-lg border border-slate-300 text-sm nt-light" style={selStyle}>
+      <select aria-label="Destination account" value={target} disabled={busy || locked || loadingAccounts || !!newAcct} onChange={function (e) { if (mayLeave()) setTarget(e.target.value); }} className="px-2 py-2 max-w-full rounded-lg border border-slate-300 text-sm nt-light" style={selStyle}>
         <option value="">{loadingAccounts ? 'Loading accounts…' : 'Choose account…'}</option>
         {targets.map(function (a) { return <option key={a.plaid_account_id} value={a.plaid_account_id}>{a.institution} · {a.name}{a.mask ? ' •' + a.mask : ''}{a.connection_status === 'archived' ? ' (archived link)' : a.connection_status === 'manual' ? ' (manual)' : ''}</option>; })}
       </select>
-      {!newAcct && !locked && <button disabled={busy || loadingAccounts} onClick={function () { setNewAcct({ institution: pncMask ? 'PNC' : '', name: pncMask ? 'Business Checking' : '', mask: pncMask, company: props.companyId || '', card: false }); }} title="A bank Plaid can't connect yet (e.g. PNC)? Add it here, then import its statement."
+      {!newAcct && !locked && <button disabled={busy || loadingAccounts} onClick={function () { startNewAccount(missing); }} title="An account the Hub does not have yet, or a bank Plaid can't connect? Add it here, then import its statements into it."
         className="px-2 py-1 rounded-lg text-sm font-bold" style={{ background: '#0f766e', color: '#ffffff' }}>➕ account not in the list (e.g. PNC)</button>}
     </div>
+    {!newAcct && missing && !busy && !locked && <div role="status" className="mb-2 rounded-lg p-2 text-sm font-bold flex gap-2 items-center flex-wrap" style={{ background: '#fffbeb', border: '1px solid #b45309', color: '#78350f' }}>
+      <span>{(missing.bank || 'The account') + ' ending in ' + missing.mask + ' is not in the Hub yet.'}</span>
+      <button type="button" onClick={function () { startNewAccount(missing); }} className="px-3 py-2 rounded-lg text-sm font-bold" style={{ background: '#0f766e', color: '#ffffff' }}>Add this account</button>
+    </div>}
+    {!newAcct && parsed && autoPick && autoPick.id === target && <div role="status" className="mb-2 rounded-lg p-2 text-sm font-bold" style={{ background: '#ecfdf5', border: '1px solid #047857', color: '#064e3b' }}>
+      Account picked from the file name: {accountName(selectedAccount)}. Pick another one above if that is wrong.</div>}
     {newAcct && <div className="flex gap-2 items-center flex-wrap mb-2 rounded-lg p-2" style={{ background: '#f0fdfa', border: '1px solid #99f6e4' }}>
-      <span className="text-[10px] font-extrabold" style={{ color: '#134e4a' }}>New manual account:</span>
-      <input value={newAcct.institution} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { institution: e.target.value })); }} placeholder="Bank (e.g. PNC)" className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 120 }} />
-      <input value={newAcct.name} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { name: e.target.value })); }} placeholder="Account name (e.g. Business Checking)" className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 210 }} />
+      <span className="text-sm font-extrabold w-full" style={{ color: '#134e4a' }}>New account: which bank?</span>
+      <div className="w-full flex gap-2 flex-wrap items-center" role="group" aria-label="Bank of the new account">
+        {bankChoices(targets).map(function (b) { var on = !otherBank && bankNameKey(newAcct.institution) === bankNameKey(b); return <button key={b} type="button" aria-pressed={on} onClick={function () { setOtherBank(false); setNewAcct(Object.assign({}, newAcct, { institution: b })); }}
+          className="px-3 py-2 rounded-lg text-sm font-bold" style={{ background: on ? '#0f766e' : '#ffffff', color: on ? '#ffffff' : '#134e4a', border: '1px solid #0f766e' }}>{b}</button>; })}
+        <button type="button" aria-pressed={otherBank} onClick={function () { setOtherBank(true); setNewAcct(Object.assign({}, newAcct, { institution: '' })); }}
+          className="px-3 py-2 rounded-lg text-sm font-bold" style={{ background: otherBank ? '#0f766e' : '#ffffff', color: otherBank ? '#ffffff' : '#134e4a', border: '1px solid #0f766e' }}>Another bank…</button>
+        {otherBank && <input value={newAcct.institution} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { institution: e.target.value })); }} placeholder="Bank name" aria-label="Bank name" className="px-2 py-2 rounded border border-slate-300 text-sm nt-light" style={{ width: 170 }} />}
+      </div>
+      <input value={newAcct.name} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { name: e.target.value })); }} placeholder="Account name (e.g. Business Checking)" className="px-2 py-2 rounded border border-slate-300 text-sm nt-light" style={{ width: 260 }} />
       {/* v55.83-TW — which company the account belongs to (always picked, never assumed) and bank vs credit card */}
-      {!props.companyId && <select value={newAcct.company || ''} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { company: e.target.value })); }} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light"><option value="">Company…</option>{COMPANY_LIST.map(function (c) { return <option key={c.id} value={c.id}>{c.label}</option>; })}</select>}
-      <select value={newAcct.card ? 'credit' : 'bank'} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { card: e.target.value === 'credit' })); }} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light"><option value="bank">Bank account</option><option value="credit">Credit card</option></select>
-      <input value={newAcct.mask} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { mask: e.target.value })); }} placeholder="Last 4 digits" maxLength={4} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 90 }} />
-      <button onClick={createManual} disabled={busy} className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>Add account ✓</button>
-      <button onClick={function () { setNewAcct(null); }} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>cancel</button>
-      <div className="w-full text-[9px]" style={{ color: '#134e4a' }}>The Hub uses the bank name and last four digits to recognize this same account if you link it through Plaid later.</div>
+      {!props.companyId && <select value={newAcct.company || ''} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { company: e.target.value })); }} className="px-2 py-2 rounded border border-slate-300 text-sm nt-light"><option value="">Company…</option>{COMPANY_LIST.map(function (c) { return <option key={c.id} value={c.id}>{c.label}</option>; })}</select>}
+      <select value={newAcct.card ? 'credit' : 'bank'} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { card: e.target.value === 'credit' })); }} className="px-2 py-2 rounded border border-slate-300 text-sm nt-light"><option value="bank">Bank account</option><option value="credit">Credit card</option></select>
+      <input value={newAcct.mask} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { mask: e.target.value })); }} placeholder="Last 4 digits" maxLength={4} className="px-2 py-2 rounded border border-slate-300 text-sm nt-light" style={{ width: 120 }} />
+      <button onClick={createManual} disabled={busy} className="px-3 py-2 rounded-lg text-sm font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>Add account ✓</button>
+      <button onClick={function () { setNewAcct(null); setOtherBank(false); }} className="px-3 py-2 rounded-lg text-sm font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>cancel</button>
+      <div className="w-full text-xs" style={{ color: '#134e4a' }}>The Hub uses the bank name and last four digits to recognize this same account if you link it through Plaid later.</div>
     </div>}
     {parsed && map && <div className="flex gap-3 items-center flex-wrap mb-2 rounded-lg p-2" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
       {colSel('Date', 'dateCol')}
@@ -388,10 +477,10 @@ export default function StatementImport(props) {
       <div className="flex items-center flex-wrap gap-2 my-3">
         <strong>{items.length} PDF{items.length === 1 ? '' : 's'} · {ready.length} ready · {saved} saved</strong>
         {quiet > 0 && <strong style={{ color: '#096353' }}>· {quiet} with no activity</strong>}
-        {!busy && <button type="button" className="rounded px-3 py-1 font-bold" style={{ background: '#e2e8f0', color: '#334155' }} onClick={resetFiles}>Clear list</button>}
+        {!busy && <button type="button" className="rounded px-3 py-1 font-bold" style={{ background: '#e2e8f0', color: '#334155' }} onClick={() => { if (mayLeave()) resetFiles(); }}>Clear list</button>}
       </div>
-      {!selectedAccount && toChoose.length > 0 && <p className="mb-2 font-bold">
-        {toChoose.reduce((n, item) => n + item.count, 0)} transactions found. Choose or add {pncMask ? 'PNC Business Checking ending ' + pncMask : 'the account'} above to save them.
+      {!selectedAccount && toChoose.some(item => !accountOf(item)) && <p className="mb-2 font-bold">
+        {toChoose.filter(item => !accountOf(item)).reduce((n, item) => n + item.count, 0)} transactions have no account yet. Choose or add {missing ? (missing.bank || 'the account') + ' ending ' + missing.mask : 'the account'} above to save them.
       </p>}
       {quiet > 0 && <p className="mb-2">Statements with no activity were checked. There are no transactions to save for those periods.</p>}
       {(toChoose.length > 0 || busy && locked) && <button type="button" disabled={busy || !pending || !!newAcct} onClick={importPdfs}
@@ -402,7 +491,8 @@ export default function StatementImport(props) {
       </button>}
       <div className="space-y-2" style={{ maxHeight: '48vh', overflowY: 'auto' }}>
         {items.map(item => {
-          const status = pdfState(item, selectedAccount);
+          const home = accountOf(item);
+          const status = pdfState(item, home);
           const selectable = status === 'Ready' || status === 'Excluded';
           const blocked = !selectable && status !== 'No activity' && !item.done && !item.saving;
           return <div key={item.id} className="rounded-lg p-3" style={{ background: item.failure || blocked ? '#fff7ed' : '#f1f5f9', border: '1px solid #d6e0e8' }}>
@@ -410,6 +500,7 @@ export default function StatementImport(props) {
               {selectable && <input type="checkbox" checked={item.selected} disabled={busy} aria-label={'Include ' + item.name}
                 onChange={e => patchItem(item.id, { selected: e.target.checked })} />}
               <strong>{item.name}</strong>
+              {home && !item.error && <span className="font-bold" style={{ color: '#0f172a' }}>→ {accountName(home)}</span>}
               <span className="font-bold" style={{ color: item.failure || blocked ? '#92400e' : '#096353' }}>
                 {item.failure ? 'Needs review' : status}
               </span>
@@ -438,12 +529,15 @@ export default function StatementImport(props) {
               </div>
             </div>}
             {(item.done || item.next > 0) && <div className="font-bold mt-1">
-              {item.imported} imported · {item.existing} already stored
+              {item.count} on the statement · {item.imported} new added · {item.existing} already in the Hub, left out
+              {item.oneDay > 0 && ' (' + item.oneDay + ' of them dated one day apart)'}
+              {item.samePaid > 0 && ' · ' + item.samePaid + ' you said is the same payment'}
               {item.updated > 0 && ' · ' + item.updated + ' descriptions corrected'}
               {item.skipped > 0 && ' · ' + item.skipped + ' unreadable rows skipped'}
               {item.removed > 0 && ' · ' + item.removed + ' duplicate rows removed automatically (restorable)'}
               {item.review > 0 && ' · Check for duplicates to review possible matches'}
             </div>}
+            <LinesToCheck lines={item.toCheck} busy={busy} onAnswer={(line, two) => answerPdf(item, line, two)} fmt={fmt} />
             {item.failure && <p role="alert" style={{ color: '#991b1b' }}>{item.failure}</p>}
           </div>;
         })}
@@ -451,7 +545,7 @@ export default function StatementImport(props) {
       <div role="status" className="my-2 font-bold">
         {newAcct && <div>Finish adding the new account or cancel before importing.</div>}
         {busy && locked && 'Importing… '}
-        {locked && <span>{total('imported')} imported · {total('existing')} already stored · {total('skipped')} unreadable rows</span>}
+        {locked && <span>{total('imported')} new added · {total('existing')} already in the Hub, left out · {total('skipped')} unreadable rows</span>}
         {paused && locked && !busy && pending > 0 && <div>Stopped. Saved transactions remain in the account. Resume to finish the remaining transactions.</div>}
         {!busy && failed && <div>Review the flagged PDFs. Saved transactions remain in the account. Retry or exclude the flagged files.</div>}
         {!busy && selectedAccount && unready > 0 && <div>Only ready PDFs will be imported. Review the other files above.</div>}
@@ -461,7 +555,7 @@ export default function StatementImport(props) {
       </div>
     </section>}
     {!busy && (locked || result) && props.onViewTransactions && <button type="button" className="mt-2 px-3 py-2 font-bold rounded-lg"
-      style={{ background: '#164e63', color: 'white' }} onClick={() => props.onViewTransactions(target)}>View transactions</button>}
+      style={{ background: '#164e63', color: 'white' }} onClick={() => props.onViewTransactions(landed)}>View transactions</button>}
     {parsed && <div className="mb-1 break-all text-[11px] font-bold" style={{ color: '#0f172a' }}>{parsed.fileName}</div>}
     {parsed && <div className="mb-2">
       <div className="text-[10px] font-extrabold mb-1" style={{ color: '#0f172a' }}>
@@ -476,13 +570,36 @@ export default function StatementImport(props) {
       </tbody></table></div>
       {all.rows.length > 5 && <div className="text-[9px]" style={{ color: '#64748b' }}>…first 5 shown — the import takes all {all.rows.length}.</div>}
     </div>}
-    {err && <div className="text-[10px] font-bold mb-1 rounded p-1.5" style={{ background: '#fef2f2', color: '#7f1d1d' }}>{err}</div>}
-    {result && <div className="text-[10px] font-bold mb-1 rounded p-1.5" style={{ background: '#ecfdf5', color: '#064e3b' }}>
-      ✅ Imported {result.imported} transaction(s) ({result.from} → {result.to}) · {result.skipped_existing} already stored (no duplicate made){result.descriptions_updated ? ' · ' + result.descriptions_updated + ' stored line(s) got their real description' : ''} · {result.skipped_bad} unreadable line(s).{result.dup_removed ? ' 🧹 ' + result.dup_removed + ' line(s) already in the Hub through another connection of this account were removed automatically (kept on file, can be restored).' : ''}{result.dup_review ? ' 🔍 ' + result.dup_review + ' possible duplicate(s) need a person — press “Check for duplicates”.' : ''} They now behave like any bank transaction — categorize in 📑 All Transactions (rules + bulk make it fast), match deposits to invoices, pair transfers. The 15-minute sync also runs your rules on them automatically.
+    {err && <div role="alert" className="text-sm font-bold mb-2 rounded p-2" style={{ background: '#fef2f2', color: '#7f1d1d' }}>{err}</div>}
+    {result && <LinesToCheck lines={result.to_check} busy={busy} onAnswer={answerCsv} fmt={fmt} />}
+    {result && <div className="text-sm font-bold mb-2 rounded p-2" style={{ background: '#ecfdf5', color: '#064e3b' }}>
+      {result.count} on the statement ({result.from} → {result.to}) · {result.imported} new added · {result.skipped_existing} already in the Hub, left out{result.one_day ? ' (' + result.one_day + ' of them dated one day apart)' : ''}{result.same_paid ? ' · ' + result.same_paid + ' you said is the same payment' : ''}{result.descriptions_updated ? ' · ' + result.descriptions_updated + ' stored line(s) got their real description' : ''} · {result.skipped_bad} unreadable line(s).{result.dup_removed ? ' 🧹 ' + result.dup_removed + ' line(s) already in the Hub through another connection of this account were removed automatically (kept on file, can be restored).' : ''}{result.dup_review ? ' 🔍 ' + result.dup_review + ' possible duplicate(s) need a person — press “Check for duplicates”.' : ''} They now behave like any bank transaction — categorize in 📑 All Transactions (rules + bulk make it fast), match deposits to invoices, pair transfers. The 15-minute sync also runs your rules on them automatically.
         {result.window_hint !== false && result.from && result.from < '2026-01-01' ? ' Lines before Jan 1, 2026: in 📑 All Transactions press "All dates" to see them.' : ''}
         {result.not_us ? ' ⚠ This account is assigned to a NON-US silo, so ClickBooks (USA) screens do not list it — move it to the USA silo in the Bank tab if it is a US account.' : ''}</div>}
     {parsed && <button onClick={doImport} disabled={busy || !!newAcct || !target || all.rows.length === 0}
       className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: (busy || !!newAcct || !target || all.rows.length === 0) ? 0.5 : 1 }}>
       {busy ? 'Importing…' : 'Import ' + all.rows.length + ' row(s) ✓'}</button>}
+  </div>;
+}
+
+// v55.83-AIV — the same amount stands in the Hub one day away with other words. It may be this payment or another one: only a person can say.
+// Nothing is saved or left out by a guess.
+function LinesToCheck(props) {
+  const lines = props.lines || [];
+  if (!lines.length) { return null; }
+  return <div role="group" aria-label="Lines that need your answer" className="mt-2 mb-2 rounded-lg p-3 text-sm" style={{ background: '#fffbeb', border: '2px solid #b45309', color: '#451a03' }}>
+    <strong>{lines.length === 1 ? '1 line needs your answer' : lines.length + ' lines need your answer'}</strong>
+    <div className="mb-1">The Hub has the same amount one day away, with other words. Not saved yet.</div>
+    {lines.map((l, i) => <div key={i} style={{ borderTop: '1px solid #d6b98a', padding: '8px 0' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '92px 92px minmax(0,1fr)', columnGap: 10, rowGap: 2, overflowWrap: 'anywhere' }}>
+        <span>Statement</span><b style={{ whiteSpace: 'nowrap' }}>{l.date}</b><b>{l.name}</b>
+        <span>In the Hub</span><b style={{ whiteSpace: 'nowrap' }}>{l.hub_date}</b><b>{l.hub_name || '(no words)'}</b>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap mt-1">
+        <b style={{ minWidth: 92 }}>{(l.direction === 'out' ? '−$' : '+$') + props.fmt(l.amount_abs)}</b>
+        <button type="button" disabled={props.busy} onClick={() => props.onAnswer(l, false)} className="px-3 py-2 rounded-lg font-bold" style={{ background: '#0f766e', color: '#ffffff', opacity: props.busy ? 0.5 : 1 }}>Same payment</button>
+        <button type="button" disabled={props.busy} onClick={() => props.onAnswer(l, true)} className="px-3 py-2 rounded-lg font-bold" style={{ background: '#ffffff', color: '#451a03', border: '1px solid #451a03', opacity: props.busy ? 0.5 : 1 }}>Two payments</button>
+      </div>
+    </div>)}
   </div>;
 }

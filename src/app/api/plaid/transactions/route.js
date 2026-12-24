@@ -11,6 +11,8 @@ import { privateScope, dropPrivate } from '../../../../lib/private-accounts-serv
 import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-settle-server'; // v55.83-TU — pending lines settled every sync
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
+import { shiftDay } from '../../../../lib/bank-same-line'; // v55.83-AIV
+import { keepCopiesPrivate } from '../../../../lib/bank-private-copies'; // v55.83-AIV
 import { readOverlap } from '../../../../lib/bank-overlap-server';
 import {routeBankAccounts} from '../../../../lib/bank-account-routing';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
@@ -213,6 +215,12 @@ export async function POST(req) {
       if (accountSave?.error) return plaidJson({ error: 'Could not confirm the bank account assignment. Review this connection before importing.' }, { status: 409 });
     }
 
+    // v55.83-AIV — before any line is saved: an account that is private in the Hub stays private on this link too
+    if (!bankOnly && acctsFromPlaid && acctsFromPlaid.length) {
+      try { await keepCopiesPrivate(supabase, acctsFromPlaid.map(function (a) { return a.account_id; })); }
+      catch (ePC) { return plaidJson({ error: 'Bank import paused. The Hub could not check which accounts are private. No transactions were saved by this pull. Try again.' }, { status: 503 }); }
+    }
+
     var rows = rawTxns.map(function (t) { return mapPlaidTransaction(t, conn, accountsById, acctSiloMap); });
 
     // v55.83-QD (Max, Nov 7 11:59): "imports and plaid can be done for same
@@ -224,7 +232,9 @@ export async function POST(req) {
     // of the key; the counting keeps legitimate same-day twins (the CSV had
     // both lines, so both slots exist). Stateless and deterministic: every
     // sync re-derives the same skips. Fail before writes if a lookup is incomplete.
-    var manualDeduped = 0;
+    // v55.83-AIV (Max, 23 Dec: "always check for duplicates and filter out the duplicates") — PNC's link dates every line one day after
+    // the statement, so the day before and after are looked at too, with the words compared (lib/bank-same-line.js).
+    var manualDeduped = 0, oneDayApart = 0, twinsToCheck = 0;
     try {
       if (rows.length > 0) {
         var mdAccts = {}, days = [];
@@ -235,7 +245,7 @@ export async function POST(req) {
           days.push(day);
         });
         days.sort();
-        var mdMin = days[0], mdMax = days[days.length - 1];
+        var mdMin = shiftDay(days[0], -1), mdMax = shiftDay(days[days.length - 1], 1);
         var twinsMD = await accountTwins(supabase, Object.keys(mdAccts), true);
         var asPlaid = {};
         Object.keys(mdAccts).forEach(function (pa) {
@@ -263,8 +273,9 @@ export async function POST(req) {
             if (known.error || !known.data || known.count !== known.data.length) throw new Error('Could not verify existing bank identities');
             known.data.forEach(function (r) { knownIds[r.plaid_transaction_id] = true; });
           }
-          var deduped = dedupeImportedRows(rows, seenRows, asPlaid, knownIds);
+          var deduped = dedupeImportedRows(rows, seenRows, asPlaid, knownIds, { oneDay: true, coverFrom: effStart });
           rows = deduped.rows; manualDeduped = deduped.skipped;
+          oneDayApart = deduped.one_day; twinsToCheck = deduped.to_check;
         }
       }
     } catch (eMD) {
@@ -406,6 +417,7 @@ export async function POST(req) {
       newest_by_account: newestByAccount,
       markers_persisted: markersPersisted,
       marker_error: markerError,
+      one_day_apart: oneDayApart, same_amount_to_check: twinsToCheck, // v55.83-AIV — left out, one day apart / saved, but a person should look
       manual_deduped: manualDeduped, // v55.83-QD — flagged + ignored CSV twins (SH: + lines already on the Hub from the older link)
       continued_from: continuedFrom, // v55.83-SH
       kept_on_other_link: keptOnOtherLink, // GM 4 Dec — lines already on another link: refreshed, left where they sit

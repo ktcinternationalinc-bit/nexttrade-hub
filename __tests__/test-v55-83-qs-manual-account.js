@@ -54,11 +54,12 @@ mod.exports.accountTwins(fakeDb(), ['plaid-pnc']).then(function (res) {
   ok('3: CSV import dedupes across twin accounts in the same company and ignores rows already marked duplicate',
     /var twinsI = await accountTwins\(d, \[target\]\);/.test(si) &&
     // RC: the comparison read is PAGED and duplicates are filtered after reading (rows with no status kept) — realigned
-    /\.in\('account_id', twinsI\[target\] \|\| \[target\]\)\.eq\('wave_business_id', silo\)\.gte\('date', minD\)/.test(si) &&
+    /\.in\('account_id', twinsI\[target\] \|\| \[target\]\)\.eq\('wave_business_id', silo\)\.gte\('date', shiftDay\(minD, -1\)\)\.lte\('date', shiftDay\(maxD, 1\)\)/.test(si) && // CHANGED ON PURPOSE 23 Dec (AIV): one day more on each side
+   
     /exRows = exRows\.filter\(function \(t0\) \{ return t0\.review_status !== 'duplicate'; \}\);/.test(si));
   ok('4: Plaid sync skips what a CSV brought in on a TWIN manual account, keyed as the Plaid account',
     /var twinsMD = await accountTwins\(supabase, Object\.keys\(mdAccts\), true\);/.test(tr) &&
-    /dedupeImportedRows\(rows, seenRows, asPlaid, knownIds\)/.test(tr) &&
+    /dedupeImportedRows\(rows, seenRows, asPlaid, knownIds, \{ oneDay: true, coverFrom: effStart \}\)/.test(tr) &&
     /\(aliases \|\| \{\}\)\[row\.account_id\] \|\| row\.account_id/.test(R('src/lib/bank-import-dedupe.js')));
   ok('5: a manual account is NEVER pulled from Plaid — scheduled sync skips it, the transactions route refuses politely',
     /c\.status === 'manual' \|\| \/\^manual-\/\.test\(String\(c\.plaid_item_id/.test(sy) &&

@@ -64,6 +64,7 @@ test('unauthorized or unregistered company fails before Plaid, approved link sta
       plaidJson: (body,init) => Response.json(body,init), plaidError: err => { throw err; } },
     '../../../../lib/bank-visibility': { readBankJson: req => req },
     '../../../../lib/bank-one-link-server': { inheritCompaniesForNewLink: async () => { state.inherited=true; } },
+    '../../../../lib/bank-private-copies': { keepCopiesPrivate: async () => { state.copies=true; } }, // 23 Dec (AIV): never asked for a bank-only link, whose accounts are all private
     '../../../../lib/bank-company-directory': require('../src/lib/bank-company-directory')
   };
   mod.require = name => { assert.ok(deps[name]); return deps[name]; };
@@ -81,6 +82,7 @@ test('unauthorized or unregistered company fails before Plaid, approved link sta
   assert.equal((await mod.exports.POST(body)).status,200);
   assert.equal(state.contacted,2);
   assert.equal(state.inherited,undefined);
+  assert.equal(state.copies,undefined);
   assert.equal(state.bank_connections.wave_business_id,key);
   assert.equal(state.plaid_accounts[0].wave_business_id,key);
   assert.equal(state.plaid_accounts[0].is_private,true);

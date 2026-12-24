@@ -2,13 +2,19 @@
 // separate from the checks required to add rows to the bank register.
 import { statementLines } from './pdf-statement';
 import { readUsStatementText } from './us-bank-statement-pdf';
-import { isoDate, parseMoney, readStatement } from './statement-reader';
+import { bankOfStatement, isoDate, parseMoney, readStatement } from './statement-reader';
 import { pncStatementSummary } from './pnc-statement-summary';
 
 const fail = error => ({ rows: [], error });
 const text = line => line.items.map(item => item.s).join(' ').replace(/\s+/g, ' ').trim();
 
+// v55.83-AIV — the statement also says which bank printed it, so the importer can find its account by itself.
 export function readTransactionStatement(pages) {
+  const read = readOne(pages);
+  return read.error ? read : { ...read, bankName: read.pncChecking ? 'PNC Bank' : bankOfStatement(pages) };
+}
+
+function readOne(pages) {
   const standard = readUsStatementText(pages);
   // Never bypass a failed running-balance or account check on a known table.
   if (!standard.error || !standard.error.startsWith('This PDF layout is unsupported.')) return standard;

@@ -1,6 +1,6 @@
 // Transaction imports only. Keep the original PDFs in the browser. The server
 // counts identical occurrences per request, so never split one posting date.
-function chunksByDate(rows) {
+export function chunksByDate(rows) {
   const days = new Map();
   for (const row of rows) {
     if (!days.has(row.date)) days.set(row.date, []);
@@ -27,6 +27,7 @@ export async function readTransactionBatch(files, read, progress, stopped) {
   for (const file of files) {
     if (stopped()) break;
     const item = { id: items.length, name: file.name, selected: true, confirmed: false, next: 0,
+      oneDay: 0, toCheck: [], bank: '',
       imported: 0, existing: 0, updated: 0, skipped: 0, removed: 0, review: 0, moneyIn: 0, moneyOut: 0 };
     items.push(item);
     progress(items.length, file.name);
@@ -36,7 +37,7 @@ export async function readTransactionBatch(files, read, progress, stopped) {
       if (!pdf.error && pdf.noActivity && pdf.rows?.length === 0 && pdf.accountMask &&
           pdf.periodFrom && pdf.periodTo && Number.isSafeInteger(pdf.balanceCents)) {
         Object.assign(item, { noActivity: true, selected: false, count: 0, pages: pdf.pages,
-          mask: pdf.accountMask, from: pdf.periodFrom, to: pdf.periodTo,
+          bank: pdf.bankName || '', mask: pdf.accountMask, from: pdf.periodFrom, to: pdf.periodTo,
           balanceCents: pdf.balanceCents, pncChecking: pdf.pncChecking });
         continue;
       }
@@ -44,6 +45,7 @@ export async function readTransactionBatch(files, read, progress, stopped) {
       const chunks = chunksByDate(pdf.rows);
       if (!chunks) { item.error = 'More than 2,000 transactions on one date. Review this file separately.'; continue; }
       item.mask = pdf.accountMask || '';
+      item.bank = pdf.bankName || '';
       item.pncChecking = pdf.pncChecking;
       item.from = chunks[0][0].date;
       item.to = chunks[chunks.length - 1].slice(-1)[0].date;
@@ -81,8 +83,22 @@ export function pdfState(item, account) {
   return 'Ready';
 }
 
+// v55.83-AIV — "same amount, one day apart, other words": the line waits for a person. When they say it is a payment of its own, its whole
+// group of dates goes again with that one line marked: the server needs every line of a day to count repeats.
+export function markTwoPayments(rows, line) {
+  let done = false;
+  return rows.map(row => {
+    if (done || row.two_payments || row.date !== line.date || row.amount_abs !== line.amount_abs || row.direction !== line.direction ||
+        row.name !== line.name || String(row.check_number || '') !== String(line.check_number || '')) return row;
+    done = true;
+    return { ...row, two_payments: true };
+  });
+}
+
+// account: the destination, or a function (item) => destination, so each PDF can go to the account printed on it.
 export async function importTransactionBatch(items, account, send, update, stopped) {
-  const queue = items.filter(item => pdfState(item, account) === 'Ready');
+  const accountOf = typeof account === 'function' ? account : () => account;
+  const queue = items.filter(item => pdfState(item, accountOf(item)) === 'Ready');
   for (const entry of queue) {
     const item = { ...entry, saving: true, failure: '' };
     let fileRefused = false;
@@ -91,7 +107,7 @@ export async function importTransactionBatch(items, account, send, update, stopp
     try {
       while (item.next < item.chunks.length) {
         if (stopped()) break;
-        const reply = await send({ action: 'import_rows', target_plaid_account_id: account.plaid_account_id,
+        const reply = await send({ action: 'import_rows', target_plaid_account_id: accountOf(entry).plaid_account_id,
           source_format: 'pdf', statement_account_last4: item.mask, rows: item.chunks[item.next] });
         if (!reply?.ok) {
           item.failure = reply?.error || 'Import not confirmed. Retry this file.';
@@ -103,6 +119,9 @@ export async function importTransactionBatch(items, account, send, update, stopp
         }
         item.imported += reply.imported || 0;
         item.existing += reply.skipped_existing || 0;
+        item.oneDay += reply.skipped_one_day || 0;
+        const part = item.next;
+        item.toCheck = item.toCheck.concat((reply.to_check || []).map(line => ({ ...line, chunk: part })));
         item.updated += reply.descriptions_updated || 0;
         item.skipped += reply.skipped_bad || 0;
         item.removed += reply.duplicates_removed || 0;

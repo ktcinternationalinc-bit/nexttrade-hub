@@ -8,10 +8,13 @@
 // direction, the same currency and the same real bank account. What differs between the three
 // confidence levels is the other evidence (date gap, description, check number, which connection).
 
+import { compareLines } from './bank-same-line'; // v55.83-AIV — the words of a bank-link line and a statement line, compared one way
+
 var DAY = 86400000;
 
 // where a bank line came from (Codex QA 17 Nov: hand entries were labelled "Bank feed")
 export function isHandId(id) { return /^manual-hand-/.test(String(id || '')); }
+export function isUploadedId(id) { return /^manual-/.test(String(id || '')) && !isHandId(id); }
 export function isFeedId(id) { return !!id && !/^manual-/.test(String(id)); }
 export function sourceLabel(id) { if (isHandId(id)) { return 'Entered by hand'; } if (/^manual-/.test(String(id || ''))) { return 'Uploaded statement'; } return id ? 'Bank feed' : 'Uploaded or typed in'; }
 
@@ -69,6 +72,15 @@ export function assessPair(a, b) {
   var bothFeed = isFeedId(a.plaid_transaction_id) && isFeedId(b.plaid_transaction_id);
   var oneByHand = isHandId(a.plaid_transaction_id) !== isHandId(b.plaid_transaction_id);
 
+  // v55.83-AIV — one line from the bank link, one from an uploaded statement: the bank may date the link line a day later and
+  // word it differently ("*7936" / "xxxxx7936", the same words in another order). Two different cheque numbers are two payments.
+  var twoDoors = (isFeedId(a.plaid_transaction_id) && isUploadedId(b.plaid_transaction_id)) || (isFeedId(b.plaid_transaction_id) && isUploadedId(a.plaid_transaction_id));
+  var words = twoDoors && gap <= 1 && !sameText && !sameCheck ? compareLines(a, b) : '';
+  if (words === 'different') { return null; }
+  if (words === 'same') {
+    return { kind: sameLink ? 'likely' : 'same_line', why: 'Same account and amount, the same words written another way, ' + (gap === 0 ? 'same day' : 'one day apart') + ' — once from the bank link and once from an uploaded statement.' };
+  }
+
   if (!sameLink) {
     // the same real account reached through two connections (or a feed and an uploaded statement)
     if (sameCheck && gap <= 5) { return { kind: 'same_line', why: 'Same cheque number, same account, same amount — it came in through two connections.' }; }
@@ -83,6 +95,7 @@ export function assessPair(a, b) {
     return { kind: 'likely', why: 'Same account, amount and description ' + (gap === 0 ? 'on the same day' : 'one day apart') + ', and at least one was typed in or uploaded — it looks like it was brought in twice.' };
   }
   if (sameText && gap >= 5) { return { recurring: true }; }
+  if (words && gap === 1) { return { kind: 'possible', why: 'Same account and amount one day apart, once from the bank link and once from an uploaded statement, but the words differ. Check the bank statement: it may be one payment or two.' }; }
   // a line ENTERED BY HAND and the bank's own copy: the descriptions usually differ, so same account + amount + in/out within
   // 3 days is shown for a person to check. Only ever "possible" — never removed automatically (two real payments can match).
   // the explanation names the REAL sources (Codex 20:45: a hand entry next to an uploaded statement line is not "the bank's copy")
@@ -224,6 +237,8 @@ export function twinAutoPicks(groups, rowsById) {
     var sameDay = keep.date && keep.date === dup.date;
     var sameCheque = keep.check_number && String(keep.check_number) === String(dup.check_number);
     if (!sameDay && !sameCheque) { return; }
+    // v55.83-AIV — words that only LOOK alike are offered to a person, never removed by the Hub itself
+    if (!sameCheque && dupText(keep.description || keep.counterparty) !== dupText(dup.description || dup.counterparty)) { return; }
     if (dup.protected || dup.verified || dup.matched_invoice || dup.transfer) { return; }
     if (dup.review_status && dup.review_status !== 'unreviewed') { return; }
     out.push({ remove_id: dup.id, keep_id: keep.id, amount: g.amount, date: dup.date });

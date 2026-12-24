@@ -43,9 +43,10 @@ ok('4: Bank tab groups by each ACCOUNT\'s effective silo (override → connectio
   /var acctActive = function \(a, c\) \{ var s = effSilo\(a, c\);/.test(bank) &&
   /var acctOther = function \(a, c\) \{ var s = effSilo\(a, c\);/.test(bank));
 ok('5: a connection spanning silos renders only the silo-matching accounts (mode active/other)',
-  /var renderConnCard = function \(c, dimmed, mode\)/.test(bank) &&
+  // CHANGED ON PURPOSE 23 Dec (AIV): one section per bank instead of one card per link; the company split is the same
+  /var renderBankSection = function \(sec, dimmed, mode\)/.test(bank) &&
   /mode === 'other' \? acctOther\(a, c\) : acctActive\(a, c\)/.test(bank) &&
-  /renderConnCard\(c, false, 'active'\)/.test(bank) && /renderConnCard\(c, true, 'other'\)/.test(bank));
+  /renderBankSection\(sec, false, 'active'\)/.test(bank) && /renderBankSection\(sec, true, 'other'\)/.test(bank));
 
 // (5) remaining-on-deposit warning
 ok('6: matched panel shows remaining-unallocated warning live (Max: warn if full amount not accounted for)',

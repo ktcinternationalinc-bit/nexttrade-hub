@@ -32,8 +32,8 @@ ok('1c: FLAGGED, not silent — manual_deduped rides the sync response and the b
 var si = R('src/app/api/accounting/statement-import/route.js');
 ok('2a: direction 2 — the IMPORTER dedupes in two tiers: exact key vs earlier imports (re-import = no-op), NAMELESS key vs Plaid rows (wording differs, money matches)',
   /manualCount\[k0\] = \(manualCount\[k0\] \|\| 0\) \+ 1;/.test(si) &&
-  /plaidCount\[base0\] = \(plaidCount\[base0\] \|\| 0\) \+ 1;/.test(si) &&
-  /\(usedPlaid\[nk\] \|\| 0\) < \(plaidCount\[nk\] \|\| 0\)/.test(si));
+  // CHANGED ON PURPOSE 23 Dec (AIV): the second tier is lib/bank-same-line.js, tested for real in test-aiv-one-payment-once.cjs
+  /var linkLines = onePerPayment\(exRows\.filter/.test(si) && /var answers = pairAcrossDays\(leftover2\.map/.test(si));
 ok('2b: ids stay deterministic AND collision-free across re-imports — occurrence = stored manual count + inserts this run',
   /var occ = \(manualCount\[k\] \|\| 0\) \+ insCount\[k\]; \/\/ deterministic \+ collision-free vs existing manual ids/.test(si));
 ok('2c: both directions report, never silently drop — skipped_existing counted in the import result too',

@@ -21,6 +21,9 @@ export var STATEMENT_BANKS = [
   ['td', 'TD Bank', /\btd bank\b/i],
   ['boa', 'Bank of America', /bank of america/i],
   ['wells', 'Wells Fargo', /wells fargo/i],
+  // v55.83-AIV — so a statement finds its own bank. 'header': only from its own heading, never from the lines ("AMERICAN EXPRESS PAYMENT")
+  ['mt', 'M&T Bank', /\bm\s?&\s?t bank\b|\bmtb\.com\b/i, 'header'],
+  ['amex', 'American Express', /\bamerican express\b|\bamericanexpress\.com\b/i, 'header'],
   ['usbank', 'U.S. Bank', /\bu\.\s?s\. bank\b|\busbank\b|\bus bank\b/i],
 ];
 var MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
@@ -167,11 +170,31 @@ function accountOnLine(text) {
 }
 function parseMoneyTail(text) { var w = String(text).trim().split(/\s+/); return parseMoney(w[w.length - 1]); }
 
-function detectBank(allText) {
-  var best = null; var hits = 0;
+// v55.83-AIV — the bank named in the heading of a statement; '' when the heading names none (the lines below only name who was paid)
+export function bankOfStatement(pages) {
+  var hit = null;
+  try { hit = bankInHeader(statementLines(pages).map(function (l) { return { page: l.page, text: l.items.map(function (i) { return i.s; }).join(' ') }; })); } catch (e) { hit = null; }
+  return hit ? hit.name : '';
+}
+// The heading: the first page above its first transaction or activity heading (Codex, 24 Dec: two "American Express" payments outvoted the
+// one "PNC Bank" printed at the top, and the statement lost its balance check).
+var ACTIVITY_START = /^\s*(?:activity detail|account activity|transactions?\b|(?:deposits|withdrawals|checks|electronic|atm)\b|date\b.*\b(?:description|transaction|amount)\b)/i;
+var DATED_ROW = new RegExp('^\\s*(?:\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|' + MONTH_WORD + '\\s+\\d{1,2})(?![/\\d-]).*\\d\\.\\d{2}(?!\\d)', 'i');
+function bankInHeader(rows) {
+  var head = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].page !== rows[0].page || ACTIVITY_START.test(rows[i].text) || DATED_ROW.test(rows[i].text)) { break; }
+    head.push(rows[i].text);
+  }
+  return detectBank(head.join('\n'), true);
+}
+// the bank named most often; in the heading a tie goes to the name printed first
+function detectBank(allText, inHeader) {
+  var best = null; var hits = 0; var at = 0;
   STATEMENT_BANKS.forEach(function (b) {
-    var re = new RegExp(b[2].source, 'gi'); var n = (allText.match(re) || []).length;
-    if (n > hits) { hits = n; best = b; }
+    if (b[3] === 'header' && !inHeader) { return; }
+    var re = new RegExp(b[2].source, 'gi'); var n = (allText.match(re) || []).length; var first = allText.search(b[2]);
+    if (n > hits || (inHeader && n && n === hits && first < at)) { hits = n; best = b; at = first; }
   });
   return best ? { code: best[0], name: best[1] } : null;
 }
@@ -345,7 +368,7 @@ export function readStatement(pages, options) {
     if (!raw.length) { result.warnings.push('No words were found in this PDF (it may be a scanned picture). Type the closing balance and tick the lines by hand.'); return result; }
     var lines = raw.map(function (l) { return { page: l.page, y: l.y, words: wordsOf(l) }; });
     var allText = lines.map(function (l) { return lineText(l.words); }).join('\n');
-    var bank = detectBank(allText);
+    var bank = bankInHeader(lines.map(function (l) { return { page: l.page, text: lineText(l.words) }; })) || detectBank(allText);
     if (bank) { result.bank = bank.code; result.bankName = bank.name; }
     var isCard = /new balance/i.test(allText) && /(minimum payment due|payment due date|credit (?:limit|line)|cash advance limit)/i.test(allText);
     var kind = isCard ? 'card' : 'bank';

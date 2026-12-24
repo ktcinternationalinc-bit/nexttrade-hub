@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIV', date: '2026-12-24', label: 'Bank: every account under its own bank, and no doubles', items: [
+    'Bank now has one section for each bank: American Express, Chase, M&T Bank, PNC, Wells Fargo, and Cash on Hand at the end. An account stands there once, also when part of it comes from the bank and part from statements you uploaded. Closed accounts are at the bottom of their bank.',
+    'Press the name of a bank to fold it. Sync new transactions in the heading syncs that whole bank. Everything else you can do with an account is under Manage, on its own line.',
+    'When you upload statements, the Hub reads the bank and the last four digits and puts each file on the right account by itself. You can pick files of several accounts together. If the account is not in the Hub yet, press Add this account and it goes under its bank.',
+    'Uploading the same statement again does no harm: lines the Hub already has are left out, also when the bank dates them one day later. The result says how many were new and how many were left out.',
+    'If a line has the same amount as one from the day before or after but other words, the Hub does not guess. It shows you both and you press Same payment or Two payments.',
+    'جديد في شاشة البنك: كل بنك له قسم لوحده وكل حساب موجود مرة واحدة. لما ترفع كشف حساب، النظام يعرف البنك وآخر أربع أرقام ويحطه في مكانه، والحركات الموجودة قبل كده مش بتتكرر. لو النظام مش متأكد هيسألك: نفس الدفعة ولا دفعتين.',
+    { superAdminOnly: true, text: 'Private accounts: when an account has two records (the bank link and the uploaded statements), Make private now covers both. An account where only one of the two is private shows Partly private until you press Make private.' },
+    { superAdminOnly: true, text: 'How. Banks are grouped by name, because uploaded accounts carry no bank id. One payment is a bank-link line dated one day after a statement line of the same account and amount with the same words; anything less sure is asked. No database change, and nothing already saved was changed or removed: doubles that came in earlier are still there and are cleaned up apart.' }
+  ] },
   { version: 'v55.83-AIX', date: '2026-12-24', label: 'Apply a statement suggestion or choose your own correction', items: [
     'In Tax pack → Bank statements, open a month to review each difference. Open linked accounts start with Hub bank transactions. The saved Wave history is available separately.',
     'Apply suggestion shows the proposed change before you confirm. You can correct a date, amount, direction or saved closing, or remove a confirmed duplicate from reconciliation. The original bank record stays available.',

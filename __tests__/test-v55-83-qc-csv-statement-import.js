@@ -51,8 +51,10 @@ ok('2b: imported rows are SHAPED like Plaid rows — same columns, Plaid sign co
 ok('2c (QD superseded the single-tier check): DEFICIT DEDUPE still holds — re-imports and Plaid overlap add NOTHING, legit same-day duplicates survive (now two tiers: exact vs earlier imports, nameless vs Plaid)',
   // RC: exact tier now consumes specific earlier rows (so the description-repair tier can use the rest) — realigned
   /var hit = \(manualByKey\[k\] \|\| \[\]\)\.filter\(function \(t1\) \{ return !usedRow\[t1\.id\]; \}\)\[0\];/.test(rt) &&
-  /\(usedPlaid\[nk\] \|\| 0\) < \(plaidCount\[nk\] \|\| 0\)/.test(rt) &&
-  /skippedExisting\+\+; return;/.test(rt));
+  // CHANGED ON PURPOSE 23 Dec (AIV): the bank-link tier is lib/bank-same-line.js (same day whatever the words, one day apart with the
+  // same words, one stored line per file line); its behaviour is tested in test-aiv-one-payment-once.cjs
+  /var answers = pairAcrossDays\(leftover2\.map/.test(rt) && /ans && ans\.verdict === 'same'/.test(rt) &&
+  /skippedExisting\+\+; /.test(rt));
 ok('2d: deterministic ids — manual-sha1(account|key|occurrence) + upsert onConflict plaid_transaction_id (idempotent twice over)',
   /'manual-' \+ crypto\.createHash\('sha1'\)\.update\(target \+ '\|' \+ k \+ '\|' \+ occ\)/.test(rt) &&
   /upsert\(toInsert, \{ onConflict: 'plaid_transaction_id' \}\)/.test(rt));
@@ -68,7 +70,8 @@ ok('3a: file parsed IN THE BROWSER; column mapping auto-guessed with dropdown ov
   /rd\.readAsText\(f\)/.test(ui) && /one amount column/.test(ui) && /separate debit \/ credit columns/.test(ui) &&
   /negative = money out \(most banks\)/.test(ui));
 ok('3b: preview before import — readable count, skipped count, date span, Σ in/out, first 5 rows; import chunks 1000/call and a part-way failure says re-running is safe',
-  /chunks\.push\(all\.rows\.slice\(i, i \+ 1000\)\)/.test(ui) &&
+  // CHANGED ON PURPOSE 23 Dec (AIV): about 1,000 per call, but never one day over two calls (the second of two equal payments was lost)
+  /var chunks = chunksByDate\(all\.rows\);/.test(ui) && /chunk\.length \+ day\.length > 1000/.test(R('src/lib/transaction-pdf-batch.js')) &&
   /re-running is safe: nothing duplicates/.test(ui) && /first 5 shown/.test(ui));
 ok('3c: inline white panel styles (hub dark-skin rule) and wired into the Bank tab behind bank.connections / super admin',
   /style=\{\{ background: '#ffffff', border: '1px solid #e2e8f0' \}\}/.test(ui) &&
