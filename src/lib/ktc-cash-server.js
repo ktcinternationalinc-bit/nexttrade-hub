@@ -64,10 +64,14 @@ async function load(db, who, s) {
   const privateAdditional = Object.keys(accounts.private).some(id => accounts.private[id] && (accounts.labels[id] || '').endsWith('2035'));
   const allowed = l => who.privateAll || (!accounts.private[l.account_id] &&
     !(privateAdditional && l.bank_source === 'American Express' && String(l.card_owner || '').endsWith('2035')));
-  const visible = eligible.filter(l => allowed(l) && inRange(l, s)).map(l => ({ ...l }));
-  const picks = await applyCashPicks(db, visible);
+  // A split or a saved choice can move a matched journal to the bank date.
+  // Both sides of a month/year boundary must use the same evidence. Only
+  // enrich authorized neighbors, then trim the winning rows to this period.
+  const window = { from: who.historyFloor && who.historyFloor > from ? who.historyFloor : from, to };
+  const matching = eligible.filter(l => allowed(l) && inRange(l, window)).map(l => ({ ...l }));
+  const picks = await applyCashPicks(db, matching);
   if (picks.fail) return picks;
-  const byId = new Map(visible.map(l => [l.id, l]));
+  const byId = new Map(matching.map(l => [l.id, l]));
   const ids = Array.from(byId.keys());
   // Limit concurrency while checking every split. Never count both a parent and its parts.
   for (let i = 0; i < ids.length; i += 500) {
@@ -89,10 +93,10 @@ async function load(db, who, s) {
   // A parent amount is authoritative. Duplicate allocation sets can link the
   // same receipt twice. Keep the original splits in storage for review.
   const allocationReview = [];
-  for (const line of visible) {
+  for (const line of matching) {
     const parts = line.parts;
     if (!parts || parts.reduce((sum, x) => sum + x.minor, 0) === Math.round(Number(line.amount_abs) * 100)) continue;
-    allocationReview.push(line);
+    if (inRange(line, s)) allocationReview.push(line);
     if (!line.classification || !parts.every(p => p.category === line.classification)) line.classification = null;
     delete line.parts;
   }
@@ -124,7 +128,7 @@ async function load(db, who, s) {
     KTC_WAVE_LAST_DAY, protectedIds, who.payroll ? null : bankPayrollCheck(accounts, categories.data));
   return { documents, held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
     archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
-    categories: categories.data, hidden: eligible.filter(l => inRange(l,s)).length - visible.length };
+    categories: categories.data, hidden: eligible.filter(l => inRange(l,s) && !allowed(l)).length };
 }
 
 // The cache is local to one authorized request. A monthly report reads each source once.

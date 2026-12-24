@@ -8,6 +8,7 @@ global.fetch = async () => { throw Error('Offline'); };
 require('sucrase/register');
 const { archiveCash, bankCash, cashDetails, cashSummary, RECEIPTS } = require('../src/lib/ktc-cash');
 const { combineKtcSources } = require('../src/lib/ktc-cash-reconciliation');
+const { cashSegment } = require('../src/lib/ktc-cash-server');
 const { mergePnl } = require('../src/lib/tax-pack-reports');
 const { mergeIncomeExpenses } = require('../src/lib/portal-income-expenses');
 const { US_WAVE_BUSINESS_ID } = require('../src/lib/business-of');
@@ -94,6 +95,68 @@ const db={
 const identity=require.resolve('../src/lib/tax-pack-identity');
 require.cache[identity]={loaded:true,exports:{taxPackIdentity:async()=>({...who,db})}};
 const route=require('../src/app/api/accounting/tax-pack/route');
+// This bank and its journal fall on opposite sides of a year boundary.
+// Only the matching routine needs the adjacent day's category evidence.
+async function yearEdge(mode, period, access={}, reverse=false) {
+  const dec='2025-12-31',jan='2026-01-01', day=reverse?jan:dec, posted=reverse?dec:jan;
+  const number='edge-id', touched=[];
+  const tx={id:number,account_id:'edge',date:day,posted_date:day,bank_source:'PNC',direction:'out',amount_abs:20.01,
+    wave_business_id:US_WAVE_BUSINESS_ID,category_verified:false,classification:'general',category_source:'classification',
+    iso_currency:'USD',pending:false,name:'Adjacent bank reference'};
+  const journal=[line('edge-pay','Expense','Original',2001,{},posted),
+    line('edge-pay','Cash and Bank','Business Checking (248)',-2001,{},posted)];
+  const tables={
+    bank_transactions:[tx],
+    plaid_accounts:[{wave_business_id:US_WAVE_BUSINESS_ID,mask:'4248',plaid_account_id:'edge',is_private:mode==='private'}],
+    hub_audit_log:mode==='pick'?[{entity_id:number,details:{company:'ktc',cash_pick:true,after:'general'}}]:[],
+    bank_transaction_splits:['split','payroll','invalid'].includes(mode)?
+      [{bank_transaction_id:number,category:'general',split_amount:10},
+       {bank_transaction_id:number,category:mode==='payroll'?'staff_payroll':'general',split_amount:mode==='invalid'?1:10.01}]:[],
+    expense_categories:[{key:'general',label:'General',kind:'expense'},{key:'staff_payroll',label:'Salaries',kind:'expense'}]
+  };
+  const mock={
+    async rpc(name,args){return {data:name==='wave_history_ledger_lines'&&args.p_from<=posted&&posted<=args.p_to?journal:[]};},
+    from(table){
+      let data=tables[table]||[];
+      const q={then(a,b){return Promise.resolve({data}).then(a,b);},
+        in(k,ids){touched.push(table);data=data.filter(r=>ids.includes(r[k]));return q;}};
+      for(const k of ['eq','select','not','gte','lte','order','limit','range','or'])q[k]=()=>q;
+      return q;
+    }
+  };
+  const s={from:period==='jan'?jan:'2025-01-01',to:period==='dec'?dec:'2026-12-31',source:'wave_ktc'};
+  const out={notes:[]}, viewer={privateAll:false,payroll:true,...access};
+  const result=await cashSegment(mock,viewer,s,out);
+  assert.ok(!result.fail,result.fail);
+  const detail=cashDetails(result,s.source,()=>true,viewer);
+  return {sum:net(result.rows),out,detail,touched,source:s.evidence,rows:result.rows};
+}
+test('separate years agree with both years together for saved splits, audited picks and unedited history',async()=>{
+  for(const mode of ['split','pick','plain']) for(const reverse of [false,true]) {
+    const [dec,jan,both]=await Promise.all(['dec','jan','both'].map(p=>yearEdge(mode,p,{},reverse)));
+    const [bankDay,journalDay]=reverse?[jan,dec]:[dec,jan];
+    assert.deepEqual([bankDay.sum,journalDay.sum,both.sum],mode==='plain'?[0,-2001,-2001]:[-2001,0,-2001],mode);
+    assert.equal(dec.sum+jan.sum,both.sum);
+    assert.equal((mode==='plain'?bankDay:journalDay).detail.rows.length,0);
+    assert.ok(!journalDay.out.private_left_out);assert.deepEqual(journalDay.out.notes,[]);
+    assert.doesNotMatch(JSON.stringify(journalDay.detail),/Adjacent bank reference/);
+  }
+});
+test('adjacent rows respect private accounts, history floors, payroll, counts and review notes',async()=>{
+  const priv=await yearEdge('private','jan');
+  assert.deepEqual(priv.touched,[]);assert.equal(priv.rows.length,0);assert.ok(!priv.out.private_left_out);
+  assert.equal((await yearEdge('private','dec')).out.private_left_out,1);
+  const limited=await yearEdge('pick','jan',{historyFloor:'2026-01-01'});
+  assert.deepEqual(limited.touched,[]);assert.equal(limited.sum,-2001);
+  const offPeriod=await yearEdge('payroll','jan',{payroll:false});
+  assert.equal(offPeriod.rows.length,0);assert.deepEqual(offPeriod.out.notes,[]);
+  assert.doesNotMatch(JSON.stringify(offPeriod),/2001|20\.01|Salaries|Adjacent bank reference/);
+  const restricted=await yearEdge('payroll','dec',{payroll:false});
+  assert.equal(restricted.detail.rows.length,0);
+  assert.equal((await yearEdge('payroll','dec')).sum,-2001);
+  assert.deepEqual((await yearEdge('invalid','jan')).out.notes,[]);
+  assert.equal((await yearEdge('invalid','dec')).out.notes.length,1);
+});
 async function report(report,extra={}){
   const req=new Request('https://hub.test/api/accounting/tax-pack',{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({company:'ktc',from,to,basis:'cash',report,...extra})});
