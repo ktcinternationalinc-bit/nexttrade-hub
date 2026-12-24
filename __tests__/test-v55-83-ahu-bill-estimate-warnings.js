@@ -184,7 +184,7 @@ async function run() {
 
   for (const patch of [{disputed:true},{record_status:'void'},{deleted_at:'today'},{currency:'CAD'},{validation_status:'draft'},
     {shipment_direction:'inbound'},{bill_type:'other_services'},{release_number:'8123-1,8123-2'},{release_number:'8812'},
-    {vendor_name:'Different carrier'},{wave_business_id:RTM},{attachment_path:null}]) {
+    {vendor_name:'Different carrier'},{wave_business_id:RTM}]) {
     reset(); Object.assign(data.vendor_bills[0],patch);
     const w = await first();
     assert.equal(w.billCents,null,JSON.stringify(patch));
@@ -196,6 +196,15 @@ async function run() {
   const missingDoc = await first();
   assert.equal(missingDoc.billStatus,'no_document');
   assert.deepEqual(linkedBills(missingDoc),[['a','A1']]);
+  // v55.83-AJH (Max 24 Dec: "it doesn't go by what it's saying in this bill here"): a validated bill with no file IS compared, and the row
+  // says that the file is missing. It never makes the bill "paid": that still needs the file.
+  reset(); data.vendor_bills[0].attachment_path=null;
+  const noFile = await first();
+  assert.equal(noFile.billCents,12000);
+  assert.equal(noFile.billStatus,'no_document');
+  assert(noFile.differences.some(d => d.kind==='bill_vs_estimate'));
+  assert.notEqual(noFile.paidStatus,'verified');
+  assert.equal(noFile.paidCents,null);
   reset(); data.pl_warehouse_shipping[0].bill_checks=[{part:'freight',bills:[{id:'gone'}]}];
   const stale = await first();
   assert.equal(stale.billCents,null);

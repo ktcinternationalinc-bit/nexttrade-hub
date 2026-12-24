@@ -36,13 +36,17 @@ function officialBill(group, vendor, wires) {
   if (!vendor) return { status: 'vendor_unknown', bills };
   if (bills.some(b => !sameVendor(vendor, b.vendor))) return { status: 'vendor_differs', bills };
   const states = bills.map(b => wires?.get(b.id));
-  if (states.some(w => w?.document !== 'present')) return { status: 'no_document', bills };
-  return { status: 'official', bills, cents: bills.reduce((sum,b) => sum + b.cents, 0), states };
+  const cents = bills.reduce((sum,b) => sum + b.cents, 0);
+  // AJH (Max 24 Dec 2026): a person validated this bill, so its amount is compared even when its file is missing. The
+  // payment side stays as strict as before: without the file it is never "verified".
+  const missing = states.filter(w => w?.document !== 'present');
+  if (missing.length) return { status: 'no_document', bills, cents, fileState: missing.some(w => w?.document === 'missing_file') ? 'missing_file' : 'unavailable' };
+  return { status: 'official', bills, cents, states };
 }
 
 function paidState(bill) {
   const states = bill.states;
-  if (!states) return { status: null, cash: null, credits: null };
+  if (!states) return { status: bill.fileState || null, cash: null, credits: null };
   const unknown = { status: 'unavailable', cash: null, credits: null };
   if (states.some(w => w.status === 'unmatched')) return { ...unknown, status: 'unmatched' };
   if (states.some(w => !['verified','credited','partial','no_wire'].includes(w.status) ||
@@ -53,6 +57,12 @@ function paidState(bill) {
   if (cash + credits > bill.cents || (settled && cash + credits !== bill.cents)) return { ...unknown, status: 'unmatched' };
   const status = settled ? (cash ? 'verified' : 'credited') : (cash ? 'partly' : 'no_wire');
   return { status, cash: cash || null, credits };
+}
+
+// The warehouse's own typed amount is only tentative. More than 1.5 times, or less than half, of what it is compared with
+// is said to look mistyped (a dropped decimal point: 15000 for 1,500.00).
+export function looksMistyped(typed, expected) {
+  return !!typed && !!expected && (typed * 2 > expected * 3 || typed * 2 < expected);
 }
 
 // Pure comparison for one account-visible set of loads. Each row carries only the
@@ -81,6 +91,8 @@ export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills =
       if (billCents === null) compare('typed_vs_estimate', typedCents, estimateCents);
       compare('bill_vs_estimate', billCents, estimateCents);
       compare('bill_vs_typed', billCents, typedCents);
+      const mistyped = looksMistyped(typedCents, billCents ?? estimateCents);
+      for (const d of differences) if (mistyped && ['typed_vs_estimate','bill_vs_typed'].includes(d.kind)) d.mistyped = true;
       if (paidStatus === 'verified' && creditCents > 0) {
         compare('cash_vs_estimate', paidCents, estimateCents);
         compare('cash_vs_typed', paidCents, typedCents);
@@ -107,7 +119,8 @@ export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills =
       open.push({ key, fingerprint, reviewable, part, partLabel: PART_LABEL[part], release: row.release_number || row.release_key,
         customer: row.customer_name || '', vendor, bills, billLinks, order, billStatus: bill.status, estimateSource, estimateCents,
         typedCents, typedShared, billCents, paidCents, creditCents, paidStatus, differences, shipDate: row.day,
-        biggestCents: Math.max(...differences.map(d => Math.abs(d.cents || 0))) });
+        // a slip in the tentative entry must not outrank real money once the bill is in
+        biggestCents: Math.max(0, ...differences.filter(d => !(d.mistyped && d.kind === 'bill_vs_typed')).map(d => Math.abs(d.cents || 0))) });
     }
   }
   return open.sort((a,b) => b.biggestCents-a.biggestCents || a.key.localeCompare(b.key));
@@ -121,11 +134,12 @@ export function centsText(cents) {
 
 export function differenceText(d) {
   const amount = centsText(d.cents) + (d.cents > 0 ? ' over' : ' under');
-  if (d.kind === 'typed_vs_estimate') return 'The tentative amount is ' + amount + ' the estimate';
+  if (d.kind === 'typed_vs_estimate') return 'The tentative amount is ' + amount + ' the estimate' + (d.mistyped ? ' — it looks mistyped, check it in the Warehouse' : '');
   if (d.kind === 'bill_vs_estimate') return 'Official bill is ' + amount + ' the estimate';
   if (d.kind === 'cash_vs_estimate') return 'Verified cash paid is ' + amount + ' the estimate';
   if (d.kind === 'cash_vs_typed') return 'Verified cash paid is ' + amount + ' the tentative amount';
   if (d.kind === 'vendor_differs') return 'The bill is from ' + (d.billVendor || 'another vendor') + ', but Shipping in Process names ' + (d.sipVendor || 'another vendor') + ' — check which one did the job (the bill is not counted until they match)';
   if (d.kind === 'wire_unmatched') return 'The wire does not match the official bill — check it in Wires';
+  if (d.mistyped) return 'The tentative amount looks mistyped: it is ' + centsText(d.cents) + (d.cents > 0 ? ' under' : ' over') + ' the bill — correct it in the Warehouse';
   return 'Official bill is ' + amount + ' the tentative amount';
 }

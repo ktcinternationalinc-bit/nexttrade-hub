@@ -5,8 +5,8 @@ var pass = 0; var fail = 0;
 function check(name, ok, extra) { if (ok) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ FAIL: ' + name + (extra ? '  ' + JSON.stringify(extra) : '')); } }
 function read(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); }
 console.log('XL — Waiting for me opens the exact bill');
-var src = read('src/lib/waiting-list.js').replace(/export var /g, 'var ').replace(/export function /g, 'function ');
-var waitingFor = new Function(src + '\nreturn waitingFor;')();
+require(path.join(__dirname, '..', 'node_modules/sucrase/register')); // v55.83-AJH: the list builder now shares a helper file
+var waitingFor = require('../src/lib/waiting-list.js').waitingFor;
 var bills = [
   { id: 'b1', vendor_name: 'Kronos', bill_number: 'K-100', status: 'OPEN', record_status: 'active', validation_status: 'pending', created_at: '2026-11-10', due_date: '2026-11-30', open: 500, total_amount: 500 },
   { id: 'b2', vendor_name: 'AMB', bill_number: '', status: 'OPEN', record_status: 'active', validation_status: 'pending', price_check_status: 'flagged', created_at: '2026-11-20', open: 90, total_amount: 90 },

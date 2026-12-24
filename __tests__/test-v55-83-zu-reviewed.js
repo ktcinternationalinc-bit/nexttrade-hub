@@ -7,6 +7,7 @@
 var path = require('path'); var Module = require('module');
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // v55.83-AJH: the bill screens have a style file
 function stub(file, exp) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exp; require.cache[id] = m0; }
 stub('@supabase/supabase-js', { createClient: function () { return {}; } });
 var pass = 0, failN = 0;

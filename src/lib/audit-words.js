@@ -116,7 +116,9 @@ export function describeAudit(row, ctxIn) {
     case 'bill_duplicate_dismissed': case 'bill_dup_dismissed': s = 'Marked ' + (on || 'a bill') + ' as NOT a duplicate'; reason(); break;
     case 'bill_duplicate_override': s = 'Saved a bill that looked like a duplicate' + (d.vendor ? ' (' + d.vendor + (d.bill_number ? ' ' + d.bill_number : '') + ')' : ''); break;
     case 'bill_lines_saved': s = 'Saved the lines of ' + (on || 'a bill') + (d.lines ? ' (' + d.lines + ' lines)' : ''); fact(d.commission_vendor ? 'Commission vendor: ' + d.commission_vendor : null); break;
-    case 'bill_file_attached': s = 'Attached the bill document to ' + (on || 'a bill'); break;
+    case 'bill_file_attached': s = 'Attached the bill document to ' + (on || 'a bill'); fact(d.shared_with ? 'One statement, also attached to ' + d.shared_with + ' other bill' + (d.shared_with === 1 ? '' : 's') : null); break;
+    case 'bill_issue_decision': s = (d.decision === 'disputed' ? 'Disputed' : 'Accepted') + ' a question on ' + (on || 'a bill') + (d.issue ? ': ' + d.issue : ''); fact(d.figures || null); fact(d.note ? 'Why: ' + d.note : null); break;
+    case 'bill_extra_answered': s = 'Said who paid the extra on ' + (on || 'a bill') + (d.answer ? ': ' + d.answer : ''); fact(money(d.extra) ? 'Extra ' + money(d.extra) + ' above the estimate of ' + (money(d.estimate) || '?') : null); fact(d.note ? 'Note: ' + d.note : null); fact(d.before ? 'Before: ' + d.before : null); break;
     case 'bill_imported_from_file': case 'bill_file_ingested': s = 'Imported ' + (on || 'a bill') + ' from a file'; fact(d.file ? 'File: ' + d.file : null); fact(d.duplicate_warning ? 'Warning: it looked like a duplicate' : null); break;
     case 'bill_email_scanned_in': s = 'The email scanner created ' + (on || 'a bill'); fact(d.from ? 'From: ' + d.from : null); break;
     case 'bill_paid_via_set': s = 'Marked ' + (Array.isArray(d.bills) ? d.bills.length + ' bill(s)' : 'bills') + ' as paid through ' + (d.paid_via || '?'); break;

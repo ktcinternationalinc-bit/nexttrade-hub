@@ -16,6 +16,8 @@ import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/w
 import { billsForChosenVendors, afterValidated, switchWireVendor } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
 import IssueDecisions, { SettledAtValidation } from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
 import WireSignChecklist from './WireSignChecklist'; // v55.83 wire one-list (Max 8 Dec) — the second signer: one button, one list, sign at the bottom
+import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQuestion'; // v55.83-AJH — "Who paid the extra?"
+import { billExtra } from '../lib/bill-extra';
 import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
 import { composeResolution, missingIssueDecisions, decisionNotes, issueTitle, issuePlainTitle } from '../lib/price-issue-notes'; // AEL // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
@@ -175,9 +177,15 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   var sLn = useState([]); var billLines = sLn[0]; var setBillLines = sLn[1];
   var sAt = useState(null); var billFile = sAt[0]; var setBillFile = sAt[1];
   var sWc = useState('loading'); var wcState = sWc[0]; var setWcState = sWc[1]; // weights: loading | ok | na (not in the check / not switched on) | failed
+  // v55.83-AJH — "Who paid the extra?" is asked here too: this window validates the same bill with the same server rules
+  var s13 = useState({}); var xa = s13[0]; var setXa = s13[1];
+  var agreedNow = agreedBody(ar); var agreedTotal = agreedNow ? Number(String(agreedNow.amount).replace(/[$,]/g, '')) : 0;
+  var xtra = billExtra({ bill_type: btype, shipment_direction: dir, total_amount: agreedTotal > 0 ? agreedTotal : p.total, price_check: pc && pc.check });
+  var xq = useExtraContext(post, open ? p.billId : null, !!xtra);
+  var typeRef = useRef(0);
   var wcKeyRef = useRef(0); // Codex 17:18: each check (open, reopen, ↻ again) gets a new key; an answer for an older key is ignored
   function post(body) {
-    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {}, body && body.action === 'validate_bill' && issueOpen ? { issue_decisions: dec } : {})) }) // AEL: each issue's answer rides on the request too // Max 7 Dec — vendor agreed to a lower amount
+    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {}, body && body.action === 'validate_bill' && issueOpen ? { issue_decisions: dec } : {}, body && body.action === 'validate_bill' && xtra && xa.answer ? { extra_answer: xa, extra_cents: xtra.extraCents } : {})) }) // AJH: who paid the extra, with the extra on the screen // AEL: each issue's answer rides on the request too // Max 7 Dec — vendor agreed to a lower amount
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
@@ -203,6 +211,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
       var dr = j.validation_draft || {};
       if (dr.checks) { setCk({ matches_records: dr.checks.matches_records === true, goods_received: dr.checks.goods_received === true, charges_accurate: dr.checks.charges_accurate === true }); }
       if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); } if (dr.price_notes && typeof dr.price_notes === 'object') { setPn(dr.price_notes); } if (dr.issue_decisions && typeof dr.issue_decisions === 'object') { setDec(dr.issue_decisions); }
+      if (dr.extra_answer && typeof dr.extra_answer === 'object') { setXa(dr.extra_answer); }
       if (dr.at) { setSavedTxt('Picked up where ' + (dr.by_name || 'someone') + ' left off'); }
     });
   }
@@ -216,9 +225,12 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   var issueOpen = !!(pc && pc.status === 'flagged' && issueFlags.length && (!pc.resolved || issueFlags.some(function (f) { return f.blocking; })));
   var issueMissing = issueOpen ? missingIssueDecisions(issueFlags, dec) : []; // AEL: every issue answered under it
   function keep(patch, now) {
-    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res, price_notes: patch.pn || pn, issue_decisions: patch.dec || dec } }, patch.fields || {});
+    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res, price_notes: patch.pn || pn, issue_decisions: patch.dec || dec, extra_answer: patch.xa || xa } }, patch.fields || {});
     if (tRef.current) { clearTimeout(tRef.current); }
-    var go = function () { setSavedTxt('Saving…'); post(body).then(function (j) { setSavedTxt(j && j.ok ? '✓ Saved' : '⛔ Not saved: ' + ((j && j.error) || 'error')); }); };
+    if (patch.fields) { typeRef.current = typeRef.current + 1; } var typeN = typeRef.current;
+    var go = function () { setSavedTxt('Saving…'); post(body).then(function (j) { setSavedTxt(j && j.ok ? '✓ Saved' : '⛔ Not saved: ' + ((j && j.error) || 'error'));
+      // v55.83-AJH: a new type or direction gives a new check (issues, estimate): show it now, not after a refused click. An older answer is ignored.
+      if (j && j.ok && j.price_check && typeN === typeRef.current) { setPc(function (c0) { return { check: j.price_check, status: j.price_check.status, resolved: j.resolution_cleared ? null : c0 && c0.resolved }; }); } }); };
     if (now) { go(); } else { tRef.current = setTimeout(go, 700); }
   }
   var stillNeeded = [];
@@ -233,6 +245,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   if (!all3) { stillNeeded.push('tick all three checks'); } if (!issueOpen && how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); } // AEL: with issues, the answers are the record
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
   agreedMissing(ar, p.total).forEach(function (m) { stillNeeded.push(m); });
+  var xNeed = chk === 'done' ? extraStillNeeded(xtra, xq.context, xa) : ''; if (xNeed) { stillNeeded.push(xNeed); }
   var missing = stillNeeded.join('; ');
   function box(k, label) {
     return <label key={k} className="flex items-center gap-1.5 text-[11px] py-0.5" style={{ color: '#0f172a', cursor: 'pointer' }}>
@@ -248,7 +261,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
       .then(function (j) {
         if (j && j.ok) { setOpen(false); if (p.onDone) { p.onDone(dir, btype); } }
-        else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }
+        else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: Object.assign({}, pc && pc.check, { status: 'flagged', flags: j.price_flags }), status: 'flagged' }); } else if (j && j.extra_needed && j.price_check) { setPc({ check: j.price_check, status: j.price_check.status, resolved: pc && pc.resolved }); } }
       }).finally(function () { setBusy(false); });
   }
   // v55.83-AEG (Max 7 Dec: "validate now should let me do it in a pop up window") — the same form, in a window over the wire. The wire
@@ -289,6 +302,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
       <div><div className="text-[12px] font-extrabold mb-1" style={{ color: INK }}>The bill</div>{billFile ? <BillDocViewer bill={{ id: p.billId, attachment_path: billFile }} canManage={false} /> : <div className="text-[11px]" style={{ color: '#64748b' }}>No bill file attached.</div>}</div>
       <div><div className="text-[12px] font-extrabold mb-1" style={{ color: INK }}>The charges on it</div>{billLines.length ? <table className="w-full text-[11px]" style={{ color: INK }}><tbody>{billLines.map(function (l, li) { return <tr key={(l.id || '') + ':' + li} style={{ borderTop: '1px solid #e2e8f0' }}><td className="py-1 pr-2">{l.description || '—'}</td><td className="py-1 pr-2 text-right tabular-nums">{l.qty != null ? l.qty + (l.unit ? ' ' + l.unit : '') : ''}</td><td className="py-1 text-right tabular-nums">{l.amount != null ? '$' + fmt(l.amount) : ''}</td></tr>; })}</tbody></table> : <div className="text-[11px]" style={{ color: '#64748b' }}>No charges read from the bill yet.</div>}</div>
     </div> : null}
+    {chk === 'done' ? <ExtraQuestion extra={xtra} context={xq.context} onReload={xq.reload} value={xa} disabled={busy} onChange={function (n) { setXa(n); setErr(''); keep({ xa: n }); }} /> : null}
     <VStepHead n={2} title="Bill type and direction" hint="pick one of each" done={!!(btype && dir)} />
     <div className="flex gap-1 my-1 flex-wrap">
       {BILL_TYPES.map(function (t) { var on = btype === t; return <button key={t} onClick={function () { setBtype(t); setErr(''); keep({ fields: { bill_type: t } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#7c2d12' : '#ffffff', color: on ? '#ffffff' : '#7c2d12', border: '1px solid ' + (on ? '#7c2d12' : (btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}

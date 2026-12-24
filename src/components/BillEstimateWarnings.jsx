@@ -7,13 +7,13 @@ const BILL_WORDS = {
   waiting: 'waiting for validation', shared: 'covers several loads', other_currency: 'not in US dollars',
   review: 'check the matched bills for this release',
   vendor_unknown: 'no vendor in Shipping in Process — not counted', vendor_differs: 'from another vendor — not counted',
-  no_document: 'original bill file could not be verified',
+  no_document: 'the bill file is missing',
 };
 
 const PAID_WORDS = {
   not_checked: () => 'not checked yet', no_wire: w => 'no verified wire yet' + (w.creditCents ? ' · credit ' + centsText(w.creditCents) : ''), credited: w => 'settled by vendor credit ' + centsText(w.creditCents), partly: w => centsText(w.paidCents) + ' verified cash (partial)' + (w.creditCents ? ' + credit ' + centsText(w.creditCents) : ''),
   verified: w => centsText(w.paidCents) + ' verified cash' + (w.creditCents ? ' + credit ' + centsText(w.creditCents) : ''), unmatched: () => 'wire does not match — check',
-  missing_file: () => 'original bill file missing', unavailable: () => 'could not be checked',
+  missing_file: () => 'cannot be confirmed — no bill file. Open the bill to attach it', unavailable: () => 'could not be checked',
 };
 const YELLOW = '#facc15'; const BLACK = '#000000'; const INK = '#fafafa'; const SUB = '#a3a3a3';
 

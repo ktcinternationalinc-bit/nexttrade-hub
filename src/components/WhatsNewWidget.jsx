@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJH', date: '2026-12-24', label: 'One clear card for each bill, and who paid the extra', items: [
+    'Bills: open a bill and everything is on one card. You see the estimate, the bill and the extra, who validated it and their exact words, the charges, the bill file and the history. A vendor credit is named with its amount. The customer and the invoice are shown only to people who manage bills or may see invoices.',
+    'When a trucking or shipping bill is above its estimate, the Hub asks who paid the extra: charged to the customer (which invoice and how much), or KTC paid it. The answer is saved with a note, the name and the time.',
+    'A new list in Bills, “Who paid the extra?”, shows the validated bills that still need this answer. Press Answer and the bill opens.',
+    'Profitability has a line with the extras charged to customers and the extras KTC paid. It is information only and does not change the profit.',
+    'The yellow estimate warning now compares with the validated bill even when the bill has no file. It says that the file is missing, and that the typed amount looks wrong when it is far from the bill.',
+    'Work feed: trucking and shipping bills with no file are asked from the person who entered them, one line per vendor. One statement can be attached to several bills of the same vendor.',
+    { superAdminOnly: true, text: 'The question starts only after sql/v55-83-AJH-bill-extra-answers.sql is run (one new empty table, answers are only ever added). Until then nothing is asked and validating works as before. The work feed task can be given to a person under Work assignments: Trucking and shipping bills with no file.' },
+  ] },
   { version: 'v55.83-AJK', date: '2026-12-24', label: 'Alerts: turn them on at your computer, Sleep for the owner, ticket reminders only for the people assigned', items: [
     'Everybody: when you open the Hub on a computer whose alerts are off, a box in the middle of the screen asks you to turn them on. Press the gold button, then press Allow when the browser asks at the top. If the browser asks nothing, click the small bell or lock at the address bar and choose Allow. The box comes back every time you open the Hub until alerts are on for that computer.',
     'Right after that the same box gives the steps for your phone. Android: open Chrome, go to hub.ktcus.com, sign in, press Turn on in the black bar at the bottom, then Allow. iPhone: open hub.ktcus.com in Safari, tap Share, Add to Home Screen, open KTC Hub from the new icon, sign in, press Turn on, then Allow.',

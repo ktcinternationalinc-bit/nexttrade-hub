@@ -111,6 +111,7 @@ export async function runPriceCheck(db, billId, pre, opts) {
     stored.shipment_match = shipment.match;
     stored.shipment_comparisons = shipment.comparisons;
     stored.shipment_orders = shipment.orders;
+    if (shipment.estimate) stored.shipment_estimate = shipment.estimate; // AJH: what "Who paid the extra?" measures from
   }
   if (inbound) {
     stored.inbound = { build: inbound.build || null, references: inbound.references || [], load: inbound.load || null, loads: inbound.loads || [], bonded_on_bill: inbound.bonded_on_bill == null ? null : inbound.bonded_on_bill,

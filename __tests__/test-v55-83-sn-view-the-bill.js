@@ -10,6 +10,7 @@ var root = path.join(__dirname, '..');
 process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // v55.83-AJH: the bill screens have a style file
 var R = function (p) { return fs.readFileSync(path.join(root, p), 'utf8'); };
 var D = require(path.join(root, 'src/lib/bill-doc.js'));
 var pass = 0, failN = 0;
@@ -40,8 +41,8 @@ check('11: readable in the dark skin — explicit dark text on white, the file i
   VS.indexOf("background: '#ffffff', color: '#0f172a'") > 0 && VS.indexOf('className="nt-light"') > 0 && !/window\.(alert|confirm|prompt)\(/.test(VS));
 check('12: Bills list — a clear "📄 View bill" button on the row (the tiny paperclip is gone); a bill without a file reads "View · no file"',
   TAB.indexOf("'📄 View bill' : 'View · no file'") > 0 && TAB.indexOf('>📎</button>') < 0);
-check('13: the open bill shows the document beside the lines (side by side on a wide screen, stacked on a phone) and in the validation panel',
-  TAB.indexOf('grid grid-cols-1 lg:grid-cols-2') > 0 && TAB.indexOf('<BillDocViewer bill={b}') > 0 && TAB.indexOf('<BillDocViewer bill={validating.bill}') > 0 /* v55.83-AET (Max 8 Dec): the bill is now shown open inside the validation panel, beside its charges, instead of behind a toggle */);
+check('13: the open bill shows the document on its card (v55.83-AJH: under the validation and the charges) and beside the charges in the validation panel',
+  TAB.indexOf('grid grid-cols-1 lg:grid-cols-2') > 0 && TAB.indexOf('file={<BillDocViewer plain bill={b}') > 0 && TAB.indexOf('<BillDocViewer bill={validating.bill}') > 0 /* v55.83-AET (Max 8 Dec): the bill is now shown open inside the validation panel, beside its charges, instead of behind a toggle */);
 var seg = RT.substring(RT.indexOf("if (action === 'attach_bill_file')"), RT.indexOf("if (action === 'advance_flag')"));
 check('14: server — attaching needs Bills: Manage (a write action), a private path, an existing bill that is not deleted',
   RT.indexOf('attach_bill_file: 1') > 0 && seg.indexOf('^pv\\/\\d{10,}-[a-zA-Z0-9._-]{1,60}$') > 0 && seg.indexOf("record_status === 'deleted'") > 0);

@@ -12,6 +12,9 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-react-hooks-rules-regression.js', label: 'must-pass', why: 'React hooks may never come after an early return (the screen crashes when a permission changes while it is open). It was not in this list, so the full run did not see one in BillsTab (24 Dec).' },
+  // The table behind it runs on a real PostgreSQL by hand: EMBEDDED_PG_DIR=... node __tests__/sql-bill-extra-answers.mjs
+  { f: 'test-bill-extra.js', label: 'new', why: 'v55.83-AJH (Max 24 Dec: "was this overcharge given to the customer, or did we eat this charge? All this stuff should be documented somewhere"): who paid the extra on a bill above its estimate, the bill card, bills with no file.' },
   { f: 'test-ticks-for-the-sender.js', label: 'new', why: 'v55.83-AJA (Max 20 Dec: "The sender cannot see whether a message reached the phone or was open. That\'s important."): ticks for the sender. The rules, the one-time token of each device, the phone\'s report without a sign-in, who may read the ticks, every older reader of the history unchanged, the alerts program, the three screens.' },
   { f: 'test-ktc-portal-canonical-bank.cjs', label: 'new', why: 'KTC Tax Portal keeps statement dates, categories and access limits when matching saved history.' },
   { f: 'test-ktc-reconcile.cjs', label: 'new', why: 'Match saved bank entries once, including PNC checking accounts and card payments.' },

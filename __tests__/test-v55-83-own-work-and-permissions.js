@@ -99,7 +99,7 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
   freshHooks(); srv.calls = [];
   srv.assignments = { ok: true, tasks: { bill_validate: { primary: 'u-other', backup: null } }, names: {} };
   await flush(); s = seen();
-  check('1k: owning nothing → the server is not asked for any list', lists().length === 0, srv.calls);
+  check('1k: owning nothing → the server is not asked for any list (AJH: only the small question about bills this person entered with no file)', lists().length === 0 && srv.calls.every(function (c) { return c.url !== '/api/accounting/bills' || c.action === 'missing_files'; }), srv.calls);
   check('1l: … no group is drawn and the feed says no work is assigned to me', s.groups.length === 0 && s.ids.indexOf('feed-nothing-assigned') >= 0, s.ids);
 
   // who owns what could not be read → nothing shown, said plainly (never everybody's work)

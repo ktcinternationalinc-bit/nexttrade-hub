@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { docBucket, docKind, docName, newDocPath, DOC_ACCEPT, DOC_MAX_BYTES } from '../lib/bill-doc';
+import cardCss from './BillCard.module.css';
 
 export default function BillDocViewer(props) {
   var bill = props.bill || {};
@@ -14,6 +15,10 @@ export default function BillDocViewer(props) {
   var s2 = useState(''); var err = s2[0]; var setErr = s2[1];
   var s3 = useState(false); var busy = s3[0]; var setBusy = s3[1];
   var fileRef = useRef(null);
+  // v55.83-AJH — one vendor statement for several bills: also = this vendor's other bills with no file (only the bill card passes it)
+  var also = props.also || [];
+  var s4 = useState({}); var ticked = s4[0]; var setTicked = s4[1];
+  var alsoIds = also.filter(function (o) { return ticked[o.id]; }).map(function (o) { return o.id; });
 
   useEffect(function () {
     var live = true;
@@ -35,27 +40,34 @@ export default function BillDocViewer(props) {
     var p = newDocPath(f.name);
     supabase.storage.from('bills-private').upload(p, f, { upsert: false }).then(function (r) {
       if (r && r.error) { throw new Error('upload'); }
-      return props.api({ action: 'attach_bill_file', bill_id: bill.id, attachment_path: p });
+      return props.api(Object.assign({ action: 'attach_bill_file', bill_id: bill.id, attachment_path: p }, alsoIds.length ? { also_bill_ids: alsoIds } : {}));
     }).then(function (j) {
       setBusy(false);
-      if (j && j.ok) { if (props.toast) { props.toast.success('Bill file attached.'); } if (props.onChanged) { props.onChanged(); } }
+      if (j && j.ok) { setTicked({}); if (props.toast) { props.toast.success(j.attached > 1 ? 'File attached to ' + j.attached + ' bills.' : 'Bill file attached.'); if ((j.not_attached || []).length && props.toast.error) { props.toast.error('Not attached to: ' + j.not_attached.join(', ') + '. Open those bills and try again.'); } } if (props.onChanged) { props.onChanged(); } }
       else { setErr((j && j.error) || 'The file was not attached.'); }
     }).catch(function () { setBusy(false); setErr('The file did not upload. Try again.'); });
   }
 
   var box = { background: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1' };
-  return <div className="rounded-xl p-3" style={box}>
+  // plain (the bill card): no second frame and no second heading
+  return <div className={props.plain ? '' : 'rounded-xl p-3'} style={props.plain ? { color: '#0f172a' } : box}>
     <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-      <div className="text-[12px] font-extrabold" style={{ color: '#0f172a' }}>📄 The bill{path ? ' · ' + docName(path) : ''}</div>
+      {(!props.plain || path) && <div className="text-[12px] font-extrabold" style={{ color: '#0f172a' }}>{props.plain ? docName(path) : '📄 The bill' + (path ? ' · ' + docName(path) : '')}</div>}
       {url && <a href={url} target="_blank" rel="noopener noreferrer" className="px-3 py-1 rounded-lg text-[11px] font-extrabold"
         style={{ background: '#1e293b', color: '#ffffff' }}>Open full size ↗</a>}
     </div>
     {!path && <div>
       <div className="text-[12px] mb-2" style={{ color: '#334155' }}>No file is attached to this bill. It was typed in by hand, or its file did not save when it was imported.</div>
       {props.canManage && <div>
+        {also.length > 0 && <div className={cardCss.also} data-testid="also-bills">
+          <div><span>{'Is it a statement with more bills on it? Tick them (' + alsoIds.length + ' of ' + also.length + ')'}</span>
+            <button type="button" className={cardCss.link} onClick={function () { var n = {}; if (alsoIds.length < also.length) { also.forEach(function (o) { n[o.id] = true; }); } setTicked(n); }}>{alsoIds.length < also.length ? 'Tick all' : 'Tick none'}</button></div>
+          <ul>{also.map(function (o) { return <li key={o.id}><label><input type="checkbox" checked={!!ticked[o.id]} disabled={busy} onChange={function (e) { var n = Object.assign({}, ticked); n[o.id] = e.target.checked; setTicked(n); }} />
+            <span>{'Bill ' + (o.bill_number || '(no number)')}</span><span>{o.bill_date || ''}</span><span>{'$' + (Number(o.total_amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></label></li>; })}</ul>
+        </div>}
         <input ref={fileRef} type="file" accept={DOC_ACCEPT} onChange={attach} className="nt-light" style={{ display: 'none' }} />
         <button onClick={function () { if (fileRef.current) { fileRef.current.click(); } }} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold"
-          style={{ background: '#047857', color: '#ffffff' }}>{busy ? 'Attaching…' : '＋ Attach the bill (PDF or photo)'}</button>
+          style={{ background: '#047857', color: '#ffffff' }}>{busy ? 'Attaching…' : alsoIds.length ? '＋ Attach the statement to ' + (alsoIds.length + 1) + ' bills' : '＋ Attach the bill (PDF or photo)'}</button>
       </div>}
     </div>}
     {path && !url && !err && <div className="text-[12px]" style={{ color: '#334155' }}>Opening the bill…</div>}

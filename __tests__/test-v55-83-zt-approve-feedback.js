@@ -4,6 +4,7 @@
 var path = require('path'); var fs = require('fs'); var Module = require('module');
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // v55.83-AJH: the bill screens have a style file
 (function () { var id = require.resolve('@supabase/supabase-js'); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = { createClient: function () { return {}; } }; require.cache[id] = m0; })();
 var INV = require(path.join(root, 'src/components/WeightCheckInvoices.jsx'));
 var React = require('react'); var RDS = require('react-dom/server');

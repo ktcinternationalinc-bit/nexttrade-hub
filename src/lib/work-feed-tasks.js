@@ -54,6 +54,7 @@ export var FEED_TASKS = [
     needs: [KTC, ...INBOUND_INTAKE_FEED_PERMISSIONS.map(key => [key])], needsWords: 'Bills: Manage + Warehouse check: View (mapping the cost also needs the Profitability and cost switches)' },
   { key: 'bill_flags', label: 'Price and shipping flags on bills', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_validate', label: 'Bills to validate', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
+  { key: 'bill_file_missing', label: 'Trucking and shipping bills with no file', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_ready', label: 'Bills not paid (validated, not on a wire)', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },
   { key: 'wire_fix', label: 'Pre-wires to finish', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },
   { key: 'transfer_unused', label: 'Transfer money not used yet', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },
@@ -75,6 +76,13 @@ export var FEED_TASKS = [
   { key: 'bank_lines', label: 'Bank deposits to match / expenses to categorize', job: 'Bank', live: false, needs: [], needsWords: '' },
   { key: 'warehouse_check', label: 'Warehouse check FAIL / REVIEW to decide', job: 'Warehouse check', live: false, needs: [], needsWords: '' }
 ];
+// v55.83-AJH — trucking and shipping bills with no file. With no main person or backup picked, each person is asked only for the bills they
+// entered themselves (needs Bills: Manage, the switch that attaches a file).
+export const BILL_FILE_TASK = 'bill_file_missing';
+export function asksWhoEntered(assignments, canManageBills) {
+  var a = assignments && assignments.tasks ? assignments.tasks[BILL_FILE_TASK] : null;
+  return !!(assignments && assignments.tasks && canManageBills && !(a && (a.primary || a.backup)));
+}
 export function taskOf(key) { var hit = null; FEED_TASKS.forEach(function (t) { if (t.key === key) { hit = t; } }); return hit; }
 
 // who may assign: the super admin and admins (Max: "the admin or the super admin")

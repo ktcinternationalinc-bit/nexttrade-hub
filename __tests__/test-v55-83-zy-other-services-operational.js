@@ -166,7 +166,7 @@ var CHECKS = { matches_records: true, goods_received: true, charges_accurate: tr
   var pa = fs.readFileSync(path.join(root, 'src/lib/profitability-assemble.js'), 'utf8');
   check('profitability: Other services / Operational lines are never a cost of goods; Operational transport never on a release', /if \(b\.bill_type === 'other_services' \|\| b\.shipment_direction === 'operational'\) \{ return; \}/.test(pa) && /if \(b\.shipment_direction === 'operational'\) \{ return; \} \/\/ v55\.83-ZY/.test(pa));
   var bt = fs.readFileSync(path.join(root, 'src/components/BillsTab.jsx'), 'utf8');
-  check('the bill card hides the Warehouse check for Other services / Operational bills', /canWeightCheck && !isServiceOnlyBill\(b\) && <WarehouseCheckBox/.test(bt) && /isServiceOnlyBill[^}]*\} from '..\/lib\/bill-extract'/.test(bt));
+  check('the bill card hides the Warehouse check for Other services / Operational bills', /canWeightCheck && !isServiceOnlyBill\(b\) && <Fold title="Warehouse check"><div className="hub-light"><WarehouseCheckBox/.test(bt) && /isServiceOnlyBill[^}]*\} from '..\/lib\/bill-extract'/.test(bt));
   check('every BillsTab "this bill is for" picker offers Operational (no two-choice lists left)', bt.indexOf("[['inbound', '⬅ Inbound'], ['outbound', 'Outbound ➡']]") < 0 && (bt.match(/BILL_DIRECTIONS\.map/g) || []).length >= 4);
   var s1 = BX.importSort({ bill_type: 'other_services' }, null, 'operational');
   check('import: Other services read from the bill is kept; a vendor default of Operational is used', s1.bill_type === 'other_services' && s1.bill_type_source === 'read_from_bill' && s1.shipment_direction === 'operational' && s1.direction_source === 'vendor_default', s1);

@@ -350,6 +350,8 @@ section.screen:global(.nt-paper) { border: 1px solid var(--bills-ink) !important
   white-space: nowrap;
 }
 
+/* the opened bill (BillCard) brings its own spacing */
+.table > tbody > tr > td.cardCell { padding: 0 !important; background: #e7e7e4 !important; }
 .table > tbody > tr > td.shipmentCell { max-width: 11rem; overflow-wrap: anywhere; padding-inline: .6rem !important; }
 .table > tbody > tr > td.rowActions { min-width: 11rem; }
 .invoiceLink { color: var(--bills-ink); font-weight: 700; text-decoration: underline; text-underline-offset: .15em; }

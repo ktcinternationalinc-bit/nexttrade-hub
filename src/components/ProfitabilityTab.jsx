@@ -27,6 +27,7 @@ import InboundTruckingView from './InboundTruckingView'; // v55.83-VR — Kronos
 import { expenseScope, expenseRequests, pendingRequests, loadExpensePeriods, totalExpenses, finalPnl, expensesOffReason } from '../lib/pnl-expenses'; // v55.83-VQ — expense columns and the final P&L per period
 import ProfitabilityMonthly from './ProfitabilityMonthly'; // Profitability merge (4 Dec 2026) — average price and cost per month
 import KeepYardsPreview from './KeepYardsPreview'; // v55.83-VX — before / after of keeping a description in yards
+import ExtraReportLine from './ExtraChargesReport'; // v55.83-AJH — extras above the estimates: charged to customers, or paid by KTC (information only)
 import BillPeek from './BillPeek'; // v55.83-VY — a bill paid from RTM / NextTrade funds, opened on top
 import ExpenseDetail from './ExpenseDetail'; // v55.83-VT — what is behind one expense figure
 import PnlFormula from './PnlFormula'; // v55.83-VT — the formula of a row, with its numbers
@@ -1454,6 +1455,7 @@ export default function ProfitabilityTab(props) {
         <span className="px-1.5 py-0.5 rounded font-extrabold" style={data.reconciled.product && data.reconciled.customer && data.reconciled.invoice ? { background: '#d1fae5', color: '#065f46' } : { background: '#fee2e2', color: '#7f1d1d' }}>{data.reconciled.product && data.reconciled.customer && data.reconciled.invoice ? '✓ the three views add up to the same totals' : '⛔ the views do NOT add up — tell the developer'}</span>
         {data.counts.invoices_brought_in_for_shared_releases > 0 && <span style={{ color: SUB }}>{data.counts.invoices_brought_in_for_shared_releases + ' invoice(s) outside these dates share a release and were used for the cost split only'}</span>}
       </div>
+      <ExtraReportLine userId={userProfile && userProfile.id} from={applied.from} to={applied.to} loaded={data} />
       {/* v55.83-YD (Codex 23 Nov) — vendor credits applied in these dates are NOT in these figures yet: an explicit pending adjustment */}
       {data.vendor_credits_pending && (data.vendor_credits_pending.count > 0 || data.vendor_credits_pending.error) && <div data-yd-pending="1" className="rounded-lg p-2 mb-3 text-[11px] font-bold" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fb923c' }}>
         {data.vendor_credits_pending.error ? data.vendor_credits_pending.error : ('⚠ Pending adjustment — NOT final: ' + data.vendor_credits_pending.count + ' vendor credit(s) applied to bills in these dates (' + Object.keys(data.vendor_credits_pending.by_currency).map(function (k) { return k + ' ' + Number(data.vendor_credits_pending.by_currency[k]).toFixed(2); }).join(', ') + ') are not taken off the costs here yet. They already lower what those bills owe (Bills → Vendor credits).')}</div>}

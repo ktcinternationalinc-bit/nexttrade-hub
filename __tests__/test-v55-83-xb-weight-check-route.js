@@ -3,6 +3,7 @@
 var path = require('path'); var fs = require('fs'); var Module = require('module'); var crypto = require('crypto');
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // v55.83-AJH: the bill screens have a style file
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 700))); }
 console.log('XB part 2 — the real route, stubbed database and warehouse');

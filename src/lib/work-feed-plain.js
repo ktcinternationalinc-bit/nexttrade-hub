@@ -10,6 +10,7 @@ export const GROUP_PLAIN = {
   inbound_bill_backfill: 'Older truck deliveries (before 1 June 2026) whose goods already shipped but still have no trucking bill tied. Kept apart from daily work.',
   bill_flags: 'Bills where the price or shipping charge does not match what was expected. Check them against the vendor’s invoice before they can be validated.',
   bill_validate: 'Vendor bills nobody has checked yet. A bill cannot be paid until someone confirms its type and ticks the three checks.',
+  bill_file_missing: 'Trucking and shipping bills typed in without the vendor’s paper. Without it nobody can check the amount later.',
   bill_ready: 'Checked bills due within 7 days or already late that are not on any wire yet. Put them on a wire to pay them.',
   wire_fix: 'Payment wires being prepared that failed the Hub’s automatic check or were not checked yet. Fix what it says so they can be signed.',
   wire_sign: 'Wires waiting for your signature. Every wire needs two different people to sign before money can be sent.',

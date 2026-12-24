@@ -113,6 +113,7 @@ export function inboundFeedState(response, previous, userId, subjectId) {
 var TODO = {
   bill_flags: 'Look at the flagged price or amount on this bill and say what is right.',
   bill_validate: 'Finish this bill’s validation checks, then press “✓ Mark validated”.',
+  bill_file_missing: 'Attach the vendor’s invoice or statement under “Bill file”.',
   bill_ready: 'This bill is validated and due soon — put it on a wire.',
   wire_fix: 'Fix what the wire check says, then press “🤖 Check again”.',
   wire_sign: 'Open each bill on this wire, check it, then sign.',
@@ -129,6 +130,7 @@ export function todoFor(sectionKey) { return TODO[sectionKey] || 'Review this an
 var STEPS = {
   bill_flags: ['Press Go resolve — Bills opens on this bill with its checks open.', 'Compare the flagged price or amount with the vendor’s invoice.', 'Say what is right (accept the price, or correct the bill). The flag clears.'],
   bill_validate: ['Press Go resolve — Bills opens on this bill with its validation checks open.', 'Pick the bill type and inbound / outbound, and tick each of the 3 checks you actually did.', 'Press “✓ Mark validated”. The bill can now go on a wire.'],
+  bill_file_missing: ['Press Go resolve: Bills opens on the oldest of these bills.', 'Under “Bill file”, tick the other bills that are on the same statement, if any.', 'Press “Attach” and pick the PDF or photo. No file? Ask the vendor for the invoice or a statement.'],
   bill_ready: ['Press Go resolve — Bills opens on this bill.', 'Go to Wires and build a wire (or add it to an open one) that pays this bill.', 'Once it is on a wire it leaves this list.'],
   wire_fix: ['Press Go resolve — Wires opens on this wire.', 'Read what the check found and correct it (bills, amounts or payee).', 'Press “🤖 Check again”. When it passes it goes to signing.'],
   wire_sign: ['Press Go resolve — Wires opens on this wire.', 'Open each bill on it and check it against the paperwork.', 'Sign. A second, different person signs after you.'],
@@ -146,6 +148,7 @@ function issueFor(key, x) {
   var t = x.title || ''; var d = x.detail || '';
   if (key === 'bill_flags') { return t + ': ' + (x.shipping?.length ? x.shipping.join(' ') : 'the price check flagged a price or amount that does not match the rules.'); }
   if (key === 'bill_validate') { return t + ': not validated yet' + (/\bstarted\b/.test(d) ? ' (validation was started but not finished)' : '') + ' — it cannot be paid until it is.'; }
+  if (key === 'bill_file_missing') { return t + ' in the Hub: ' + d + '.'; }
   if (key === 'bill_ready') { return t + ': validated but on no wire, and ' + (x.chip ? x.chip.replace(/^late · /, 'late by ') : 'due soon') + '.'; }
   if (key === 'wire_fix') { return t + ': ' + (/problem/.test(d) ? 'the wire check found a problem.' : 'not checked yet.'); }
   if (key === 'wire_sign') { return t + ': waiting for your signature' + (/one signature in/.test(d) ? ' (one signature is already in).' : '.'); }
@@ -180,7 +183,7 @@ export function buildFeed(input) {
     var items = (s.items || []).map(function (x) {
       var wk = s.key === 'wire_send' && /waiting for the bank/.test(String(x.detail || '')) ? 'wire_wait_bank' : s.key; // v55.83-ABK — a vendor wire needs no confirmation: its own words
       const steps = x.shipping?.length ? ['Open bill validation and check the matched Warehouse order.', 'Compare the invoice and any added charge to the estimate. Correct a wrong order or duplicate before validating.', 'Record the outcome in the validation notes.'] : stepsFor(wk);
-      return { key: s.key + ':' + x.id, title: x.title, issue: issueFor(wk, x), steps, detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(wk), target: targetFor(s, x) };
+      return { key: s.key + ':' + (x.feed_id || x.id), title: x.title, issue: issueFor(wk, x), steps, detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(wk), target: targetFor(s, x) };
     });
     // Max 27 Nov: "the bills no paid should be in it's own group away for the main feed but can be selected" — validated bills waiting to be
     // put on a wire (paid) go to their own lane, 💸 Bills not paid, chosen with its own count; they are not in the main To do.

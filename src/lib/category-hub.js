@@ -46,7 +46,8 @@ export var ACCOUNTING_RELOAD_ACTIONS = [
   'rtm_bank_matching_undone', 'rtm_bank_reconciled', 'rtm_payment_flagged', 'party_historical_reconciliation',
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
   'bill_category_corrected', 'bill_category_rule_applied', 'nextrade_bill_category_split', 'nextrade_category_mapped',
-  'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp'
+  'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp',
+  'bill_extra_answered' // AJH: who paid the extra on a bill (the "Extra shipping charges" line of the open profit report)
 ];
 export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 'category_tie', 'category_sync_switch', 'category_decide',
   'archive_line_move', 'bulk_categorized', 'bank_classify', 'company_category_set', 'company_rules_applied', 'rule_applied_now',

@@ -71,7 +71,7 @@ export default function BillLinesPanel(p) {
   var s1 = useState(null); var d = s1[0]; var setD = s1[1];
   var s2 = useState(null); var ed = s2[0]; var setEd = s2[1];
   var s3 = useState(false); var busy = s3[0]; var setBusy = s3[1];
-  function load() { api({ action: 'bill_lines', id: b.id }).then(function (j) { setD(j && j.ok ? j : { ok: false, error: (j && j.error) || 'Could not load the lines.' }); }); }
+  function load() { api({ action: 'bill_lines', id: b.id }).then(function (j) { setD(j && j.ok ? j : { ok: false, error: (j && j.error) || 'Could not load the lines.' }); if (p.onLoaded) { p.onLoaded(j); } }); } // AJH onLoaded: the bill card shows the check this just ran
   useEffect(function () { load(); }, [b.id]); // eslint-disable-line
   if (!d) { return <div className="text-[11px]" style={{ color: MUTED }}>Loading lines…</div>; }
   if (!d.ok) { return <div className="text-[11px] font-bold" style={{ color: '#7f1d1d' }}>{d.error}</div>; }

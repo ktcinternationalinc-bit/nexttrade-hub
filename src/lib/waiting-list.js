@@ -4,6 +4,7 @@
 function days(a, b) { var x = new Date(String(a || '').substring(0, 10) + 'T00:00:00Z').getTime(); var y = new Date(String(b).substring(0, 10) + 'T00:00:00Z').getTime(); return isNaN(x) || isNaN(y) ? null : Math.floor((y - x) / 86400000); }
 function money(x) { return '$' + (Math.round((Number(x) || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
+import { needsFile, vendorKey } from './bill-extra';
 export var STUCK_BILL_DAYS = 3;   // a bill waiting this long for validation is marked stuck
 export var STUCK_WIRE_DAYS = 3; var STUCK_UNUSED_DAYS = 7; // SP — unused transfer money older than a week   // a pre-wire / unsigned wire this old is marked stuck
 export var STUCK_BANK_DAYS = 7;   // a SENT wire with no bank line after this many days is marked stuck
@@ -35,6 +36,19 @@ export function waitingFor(input) {
       }));
     sec('bill_validate', 'Bills to validate', 'A bill cannot be wired until it is validated (type, inbound / outbound, 3 checks).', 'bills',
       bills.filter(function (b) { return b.validation_status !== 'validated' && b.status !== 'DISPUTED' && !(b.price_check_status === 'flagged' && !b.price_resolved_at); }).map(function (b) { return billItem(b, b.created_at, STUCK_BILL_DAYS, b.validation_draft ? 'started' : null); }));
+  }
+  // v55.83-AJH — bills with no file, one line per vendor (one statement can be attached to all of them). files: 'all' for the person whose
+  // job it is, 'mine' = only the bills this person entered. Not passed (the Waiting for me screen) = no such list, as before.
+  if (p.bills && i.files) {
+    var byVendor = {};
+    activeBills.forEach(function (b) { if (needsFile(b) && (i.files === 'all' || (!!i.userId && b.created_by === i.userId))) { var vk = vendorKey(b.vendor_name); (byVendor[vk] = byVendor[vk] || []).push(b); } });
+    sec('bill_file_missing', 'Bills with no file', 'Attach the vendor’s invoice or statement, so anyone can check the bill.', 'bills', Object.keys(byVendor).map(function (vk) {
+      var list = byVendor[vk].sort(function (x, y) { return String(x.bill_date || x.created_at || '').localeCompare(String(y.bill_date || y.created_at || '')); }); var first = list[0];
+      var age = days(list.map(function (b) { return String(b.created_at || ''); }).sort()[0], today);
+      return { id: first.id, feed_id: vk, kind: 'bill', bill_number: first.bill_number || '', title: first.vendor_name + ' · ' + list.length + ' bill' + (list.length === 1 ? '' : 's') + ' with no file',
+        detail: list.slice(0, 6).map(function (b) { return b.bill_number || '(no number)'; }).join(', ') + (list.length > 6 ? ' and ' + (list.length - 6) + ' more' : ''),
+        amount: money(list.reduce(function (a, b) { return a + (Number(b.total_amount) || 0); }, 0)), age: age, stuck: age != null && age >= STUCK_BILL_DAYS };
+    }));
   }
   if (p.prepare) {
     sec('wire_fix', 'Pre-wires to finish', 'These wires did not pass the check yet. Open the wire to see what it needs.', 'wires',

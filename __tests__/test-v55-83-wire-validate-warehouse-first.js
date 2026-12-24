@@ -10,6 +10,7 @@
 var path = require('path'); var fs = require('fs'); var Module = require('module');
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // v55.83-AJH: the bill screens have a style file
 var mockPath = path.join(__dirname, 'helpers', 'mock-supabase-js.js');
 var origResolve = Module._resolveFilename;
 Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } return origResolve.apply(this, arguments); };

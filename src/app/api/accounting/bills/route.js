@@ -67,6 +67,10 @@ import { billShipmentDirection, outboundRelease } from '../../../../lib/bill-shi
 import { addBillShipmentDetails, loadOutboundBillReferences } from '../../../../lib/bill-shipment-details-server';
 import { notesWithServiceDate, shipmentDate } from '../../../../lib/bill-shipment-evidence';
 import { docBucket, docKind } from '../../../../lib/bill-doc';
+import { billExtra, canHaveExtra, extrasSummary, centsText, answerLine, needsFile, vendorKey } from '../../../../lib/bill-extra'; // v55.83-AJH — who paid the extra on a bill above its estimate
+import { readAnswers, markExtras, addInvoiceEstimates, releasesOf, releaseInvoices, checkAnswer, saveAnswer } from '../../../../lib/bill-extra-server';
+import { checkShippingBill } from '../../../../lib/shipping-bill-check';
+import { loadValidationSummary } from '../../../../lib/validation-summary';
 
 // v55.83-QO (Max 15:53: "attempted to add bill from document and nothing
 // happened") — the AI read of a multi-page PDF outlives Vercel's DEFAULT
@@ -346,7 +350,7 @@ export async function POST(req) {
     function missingRel(e) { return /does not exist|schema cache|Could not find the table/i.test(String((e && e.message) || '')); }
     function reqIdOf(b0) { var v0 = b0 && typeof b0.request_id === 'string' ? b0.request_id.trim() : ''; return v0.length >= 8 ? v0.substring(0, 80) : null; }
 
-    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1, inbound_check: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
+    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1, inbound_check: 1, save_extra_answer: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
     // v55.83-PW (Max, 10:56): three clear LEVELS. Writes still need
     // Bills: Manage. READS accept ANY totals-level permission — the explicit
     // "Accounting: See Money Totals" (ACCT-008), or the older Bills/AR views
@@ -359,7 +363,7 @@ export async function POST(req) {
     if (!gate || gate.ok !== true) {
       return NextResponse.json({ error: 'This needs "Accounting Access" (P1) — grant it in Settings → 🏦 Banking & Accounting Access.' }, { status: gate && gate.status ? gate.status : 403 });
     }
-    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1, wire_vendor_balances: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
+    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1, wire_vendor_balances: 1, bill_card: 1, extras_summary: 1, missing_files: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
     if (WRITE_ACTIONS[action] || READ_LIKE_LIST[action]) {
       var gate2 = await assertPermission(db, userId, 'bills.manage', req);
       if ((!gate2 || gate2.ok !== true) && !WRITE_ACTIONS[action]) { gate2 = await assertPermission(db, userId, 'bills.view', req); }
@@ -421,6 +425,82 @@ export async function POST(req) {
       return node;
     }
 
+    // v55.83-AJH — everything the "Who paid the extra?" question needs for one bill: the answers so far and the invoices of its release(s)
+    async function extraContext(bill) {
+      var out = { ready: false, answers: [], customers: [], invoices: [], hidden: 0 };
+      var read = await readAnswers(db, bill.id);
+      out.ready = read.ready; out.answers = read.byBill[bill.id] || []; if (read.error) { out.error = read.error; }
+      try {
+        var floor = await windowFloorFor(db, gate.ctx);
+        if (floor.error) { throw new Error(floor.error); }
+        var amounts = await assertPermission(db, userId, 'ar.view_invoice_balances', req);
+        // The customer's name and the invoice lines were never on the Bills screen: only for people who answer the question (Bills: Manage)
+        // or may see invoices anyway. Bills: View alone gets neither.
+        var mayInvoice = !!(amounts && amounts.ok === true); var ivKeys = ['bills.manage', 'accounting.view_invoicing'];
+        for (var ivI = 0; ivI < ivKeys.length && !mayInvoice; ivI++) { var ivP = await assertPermission(db, userId, ivKeys[ivI], req); mayInvoice = !!(ivP && ivP.ok === true); }
+        if (!mayInvoice) { out.restricted = true; return out; }
+        Object.assign(out, await releaseInvoices(db, releasesOf(bill), { floor: floor.floor, amounts: !!(amounts && amounts.ok === true) }));
+      } catch (eRI) { out.invoices_error = 'The invoices of this release could not be read.'; }
+      return out;
+    }
+    async function personName(id) {
+      if (!id) { return ''; }
+      try { var pn = await db.from('users').select('name, email').eq('id', id).maybeSingle(); return (pn && pn.data && (pn.data.name || pn.data.email)) || ''; } catch (ePn) { return ''; }
+    }
+    // the audit line of one answer
+    function auditExtra(billId, saved, withValidation) {
+      if (saved.same) { return Promise.resolve(); }
+      return audit(db, userId, 'bill_extra_answered', 'vendor_bill', billId, { extra: saved.row.extra_cents / 100, estimate: saved.row.estimate_cents / 100, estimate_from: saved.row.estimate_source,
+        answer: answerLine(saved.row), note: saved.row.note, before: saved.before ? answerLine(saved.before) : undefined, with_validation: withValidation || undefined });
+    }
+
+    // ── one bill on one readable card (Max 24 Dec: "how can I open it up and see how it was validated? What's the message that was on it?")
+    if (action === 'bill_card') {
+      var bcB = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
+      if (bcB.error) { return NextResponse.json({ error: 'The bill could not be read. Try again.' }, { status: 503 }); }
+      if (!bcB.data || bcB.data.record_status === 'deleted') { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
+      var bcParts = await Promise.all([extraContext(bcB.data), body.question_only === true ? null : loadValidationSummary(db, bcB.data.id), body.question_only === true ? null : loadLines(db, bcB.data.id), body.question_only === true ? '' : personName(bcB.data.created_by)]);
+      return NextResponse.json({ ok: true, extra: bcParts[0], validation: bcParts[1], lines: bcParts[2] && !bcParts[2].error ? bcParts[2].lines : null, entered_by: bcParts[3], entered_at: bcB.data.created_at || null });
+    }
+    if (action === 'save_extra_answer') {
+      var seB = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
+      if (seB.error) { return NextResponse.json({ error: 'The bill could not be read. Nothing was saved.' }, { status: 503 }); }
+      if (!seB.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
+      if (seB.data.record_status !== 'active') { return NextResponse.json({ error: 'This bill is void.' }, { status: 409 }); }
+      if (await addInvoiceEstimates(db, [seB.data])) { return NextResponse.json({ error: 'The price on the invoice could not be read. Nothing was saved. Try again.' }, { status: 503 }); }
+      var seX = billExtra(seB.data);
+      if (!seX) { return NextResponse.json({ error: 'This bill is not above its estimate any more. Reload the page.' }, { status: 409 }); }
+      if (Number(body.extra_cents) !== seX.extraCents) { return NextResponse.json({ error: 'The bill or its estimate changed: the extra is now ' + centsText(seX.extraCents) + '. Reload the page, then answer.' }, { status: 409 }); }
+      var seS = await saveAnswer(db, seB.data, body.extra_answer, { id: userId, name: await personName(userId) });
+      if (seS.error) { return NextResponse.json({ error: seS.error }, { status: seS.status || 400 }); }
+      await auditExtra(seB.data.id, seS);
+      return NextResponse.json({ ok: true, answer: seS.row, same: seS.same === true });
+    }
+    // the work feed's small question: the trucking / shipping bills one person entered that still have no file (a few columns, never the whole list)
+    if (action === 'missing_files') {
+      var mfR = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, created_at, created_by, total_amount, bill_type, record_status, attachment_path')
+        .eq('record_status', 'active').in('bill_type', ['shipping', 'trucking']).eq('created_by', String(body.for_user || userId)).is('attachment_path', null).order('created_at').limit(500);
+      if (mfR.error) { return NextResponse.json({ error: 'The bills with no file could not be read.' }, { status: 503 }); }
+      return NextResponse.json({ ok: true, bills: (mfR.data || []).filter(needsFile) });
+    }
+    // information only: what the extras of the bills dated in a period came to, and who paid them. No profit figure uses it.
+    if (action === 'extras_summary') {
+      if (!canTotals) { return NextResponse.json({ error: 'Totals need See Money Totals.' }, { status: 403 }); }
+      var xsF = await windowFloorFor(db, gate.ctx);
+      if (xsF.error) { return NextResponse.json({ error: xsF.error }, { status: 503 }); }
+      var xsFrom = isDate(body.from) ? body.from : null; var xsTo = isDate(body.to) ? body.to : null;
+      if (xsF.floor && (!xsFrom || xsFrom < xsF.floor)) { xsFrom = xsF.floor; }
+      var xsR = await readAnswers(db);
+      if (!xsR.ready) { return NextResponse.json({ ok: true, ready: false, error: xsR.error || undefined }); }
+      var xsBills = await fetchAll(function () {
+        return db.from('vendor_bills').select('id, record_status, validation_status, bill_type, shipment_direction, currency, total_amount, bill_date, created_at, release_number, price_check')
+          .eq('record_status', 'active').eq('validation_status', 'validated').eq('shipment_direction', 'outbound').in('bill_type', ['shipping', 'trucking']);
+      });
+      var xsWarn = await addInvoiceEstimates(db, xsBills);
+      if (xsWarn) { return NextResponse.json({ ok: true, ready: false, error: xsWarn }); }
+      return NextResponse.json({ ok: true, ready: true, from: xsFrom, to: xsTo, summary: extrasSummary(markExtras(xsBills, xsR), xsFrom, xsTo) });
+    }
+
     // ── list: bills with status + payments
     if (action === 'list') {
       var L = await loadBills(db); var enrichWarn = []; // v55.83-WT
@@ -444,6 +524,17 @@ export async function POST(req) {
         var pcBy = {}; pcR.forEach(function (x) { pcBy[x.id] = x; });
         rows.forEach(function (b) { var x = pcBy[b.id]; if (x) { b.price_check_status = x.price_check_status; b.price_check = x.price_check; b.price_resolved_note = x.price_resolved_note; b.price_resolved_by = x.price_resolved_by; b.price_resolved_at = x.price_resolved_at; } });
       } catch (ePC) { /* RQ SQL not run yet */ }
+      // v55.83-AJH — the extra above the estimate and who paid it; and who entered a bill that still has no file (the work feed asks them for it)
+      var xEst = await addInvoiceEstimates(db, rows); if (xEst) { enrichWarn.push(xEst); }
+      var xAns = await readAnswers(db); markExtras(rows, xAns);
+      if (xAns.error) { enrichWarn.push(xAns.error); }
+      if (rows.some(needsFile)) {
+        try {
+          var cbR = await fetchAll(function () { return db.from('vendor_bills').select('id, created_by').in('bill_type', ['shipping', 'trucking']); });
+          var cbBy = {}; cbR.forEach(function (x) { cbBy[x.id] = x.created_by; });
+          rows.forEach(function (b) { if (needsFile(b)) { b.created_by = cbBy[b.id] || null; } });
+        } catch (eCB) { enrichWarn.push('who entered the bills with no file could not be loaded'); }
+      }
       try { var ddCR = await loadCommissionRules(db); rows.forEach(function (b) { var dd = defaultDirectionFor(ddCR, b.vendor_name); if (dd) { b.default_direction = dd; } }); } catch (eDD) { /* RW */ }
       // v55.83-RZ — each bill's wire step: OPEN (on a wire being signed) → READY (both signatures) → SENT → PAID once the bank line is matched
       try {
@@ -483,7 +574,7 @@ export async function POST(req) {
         var dupScan = scanBills(rows, await loadDupDismissed(db));
         rows.forEach(function (b) { var df = dupScan.byId[b.id]; if (df) { b.dup_flag = df; dupCount++; } });
       } catch (eDS) { /* a scan problem never blocks the list */ }
-      return NextResponse.json({ ok: true, marker: API_BUILD_MARKER, bills: rows, payments: L.pays, totals: totals, dup_flagged: dupCount, enrich_warnings: enrichWarn }); // v55.83-WT — the statement check says when the wire details are incomplete
+      return NextResponse.json({ ok: true, marker: API_BUILD_MARKER, bills: rows, payments: L.pays, totals: totals, extras_ready: xAns.ready, dup_flagged: dupCount, enrich_warnings: enrichWarn }); // v55.83-WT — the statement check says when the wire details are incomplete
     }
 
     if (action === 'check_bill_release') {
@@ -1077,6 +1168,11 @@ export async function POST(req) {
       // v55.83-TO (Codex P2) — only the SAME event written to both logs collapses: a bill-events row is dropped when the hub log has the
       // same action, actor, minute and amount. Two real events (two payments, two undos in one minute) are never merged.
       var hubKeys = {}; hRows.forEach(function (r) { if (r._src === 'hub') { var a0 = r.details && r.details.amount !== undefined ? String(r.details.amount) : ''; hubKeys[r.action + '|' + String(r.at || '').substring(0, 16) + '|' + (r.actor_id || '') + '|' + a0] = true; } });
+      hRows.forEach(function (r) {
+        var full = r._src === 'events' && r.details && r.details.notes; if (!full) { return; }
+        var twin = hRows.filter(function (h) { return h._src === 'hub' && h.action === r.action && h.actor_id === r.actor_id && String(h.at || '').substring(0, 16) === String(r.at || '').substring(0, 16); })[0];
+        if (twin && twin.details && twin.details.notes && full.length > twin.details.notes.length && full.indexOf(twin.details.notes) === 0) { twin.details = Object.assign({}, twin.details, { notes: full }); } // v55.83-AJH
+      });
       hRows = hRows.filter(function (r) { if (r._src !== 'events') { return true; } var a1 = r.details && r.details.amount !== undefined ? String(r.details.amount) : ''; return !hubKeys[r.action + '|' + String(r.at || '').substring(0, 16) + '|' + (r.actor_id || '') + '|' + a1]; });
       hRows.forEach(function (r) { delete r._src; });
       hRows.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
@@ -1239,6 +1335,17 @@ export async function POST(req) {
         var arC = checkAgreedReduction(vb2.data, body.agreed_reduction, arHeld);
         if (arC.error) { return NextResponse.json({ error: arC.error }, { status: 400 }); }
         if (!arC.same) {
+          // v55.83-AJH — the answer on the extra is checked with the lower amount BEFORE the bill is lowered (a mistyped invoice number may
+          // not leave a bill lowered and not validated). It is checked again below, on the check that is kept with the bill.
+          var arBill = Object.assign({}, vb2.data, { total_amount: arC.newCents / 100, bill_type: String(body.bill_type || vb2.data.bill_type || '').toLowerCase(),
+            shipment_direction: String(body.shipment_direction || vb2.data.shipment_direction || '').toLowerCase(), warehouse_reference: String(body.warehouse_reference || vb2.data.warehouse_reference || '').trim().slice(0, 120) });
+          if (canHaveExtra(arBill)) {
+            var arShip = null;
+            try { arShip = await checkShippingBill(db, arBill, []); } catch (eAS) { return NextResponse.json({ error: 'Shipping costs and the Warehouse order could not be checked. Nothing was changed. Try again.' }, { status: 503 }); }
+            arBill.price_check = Object.assign({}, vb2.data.price_check, { shipment_estimate: arShip.estimate || undefined, shipment_comparisons: arShip.comparisons || [] });
+            var arAns = await checkAnswer(db, arBill, body.extra_answer, body.extra_cents);
+            if (arAns.stop) { return NextResponse.json({ error: arAns.stop.error, extra_needed: true, price_check: vb2.data.price_check ? arBill.price_check : undefined }, { status: arAns.stop.status }); }
+          }
           var arNow = new Date().toISOString();
           var arUp = await db.from('vendor_bills').update({ total_amount: arC.newCents / 100, original_total_amount: arC.originalCents / 100, agreed_reduction_reason: arC.reason,
             agreed_reduction_contact: arC.contact, agreed_reduction_by: userId, agreed_reduction_at: arNow, updated_at: arNow })
@@ -1328,6 +1435,17 @@ export async function POST(req) {
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
       if (String(body.warehouse_reference || '').trim()) { vPatch.warehouse_reference = String(body.warehouse_reference).trim().substring(0, 120); }
       if (String(body.attachment_path || '').trim()) { vPatch.validation_attachment_path = String(body.attachment_path).trim().substring(0, 300); }
+      // v55.83-AJH (Max 24 Dec: "was this overcharge given to the customer, or did we eat this charge?") — a bill above its estimate is
+      // validated only with that answer, given on the extra the person had on the screen (extra_cents). The answer is saved first: a bill is
+      // never left validated with the question lost.
+      var vXBill = Object.assign({}, vb2.data, { bill_type: vType, shipment_direction: vDir, price_check: vPC && vPC.check ? vPC.check : vb2.data.price_check });
+      var vXAns = await checkAnswer(db, vXBill, body.extra_answer, body.extra_cents);
+      if (vXAns.stop) { return NextResponse.json({ error: vXAns.stop.error, extra_needed: true, price_check: vXBill.price_check }, { status: vXAns.stop.status }); }
+      if (vXAns.given) {
+        var vXSaved = await saveAnswer(db, vXBill, vXAns.given, { id: userId, name: await personName(userId) });
+        if (vXSaved.error) { return NextResponse.json({ error: vXSaved.error, extra_needed: true, price_check: vXBill.price_check }, { status: vXSaved.status || 400 }); }
+        await auditExtra(body.id, vXSaved, true);
+      }
       const hadFlag = vb2.data.price_check_status === 'flagged' && !vb2.data.price_resolved_at;
       const work = vb2.data.validation_status !== 'validated'
         ? billWork(vb2.data, hadFlag ? 'Resolved price flag and validated bill' : 'Validated bill', body.work_feed?.task !== 'bill_flags' || hadFlag)
@@ -1350,7 +1468,7 @@ export async function POST(req) {
           issue_decisions: vDecRows || undefined,
           changed: { shipment_direction: vDir !== vb2.data.shipment_direction ? { from: vb2.data.shipment_direction || null, to: vDir } : undefined, bill_type: vType !== vb2.data.bill_type ? { from: vb2.data.bill_type || null, to: vType } : undefined } } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
-      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined, issue_decisions: vDecRows ? vDecRows.length : undefined }, work); // v55.83-QI / RO · AEF
+      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 1000), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined, issue_decisions: vDecRows ? vDecRows.length : undefined }, work); // v55.83-QI / RO · AEF
       // AEL — the audit trail: one line per issue (who, when, issue, decision, note)
       if (vDecRows) {
         for (var vDi = 0; vDi < vDecRows.length; vDi++) {
@@ -1564,7 +1682,9 @@ export async function POST(req) {
         vpPatch.validation_draft = { checks: { matches_records: ckD.matches_records === true, goods_received: ckD.goods_received === true, charges_accurate: ckD.charges_accurate === true },
           notes: String(vpDr.notes || '').substring(0, 1000), price_resolution: String(vpDr.price_resolution || '').substring(0, 4000),
           price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]).substring(0, 1000); }); } return o; })(vpDr.price_notes), // v55.83-AEF
-          warehouse_reference: String(vpDr.warehouse_reference || '').substring(0, 120), by: userId, by_name: null, at: new Date().toISOString() };
+          warehouse_reference: String(vpDr.warehouse_reference || '').substring(0, 120),
+          extra_answer: vpDr.extra_answer && typeof vpDr.extra_answer === 'object' ? { answer: String(vpDr.extra_answer.answer || '').substring(0, 10), amount: String(vpDr.extra_answer.amount || '').substring(0, 20), invoice_number: String(vpDr.extra_answer.invoice_number || '').substring(0, 40), note: String(vpDr.extra_answer.note || '').substring(0, 500) } : null, // v55.83-AJH
+          by: userId, by_name: null, at: new Date().toISOString() };
         try { var vpU = await db.from('users').select('name').eq('id', userId).maybeSingle(); vpPatch.validation_draft.by_name = (vpU && vpU.data && vpU.data.name) || null; } catch (eVU) { /* name is a nicety */ }
         // v55.83-AEL — each issue's ✓ Validated / ✗ Disputed answer, stamped with who gave it and when (an unchanged answer keeps its first stamp)
         var vpPrevDec = vpB.data.validation_draft && typeof vpB.data.validation_draft === 'object' ? vpB.data.validation_draft.issue_decisions : null;
@@ -1856,10 +1976,32 @@ export async function POST(req) {
       if (afCur.error || !afCur.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (afCur.data.record_status === 'deleted') { return NextResponse.json({ error: 'This bill was deleted — a file cannot be attached to it.' }, { status: 409 }); }
       if (String(afCur.data.attachment_path || '').trim()) { return NextResponse.json({ error: 'This bill already has its file. It was not replaced.' }, { status: 409 }); }
+      // v55.83-AJH — one vendor statement can be the file of several of that vendor's bills. All are checked first; one that does not fit stops it all.
+      var afMore = Array.isArray(body.also_bill_ids) ? body.also_bill_ids.map(String).filter(function (x, k, l) { return x && x !== String(body.bill_id) && l.indexOf(x) === k; }) : [];
+      var afRows = [];
+      if (afMore.length) {
+        if (afMore.length > 40) { return NextResponse.json({ error: 'Pick 40 bills or fewer at a time.' }, { status: 400 }); }
+        var afQ = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_type, record_status, attachment_path').in('id', afMore.concat([body.bill_id]));
+        if (afQ.error) { return NextResponse.json({ error: 'The bills could not be read. Nothing was attached.' }, { status: 503 }); }
+        var afMain = (afQ.data || []).filter(function (x) { return x.id === body.bill_id; })[0];
+        afRows = (afQ.data || []).filter(function (x) { return x.id !== body.bill_id; });
+        var afBad = afRows.filter(function (x) { return !needsFile(x) || vendorKey(x.vendor_name) !== vendorKey(afMain && afMain.vendor_name); });
+        if (!afMain || afRows.length !== afMore.length || afBad.length) { return NextResponse.json({ error: (afBad.length ? 'Bill ' + (afBad[0].bill_number || '(no number)') + ' is from another vendor or already has its file.' : 'One of the bills was not found.') + ' Nothing was attached. Reload the page and pick again.' }, { status: 409 }); }
+      }
       var afUp = await db.from('vendor_bills').update({ attachment_path: afPath }).eq('id', body.bill_id).select('id').maybeSingle();
       if (afUp.error) { return NextResponse.json({ error: afUp.error.message }, { status: 400 }); }
-      await audit(db, userId, 'bill_file_attached', 'vendor_bill', body.bill_id, { attachment_path: afPath });
-      return NextResponse.json({ ok: true });
+      await audit(db, userId, 'bill_file_attached', 'vendor_bill', body.bill_id, { attachment_path: afPath, shared_with: afRows.length || undefined });
+      var afDone = 1; var afFailed = [];
+      for (var afI = 0; afI < afRows.length; afI++) {
+        var afR = afRows[afI];
+        var afU = db.from('vendor_bills').update({ attachment_path: afPath }).eq('id', afR.id); // only a bill that still has no file
+        afU = afR.attachment_path === null || afR.attachment_path === undefined ? afU.is('attachment_path', null) : afU.eq('attachment_path', afR.attachment_path);
+        var afUR = await afU.select('id').maybeSingle();
+        if (afUR.error || !afUR.data) { afFailed.push(afR.bill_number || '(no number)'); continue; }
+        afDone++;
+        await audit(db, userId, 'bill_file_attached', 'vendor_bill', afR.id, { attachment_path: afPath, shared_with: afRows.length });
+      }
+      return NextResponse.json({ ok: true, attached: afDone, not_attached: afFailed });
     }
     if (action === 'advance_flag') {
       var txAv = await db.from('bank_transactions').select('id, direction, pending').eq('id', body.bank_transaction_id).maybeSingle();

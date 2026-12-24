@@ -14,7 +14,7 @@ import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import { egyptAccess } from '../lib/egypt-access';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
-import { canAssign, COST_ENTRY_PERMISSION, INVOICE_WHO_PAYS_TASK, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, reviewsVendorPayments, taskOf, FEED_TASKS } from '../lib/work-feed-tasks';
+import { canAssign, COST_ENTRY_PERMISSION, INVOICE_WHO_PAYS_TASK, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, reviewsVendorPayments, taskOf, FEED_TASKS, BILL_FILE_TASK, asksWhoEntered } from '../lib/work-feed-tasks';
 import { effectiveSwitch } from '../lib/permission-aliases';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
@@ -154,6 +154,8 @@ export function WorkFeedView(props) {
   // the feed shows, and asks the server for, ONLY the tasks this person owns. null = still reading who owns what; failed = could not read.
   var asgReady = !!(asg && asg.tasks);
   var mine = myAssignments(asg, feedUser); // { taskKey: 'primary' | 'backup' }
+  // v55.83-AJH — bills with no file: with nobody picked for it, each person is asked for the bills they entered ('entered')
+  if (asksWhoEntered(asg, !!rawAcc.canBills && !!rawAcc.perms?.bills)) mine[BILL_FILE_TASK] = 'entered';
   var acc = mineOnlyAccess(rawAcc, mine);
   var ownInbound = INBOUND_FEED_KEYS.some(function (k) { return !!mine[k]; });
   var [costTask, setCostTask] = useState(null);
@@ -229,7 +231,7 @@ export function WorkFeedView(props) {
     setOrders(null);
     setBusy(true);
     let acc = personalAccess;
-    const mineNow = mine; // who owns what, as known when this load started
+    let mineNow = mine; // who owns what, as known when this load started
     if (subject) {
       try {
         const response = await hubFetch('/api/work-feed/team?user=' + encodeURIComponent(subject.id));
@@ -248,15 +250,17 @@ export function WorkFeedView(props) {
         return;
       }
     }
+    if (asksWhoEntered(asg, !!acc.canBills && !!acc.perms?.bills)) mineNow = Object.assign({}, mineNow, { [BILL_FILE_TASK]: 'entered' }); // AJH: also right for a team view, whose switches were just read
     acc = mineOnlyAccess(acc, mineNow); // only the lists behind this person's own tasks are asked for
     loadOrders(acc.orderKeys, mySeq);
     // A team view asks with the viewer's own switches; the server answers at the lower level of the two, read only, or refuses.
     const wantInbound = INBOUND_FEED_KEYS.some(function (k) { return !!mineNow[k]; }) && (subject ? personalAccess.canInbound : acc.canInbound);
-    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null), wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' }) : Promise.resolve(null), acc.canWhoPays ? post('/api/work-feed/invoice-who-pays', {}) : Promise.resolve(null)]).then(function (r) {
+    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null), wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' }) : Promise.resolve(null), acc.canWhoPays ? post('/api/work-feed/invoice-who-pays', {}) : Promise.resolve(null), acc.askFiles ? post('/api/accounting/bills', { action: 'missing_files', for_user: feedUser }) : Promise.resolve(null)]).then(function (r) {
       if (seqRef.current !== mySeq) { return; }
       var e = [];
       if (r[0] && !r[0].ok) { e.push('Bills: ' + (r[0].error || 'not loaded')); }
       if (r[1] && !r[1].ok) { e.push('Wires: ' + (r[1].error || 'not loaded')); }
+      if (r[6] && !r[6].ok) { e.push('Bills with no file: ' + (r[6].error || 'not loaded')); }
       var othersOk = !e.length;
       var costsOk = !!(r[2] && r[2].ok && Array.isArray(r[2].tasks));
       if (acc.canCosts && !costsOk && !subject) { e.push('Cost entry: ' + (r[2]?.error || 'not loaded')); }
@@ -266,7 +270,10 @@ export function WorkFeedView(props) {
       const shippingOk = shippingLoaded && !r[3].stale;
       if (acc.canShipping && !shippingOk) e.push('Warehouse quotes: ' +
         (shippingLoaded ? 'last verified Warehouse list shown' : r[3]?.error || 'not loaded'));
-      var w = (acc.canBills || acc.canWires) ? waitingFor({ bills: (r[0] && r[0].ok && r[0].bills) || [], wires: (r[1] && r[1].ok && r[1].packages) || [], funding: (r[1] && r[1].ok && r[1].funding_open) || [], perms: acc.perms, userId: feedUser }) : null;
+      var w = (acc.canBills || acc.canWires) ? waitingFor({ bills: (r[0] && r[0].ok && r[0].bills) || [], wires: (r[1] && r[1].ok && r[1].packages) || [], funding: (r[1] && r[1].ok && r[1].funding_open) || [], perms: acc.perms, userId: feedUser, files: mineNow[BILL_FILE_TASK] && mineNow[BILL_FILE_TASK] !== 'entered' ? 'all' : null }) : null;
+      // AJH: the bills this person entered with no file come from their own small question, never from the whole bills list
+      var noFile = r[6]?.ok ? waitingFor({ bills: r[6].bills || [], perms: { bills: true }, files: 'mine', userId: feedUser }).sections.filter(function (s) { return s.key === BILL_FILE_TASK; }) : [];
+      if (noFile.length) { w = Object.assign({}, w, { sections: ((w && w.sections) || []).concat(noFile) }); }
       // Codex AAA-02: the home screen's invoices count only when the page says they loaded (invoicesStatus.ok); otherwise the last good
       // invoice group is kept as it was and is left out of the Resolved comparison (an empty list after a failed load is not "resolved").
       var invOk = invoicesReady(props.invoicesStatus);
@@ -499,7 +506,7 @@ export function WorkFeedView(props) {
   if (feed) feed = tally(fixView.groups, feed.inbound);
   resolved = resolved.filter(function (r) { return !!mine[String(r.key || '').split(':', 1)[0]]; });
   if (!feed && !busy && asgReady && !subject && !acc.any) feed = tally([]);
-  var ownedHere = Object.keys(mine).filter(function (k) { return feedShowsTask(rawAcc, k) || (!!subject && INBOUND_FEED_KEYS.includes(k) && personalAccess.canInbound); });
+  var ownedHere = Object.keys(mine).filter(function (k) { return mine[k] === 'entered' ? !!feed?.groups.some(function (g) { return g.key === k; }) : feedShowsTask(rawAcc, k) || (!!subject && INBOUND_FEED_KEYS.includes(k) && personalAccess.canInbound); });
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
   countsRef.current = feed ? { todo: total, stuck: stuckN, pay: payN } : { loading: true };
   var lane = view === 'pay' ? 'pay' : view === 'backfill' ? 'backfill' : 'main';
@@ -632,7 +639,7 @@ export function WorkFeedView(props) {
                 <span className="min-w-8 px-2 py-0.5 text-center text-[13px] font-extrabold tabular-nums" style={{ background: INK, color: '#000000' }}>{g.items.length}</span>
                 {g.area && <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: SUB }}>{g.area}</span>}
                 <span className="flex-1" />
-                {mine[g.key] && <span className="px-2 py-0.5 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{subject ? (mine[g.key] === 'primary' ? 'PRIMARY' : 'BACKUP') : mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
+                {mine[g.key] && <span className="px-2 py-0.5 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{mine[g.key] === 'entered' ? (subject ? 'BILLS THEY ENTERED' : 'BILLS YOU ENTERED') : subject ? (mine[g.key] === 'primary' ? 'PRIMARY' : 'BACKUP') : mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
                 {g.stale && <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }} data-testid="feed-group-stale">NOT REFRESHED — last good list</span>}
                 {owner && <span className="break-words text-[12px] font-semibold" style={{ color: '#d4d4d4' }} data-testid="feed-group-owner">{owner}</span>}
               </button>
@@ -733,31 +740,32 @@ export function myAssignments(asg, me) {
 // Max 9 Dec — only my own work. From what the switches open (acc) keep only what the person's own tasks need, so the lists behind
 // other people's work are not even asked for. perms stay as they are (one list builds several tasks; the feed drops the groups that
 // are not the person's). mine = myAssignments(): { taskKey: 'primary' | 'backup' }.
-var WAITING_TASKS = ['bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof'];
+var WAITING_TASKS = ['bill_flags', 'bill_validate', BILL_FILE_TASK, 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof'];
 export function mineOnlyAccess(acc, mine) {
   var a = acc || {}; var m = mine || {};
-  function own(keys) { return keys.some(function (k) { return !!m[k]; }); }
+  function own(keys) { return keys.some(function (k) { return !!m[k] && m[k] !== 'entered'; }); } // 'entered' (AJH) has its own small question
   var waiting = own(WAITING_TASKS);
   var out = Object.assign({}, a, {
-    perms: a.perms || {}, canBills: !!a.canBills && waiting, canWires: !!a.canWires && waiting,
+    perms: a.perms || {}, canBills: !!a.canBills && waiting, canWires: !!a.canWires && own(WAITING_TASKS.filter(function (k) { return k !== BILL_FILE_TASK; })),
     canInvoices: !!a.canInvoices && !!m.invoice_bank, canCosts: !!a.canCosts && own(COST_FEED_KEYS),
     canShipping: !!a.canShipping && !!m[SHIPPING_QUOTE_TASK], canInbound: !!a.canInbound && own(INBOUND_FEED_KEYS),
     canInboundMapping: !!a.canInboundMapping && own(INBOUND_FEED_KEYS),
-    canWhoPays: !!a.canWhoPays && !!m[INVOICE_WHO_PAYS_TASK],
+    canWhoPays: !!a.canWhoPays && !!m[INVOICE_WHO_PAYS_TASK], askFiles: m[BILL_FILE_TASK] === 'entered',
     orderKeys: (a.orderKeys || []).filter(function (k) { return !!m[k]; })
   });
-  out.any = out.canBills || out.canWires || out.canInvoices || out.canCosts || out.canShipping || out.canInbound || out.canWhoPays || out.orderKeys.length > 0;
+  out.any = out.canBills || out.canWires || out.canInvoices || out.canCosts || out.canShipping || out.canInbound || out.canWhoPays || out.askFiles || out.orderKeys.length > 0;
   return out;
 }
 // live task types with no main person and no backup (names only): with "only my own work" nobody's feed shows them
+// (AJH: bills with no file are then on the feed of whoever entered them, so that one is never "nobody's")
 export function noOwnerTasks(asg) {
   var t = (asg && asg.tasks) || {};
-  return FEED_TASKS.filter(function (task) { var a = t[task.key]; return task.live && !(a && (a.primary || a.backup)); });
+  return FEED_TASKS.filter(function (task) { var a = t[task.key]; return task.live && task.key !== BILL_FILE_TASK && !(a && (a.primary || a.backup)); });
 }
 // which task types this person's feed can show today (the same switches as feedAccess)
 export function feedShowsTask(acc, key) {
   var p = (acc && acc.perms) || {};
-  if (key === 'bill_flags' || key === 'bill_validate') { return !!p.bills; }
+  if (key === 'bill_flags' || key === 'bill_validate' || key === BILL_FILE_TASK) { return !!p.bills; }
   if (key === 'bill_ready' || key === 'wire_fix' || key === 'transfer_unused') { return !!p.prepare; }
   if (key === 'wire_sign') { return !!p.signoff; }
   if (key === 'wire_send' || key === 'wire_bank' || key === 'wire_proof') { return !!p.send; }

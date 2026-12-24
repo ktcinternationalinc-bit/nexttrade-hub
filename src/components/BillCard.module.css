@@ -1,0 +1,161 @@
+/* One bill on one readable card, and the question "Who paid the extra?" (Max, 24 Dec 2026: "very professional and sharp and very easy on
+   the eyes"). White, black ink, square corners, one gold accent. Every colour is set here so the dark skin cannot repaint it. */
+
+/* In the Bills list the card sits in a table that is wider than the screen: it stays at the left edge and is as wide as what is visible. */
+.dock { position: sticky; left: 0; width: var(--bills-view, 100%); max-width: 100vw; padding: .75rem; background: #e7e7e4; white-space: normal; }
+.frame { container-type: inline-size; max-width: 1180px; margin: 0 auto; }
+
+.card {
+  --ink: #0a0a0a; --sub: #404040; --mute: #595959; --line: #d9d9d9; --gold: #f5c518; --red: #b91c1c; --green: #14532d;
+  background: #ffffff; color: var(--ink); border: 1px solid #000000; font-size: 15px; line-height: 1.45; text-align: left; scroll-margin-top: 46px;
+}
+.card section { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.card section:last-child { border-bottom: 0; }
+.card h3 { margin: 0 0 10px; font-size: 16px; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; color: var(--ink); }
+.card p { margin: 0; color: var(--sub); }
+
+.top { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 20px; background: #000000; color: #ffffff; }
+.title { font-size: 23px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; color: #ffffff; }
+.title span { display: block; color: #f5c518; font-variant-numeric: tabular-nums; }
+.chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chip { padding: 5px 9px; font-size: 11px; font-weight: 800; letter-spacing: .07em; line-height: 1.2; text-transform: uppercase; }
+.chip[data-tone='ok'] { background: #3ddc97; color: #00170c; }
+.chip[data-tone='warn'] { background: #f5c518; color: #000000; }
+.chip[data-tone='bad'] { background: #ffffff; color: #b91c1c; }
+.close { min-height: 32px; margin-left: 6px; padding: 4px 12px; border: 1px solid #ffffff !important; background: #000000 !important; color: #ffffff !important; font-size: 13px; font-weight: 700; }
+
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; border-bottom: 1px solid #000000; }
+.facts > div { min-width: 0; padding: 11px 20px 12px; border-left: 1px solid var(--line); }
+.facts > div:first-child { border-left: 0; }
+.facts dt, .money dt { margin: 0 0 3px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+.facts dd { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+
+.money { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; border-bottom: 1px solid #000000; }
+.money > div { padding: 16px 20px 17px; border-left: 1px solid var(--line); }
+.money > div:first-child { border-left: 0; }
+.money dd { margin: 0; font-size: 31px; font-weight: 800; letter-spacing: -.035em; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.money small { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 500; letter-spacing: 0; line-height: 1.3; color: var(--mute); }
+.money > div[data-extra='true'] dd { color: var(--red); }
+
+/* the question and its answer (also inside the two "Validate" windows) */
+.ask, .answered { --ink: #0a0a0a; --sub: #404040; --mute: #595959; font-size: 15px; line-height: 1.5; color: #0a0a0a; text-align: left; }
+.ask { background: #fffbea; border-left: 6px solid #f5c518 !important; }
+.answered { background: #eefaf3; border-left: 6px solid #15803d !important; }
+.box { margin: 12px 0; padding: 16px; border: 1px solid #000000; max-width: 900px; }
+.ask h3, .answered h3 { margin: 0 0 8px; font-size: 16px; font-weight: 800; line-height: 1.25; color: #0a0a0a; }
+.ask p, .answered p { margin: 0 0 12px; color: #404040; }
+.answered p:last-child { margin-bottom: 0; }
+.muted { color: #595959; }
+
+.buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.button { min-height: 44px; padding: 9px 18px; border: 2px solid #000000 !important; border-radius: 0 !important; background: #ffffff !important; color: #000000 !important; font-size: 15px; font-weight: 700; line-height: 1.2; cursor: pointer; }
+.button[aria-pressed='true'], .button[data-main='true'] { background: #000000 !important; color: #ffffff !important; }
+.button:disabled { opacity: .5; cursor: not-allowed; }
+.button:focus-visible, .close:focus-visible, .link:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.link { padding: 0; border: 0; background: none !important; color: #1d4ed8 !important; font-size: 14px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.fields { display: grid; grid-template-columns: minmax(130px, 190px) minmax(180px, 1fr); gap: 12px; margin-top: 14px; }
+.fields label { display: block; min-width: 0; font-size: 13px; font-weight: 700; color: #0a0a0a; }
+.fields .wide { grid-column: 1 / -1; }
+.fields input:global(.nt-light), .fields textarea:global(.nt-light) {
+  display: block; width: 100%; margin-top: 5px; padding: 9px 11px; border: 1px solid #000000 !important; border-radius: 0 !important;
+  background: #ffffff !important; color: #0a0a0a !important; font-size: 16px !important; font-weight: 500; line-height: 1.35;
+}
+.fields textarea { min-height: 66px; resize: vertical; }
+.picks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.pick { padding: 5px 9px; border: 1px solid #000000 !important; border-radius: 0 !important; background: #ffffff !important; color: #000000 !important; font-size: 13px; font-weight: 700; cursor: pointer; }
+.pick[aria-pressed='true'] { background: #000000 !important; color: #ffffff !important; }
+.save { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: 14px; color: #404040; }
+.error { margin-top: 12px; padding: 9px 12px; border: 1px solid #b91c1c; background: #ffffff; color: #b91c1c; font-size: 14px; font-weight: 700; }
+
+.two { display: grid; grid-template-columns: 1.35fr 1fr; border-bottom: 1px solid var(--line); }
+.two section { min-width: 0; border-bottom: 0; }
+.two section + section { border-left: 1px solid var(--line); }
+.who { margin-bottom: 11px !important; color: var(--ink) !important; }
+.who b { font-weight: 750; }
+.who span { display: block; color: var(--mute); }
+.answer { margin-top: 14px; }
+.question { margin-bottom: 7px !important; color: var(--ink) !important; }
+.question span { margin-left: 8px; font-size: 13px; font-weight: 800; color: var(--green); }
+.question span[data-bad='true'] { color: var(--red); }
+.quote { padding: 2px 0 2px 13px; border-left: 3px solid #000000; color: #1f1f1f; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .signed { margin-top: 7px; font-size: 14px; color: var(--mute); }
+.changes { margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--sub); }
+.changes li { padding: 4px 0; }
+
+.charges { margin: 0; padding: 0; list-style: none; }
+.charges li { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.charges li > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.charges li[data-total='true'] { border-top: 2px solid #000000; border-bottom: 0; font-weight: 800; }
+
+.history { margin: 0; padding: 0; list-style: none; font-size: 14.5px; }
+.history li { display: grid; grid-template-columns: 172px 150px 1fr; gap: 0 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.history time { color: var(--mute); font-variant-numeric: tabular-nums; }
+.history b { font-weight: 700; }
+.history li > span { min-width: 0; overflow-wrap: anywhere; }
+.history small { display: block; font-size: 13.5px; color: var(--sub); }
+.more { margin-top: 12px; }
+
+.also { margin: 12px 0; border: 1px solid #000000; }
+.also > div button { margin: 0; }
+.also > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 9px 12px; background: #f6f6f4; border-bottom: 1px solid #000000; font-size: 14px; font-weight: 700; color: #0a0a0a; }
+.also ul { margin: 0; padding: 0; list-style: none; max-height: 300px; overflow: auto; }
+.also label { display: grid; grid-template-columns: 20px minmax(80px, 1fr) minmax(90px, 1fr) 100px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #d9d9d9; font-size: 14px; color: #0a0a0a; cursor: pointer; }
+.also label > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.also input { width: 17px; height: 17px; accent-color: #000000; }
+
+.fold { border-bottom: 1px solid #d9d9d9; }
+.fold:last-child { border-bottom: 0; }
+.fold > button { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 46px; padding: 11px 20px; border: 0; background: #ffffff !important; color: #0a0a0a !important; font-size: 15px; font-weight: 750; text-align: left; cursor: pointer; }
+.fold > button:focus-visible { outline: 3px solid #1d4ed8; outline-offset: -3px; }
+.fold > div { padding: 4px 20px 18px; font-size: 14px; }
+.fold > div[hidden] { display: none; }
+
+/* the list of older bills to answer, and the one line in the profit report */
+.list { margin: 0 0 .75rem; border: 1px solid #000000; border-left: 6px solid #f5c518; background: #ffffff; color: #0a0a0a; }
+.list summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; font-size: 15px; font-weight: 800; color: #0a0a0a; cursor: pointer; }
+.list summary span { font-size: 14px; font-weight: 500; color: #404040; }
+.rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid #000000; }
+.rows li { display: grid; grid-template-columns: minmax(150px, 1.5fr) minmax(80px, 1fr) 96px 105px 105px 100px 90px; gap: 10px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #d9d9d9; font-size: 14px; color: #0a0a0a; }
+.rows li:last-child { border-bottom: 0; }
+.rows li[data-head='true'] { padding-block: 7px; background: #f6f6f4; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #595959; }
+.rows .num { text-align: right; font-variant-numeric: tabular-nums; }
+.rows .extra { font-weight: 800; color: #b91c1c; }
+.rows .button { min-height: 34px; padding: 5px 10px; font-size: 13.5px; }
+
+.report { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 0; margin: 0 0 12px; border: 1px solid #000000; background: #ffffff; color: #0a0a0a; }
+.report > div { padding: 11px 16px; border-left: 1px solid #d9d9d9; font-size: 13.5px; line-height: 1.4; color: #404040; }
+.report > div:first-child { border-left: 0; }
+.report b { display: block; font-size: 15px; font-weight: 800; color: #0a0a0a; }
+.report strong { display: block; font-size: 21px; font-weight: 800; letter-spacing: -.02em; color: #0a0a0a; font-variant-numeric: tabular-nums; }
+
+@container (max-width: 640px) {
+  .top { padding: 14px 16px; }
+  .title { font-size: 21px; }
+  .facts { grid-template-columns: 1fr 1fr; }
+  .facts > div { padding: 10px 16px; }
+  .facts > div:nth-child(odd) { border-left: 0; }
+  .facts > div:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .money { grid-template-columns: 1fr 1fr; }
+  .money > div { padding: 13px 16px; }
+  .money > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  .money dd { font-size: 27px; }
+  .card section { padding: 16px; }
+  .two { grid-template-columns: 1fr; }
+  .two section + section { border-left: 0; border-top: 1px solid var(--line); }
+  .history li { grid-template-columns: 1fr; }
+  .fold > button { padding-inline: 16px; }
+  .fold > div { padding-inline: 16px; }
+}
+@media (max-width: 640px) {
+  .dock { padding: .4rem; }
+  .buttons .button, .save .button { width: 100%; }
+  .fields { grid-template-columns: 1fr; }
+  .also label { grid-template-columns: 20px 1fr 90px; }
+  .also label > span:nth-of-type(2) { display: none; }
+  .rows li { grid-template-columns: 1fr auto; gap: 3px 12px; }
+  .rows li[data-head='true'], .rows .hideSmall { display: none; }
+  .rows .button { grid-column: 1 / -1; width: 100%; min-height: 42px; margin-top: 5px; }
+  .report { grid-template-columns: 1fr; }
+  .report > div + div { border-left: 0; border-top: 1px solid #d9d9d9; }
+}

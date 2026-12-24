@@ -1,7 +1,8 @@
 import { fetchAllRows } from './profitability-load-server';
 import { indexWarehouseShippingReferences, outboundBillConflicts, outboundBillReleases, splitReleases } from './warehouse-shipping';
 import { WAREHOUSE_FEED_WINDOW } from './price-issue-notes';
-import { WHO_PAYS_SINCE, PAYER_FIELDS, whoPaysPartGaps } from './invoice-who-pays';
+import { WHO_PAYS_SINCE, PAYER_FIELDS, payerOf, priceOf, whoPaysPartGaps } from './invoice-who-pays';
+import { estimateOf } from './bill-extra';
 import { invoicePayersReady } from './invoice-payer-readiness';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 
@@ -146,12 +147,14 @@ export async function checkShippingBill(db, bill, lines) {
   const singleRelease = link.releases.length === 1 ? link.releases[0] : null;
   const order = singleRelease && warehouse.find(row => row.release_key === singleRelease.key && !row.conflict);
   const invoiceId = order?.invoice_matches?.length === 1 ? order.invoice_matches[0].id : null;
-  const [estimates, previousBills, releaseEstimate, invoiceEstimate] = await Promise.all([
+  const part = transportParts[bill.bill_type];
+  const [estimates, previousBills, releaseEstimate, invoiceEstimate, invoicePrices] = await Promise.all([
     fetchAllRows(() => db.from('pl_release_part_estimates').select('release_key,part,amount').in('release_key', link.releases.map(release => release.key)).order('release_key').order('part')),
     fetchAllRows(() => db.from('vendor_bills').select('id,bill_number,bill_date,vendor_name,created_at,total_amount,currency,bill_type,shipment_direction,validation_status,release_number,other_reference,warehouse_reference,disputed,shipment_releases:price_check->shipment_releases')
       .eq('record_status', 'active').eq('shipment_direction', 'outbound').in('bill_type', shipmentCostTypes).neq('id', bill.id).order('id')),
     singleRelease ? db.from('pl_release_estimates').select('outbound_estimate').eq('release_key', singleRelease.key).maybeSingle() : null,
     invoiceId ? singleInvoiceEstimate(db, invoiceId, singleRelease.key) : null,
+    ktcPartPrices(db, invoiceId && part && warehouse.filter(row => row.release_key === singleRelease.key).length === 1 ? [{ invoiceId, releaseKey: singleRelease.key, part }] : []),
   ]);
   const combinedEstimates = [
     { source: 'Hub combined release estimate', amount: releaseEstimate?.data?.outbound_estimate },
@@ -159,6 +162,9 @@ export async function checkShippingBill(db, bill, lines) {
   ].filter(estimate => cents(estimate.amount) !== null);
   const result = compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates });
   result.flags = result.flags.concat(await whoPaysFlags(db, bill, link.releases, warehouse));
+  // The one estimate "Who paid the extra?" measures from: the same order the work feed uses (invoice price, warehouse quote, Hub estimate).
+  const invoicePrice = invoicePrices[0];
+  if (part) result.estimate = invoicePrice == null ? estimateOf({ shipment_comparisons: result.comparisons }) : { source: 'invoice', cents: invoicePrice };
   return result;
 }
 
@@ -193,6 +199,52 @@ export async function whoPaysFlags(db, bill, releases, warehouse) {
         + ' The invoice is on the Work Feed list "Invoices that don\'t say who pays shipping and trucking".',
         { rule_id: String(invoice.id), blocking: false, invoice_id: invoice.id, part })];
     });
+}
+
+// What the release's one invoice says KTC pays for one part, in cents, for many bills at once. The same invoice the yellow box accepts:
+// active, KTC's own, for this release alone. wants = [{ invoiceId, releaseKey, part }] → [cents, or null = not answered, no price, or the
+// customer pays], in the same order. A read that fails throws: it is never "no price".
+export async function ktcPartPrices(db, wants) {
+  if (!wants.length || !await invoicePayersReady(db)) return wants.map(() => null);
+  const ids = [...new Set(wants.map(want => want.invoiceId))];
+  const invoices = new Map(); const terms = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const some = ids.slice(i, i + 100);
+    const [invoiceRows, termRows] = await Promise.all([
+      db.from('accounting_invoices').select('id,release_number,record_status,wave_business_id').in('id', some),
+      db.from('pl_invoice_terms').select('invoice_id,' + PAYER_FIELDS).in('invoice_id', some),
+    ]);
+    if (invoiceRows.error || termRows.error) throw new Error('The invoice price for this shipment could not be read.');
+    for (const row of invoiceRows.data || []) invoices.set(row.id, row);
+    for (const row of termRows.data || []) terms.set(row.invoice_id, row);
+  }
+  return wants.map(({ invoiceId, releaseKey, part }) => {
+    const invoice = invoices.get(invoiceId);
+    if (!invoice || (invoice.record_status || 'active') !== 'active' || invoice.wave_business_id !== US_WAVE_BUSINESS_ID) return null;
+    const releases = splitReleases(invoice.release_number);
+    if (releases.length !== 1 || releases[0].key !== releaseKey || payerOf(terms.get(invoiceId), part) !== 'ktc') return null;
+    return cents(priceOf(terms.get(invoiceId), part));
+  });
+}
+
+// The same price for bills whose saved check is older than AJH and never kept it. bills = [{ id, bill_type, releaseKey }] → Map(id → cents)
+export async function invoicePricesForBills(db, bills) {
+  const source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
+  if (source.error) throw new Error('The Warehouse copy could not be read.');
+  const keys = [...new Set(bills.map(bill => bill.releaseKey))]; const orders = new Map();
+  for (let i = 0; i < keys.length; i += 100) {
+    const rows = await db.from('pl_warehouse_shipping').select('release_key,conflict,invoice_matches').eq('source', source.data?.value || 'nextrade-staging')
+      .eq('section', 'main').eq('superseded', false).eq('in_latest_feed', true).in('release_key', keys.slice(i, i + 100));
+    if (rows.error) throw new Error('The Warehouse orders could not be read.');
+    for (const row of rows.data || []) orders.set(row.release_key, (orders.get(row.release_key) || []).concat([row]));
+  }
+  const wants = bills.flatMap(bill => {
+    const found = orders.get(bill.releaseKey) || [];
+    const matches = found.length === 1 && !found[0].conflict && Array.isArray(found[0].invoice_matches) ? found[0].invoice_matches : [];
+    return matches.length === 1 && matches[0]?.id ? [{ billId: bill.id, invoiceId: matches[0].id, releaseKey: bill.releaseKey, part: transportParts[bill.bill_type] }] : [];
+  });
+  const prices = await ktcPartPrices(db, wants);
+  return new Map(wants.flatMap((want, i) => prices[i] == null ? [] : [[want.billId, prices[i]]]));
 }
 
 async function singleInvoiceEstimate(db, invoiceId, releaseKey) {

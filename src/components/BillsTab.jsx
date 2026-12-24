@@ -46,6 +46,11 @@ import { allocateBankLine } from '../lib/bill-bank-pay'; // v55.83-TH
 import { describeAudit, niceWhen, niceDate } from '../lib/audit-words'; // v55.83-TH
 import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bill that looks like the monthly partner fee but has no category
 import tableStyles from './BillsTable.module.css';
+import BillCard, { Fold } from './BillCard'; // v55.83-AJH — the opened bill on one readable card
+import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQuestion'; // v55.83-AJH — "Who paid the extra?"
+import { ExtraAnswersList } from './ExtraChargesReport';
+import cardStyles from './BillCard.module.css';
+import { billExtra, afterCheck, centsText, needsFile, vendorKey } from '../lib/bill-extra';
 import { billShipmentDirection } from '../lib/bill-shipment-details';
 
 const SHIPMENT_COLUMN_COUNT = 3;
@@ -75,6 +80,7 @@ function BillsTableViewport({ children, full, onToggleFull }) {
     function resize() {
       const overflow = tableViewport.scrollWidth - tableViewport.clientWidth;
       topSpacer.style.width = Math.max(0, overflow + topBar.clientWidth) + 'px';
+      tableViewport.style.setProperty('--bills-view', tableViewport.clientWidth + 'px'); // v55.83-AJH: the bill card is as wide as what is visible, not as the table
       setOverflows(overflow > 0);
       syncScroll(tableViewport, topBar);
     }
@@ -184,7 +190,7 @@ export default function BillsTab(props) {
     var v = vRef.current; if (!v) { return Promise.resolve(null); }
     setVSaved('Saving…');
     return api({ action: 'save_validation_progress', id: v.bill.id, bill_type: v.btype || null, shipment_direction: v.dir || null,
-      draft: { checks: v.checks || {}, notes: v.notes || '', price_resolution: v.price_resolution || '', price_notes: v.price_notes || {}, issue_decisions: v.issue_decisions || {}, warehouse_reference: v.warehouse_reference || '' } }).then(function (j) {
+      draft: { checks: v.checks || {}, notes: v.notes || '', price_resolution: v.price_resolution || '', price_notes: v.price_notes || {}, issue_decisions: v.issue_decisions || {}, warehouse_reference: v.warehouse_reference || '', extra_answer: v.extra_answer || null } }).then(function (j) {
       if (j && j.ok) {
         var d = new Date(); setVSaved('✓ Saved ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + (j.warning ? ' — ' + j.warning : ''));
         if (j.price_check && vRef.current?.bill.id === v.bill.id && vRef.current.btype === v.btype && vRef.current.dir === v.dir) applyValidationPriceCheck(v.bill.id, j);
@@ -470,6 +476,12 @@ export default function BillsTab(props) {
     onPick={function (pn, on) { var np = Object.assign({}, importPages.pick); np[pn] = on; setImportPages(Object.assign({}, importPages, { pick: np })); }}
     onConfirm={function (on) { setImportPages(Object.assign({}, importPages, { confirmed: on })); }} /> : null;
 
+  // v55.83-AJH — a bill above its estimate is validated only with "Who paid the extra?" (the lowered amount counts, when the vendor agreed to one).
+  // Its hook stays above the return below: the switches are read again while the screen is open, and the number of hooks may never change.
+  const vLowered = validating && validating.agreed && String(validating.agreed.amount || '').trim() ? Number(String(validating.agreed.amount).replace(/[$,]/g, '')) : null;
+  const vExtra = validating ? billExtra({ ...validating.bill, bill_type: validating.btype, shipment_direction: validating.dir, total_amount: vLowered > 0 ? vLowered : validating.bill.total_amount }) : null;
+  const vExtraQ = useExtraContext(api, validating ? validating.bill.id : null, !!vExtra);
+
   if (!canView) {
     return <div className="nt-paper rounded-xl border border-slate-200 p-4 text-sm" style={{ background: '#ffffff', color: '#334155' }}>
       Bills need the <b>Bills: View</b> permission — ask an admin to grant it in Settings → 🏦 Banking & Accounting Access.</div>;
@@ -492,6 +504,7 @@ export default function BillsTab(props) {
     if (!vIssueOpen && String(validating.notes || '').trim().length < 10) { out.push('write HOW you verified it (10+ characters)'); }
     vIssueMissing.forEach(function (m) { out.push('Issue “' + String(m.title).substring(0, 140) + '” — ' + m.why); });
     agreedMissing(validating.agreed, validating.bill && validating.bill.total_amount).forEach(function (m) { out.push(m); });
+    var xNeed = extraStillNeeded(vExtra, vExtraQ.context, validating.extra_answer); if (xNeed) { out.push(xNeed); }
     return out;
   }
   var reviewHits = null; if (String(billQ || '').trim() !== '') { reviewHits = {}; searchBills(bills, billQ, catLabelOf).forEach(function (rb) { reviewHits[rb.id] = true; }); } // Max 10 Dec: the search filters "Shipping bills to review" too
@@ -692,7 +705,7 @@ export default function BillsTab(props) {
     return <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: c[0], color: c[1] }}>{st}</span>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
-  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
+  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, extra_answer: (dr.extra_answer && typeof dr.extra_answer === 'object') ? dr.extra_answer : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
   // v55.83-AET (Max 8 Dec: "this is what I should look at initially when I open it") — on open, the bill's stored check is read
   // (bill_lines, read only); only when a shipping-type bill has never been compared with the Warehouse order does it run that compare
   // once (the same as pressing the button). The issues and the Warehouse order are then the first thing in the panel.
@@ -727,7 +740,11 @@ export default function BillsTab(props) {
   function applyValidationPriceCheck(billId, result) {
     const fields = { price_check: result.price_check, price_check_status: result.price_check.status, ...(result.resolution_cleared ? { price_resolved_note: null, price_resolved_at: null } : {}) };
     setValidating(current => current?.bill.id === billId ? { ...current, flags: null, err: '', bill: { ...current.bill, ...fields } } : current);
-    setData(current => current?.bills ? { ...current, bills: current.bills.map(bill => bill.id === billId ? { ...bill, ...fields } : bill) } : current);
+    setData(current => current?.bills ? { ...current, bills: current.bills.map(bill => bill.id === billId ? afterCheck({ ...bill, ...fields }) : bill) } : current);
+  }
+  // v55.83-AJH — opening a bill that is not validated runs its price check again (as before the card): the row and the card show the new result
+  function openedCheck(billId, j) {
+    if (j && j.ok && j.price_check && j.price_check.status) { applyValidationPriceCheck(billId, { price_check: j.price_check, resolution_cleared: !j.price_resolved_note }); }
   }
   async function checkValidationShipping(manual) {
     const billId = validating.bill.id;
@@ -1027,6 +1044,7 @@ export default function BillsTab(props) {
         <ul className="mt-1 list-disc pl-4" style={{ color: '#1e293b' }}>{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_') && !flag.code.startsWith('shipment_inbound_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
       </div>)}
     </details>}
+    {canView && !panel && <ExtraAnswersList bills={bills} ready={!!(data && data.extras_ready)} canManage={canManage} onOpen={function (b) { showBillInList(b); }} />}{/* v55.83-AJH */}
     {panel === 'nextrade' && <NextradeBillsPanel userProfile={userProfile} isSuperAdmin={isSuperAdmin} cats={cats} onClose={function () { setPanel(null); }} />}{/* v55.83-XX — grouped by the Bills categories; Pay ▸ chooser */}
     {panel === 'repeating' && <RepeatingBillsPanel userProfile={userProfile} canManage={canManage} cats={cats} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
     {panel === 'rules' && <PriceRulesPanel api={api} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
@@ -1229,7 +1247,7 @@ export default function BillsTab(props) {
                 <td className={tableStyles.shipmentCell}>{reference || '—'}</td>
                 <td className={tableStyles.shipmentCell} title={typeof b.shipment_bonded === 'boolean' ? 'Confirmed by the NT Warehouse receipt' : undefined}>{direction !== 'inbound' ? '—' :
                   b.shipment_bonded === true ? 'Yes' : b.shipment_bonded === false ? 'No' : 'Unconfirmed'}</td>
-                <td className="py-1.5 pr-2 text-right">${fmt(b.total_amount)}</td>
+                <td className="py-1.5 pr-2 text-right">${fmt(b.total_amount)}{data && data.extras_ready && b.extra && b.record_status === 'active' ? <div className="text-[10px] font-bold" style={{ color: b.extra.answer ? '#404040' : '#b91c1c' }} title={'The estimate was ' + centsText(b.extra.estimateCents)}>{'+' + centsText(b.extra.extraCents) + (b.extra.answer ? (b.extra.answer.answer === 'customer' ? ' · customer' : ' · KTC paid') : ' · who paid?')}</div> : null}</td>
                 <td className="py-1.5 pr-2 text-right">${fmt(b.paid)}</td>
                 <td className={tableStyles.openAmount}>${fmt(b.open)}</td>
                 <td className="py-1.5 pr-2">{b.category ? (catLabelOf[b.category] || b.category) : '—'}{/* v55.83-ZP (Max 26 Nov: "if we find a charge for 45250 that is a bill for partner fee. should be placed in the correct column") — said, never set by itself */}
@@ -1351,6 +1369,7 @@ export default function BillsTab(props) {
         <div><div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>The bill</div><BillDocViewer bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} /></div>
         <div><div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>The charges on it</div><BillLinesPanel bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} hideCheck={true} onRules={function () { setPanel('rules'); }} /></div>
       </div>
+      <ExtraQuestion extra={vExtra} context={vExtraQ.context} onReload={vExtraQ.reload} value={validating.extra_answer} disabled={busy} onChange={function (n) { setV({ extra_answer: n }); }} />
       <VStepHead n={2} title="Bill type and direction" hint="pick one of each" done={!!(validating.btype && validating.dir)} />
       {/* v55.83-RP (Max 21:04: "Prior to validation there MUST be a selection of the TYPE of bill and the direction of the bill") */}
       <div className="flex gap-2 items-center mb-2 flex-wrap">
@@ -1407,9 +1426,9 @@ export default function BillsTab(props) {
             if (missing) { setValidating(Object.assign({}, validating, { err: 'To validate: ' + missing + '.' })); return; }
             setBusy(true);
             if (vTimer.current) { clearTimeout(vTimer.current); vTimer.current = null; }
-            api(Object.assign({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: vIssueOpen ? '' : validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: vIssueOpen ? composeResolution(vIssueFlags, validating.price_notes || {}) : (validating.price_resolution || ''), warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }, vIssueOpen ? { price_notes: validating.price_notes || {} } : {}, vIssueOpen ? { issue_decisions: validating.issue_decisions || {} } : {}, validating.agreed && String(validating.agreed.amount || '').trim() ? { agreed_reduction: { amount: validating.agreed.amount, reason: validating.agreed.reason, contact: validating.agreed.contact } } : {})).then(function (j) {
+            api(Object.assign({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: vIssueOpen ? '' : validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: vIssueOpen ? composeResolution(vIssueFlags, validating.price_notes || {}) : (validating.price_resolution || ''), warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }, vIssueOpen ? { price_notes: validating.price_notes || {} } : {}, vIssueOpen ? { issue_decisions: validating.issue_decisions || {} } : {}, vExtra && validating.extra_answer && validating.extra_answer.answer ? { extra_answer: validating.extra_answer, extra_cents: vExtra.extraCents } : {}, validating.agreed && String(validating.agreed.amount || '').trim() ? { agreed_reduction: { amount: validating.agreed.amount, reason: validating.agreed.reason, contact: validating.agreed.contact } } : {})).then(function (j) {
               if (j && j.ok) { toast.success('✓ Validated — recorded on the audit trail with your name' + (vIssueOpen ? ', with your answer on each issue' : '') + '.' + (j.agreed ? ' Amount lowered to $' + Number(j.agreed.to).toFixed(2) + ' (invoiced $' + Number(j.agreed.from).toFixed(2) + ').' : '') + ' It can now go on a wire.'); vRef.current = null; setVSaved(''); setValidating(null); load(); }
-              else { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { err: (j && j.error) || 'Validation refused.', flags: (j && j.price_flags) || v0.flags }) : v0; }); toast.error((j && j.error) || 'Validation refused.'); }
+              else { if (j && j.extra_needed && j.price_check) { applyValidationPriceCheck(validating.bill.id, { price_check: j.price_check }); } setValidating(function (v0) { return v0 ? Object.assign({}, v0, { err: (j && j.error) || 'Validation refused.', flags: (j && j.price_flags) || v0.flags }) : v0; }); toast.error((j && j.error) || 'Validation refused.'); }
             }).finally(function () { setBusy(false); });
           }} disabled={busy} title={missing ? 'Still needed: ' + missing : 'Record the validation'} className="px-4 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>✓ Mark validated</button>;
         })()}
@@ -1585,15 +1604,16 @@ export default function BillsTab(props) {
                   {rowAsk.err && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#b91c1c', border: '1px solid #fca5a5' }}>{'⛔ ' + rowAsk.err}</div>}
                 </div>
               </td></tr>}
-              {expanded === b.id && !(validating && validating.bill.id === b.id) && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-1.5 pl-4" style={{ background: '#f8fafc', color: '#334155' }}>{/* AET — while validating, the bill is shown inside the validate panel */}
-                {/* v55.83-SN — the actual bill beside what the Hub read (stacked on a phone, the bill first) */}
-                <div className="flex justify-end pr-2 mb-1"><button onClick={function () { setExpanded(null); }} title="Close the bill details" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close</button></div>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pr-2">
-                <div><BillDocViewer bill={b} api={api} toast={toast} canManage={canManage} onChanged={load} /></div>
-                <div>
-                <BillLinesPanel bill={b} api={api} toast={toast} canManage={canManage} onChanged={load} onRules={function () { setPanel('rules'); }} />
-                {canWeightCheck && !isServiceOnlyBill(b) && <WarehouseCheckBox bill={b} toast={toast} />}{/* ZY: never for a service / operational bill */}{/* v55.83-XB */}
-                {b.notes && <div className="text-[11px] mb-1"><b>Notes:</b> {b.notes}</div>}
+              {expanded === b.id && !(validating && validating.bill.id === b.id) && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.cardCell}>{/* AET — while validating, the bill is shown inside the validate panel */}
+                {/* v55.83-AJH — one readable card (it replaces the two loose columns of v55.83-SN; everything they had is on it) */}
+                <div className={cardStyles.dock}><div className={cardStyles.frame}>
+                <BillCard key={b.id} bill={b} payments={paysOf(b.id)} api={api} toast={toast} canManage={canManage} extrasReady={!!(data && data.extras_ready)} category={b.category ? (catLabelOf[b.category] || b.category) : ''}
+                  onChanged={load} onClose={function () { setExpanded(null); }} onValidate={canManage && b.record_status === 'active' && b.validation_status !== 'validated' ? function () { openValidationFor(b); } : null}
+                  recheck={b.record_status === 'active' && b.validation_status !== 'validated' && !(b.price_check_status === 'flagged' && !b.price_resolved_note)} onChecked={openedCheck}
+                  file={<BillDocViewer plain bill={b} api={api} toast={toast} canManage={canManage} onChanged={load}
+                    also={needsFile(b) ? bills.filter(function (o) { return o.id !== b.id && needsFile(o) && vendorKey(o.vendor_name) === vendorKey(b.vendor_name); }) : []} />}>
+                {b.notes && <Fold title="Notes on the bill" open><div style={{ whiteSpace: 'pre-wrap' }}>{b.notes}</div></Fold>}
+                <Fold title={'Payments (' + paysOf(b.id).length + ')'}>
                 {paysOf(b.id).length === 0 ? <span className="text-[11px]">No payments yet.</span> :
                   paysOf(b.id).map(function (p) {
                     return <div key={p.id} className="text-[11px] flex gap-2 items-center">
@@ -1601,8 +1621,12 @@ export default function BillsTab(props) {
                       {canManage && !p.voided && <button onClick={function () { closePanels(); setRowAsk({ kind: 'undo_pay', bill: b, payment: p, text: '' }); }} className="px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>↩ undo</button>}
                     </div>;
                   })}
-                </div>
-                </div>
+                </Fold>
+                <Fold title={canManage ? 'Price check, and edit the charges' : 'Price check and the charges'} open={b.price_check_status === 'flagged' && !b.price_resolved_note}><div className="hub-light"><BillLinesPanel bill={b} api={api} toast={toast} canManage={canManage} onChanged={load} onRules={function () { setPanel('rules'); }}
+                  onLoaded={b.record_status === 'active' && b.validation_status !== 'validated' ? function (j) { openedCheck(b.id, j); } : null} /></div></Fold>
+                {canWeightCheck && !isServiceOnlyBill(b) && <Fold title="Warehouse check"><div className="hub-light"><WarehouseCheckBox bill={b} toast={toast} /></div></Fold>}{/* ZY: never for a service / operational bill */}{/* v55.83-XB */}
+                </BillCard>
+                </div></div>
               </td></tr>}
             </React.Fragment>;
           })}
