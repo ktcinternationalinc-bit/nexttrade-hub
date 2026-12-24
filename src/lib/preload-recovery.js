@@ -15,7 +15,14 @@ export function recoverPreload(base, local, saved) {
   ];
   for (const [label, ...keys] of groups) {
     const part = form => keys.length ? Object.fromEntries(keys.map(k => [k, form[0][k] ?? ''])) : form[1];
-    const [before, typed, latest] = [base, local, saved].map(form => JSON.stringify(part(form)));
+    // Form controls return strings, while a saved price can be a JSON number.
+    // Compare decimal values without treating blank as zero or normalizing text.
+    const canonical = (key, value) => {
+      if (!['shipping_cost_estimate','freight_cost_estimate','trucking_cost_estimate','unit_price','quantity'].includes(key)) return value;
+      const text = String(value ?? '').trim();
+      return /^-?\d+(?:\.\d+)?$/.test(text) ? text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') : value;
+    };
+    const [before, typed, latest] = [base, local, saved].map(form => JSON.stringify(part(form), canonical));
     if (typed === before || typed === latest) continue;
     const conflict = before !== latest;
     if (conflict) conflicts.push({ label, typed: part(local), latest: part(saved) });

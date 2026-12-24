@@ -62,7 +62,7 @@ test('full invoice split is exact, partial split stays whole, single partial and
   const out=archiveCash([...one,...payment('j',AP,bill,2000),...payment('k',AP,bill,-300)]).rows;
   assert.deepEqual(out.map(r=>r.group),['cogs','cogs']);assert.equal(net(out),-1700);
 });
-test('missing, ambiguous or mismatched originals stay restricted with no invented category',()=>{
+test('missing, ambiguous or mismatched vendor bills stay restricted with no invented category',()=>{
   const other=issued('z',AP,bill,[['Expense','Supplies',6789]]);
   for(const docs of [[],[...other,...payroll],issued('g',AP,{...bill,vendor:'Other'},[['Expense','Supplies',6789]])]){
     const entries=[...docs,...paid],{rows}=archiveCash(entries);
@@ -188,6 +188,41 @@ test('actual KTC cash route checks before summaries, monthly views, detail, down
   assert.equal((await report('profit_loss')).status,403);
   who.payroll=true;assert.equal((await report('profit_loss')).body.data.net_minor,-6789);
   failLookup=true;assert.equal((await report('profit_loss')).status,503);
+});
+test('ordinary customer receipts stay visible with verified, missing, stale or taxed invoices',async()=>{
+  who.payroll=false; failLookup=false; bank=[];
+  const old=original.map(l=>({...l,posted_date:'2023-12-01'}));
+  const taxed=original.map((l,i)=>i===2?{...l,account_type:'Sales Tax',account_group:'Liability'}:l);
+  for(const [docs,account,credit] of [[original,'Product sales',900],[[],RECEIPTS,1000],
+    [old,RECEIPTS,1000],[taxed,RECEIPTS,1000]]) {
+    ledger=[...docs,...receipt];
+    const {rows}=archiveCash(ledger);
+    assert.equal(net(rows),1000);assert.ok(rows.every(r=>!r.restricted && !r.payroll));
+    assert.ok(cashSummary(rows,'wave_ktc').every(r=>!r.payroll));
+    for(const name of ['profit_loss','ie_categories','pnl_months']){
+      const res=await report(name);assert.equal(res.status,200);assert.equal(res.body.data.net_minor,1000);
+    }
+    for(const name of ['drill','ie_lines']){
+      const res=await report(name,{account});assert.equal(res.status,200);assert.equal(res.body.data.credit_minor,credit);
+    }
+  }
+});
+test('customer receipts with real payroll evidence remain protected regardless of invoice verification',async()=>{
+  who.payroll=false; failLookup=false; bank=[];
+  const sensitive=original.map((l,i)=>i===1?{...l,memo:'Payroll allocation'}:l);
+  const invalid=sensitive.map((l,i)=>i===2?{...l,account_group:'Liability'}:l);
+  for(const entries of [[...sensitive,...receipt],[...invalid,...receipt],
+    receipt.map(l=>({...l,description:'Payroll allocation'}))]) {
+    ledger=entries;
+    const {rows}=archiveCash(ledger);
+    assert.ok(rows.length && rows.every(r=>r.payroll));
+    assert.equal(cashDetails({rows,archive:ledger},'wave_ktc',()=>true,who).rows.length,0);
+    for(const name of ['profit_loss','ie_categories','pnl_months','drill','ie_lines']){
+      const denied=await report(name,{account:rows[0].account});assert.equal(denied.status,403);
+      assert.doesNotMatch(JSON.stringify(denied.body),/Payroll allocation|Customer A/);
+    }
+    who.payroll=true;assert.equal((await report('profit_loss')).body.data.net_minor,1000);who.payroll=false;
+  }
 });
 test('payroll named only on the vendor or customer protects a generic settlement',async()=>{
   who.payroll=false; failLookup=false; bank=[];

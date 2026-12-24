@@ -211,21 +211,26 @@ function CustomerStatement(props) {
   }, [curInvoices, statusFilter, sourceFilter, fromDate, toDate, payByInv, ledgerFloor]);
 
   // PAYMENT HISTORY (current currency invoices)
-  var paymentHistory = useMemo(function () {
+  var paymentViews = useMemo(function () {
     var invIds = {}; curInvoices.forEach(function (i) { invIds[i.id] = i; });
     var rows = [];
     payments.forEach(function (p) {
       if (!invIds[p.accounting_invoice_id]) return;
       if (isPaymentVoid(p)) return;
-      if (pendingSyncOnly && paymentSyncDisplay(p, invIds[p.accounting_invoice_id]) !== 'Pending Wave sync') return;
       // v55.83-KD — employees: only payments within the permitted window (matches the rest of the screen).
       var pd = p.payment_date || (invIds[p.accounting_invoice_id] && invIds[p.accounting_invoice_id].invoice_date);
       if (!isWithinWindow(pd, ledgerFloor)) return;
       rows.push({ p: p, inv: invIds[p.accounting_invoice_id] });
     });
     rows.sort(function (a, b) { return (a.p.payment_date || '') < (b.p.payment_date || '') ? -1 : 1; });
-    return rows;
+    // A Wave queue filter changes the history list only. The statement,
+    // CSV and print view always include every permitted, non-void payment.
+    return { all: rows, history: pendingSyncOnly ? rows.filter(function (row) {
+      return paymentSyncDisplay(row.p, row.inv) === 'Pending Wave sync';
+    }) : rows };
   }, [payments, curInvoices, pendingSyncOnly, ledgerFloor]);
+  var paymentHistory = paymentViews.history;
+  var statementPayments = paymentViews.all;
 
   // RUNNING STATEMENT (current currency). Invoice total = Debit; wave-imported
   // paid + each hub payment = Credit. Running balance accumulates by date.
@@ -243,7 +248,7 @@ function CustomerStatement(props) {
       var leftS = Math.round(invBalance(i) * 100) / 100;
       if (isInvoiceSettled(i) && leftS > 0.005) ev.push({ date: String(i.settled_at).substring(0, 10), type: 'Settled', ref: i.invoice_number || '', desc: 'Settled — nothing more due', debit: 0, credit: leftS });
     });
-    paymentHistory.forEach(function (row) {
+    statementPayments.forEach(function (row) {
       var p = row.p;
       var src = p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : p.source === 'customer_credit' ? 'Customer credit (from an earlier overpayment)' : (p.source || 'Payment');
       ev.push({ date: p.payment_date || '', type: 'Payment', ref: (row.inv && row.inv.invoice_number) || '', desc: src + (p.notes ? ' — ' + p.notes : ''), debit: 0, credit: num(p.amount) });
@@ -252,7 +257,7 @@ function CustomerStatement(props) {
     var run = 0;
     ev.forEach(function (e) { run += e.debit - e.credit; e.running = run; });
     return ev;
-  }, [curInvoices, paymentHistory]);
+  }, [curInvoices, statementPayments]);
 
   // v55.83-KB — for an employee with a window, show ONLY the permitted period AND a running balance that
   // is computed over that period (not the all-time cumulative), so the statement is self-consistent with
@@ -391,7 +396,7 @@ function CustomerStatement(props) {
             {['all', 'open', 'paid', 'overdue'].map(function (f) { return <button key={f} onClick={function () { setStatusFilter(f); }} className={'px-2 py-1 rounded font-bold ' + (statusFilter === f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>{f === 'all' ? 'All' : f.charAt(0).toUpperCase() + f.slice(1)}</button>; })}
             <span className="w-px h-4 bg-slate-700" />
             {['all', 'wave', 'hub'].map(function (f) { return <button key={f} onClick={function () { setSourceFilter(f); }} className={'px-2 py-1 rounded font-bold ' + (sourceFilter === f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>{f === 'all' ? 'Any source' : f === 'wave' ? 'Wave' : 'Hub'}</button>; })}
-            <label className="flex items-center gap-1 text-slate-300 font-semibold"><input type="checkbox" checked={pendingSyncOnly} onChange={function (e) { setPendingSyncOnly(e.target.checked); }} /> Pending Wave sync</label>
+            <label className="flex items-center gap-1 text-slate-300 font-semibold"><input type="checkbox" checked={pendingSyncOnly} onChange={function (e) { setPendingSyncOnly(e.target.checked); }} /> Pending Wave sync (history only)</label>
             <input type="date" value={fromDate} onChange={function (e) { setFromDate(e.target.value); }} className="px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-200" />
             <span className="text-slate-500">to</span>
             <input type="date" value={toDate} onChange={function (e) { setToDate(e.target.value); }} className="px-2 py-1 rounded bg-slate-800 border border-slate-600 text-slate-200" />

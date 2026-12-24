@@ -55,7 +55,7 @@ export async function teamAttendance(db, users, viewer, personId, range, nowIso 
   // The existing Team Activity grant includes indirect reports. The SQL scope
   // is one level deep. Narrow an authorized indirect lookup to the selected
   // person as the scope root, then filter every read by that exact ID.
-  const reporter = gate.superAdmin ? null : person.reports_to === viewer.id ? viewer.id : personId;
+  const reporter = !gate.superAdmin && person.reports_to === viewer.id ? viewer.id : personId;
   const result = await db.rpc('session_supervisor_summary_30', { p_reporter: reporter })
     .select('id,days').eq('id', personId);
   const member = result.data?.[0];

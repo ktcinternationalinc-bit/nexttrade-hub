@@ -79,6 +79,7 @@ var PARTS = { trucking: 'trucking cost', freight: 'freight cost', bond: 'bond co
 // ctx = { cat: { key: label }, wave: { id: name } } (optional)
 // returns { sentence, facts: [...] }
 export function describeAudit(row, ctxIn) {
+  if (row && row.values_restricted) return { sentence: cap(words(row.action || 'invoice changed')), facts: ['Invoice values restricted'] };
   var r = row || {}; var d = (r.details && typeof r.details === 'object') ? r.details : {}; var on = r.subject || null; var refs = r.refs || {}; var ctx = ctxIn || {};
   var facts = [];
   function fact(x) { if (x) { facts.push(x); } }

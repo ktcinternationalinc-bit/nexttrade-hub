@@ -9,7 +9,7 @@ import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ — the route acts only for the verified signed-in person
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { assertPermission } from '../../../../lib/server-permissions';
+import { assertPermission, userHasPermission } from '../../../../lib/server-permissions';
 import { addAuditSubjects, auditContext } from '../../../../lib/audit-subjects-server'; // v55.83-TH — plain names instead of ids (YC: + labels)
 import { describeAudit } from '../../../../lib/audit-words'; // v55.83-YC — the search also finds the plain sentence
 
@@ -67,6 +67,19 @@ export async function POST(req) {
 
     rows.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
     rows = rows.slice(0, limit);
+    // Audit Trail has no per-document scope check. Keep the actor and action
+    // but never expose raw invoice changes through subjects, search or JSON.
+    // Scoped US editors can open the verified individual invoice history.
+    var rights = gate.ctx;
+    var invoiceValues = rights && (rights.isSuperAdmin === true || (!rights.readError &&
+      !['accountant','client','customer','vendor'].includes(rights.role) &&
+      userHasPermission(rights,'invoices.view') && ['invoices.create','invoices.edit','invoices.approve']
+        .some(function (key) { return userHasPermission(rights,key); })));
+    if (!invoiceValues) rows.forEach(function (r) {
+      if (!/^(?:accounting_invoice(?:s|_items?)?|preload_invoice|nextrade_invoice_evidence)$/.test(r.entity)) return;
+      r.details = null;
+      r.values_restricted = true;
+    });
 
     // resolve actor names (fail-soft)
     var names = {};
@@ -86,7 +99,7 @@ export async function POST(req) {
       }
     } catch (eN) {}
     rows.forEach(function (r) { r.who = r.actor_id ? (names[r.actor_id] || 'User name unavailable') : 'The Hub (automatic)'; });
-    try { await addAuditSubjects(d, rows); } catch (eS) { /* names are a nicety — the record still shows */ }
+    try { await addAuditSubjects(d, rows.filter(function (r) { return !r.values_restricted; })); } catch (eS) { /* names are a nicety — the record still shows */ }
 
     // v55.83-YC — the category labels and Wave account names the plain sentences need (fail-soft: a missing name shows the key in words)
     var ctx = { cat: {}, wave: {} };

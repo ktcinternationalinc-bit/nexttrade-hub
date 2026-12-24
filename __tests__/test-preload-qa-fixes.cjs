@@ -53,6 +53,13 @@ test('reopening a Preload invoice never marks it as waiting for Wave', () => {
   assert.equal(part.split("rpatch.wave_sync_status = 'pending_sync'").length - 1, 1);
 });
 
+test('saved numbers and typed decimals agree, but blank is not zero', () => {
+  const {recoverPreload}=require('../src/lib/preload-recovery');
+  const data=v=>[{shipping_cost_estimate:v},[{unit_price:v}]];
+  assert.equal(recoverPreload(data(100),data('120.00'),data(120)).conflicts.length,0);
+  assert.equal(recoverPreload(data(100),data(''),data(0)).conflicts.length,2);
+  assert.equal(recoverPreload(data(100),data('120.01'),data(120)).conflicts.length,2);
+});
 test('the history names every field the recording keeps', () => {
   const { invoiceHistoryEntry } = require('../src/lib/invoice-history');
   const invoice = invoiceHistoryEntry({ action: 'invoice_update', at: '2026-12-19T15:00:00Z', actor_name: 'Staff',

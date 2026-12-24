@@ -93,9 +93,9 @@ function settlement(l, documents, sensitive) {
   const clear = doc && doc.parts.length && amount > 0 && amount <= doc.amount &&
     !(Number(l.debit_minor) && Number(l.credit_minor));
   if (!clear || (doc.parts.length > 1 && amount !== doc.amount)) {
-    // No allocation evidence for a partial split. Keep the full settlement
-    // once, and require payroll rights when the source cannot be established.
-    return { payroll, restricted: !clear && !l.hub_follow };
+    // An unknown bill can conceal payroll. Missing invoice details alone
+    // don't make a customer receipt sensitive. Keep actual hints on either.
+    return { payroll, restricted: l.account_type === AP && !clear && !l.hub_follow };
   }
   const parts = doc.parts.map(p => {
     const line = doc.parts.length === 1 ? l : { ...l,

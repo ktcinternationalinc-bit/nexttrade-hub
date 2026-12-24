@@ -90,7 +90,8 @@ async function run() {
     calls.length=0;
     const single=await load(boss,{from:date,to:date});
     assert.equal(single.length,1);
-    assert.equal(calls[0][1].p_reporter,null);
+    assert.equal(calls[0][1].p_reporter,staff.id);
+    assert.equal(calls[1][1].p_reporter,staff.id);
     assert.equal(calls.length,2);
     assert.equal(timeline(single,[{source:'Hub',at:date+'T15:01Z'}],[{source:'NT warehouse',at:date+'T15:02Z'}]).length,10);
     // A device can time out before another ends. An open session hides a prior exit.
