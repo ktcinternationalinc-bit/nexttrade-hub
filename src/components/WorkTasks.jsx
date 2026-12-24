@@ -195,7 +195,7 @@ function RateRow({member,day,saved,onSaved}) {
       <button type="button" disabled={!changed || state==='saving'} style={changed?primary:{...button,opacity:.6,cursor:'default'}} onClick={save}>{state==='saving'?'Saving…':'Save'}</button>
     </div>
     <div style={muted}>{score==null ? 'No score yet. That counts as 5.' : score===5 ? '5 changes nothing.' :
-      (score<5 ? 'Takes' : 'Adds')+' up to '+Math.min(100,move)+' points '+(score<5 ? 'off' : 'to')+' the whole grade of this day, up to '+rounded(move/6)+' for a six-day week and up to '+rounded(move/26)+' for a month.'}</div>
+      (score<5 ? 'Takes' : 'Adds')+' up to '+Math.min(100,move)+' points '+(score<5 ? 'off' : 'to')+' the whole grade of this day, up to '+rounded(move/6)+' for a six-day week and up to '+rounded(move/26)+' for a 26-workday month.'}</div>
     {state==='saved' && !changed && <div role="status" style={fine}>Saved</div>}
     {state && !['saved','saving'].includes(state) && <div role="alert" style={bad}>{state}</div>}
     {saved?.was?.length>0 && <div style={muted}>Before · {saved.was.map(w=>scoreOf(w.points)+' of 10'+(w.note?' “'+w.note+'”':'')).join(' · ')}</div>}
