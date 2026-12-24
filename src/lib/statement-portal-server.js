@@ -22,7 +22,9 @@
 // Rules for who may do what: statement-portal-rules.js (payroll: STATEMENT_PAYROLL_RULE).
 // SWC-safe: var + string concatenation.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
-import { loadUserPermissions, userHasPermission } from './server-permissions';
+import { accountTwins } from './account-twins-server';
+import { audit } from './audit-server';
+import { assertPermission, loadUserPermissions, userHasPermission } from './server-permissions';
 import { windowFloorFor } from './visibility-window-server';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { US_WAVE_BUSINESS_ID } from './business-of';
@@ -30,7 +32,7 @@ import { PAYROLL_RE, KTC_WAVE_LAST_DAY } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
 import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan } from './statement-reconcile';
-import { waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
+import { blocksStatementAdd, waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
 import { waveLines, waveTotals } from './tax-pack-server';
 
 import { bankCompanyId, bankCompanyLabel } from './bank-company-directory';
@@ -172,6 +174,7 @@ export async function statementIdentity(access) {
     floor = w.floor || null;
   }
   return { db: access.db, profileId: access.profileId, superAdmin: superAdmin, rights: rights, companies: companies, names: names, ids: ids,
+    canImport: superAdmin || has('bank.connections') === true,
     privateAll: superAdmin || has(PRIVATE_ACCOUNTS_PERM) === true, floor: floor };
 }
 
@@ -883,7 +886,102 @@ async function fixList(who, sid) {
       lines: (f.lines || []).map(function (l) { return { account: maskDigits(String(l.account || '')), type: l.type || null, date: l.date, debit_minor: Number(l.debit_minor) || 0, credit_minor: Number(l.credit_minor) || 0, description: maskDigits(String(l.description || '')).substring(0, 120) }; }) };
   }) };
 }
-async function compareLinesAction(who, body) {
+// The one-line importer uses exactly the statement and feed scope of the comparison.
+// Never accept an account, company, category or payment destination from its caller.
+async function prepareStatementLine(who, body) {
+  var detail = await detailAction(who, body);
+  if (!detail.ok) return { fail: detail };
+  var d = await detail.json();
+  var s = d.statement;
+  if (!s || !who.canImport || !d.can_open_pdf || !d.rights.reconcile || !d.rights.upload) {
+    return { fail: fail('Statement access and bank import permission are required.', 403) };
+  }
+  var file = (d.files || []).slice().sort(function (a, b) {
+    return String(b.uploaded_at).localeCompare(String(a.uploaded_at)) || String(b.id).localeCompare(String(a.id));
+  })[0];
+  if (body.confirmed !== true || !file || file.id !== body.file_id || s.revision !== body.revision ||
+      s.status !== 'open' || s.effective !== 'open' || s.changed_lines || (d.archive && d.archive.reconciled)) {
+    return { fail: fail('The statement or its PDF changed, or the period is locked. Refresh before adding a line.', 409) };
+  }
+  var day = body.date, amount = body.amount;
+  var words = typeof body.description === 'string' ? maskDigits(body.description).replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  if (!realDate(day) || day < s.period_from || day > s.period_to || !Number.isSafeInteger(amount) ||
+      !amount || Math.abs(amount) > 10000000000 || !words) {
+    return { fail: fail('Choose a dated statement line with a description and a nonzero amount.', 400) };
+  }
+  var pdf = body.read;
+  if (!pdf || pdf.lastFour !== d.account.last_four || pdf.kind !== d.account.kind || pdf.periodFrom !== s.period_from ||
+      pdf.periodTo !== s.period_to || !pdf.checked || pdf.unread || !Number.isSafeInteger(pdf.opening) ||
+      !Number.isSafeInteger(pdf.closing) || pdf.closing !== s.closing_minor || !Array.isArray(pdf.lines) ||
+      !pdf.lines.length || pdf.lines.length > MAX_TICK || pdf.lines.some(function (l) {
+        return !l || !realDate(l.date) || l.date < s.period_from || l.date > s.period_to ||
+          !Number.isSafeInteger(l.amount) || Math.abs(l.amount) > 10000000000;
+      }) || !pdf.lines.some(function (l) { return l.date === day && l.amount === amount; }) ||
+      pdf.lines.reduce(function (sum, l) { return sum + l.amount; }, 0) !==
+        (pdf.closing - pdf.opening) * (pdf.kind === 'card' ? -1 : 1)) {
+    return { fail: fail('The statement dates, account, balances or selected line could not be verified.', 409) };
+  }
+  var target = {};
+  var response = await compareLinesAction(who, body, target);
+  if (!response.ok) return { fail: response };
+  var view = await response.json();
+  if (!view.can_add_line || !target.id || target.revision !== body.revision || view.statement_id !== s.id) {
+    return { fail: fail('A single active bank account and an unchanged statement are required.', 409) };
+  }
+  var nearby = [view.hub, view.bank_lines || [], d.lines || []].some(function (book) {
+    return blocksStatementAdd({ date: day, amount: amount }, pdf.lines, book);
+  });
+  if (nearby) return { fail: fail('A possible matching line already exists. Check again before adding another.', 409) };
+  return { target: target.id, company: who.ids[d.company], mask: d.account.last_four,
+    row: { date: day, direction: amount > 0 ? 'in' : 'out', amount_abs: Math.abs(amount) / 100, name: words },
+    evidence: { statement_id: s.id, file_id: file.id, revision: s.revision, confirmed_by: who.profileId } };
+}
+
+// This is a confirmed single-line bank import. It cannot edit, rename, or
+// approve another transaction. It never modifies Wave or closes a period.
+async function addStatementLine(who, body, req) {
+  var permission = await assertPermission(who.db, who.profileId, 'bank.connections', req);
+  if (!permission.ok) return fail('Bank import permission is required.', permission.status || 403);
+  var plan = await prepareStatementLine(who, body);
+  if (plan.fail) return plan.fail;
+  var a = await who.db.from('plaid_accounts').select('mask,connection_id,wave_business_id,excluded_wave_business_id,iso_currency')
+    .eq('plaid_account_id', plan.target).maybeSingle();
+  if (a.error || !a.data || a.data.mask !== plan.mask || a.data.excluded_wave_business_id === plan.company ||
+      (a.data.iso_currency && a.data.iso_currency !== 'USD')) return fail('The bank account changed. Refresh and check it.', 409);
+  var b = await who.db.from('bank_connections').select('institution_name,business_id,wave_business_id,status')
+    .eq('id', a.data.connection_id).maybeSingle();
+  if (b.error || !b.data || b.data.status === 'archived' || (a.data.wave_business_id || b.data.wave_business_id) !== plan.company) {
+    return fail('The bank account is no longer available to this company.', 409);
+  }
+  var row = plan.row;
+  var twins = await accountTwins(who.db, [plan.target], true);
+  var ids = twins[plan.target];
+  if (!ids || !ids.includes(plan.target)) return fail('Unable to verify this account.', 409);
+  // PNC posts the same transfer a day later through the bank link. Include pending rows too.
+  var nearby = await who.db.from('bank_transactions').select('id').eq('wave_business_id', plan.company)
+    .in('account_id', ids).eq('amount_abs', row.amount_abs).eq('direction', row.direction)
+    .gte('date', addDays(row.date, -3)).lte('date', addDays(row.date, 3)).limit(1);
+  if (nearby.error || !nearby.data || nearby.data.length) return fail('Could not rule out another bank entry. Check again.', 409);
+  var last = await statementRow(who, body.statement_id);
+  if (last.fail) return last.fail;
+  if (last.s.status !== 'open' || Number(last.s.revision) !== body.revision) return fail('Statement changed. Refresh first.', 409);
+  var key = [plan.target, row.date, row.amount_abs.toFixed(2), row.direction, row.name.toLowerCase(), 1].join('|');
+  var id = 'manual-' + createHash('sha1').update(key).digest('hex');
+  var record = { connection_id: a.data.connection_id, account_id: plan.target, business_id: b.data.business_id || null,
+    wave_business_id: plan.company, bank_source: '[PDF] ' + (b.data.institution_name || 'statement'), plaid_transaction_id: id,
+    date: row.date, posted_date: row.date, amount: row.direction === 'out' ? row.amount_abs : -row.amount_abs,
+    amount_abs: row.amount_abs, direction: row.direction, iso_currency: 'USD', name: row.name, category: '',
+    channel: 'statement_import', pending: false, raw: { source: 'pdf_statement_import', imported_by: who.profileId,
+      imported_at: new Date().toISOString(), statement_line: plan.evidence } };
+  var saved = await who.db.from('bank_transactions').insert(record).select('id').single();
+  if (saved.error || !saved.data) return fail(saved.error && saved.error.code === '23505' ?
+    'This line was already added. Refresh to see it.' : 'Could not confirm the new line. Check again before retrying.', 409);
+  await audit(who.db, who.profileId, 'statement_rows_imported', 'plaid_account', plan.target,
+    { source_format: 'pdf', imported: 1, statement_line: plan.evidence, bank_transaction_id: saved.data.id });
+  return json({ ok: true, imported: 1, id: saved.data.id });
+}
+
+async function compareLinesAction(who, body, target) {
   var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
   if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
   var s = sr.s; var co = sr.company; var cid = who.ids[co];
@@ -903,6 +1001,9 @@ async function compareLinesAction(who, body) {
   // the bank feed of this account (pending and duplicate lines are never counted)
   var feed = [];
   var ids = (acc.feed_ids || []).filter(function (x) { return !!x; });
+  out.can_add_line = !!(ids.length === 1 && s.status === 'open' && sr.rights.reconcile &&
+    sr.rights.upload && !bankCompanyId(co) && (!acc.currency || acc.currency === 'USD') && who.canImport);
+  if (target && out.can_add_line) { target.id = ids[0]; target.revision = Number(s.revision); }
   if (ids.length) {
     var fr = await compareFeed(who.db, cid, ids, addDays(wlo, -5), addDays(whi, 5));
     if (fr.error) { return fail('The bank feed could not be read. Nothing was compared.', 503); }
@@ -939,6 +1040,8 @@ async function compareLinesAction(who, body) {
     }
   }
   if (wave) {
+    // Keep the two sources separate. Never count the same dates from both.
+    out.bank_lines = feed;
     out.source = days.feed ? 'wave+feed' : 'wave';
     out.hub = wave.concat(feed.filter(function (l) { return inDays(l.date, days.feed); }));
     out.cross = feed.filter(function (l) { return inDays(l.date, days.wave); }).map(function (l) { return { id: l.id, date: l.date, amount: l.amount }; });
@@ -1128,6 +1231,7 @@ export async function statementsRequest(req, access) {
     if (action === 'line_statements') { return await lineStatements(who, body); }
     if (action === 'archive_accept') { return await acceptArchive(who, body); }
     if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
+    if (action === 'add_statement_line') return await addStatementLine(who, body, req);
     if (action === 'compare_lines') { return await compareLinesAction(who, body); }
     if (action === 'fix_date' || action === 'fix_exclude' || action === 'fix_undo') { return await fixAction(who, body, action); }
     if (action === 'reconcile_wave') { return await reconcileWaveAction(who, body); }

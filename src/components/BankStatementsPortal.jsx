@@ -157,6 +157,32 @@ function compareSavedStatement(d, read, ledger) {
       prior_to: d.prior ? d.prior.period_to : null, hub_opening: ledger.hub_opening, hub_opening_words: ledger.hub_opening_words } });
 }
 
+function verifiedSegment(d, pdf) {
+  var s = d.statement;
+  return !!(pdf && pdf.checked && !pdf.unread && pdf.lastFour === d.account.last_four &&
+    pdf.kind === d.account.kind && pdf.periodFrom === s.period_from && pdf.periodTo === s.period_to &&
+    Number.isSafeInteger(pdf.opening) && Number.isSafeInteger(pdf.closing) && pdf.closing === s.closing_minor);
+}
+
+// Compare against one book at a time. The prior statement supplies the opening,
+// never the PDF being checked. Keep every Wave correction available separately.
+export function statementComparison(d, pdf, ledger, prefer) {
+  var original = { j: ledger, c: compareSavedStatement(d, pdf, ledger) };
+  var s = d.statement;
+  if (ledger.source !== 'feed' && !Array.isArray(ledger.bank_lines)) return original;
+  var opening = d.prior && !d.gap ? d.prior.closing_minor : s.opening_approved_by_name ? s.opening_minor : null;
+  var bank = Object.assign({}, ledger, { source: 'feed', hub: ledger.bank_lines || ledger.hub, cross: [],
+    hub_opening: opening, hub_opening_words: d.prior ? 'prior statement closing' : 'approved opening',
+    can_fix: false, can_reconcile_wave: false, bank_view: true });
+  var feed = { j: bank, c: compareSavedStatement(d, pdf, bank) };
+  if (ledger.source === 'feed') return feed;
+  var useBank = prefer === 'feed' || (!prefer &&
+    (s.reconciled_basis === 'lines' || (s.status === 'open' && !(d.archive && d.archive.reconciled))) &&
+    verifiedSegment(d, pdf) && !d.chain_break && !d.gap &&
+    (feed.c.status === 'agrees' || (original.c.status !== 'agrees' && feed.c.counts.match > original.c.counts.match)));
+  return useBank ? Object.assign(feed, { alternate: original }) : Object.assign(original, { alternate: feed });
+}
+
 export function accountReconcileQueue(statements, company, accountKey) {
   return statements.filter(function (s) {
     return s.company === company && s.account_key === accountKey && s.files > 0 && (s.effective === 'open' || s.effective === 'recheck');
@@ -183,8 +209,8 @@ export async function reconcileAccountStatements(queue, onProgress, call, readPd
       } else {
         var pdf = await read(d);
         var started = false;
-        if (needsJanuaryOpening(d) && d.rights.manage && d.rights.approve) {
-          d = await startJanuaryAccount(d, pdf, ask);
+        if (needsFirstOpening(d) && d.rights.manage && d.rights.approve) {
+          d = await startFirstAccount(d, pdf, ask);
           started = true;
         }
         outcome = await reconcileReadyMonth(d, pdf, ask);
@@ -210,22 +236,23 @@ export async function reconcileAccountStatements(queue, onProgress, call, readPd
   return results;
 }
 
-function needsJanuaryOpening(d) {
+function needsFirstOpening(d) {
   var s = d.statement;
-  return d.first_statement && !d.prior && !s.reopened && s.period_from === '2025-01-01' &&
+  var verifiedStart = d.company === 'ktc' && s.closing_source === 'read' && d.files.length === 1;
+  return d.first_statement && !d.prior && !s.reopened && (verifiedStart || s.period_from === '2025-01-01') &&
     s.opening_minor === null && !s.opening_source && !s.opening_approved_at && !s.opening_approved_by_name &&
     !(d.archive && d.archive.reconciled);
 }
 
 // This only runs on an explicit account-wide click. The server checks both permissions and the
 // super-admin exception for self-approval. Never approve a value from a different revision.
-async function startJanuaryAccount(d, read, ask) {
+async function startFirstAccount(d, read, ask) {
   var s = d.statement;
   if (!read || !read.checked || read.unread || !/^[0-9]{4}$/.test(read.lastFour) ||
       read.lastFour !== d.account.last_four || read.kind !== d.account.kind ||
       read.periodFrom !== s.period_from || read.periodTo !== s.period_to || !Number.isSafeInteger(read.opening) ||
       !Number.isSafeInteger(read.closing) || read.closing !== s.closing_minor || !Number.isSafeInteger(s.revision)) {
-    throw new Error('January 1 opening unchanged. Check the PDF account, dates, balances and transaction totals.');
+    throw new Error('First opening unchanged. Check the PDF account, dates, balances and transaction totals.');
   }
   var saved = await ask({ action: 'set_opening', statement_id: s.id, revision: s.revision, minor: read.opening });
   if (!saved || !saved.ok || saved.revision !== s.revision + 1) {
@@ -434,7 +461,7 @@ function BulkReconcileResults({ run, onOpen }) {
     <strong role="status">{run.error || (run.results
       ? run.checked + ' checked · ' + reconciled + ' reconciled · ' + failures.length + ' to review' + (kept ? ' · ' + kept + ' already resolved' : '')
       : run.checked < run.total ? 'Checking ' + (run.checked + 1) + ' of ' + run.total + '…' : 'Refreshing balances…')}</strong>
-    {run.results && run.results.some(function (r) { return r.started; }) && <div>January 1, 2025 PDF opening approved.</div>}
+    {run.results && run.results.some(function (r) { return r.started; }) && <div>First statement opening approved from the PDF.</div>}
     {failures.length > 0 && review(failures[0])}
     {failures.length > 1 && <details style={{ marginTop: 6 }}>
       <summary style={{ cursor: 'pointer' }}>Other months to review ({failures.length - 1})</summary>
@@ -1120,11 +1147,40 @@ function StatementPanel(props) {
     Promise.all([readP, api({ action: 'compare_lines', statement_id: props.id })]).then(function (both) {
       var seg = both[0]; var j = both[1];
       if (!j || !j.ok) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((j && j.error) || 'no answer from the Hub') + '.'); return; }
-      var c = compareSavedStatement(dd, seg, j);
-      setCmp({ c: c, j: j, read: seg, at: new Date().toISOString() }); setCmpMsg('');
+      var view = statementComparison(dd, seg, j);
+      var c = view.c;
+      setCmp(Object.assign(view, { read: seg, file: newest.id, at: new Date().toISOString() })); setCmpMsg('');
       if (c.groups.extra.length && (j.neighbours || []).length) { readNeighbours(j.neighbours, dd.account.last_four); }
     }).catch(function (e) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((e && e.message) || 'the PDF could not be read') + '.'); })
       .finally(function () { setCmpBusy(false); });
+  }
+  function switchBook() {
+    if (!cmp || !cmp.alternate) return;
+    var next = cmp.alternate;
+    setCmp(Object.assign({}, cmp, next, { alternate: { c: cmp.c, j: cmp.j } }));
+    if (next.c.groups.extra.length && next.j.neighbours) readNeighbours(next.j.neighbours, d.account.last_four);
+  }
+  async function addLine(line) {
+    if (!cmp || !cmp.j.can_add_line || !line || fixBusy || working || pendingCount || !verifiedSegment(d, cmp.read)) return;
+    var label = (line.text || 'Statement transaction').trim();
+    if (!window.confirm('Add one bank transaction to ' + accountTitle(d) + '?\n' + line.date + ' · ' +
+      lineKind(line.amount, card) + ' ' + money(Math.abs(line.amount)) + ' · ' + label +
+      '\nThe Hub checks again for duplicates. This does not change Wave or close the month.')) return;
+    setFixBusy(true); setFixMsg('Working…');
+    try {
+      var result = await api({ action: 'add_statement_line', statement_id: st.id, revision: st.revision,
+        file_id: cmp.file, date: line.date, amount: line.amount, description: label, confirmed: true,
+        read: { lastFour: cmp.read.lastFour, kind: cmp.read.kind, periodFrom: cmp.read.periodFrom,
+          periodTo: cmp.read.periodTo, opening: cmp.read.opening, closing: cmp.read.closing, checked: cmp.read.checked,
+          unread: cmp.read.unread, lines: cmp.read.lines.map(function (l) { return { date: l.date, amount: l.amount }; }) } });
+      var success = result && result.ok;
+      say(success ? 'Done. One bank line added. Check the refreshed comparison before reconciling.' :
+        (result && result.error) || 'Could not confirm the addition. Check again before retrying.');
+      comparedFor.current = null; setCmp(null); delete props.readCache.current[props.id];
+      if (success) props.onChanged();
+      await load();
+    } catch (_) { say('Could not verify the result. Check again before retrying.'); }
+    finally { setFixBusy(false); }
   }
   function compareExcel() {
     if (!cmp) { return; }
@@ -1170,6 +1226,8 @@ function StatementPanel(props) {
   }
   function doFix(s) {
     if (!s || fixBusy) { return; }
+    if (s.action === 'add_line') { addLine(s.line); return; }
+    if (s.action === 'bank_view') { switchBook(); return; }
     if (s.action === 'open_prior') { if (props.onOpen && s.statement_id) { props.onOpen(s.statement_id); } return; }
     if (s.action === 'note') { noteReconcile(); return; }
     var head = 'Statement ' + st.period_from + ' to ' + st.period_to;
@@ -1270,7 +1328,12 @@ function StatementPanel(props) {
     ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending && l.correction !== 'removed'; })],
     ['Removed from reconciliation', d.lines.filter(function (l) { return l.correction === 'removed'; })],
   ];
-  var diag = cmp ? diagnose(cmp.c, { own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
+  var diag = cmp ? diagnose(cmp.c, {
+    canAdd: cmp.j.can_add_line && verifiedSegment(d, cmp.read) && !pendingCount && !st.changed_lines &&
+      !(d.archive && d.archive.reconciled) && !cmpBusy,
+    alternate: cmp.alternate && cmp.alternate.j.hub,
+    bankCandidates: d.lines || [],
+    own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
     neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
     prior: d.prior && !canVerifyAfterOpen(d) && st.status === 'open' ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
   var diff = live.difference;
@@ -1322,7 +1385,7 @@ function StatementPanel(props) {
         {rights.upload && st.status !== 'void' && <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { props.onAddFile(d); }}>+ Add a PDF</button>}
         {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
       </div>
-      <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
+      <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
         detail={d} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
@@ -1336,7 +1399,7 @@ function StatementPanel(props) {
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
           <tr><td style={cell}>{card ? 'Previous balance (opening)' : 'Opening balance'}</td><td style={num}>{money(live.opening)}</td>
-            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.opening_source === 'archive' ? 'the 2025 archive’s opening for this month' : d.first_statement ? (st.opening_minor === null ? 'first statement: type it once' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
+            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.opening_source === 'archive' ? 'the 2025 archive’s opening for this month' : d.first_statement ? (st.opening_minor === null ? 'first statement opening needed' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
           <tr><td style={cell}>{card ? '+ cleared charges' : '+ cleared money in'}</td><td style={num}>{money(card ? live.cleared_out : live.cleared_in)}</td><td style={cell}></td></tr>
           <tr><td style={cell}>{card ? '− cleared payments and credits' : '− cleared money out'}</td><td style={num}>{money(card ? live.cleared_in : live.cleared_out)}</td><td style={cell}></td></tr>
           <tr><td style={Object.assign({}, cell, { fontWeight: 700 })}>= cleared balance</td><td style={Object.assign({}, num, { fontWeight: 700 })}>{money(live.book)}</td><td style={cell}></td></tr>
@@ -1347,6 +1410,8 @@ function StatementPanel(props) {
         </tbody></table>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 'min(280px, 100%)', maxWidth: '100%' }}>
           {rights.reconcile && !locked && d.first_statement && <span>
+            {cmp && verifiedSegment(d, cmp.read) && needsFirstOpening(d) &&
+              <button type="button" style={btn} disabled={working} onClick={function () { setOpening((cmp.read.opening / 100).toFixed(2)); }}>Use PDF opening {money(cmp.read.opening)}</button>}
             <input style={Object.assign({}, ctl, { width: 130, textAlign: 'right' })} placeholder="opening" value={opening} onChange={function (e) { setOpening(e.target.value); }} />
             <button type="button" style={btn} disabled={working || parseCents(opening) === null} onClick={function () { act({ action: 'set_opening', minor: parseCents(opening) }, 'Opening saved. A second person must approve it.'); }}>Type the opening</button>
           </span>}
@@ -1408,6 +1473,8 @@ function CompareView(props) {
   var again = props.canPdf && props.hasPdf ? <button type="button" style={btn} disabled={props.busy} onClick={props.onAgain}>{props.busy ? 'Checking…' : 'Check again'}</button> : null;
   var top = <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
     <b style={{ fontSize: 14 }}>Statement compared with the Hub</b>{again}
+    {cm && cm.alternate ? <button type="button" style={btn} disabled={props.busy || props.fixBusy} onClick={props.onSwitch}>
+      {j.bank_view ? 'Compare with Wave archive' : 'Compare with bank transactions'}</button> : null}
     {c ? <button type="button" style={btn} onClick={props.onExcel}>Excel (comparison)</button> : null}
     {cm && cm.at ? <span style={{ color: C.dim, fontSize: 12 }}>checked {String(cm.at).replace('T', ' ').substring(0, 16)} UTC</span> : null}
   </div>;
@@ -1419,7 +1486,7 @@ function CompareView(props) {
   var color = c.status === 'agrees' ? C.green : c.status === 'unreadable' ? C.grey : C.red;
   var src = j.source === 'wave' ? 'KTC’s Wave record kept in the Hub' + (j.wave_accounts.length ? ' (' + j.wave_accounts.join(' / ') + ')' : '')
     : j.source === 'wave+feed' ? 'KTC’s Wave record kept in the Hub up to ' + j.wave_last_day + ', then the Hub bank feed' : 'the Hub bank feed';
-  var srcNote = j.company === 'ktc' && j.source === 'feed' && j.wave_last_day && c.period.from <= j.wave_last_day
+  var srcNote = j.bank_view && cm.alternate ? (cm.alternate.c.status === 'differs' ? ' Wave history differs. Compare with Wave archive to review it separately.' : ' Wave is available separately for historical review.') : j.company === 'ktc' && j.source === 'feed' && j.wave_last_day && c.period.from <= j.wave_last_day
     ? (j.wave_why === 'ambiguous' ? ' KTC’s Wave record has more than one account that could be this one, so the bank feed is used.' : ' No KTC Wave account ends in these digits, so the bank feed is used.') : '';
   var crossNote = j.source !== 'feed' ? (j.cross_from ? ' The bank feed of this account starts ' + j.cross_from + '; from then each line also says whether it is in the bank feed.' : ' This account has no bank feed lines.') : '';
   function rowMoney(v) { return v === null || v === undefined ? '—' : centsText(v); }
@@ -1439,6 +1506,10 @@ function CompareView(props) {
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
+    {props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
+       verifiedSegment(props.detail, cm.read) ? <div style={{ color: '#fde68a', fontSize: 13, marginTop: 4 }}>
+        First statement. The PDF opens at {money(cm.read.opening)}. Save and approve that opening before closing the month.
+      </div> : null}
     {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
       <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} />
     </div> : null}
@@ -1516,6 +1587,8 @@ function DiagItem(props) {
     {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
     {(canEdit || canDo || (s && s.action === 'open_prior') || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
       {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line</button>}
+      {s && s.action === 'add_line' && props.open ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Add missing line</button> : null}
+      {s && s.action === 'bank_view' ? <button type="button" style={btn} disabled={props.busy} onClick={function () { props.onFix(s); }}>Use bank transactions</button> : null}
       {canDo ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Do the suggested fix</button> : null}
       {s && s.action === 'open_prior' ? <button type="button" style={btn} onClick={function () { props.onFix(s); }}>Open the previous statement</button> : null}
       {alts.length ? <select style={Object.assign({}, ctl, { maxWidth: '100%', minWidth: 0 })} value="" disabled={props.busy} onChange={function (e) { var a = alts[Number(e.target.value)]; if (a) { props.onFix(a); } }}>
