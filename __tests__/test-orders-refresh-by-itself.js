@@ -64,6 +64,7 @@ function ask(route, body) { return route.POST(new Request('http://x/api', { meth
 var asked = [], hold = null, offline = false;
 global.fetch = function (url, init) {
   url = String(url);
+  if (url.indexOf('/hub-feed/close-order') >= 0) { var shut = JSON.parse(init.body).order_id; FEED.orders.forEach(function (o) { if (o.id === shut) { o.status = 'closed'; } }); return Promise.resolve(new Response('{"ok":true}', { status: 200 })); }
   if (url.indexOf('hub-feed') >= 0) { var text = JSON.stringify(FEED); return Promise.resolve(new Response(text, { status: 200, headers: { 'content-type': 'application/json' } })); }
   var body = JSON.parse(init.body); asked.push(body.action);
   if (url.indexOf('/api/accounting/categories') >= 0) { return ask(SIGNAL, body).then(function (j) { return { status: 200, json: function () { return Promise.resolve(j); } }; }); }
@@ -277,17 +278,51 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   var source = function (f) { return require('fs').readFileSync(path.join(root, f), 'utf8'); };
   var cashSql = source('sql/v55-83-YF-cash-on-hand.sql'), lifecycle = source('src/app/api/accounting/invoice-lifecycle/route.js'), monitor = source('src/app/api/accounting/order-monitor/route.js');
   var written = {
-    cash_receive_invoice: cashSql.indexOf("'cash_' || p_action") > 0 && cashSql.indexOf("hub_cash_finish(p, 'receive_invoice'") > 0, cash_undo: cashSql.indexOf("'cash_undo', 'cash_entry'") > 0 };
+    cash_receive_invoice: cashSql.indexOf("'cash_' || p_action") > 0 && cashSql.indexOf("hub_cash_finish(p, 'receive_invoice'") > 0,
+    cash_pay_bill: cashSql.indexOf("'cash_' || p_action") > 0 && cashSql.indexOf("hub_cash_finish(p, 'pay_bill'") > 0, cash_undo: cashSql.indexOf("'cash_undo', 'cash_entry'") > 0 };
   ['archive', 'cancel', 'restore'].forEach(function (a) { written['invoice_' + a] = lifecycle.indexOf("audit(db, userId, kind + '_' + action") > 0 && new RegExp('ACTIONS = \\{[^}]*\\b' + a + ': 1').test(lifecycle); });
-  ['order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set'].forEach(function (a) { written[a] = monitor.indexOf("audit(db, userId, '" + a + "'") > 0; });
+  ['order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set', 'order_closed_manually'].forEach(function (a) { written[a] = monitor.indexOf("audit(db, userId, '" + a + "'") > 0; });
   var deaf = [];
   for (var name of Object.keys(written)) {
     l0 = reads('report'); o0 = reads('order');
     DB.t.hub_audit_log.push({ id: 'n-' + name, at: new Date().toISOString(), action: name }); await later(125);
     if (reads('report') !== l0 + 1 || reads('order') !== o0 + 1) { deaf.push(name); }
   }
-  check('44: each of the ten changes makes the list and the open order read again, once', deaf.length === 0, deaf);
-  check('44b: and each name is the one the code really writes', Object.keys(written).length === 10 && Object.keys(written).every(function (a) { return written[a]; }), written);
+  check('44: each of the twelve changes makes the list and the open order read again, once', deaf.length === 0, deaf);
+  check('44b: and each name is the one the code really writes', Object.keys(written).length === 12 && Object.keys(written).every(function (a) { return written[a]; }), written);
+
+  console.log('A colleague pays a truck or freight bill in cash, or closes an order, while this person has Orders open');
+  function hide(on) { ui.box.getClientRects = function () { return on ? [] : [1]; }; }
+  function paidInCash(bill) { // what the database function hub_cash_pay_bill writes: the payment, and one line in the history
+    DB.t.vendor_bill_payments.push({ id: 'p-' + bill, bill_id: bill, amount: 500, method: 'cash', voided: false });
+    DB.t.hub_audit_log.push({ id: 'h-' + bill, at: new Date().toISOString(), action: 'cash_pay_bill' });
+  }
+  function closing() { return (ui.text(report()).match(/(Not ready to close:|Ready — closes) .*?(?=Bills on this release)/) || [''])[0]; }
+  function closeOrder(id) { return ask(ORDERS, { action: 'close_order', order_id: id, reason: 'all done here', request_id: 'colleague-' + id }); }
+  // order 9301 is shipped and paid, every step is done: only its two bills are still open
+  var asked9301 = FEED.requirements; FEED.orders[0].status = 'end_stage'; FEED.orders[0].shipped_date = '2026-12-10';
+  FEED.requirements = asked9301.concat([{ id: 1, order_id: 9301, order_status: 'shipped', item_shipped_scanned_out: 'yes', shipped_date: '2026-12-10' },
+    { id: 2, order_id: 9301, order_status: 'post_loading_documentation', pre_shipping_docs: 'yes', final_doc_submitted_to_ff: 'yes', ktc_report_sent: 'yes', customer_email_all_paper_work: 'yes' },
+    { id: 3, order_id: 9301, order_status: 'end_stage', final_bl_draft_to_customer: 'yes', release_requested: 'yes', final_document_to_customer: 'yes', final_payment: 'paid' }]);
+  DB.t.accounting_invoice_payments = [{ id: 'full', accounting_invoice_id: 'i1', amount: 9000, bank_transaction_id: 'cashline', voided: false }];
+  DB.t.vendor_bill_payments = [];
+  DB.t.vendor_bills = [['trucking', 'B-TRUCK'], ['shipping', 'B-SHIP']].map(function (b) { return { id: b[1], bill_number: b[1], vendor_name: 'Example', release_number: '1002-9301', bill_type: b[0], shipment_direction: 'outbound', record_status: 'active', total_amount: 500 }; });
+  ui.press(ui.button('↻ Refresh')); await ui.settle(); await later(65);
+  var before = closing(); l0 = reads('report'); o0 = reads('order');
+  paidInCash('B-TRUCK'); await later(65);
+  check('46: a trucker bill is paid in cash → the open order and its closing checklist show it, read once', /trucker bill B-TRUCK not paid/.test(before) && /forwarder \(freight\) bill B-SHIP not paid/.test(closing()) && !/B-TRUCK/.test(closing()) && reads('report') === l0 + 1 && reads('order') === o0 + 1, [before, closing()]);
+  hide(true); l0 = reads('report'); paidInCash('B-SHIP'); await later(120);
+  var quiet = reads('report') === l0; hide(false); await later(5);
+  check('46b: a freight bill is paid in cash while Orders is hidden → not read then, and right when the person comes back', quiet && /^Ready — closes/.test(closing()), [quiet, closing()]);
+
+  process.env.NEXTRADE_CLOSE_TOKEN = 'close-token'; process.env.NEXTRADE_CLOSE_ALLOW_LIVE = 'yes'; await later(65);
+  held = !!row(9302) && !!row(9301);
+  var shut = await closeOrder(9302); await later(65);
+  check('47: an order closed by hand leaves the other person’s open list, the other order stays', held && shut.ok === true && !row(9302) && !!row(9301), [held, shut, !!row(9302)]);
+  hide(true); l0 = reads('report'); shut = await closeOrder(9301); await later(120);
+  quiet = reads('report') === l0 && !!row(9301); hide(false); await later(5);
+  check('47b: closed while Orders is hidden → gone from the list when the person comes back, and the open order says Closed', quiet && shut.ok === true && !row(9301) && /Stage Closed/.test(ui.text(report())) && /Closed \(manual\)/.test(ui.text(report())), [quiet, shut, !!row(9301), ui.text(report()).slice(-900)]);
+  DB.t.accounting_invoice_payments = []; delete FEED.orders[0].shipped_date; FEED.requirements = asked9301; FEED.orders.forEach(function (o) { o.status = 'shipping_in_process'; }); delete process.env.NEXTRADE_CLOSE_ALLOW_LIVE;
 
   ui.close(); var end = asked.length;
   await bank({ action: 'unmatch', bank_transaction_id: 'b1' }); mock.timers.tick(300000); await new Promise(function (r) { setImmediate(r); });
