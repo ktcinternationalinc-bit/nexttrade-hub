@@ -22,6 +22,58 @@ mod._compile(require('sucrase').transform(source, { transforms: ['jsx', 'imports
 const { accountReconcileQueue, reconcileAccountStatements, Grid } = mod.exports;
 
 const rights = { view: true, reconcile: true, payroll: true, upload: true };
+
+test('verified Wells checks can be confirmed once and checked against the saved reconciliation', async () => {
+  const {exactStatementFix,sameStatementFix}=require('../src/lib/statement-reconcile');
+  const {readStatement}=require('../src/lib/statement-reader');
+  function parse(row, total='360.00'){
+    const lines=['Wells Fargo','September 1, 2026 to September 30, 2026','Account number: 00001234',
+      'Beginning balance $846.00','Ending balance $486.00','Debits','Checks paid',
+      'Number Amount Date Number Amount Date',row,'$'+total+' Total checks paid',
+      '$360.00 Total debits','Daily ledger balance summary','08/31 846.00 09/04 666.00 09/14 486.00'];
+    return readStatement([lines.map((str,i)=>({str,x:32,y:760-15*i,w:str.length*5}))]).accounts[0];
+  }
+  const repeat=['Wells Fargo','September 1, 2026 to September 30, 2026','Account number: 00001234',
+    'Beginning balance $846.00','Ending balance $486.00','Debits','09/04 Check 360.00',
+    'Summary of checks written (checks listed are also displayed in the preceding Transaction history)',
+    'Number Date Amount','378 09/04 360.00'];
+  const indexed=readStatement([repeat.map((str,i)=>({str,x:32,y:760-15*i,w:str.length*5}))]).accounts[0];
+  assert.equal(indexed.checked,true); assert.equal(indexed.lines.length,1);
+  const row='378 180.00 09/04 379 180.00 09/14';
+  const read={...parse(row),fileId:'pdf'};
+  assert.equal(read.checked,true);
+  assert.deepEqual(read.lines.map(l=>[l.date,l.amount]),[['2026-09-04',-18000],['2026-09-14',-18000]]);
+  for(const bad of [parse(row,'350.00'),parse(row.replace('379','378')),parse(row.replace('09/14','10/14')),parse(row.slice(0,-6))]){
+    assert.equal(bad.checked,false); assert.equal(bad.lines.length,0);
+  }
+  const d=detail(item('test','09',{period_from:'2026-09-01',period_to:'2026-09-30'}));
+  d.files[0].sha256='hash'; d.sum.opening=84600; d.prior.closing_minor=84600; d.statement.closing_minor=48600;
+  d.lines=read.lines.map((l,i)=>({...l,id:'id'+i,in_period:true}));
+  const fix=exactStatementFix(read,d);
+  assert.equal(fix.lines.length,2);
+  for(const change of [{files:[]},{rights:{...rights,payroll:false}},{rights:{...rights,reconcile:false}},
+    {lines:[...d.lines,d.lines[1]]},{lines:[d.lines[0],{...d.lines[1],date:'2026-09-15'}]},
+    {lines:d.lines.map(l=>({...l,pending:true}))},{statement:{...d.statement,status:'reconciled'}}]){
+    assert.equal(exactStatementFix(read,{...d,...change}),null);
+  }
+  assert.equal(sameStatementFix(fix,{...fix,hash:'other'}),false);
+  assert.equal(sameStatementFix(fix,{...fix,revision:9}),false);
+  let chosen;
+  const advice=mod.exports.ClearingAdvice({detail:d,read,onConfirmMatches:f=>{chosen=f;}});
+  assert.match(renderToStaticMarkup(advice),/360\.00.*486\.00.*0\.00/);
+  const button=React.Children.toArray(advice.props.children).find(el=>el.type==='button');
+  button.props.onClick(); assert.deepEqual(chosen,fix);
+  const saved={...d,statement:{...d.statement,effective:'reconciled'},sum:{book:48600,difference:0},
+    lines:d.lines.map(l=>({...l,cleared:true,cleared_amount:l.amount}))};
+  const calls=[];
+  const ask=async body=>{calls.push(body.action);if(body.action==='detail')return saved;
+    assert.deepEqual(body.confirmed_match,fix); assert.equal(body.read.lines[0].text,undefined);return {ok:true};};
+  assert.equal(await mod.exports.applyConfirmedMatch(d,chosen,ask,async()=>read),saved);
+  assert.deepEqual(calls,['auto_reconcile','detail']);
+  await assert.rejects(mod.exports.applyConfirmedMatch(d,chosen,ask,async()=>({...read,fileId:'other'})),/changed/);
+  assert.equal(calls.length,2);
+  await assert.rejects(mod.exports.applyConfirmedMatch(d,chosen,async()=>d,async()=>read),/verify/);
+});
 function item(id, month, changes = {}) {
   return { id, company: 'nextrade', account_key: 'primary', files: 1, effective: 'open',
     period_from: '2025-' + month + '-01', period_to: '2025-' + month + '-28', ...changes };

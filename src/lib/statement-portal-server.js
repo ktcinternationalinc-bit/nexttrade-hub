@@ -31,7 +31,7 @@ import { US_WAVE_BUSINESS_ID } from './business-of';
 import { PAYROLL_RE, KTC_WAVE_LAST_DAY } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
-import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan } from './statement-reconcile';
+import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan, exactStatementFix, sameStatementFix } from './statement-reconcile';
 import { canAddOnDate, blocksStatementAdd, waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
 import { waveLines, waveTotals } from './tax-pack-server';
 
@@ -634,6 +634,9 @@ async function autoReconcileAction(who, body) {
   if (d.statement.revision !== body.revision) { return dbAnswer({ error: 'revision' }); }
   if (!d.files.length) { return fail('Save the statement PDF first.', 409); }
   if (d.archive && d.archive.reconciled) { return fail('This month remains reconciled from the archive. Use Accept from the archive when its figures agree.', 409); }
+  if (body.confirmed_match !== undefined && !sameStatementFix(body.confirmed_match, exactStatementFix(body.read, d))) {
+    return fail('The statement or matching entries changed. Compare again before confirming.', 409, { code: 'revision' });
+  }
   var plan = autoReconcilePlan(body.read, d);
   if (!plan.ok) { return fail('Recheck: ' + plan.reasons.join('; '), 409, { code: 'auto_recheck', reasons: plan.reasons }); }
   var selected = new Set(plan.add);

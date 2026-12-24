@@ -8,6 +8,36 @@
 
 export var MATCH_DAYS = 3;
 
+// A one-click proposal must be more specific than the normal date-tolerant
+// matching plan. Every saved line must have exactly one distinct PDF partner.
+export function exactStatementFix(read, d) {
+  if (!read || !read.checked || !d || !d.can_open_pdf || !d.rights?.reconcile ||
+      !d.rights.payroll || d.archive?.reconciled || d.files?.length !== 1 ||
+      !d.files[0].id || !d.files[0].sha256 || !d.prior || d.prior.effective !== 'reconciled' ||
+      d.first_statement || d.statement?.changed_lines || !isCents(d.sum?.opening) ||
+      d.sum.opening !== read.opening || !read.lines?.length) return null;
+  var plan = autoReconcilePlan(read, d);
+  if (!plan.ok || plan.independent || !plan.count) return null;
+  var keys = new Set(read.lines.map(l => l.date + '/' + l.amount));
+  var lines = d.lines.filter(l => l.in_period && !l.duplicate);
+  var ids = new Set(plan.add);
+  if (keys.size !== read.lines.length || lines.length !== keys.size || ids.size !== keys.size) return null;
+  for (var line of lines) {
+    if (!line.id || !ids.delete(line.id) || !keys.delete(line.date + '/' + line.amount) ||
+        line.pending || line.later_statement_to || line.cleared || line.correction) return null;
+  }
+  return {
+    statement: d.statement.id, revision: d.statement.revision, file: d.files[0].id,
+    hash: d.files[0].sha256, opening: read.opening, closing: read.closing,
+    lines: lines.map(l => [l.id, l.date, l.amount]).sort((a,b) => a[0].localeCompare(b[0]))
+  };
+}
+
+export function sameStatementFix(expected, actual) {
+  return !!expected && !!actual && ['statement','revision','file','hash','opening','closing'].every(k => expected[k] === actual[k]) &&
+    JSON.stringify(expected.lines) === JSON.stringify(actual.lines);
+}
+
 function dayNumber(iso) { var t = Date.parse(String(iso || '').substring(0, 10) + 'T00:00:00Z'); return isNaN(t) ? null : Math.round(t / 86400000); }
 function isCents(n) { return typeof n === 'number' && Number.isSafeInteger(n); }
 
@@ -259,7 +289,7 @@ export function autoReconcilePlan(read, d) {
     if (d.company === 'ktc' && !card && /\bPNC\b/i.test(d.account?.bank_name || '') && read.verifiedNoActivity !== true) {
       reasons.push('the PNC statement must confirm zero deposits and withdrawals before automatic reconciliation');
     }
-    if (inPeriod.length) { reasons.push('the PDF shows no activity, but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
+    if (inPeriod.length) { reasons.push((read.checked && !read.unread ? 'the PDF shows no activity' : 'the reader could not verify the PDF entries') + ', but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
   } else if (!inPeriod.length && !hub.length) {
     reasons.unshift('PDF present. ' + pdf.length + ' statement ' + (pdf.length === 1 ? 'entry' : 'entries') + ', 0 Hub transactions for ' + st.period_from + ' to ' + st.period_to + '. Sync the bank or import the transactions for this account and retry.');
   } else {

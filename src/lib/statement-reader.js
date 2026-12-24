@@ -261,7 +261,37 @@ function pncCheckCells(words, period, columns) {
   return rows;
 }
 
-function readSegment(lines, isCard, docPeriod, pnc) {
+// Wells Fargo Optimize prints the date LAST in each "Number Amount Date"
+// group. Accept a complete table only, never a daily balance or a subtotal.
+function wellsChecks(lines, texts, i, period) {
+  var rows = [], total = 0, numbers = new Set(), page = lines[i].page;
+  var columns = lines[i].words.length / 3;
+  for (var j = i + 1; j < lines.length && lines[j].page === page; j++) {
+    var words = lines[j].words;
+    if (/^\S+ Total checks paid$/i.test(texts[j])) {
+      var sum = parseMoney(words[0].s);
+      if (rows.length && sum && !sum.cr && sum.cents === total) { return { rows: rows, end: j }; }
+      return null;
+    }
+    var count = 0;
+    for (var k = 0; k < words.length;) {
+      if (++count > columns || !/^\d{1,10}\*?$/.test(words[k].s)) return null;
+      var number = words[k++].s.replace(/\*$/, '');
+      if (numbers.has(number)) return null;
+      numbers.add(number);
+      if (words[k] && words[k].s === '*') k++;
+      var amount = words[k] && parseMoney(words[k++].s);
+      if (!amount || !amount.cents || amount.cr || !words[k] || !/^\d{1,2}\/\d{1,2}$/.test(words[k].s)) return null;
+      var day = dateWithYear(rowDate(words[k++].s), period);
+      if (!day || !period || day < period.from || day > period.to) return null;
+      rows.push({date:day, amount:-amount.cents, text:'Check ' + number.slice(-4)});
+      total += amount.cents;
+    }
+  }
+  return null;
+}
+
+function readSegment(lines, isCard, docPeriod, pnc, wells) {
   var texts = lines.map(function (l) { return lineText(l.words); });
   var period = findPeriod(texts) || docPeriod;
   var opening = null; var closing = null;
@@ -309,11 +339,26 @@ function readSegment(lines, isCard, docPeriod, pnc) {
 
   // transactions
   var section = null; var cols = null; var signedTable = false;
-  var out = []; var unread = 0; var checkColumns = 0;
+  var out = []; var unread = 0; var checkColumns = 0; var wellsEnd = -1;
   lines.forEach(function (l, i) {
     var w = l.words; var t = texts[i];
     var trimmed = t.replace(/\s+/g, ' ').trim();
     if (!w.length) { return; }
+    if (i <= wellsEnd) return;
+    // Initiate repeats already posted checks below Transaction history.
+    // This is an index, not a second set of debits.
+    if (wells && /^Summary of checks written\b/i.test(trimmed)) {
+      section = 'skip'; cols = null; signedTable = false; return;
+    }
+    if (wells && section === 'checks' && i && lines[i - 1].page === l.page &&
+        /^Checks paid$/i.test(texts[i - 1]) && /^Number Amount Date(?: Number Amount Date){0,3}$/i.test(trimmed)) {
+      var table = wellsChecks(lines, texts, i, period);
+      if (!table || wellsEnd >= 0) { unread++; section = 'skip'; return; }
+      wellsEnd = table.end;
+      out = out.concat(table.rows);
+      section = 'skip';
+      return;
+    }
     if (pnc && section === 'out') {
       if (/^Date Check Amount Reference(?: Date Check Amount Reference){1,2}$/i.test(trimmed) &&
           i > 0 && lines[i - 1].page === l.page && /^Checks and Substitute Checks(?: \* Gap in check sequence)?$/i.test(texts[i - 1])) {
@@ -434,7 +479,7 @@ export function readStatement(pages, options) {
     }
     // 2) sections / columns, per account
     order.forEach(function (four) {
-      var seg = readSegment(preamble.concat(byFour[four]), isCard, docPeriod, !isCard && result.bank === 'pnc');
+      var seg = readSegment(preamble.concat(byFour[four]), isCard, docPeriod, !isCard && result.bank === 'pnc', !isCard && result.bank === 'wells');
       var account = finish(seg, four, kind, 'sections');
       // The transaction reader checks the original segment itself, including conflicting balances.
       if (!isCard && result.bank === 'pnc' && order.length === 1 && !(options && options.forImport)) {

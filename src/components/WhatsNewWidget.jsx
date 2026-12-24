@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJL', date: '2026-12-24', label: 'Wells Fargo checks and confirmed statement matches', items: [
+    'The reader checks each group of check numbers, amounts and dates against the printed subtotal. It skips the separate list of checks already in account activity.',
+    'When every entry matches by date and amount, choose Confirm suggested fix and reconcile. The Hub checks the saved PDF again, clears the existing entries and verifies the locked balance. It leaves categories unchanged.',
+    'If the PDF or bank entries change, compare again before confirming. Unclear matches stay available for review.',
   { version: 'v55.83-AJM', date: '2026-12-24', label: 'Inbound truck bills: the Hub finds the load in the warehouse by itself', items: [
     'The Hub kept only the warehouse receipts somebody had asked for. So a load that WAS in the warehouse could come back as “no system match” until a person pressed another button. Now the Hub asks the warehouse for that load by itself when you save the bill, when you open it to validate, and when you press “🔎 Check warehouse”.',
     'If the warehouse has no receipt with exactly that number, the answer says so and says when it was asked. If the warehouse does not answer, or its answer is not complete, that is said too, and the bill is checked with what the Hub already has.',

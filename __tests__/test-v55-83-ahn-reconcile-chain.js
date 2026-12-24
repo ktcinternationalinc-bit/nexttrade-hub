@@ -9,7 +9,7 @@ function check(name, ok) { if (ok) { pass++; console.log('  ✓ ' + name); } els
 var UI = fs.readFileSync(path.join(ROOT, 'src/components/BankStatementsPortal.jsx'), 'utf8');
 var UIT = fs.readFileSync(path.join(ROOT, 'scripts/test-statement-fixes-ui.cjs'), 'utf8');
 console.log('1. the page hands the 2025 archive months that agree to the open statement');
-check('StatementPanel gets acceptable={acceptable} (the same list as the green Accept button at the top)', UI.indexOf('<StatementPanel key={openId} id={openId} acceptable={acceptable}') >= 0);
+check('StatementPanel gets acceptable={acceptable} (the same list as the green Accept button at the top)', /<StatementPanel\s[^>]*key=\{openId\} id=\{openId\} acceptable=\{acceptable\}/.test(UI));
 check('only the same company and account, and only months that end before this one starts', /s\.company === d\.company && s\.account_key === s0\.account_key && s\.period_to < s0\.period_from/.test(UI));
 console.log('2. the chain');
 check('each month is accepted with archive_accept + its own revision, oldest first (the list is sorted by the page)', /action: 'archive_accept', statement_id: s\.id, revision: s\.revision/.test(UI) && /a\.period_to < b\.period_to \? -1/.test(UI));

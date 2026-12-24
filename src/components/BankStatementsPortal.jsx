@@ -17,6 +17,7 @@ import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statement-reader';
 import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, STATUS_LABELS, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
+import { exactStatementFix, sameStatementFix } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { todayET } from '../lib/et-time';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped, assignBatchAccount, isMissingStatementPdf } from '../lib/statement-multi';
@@ -489,7 +490,12 @@ export default function BankStatementsPortal({ refreshVersion = 0 } = {}) {
   );
 }
 
-function BulkReconcileResults({ run, onOpen }) {
+function BulkReconcileResults({ run, onOpen, statements }) {
+  // A manual confirmation can resolve a previous bulk warning while the grid stays open.
+  if (run.results && statements) {
+    var done = new Set(statements.filter(s => s.effective === 'reconciled').map(s => s.id));
+    run = { ...run, results: run.results.map(r => r.kind === 'recheck' && done.has(r.id) ? { ...r, kind:'reconciled' } : r) };
+  }
   var failures = run.results ? run.results.filter(function (r) { return r.kind === 'recheck'; }) : [];
   var reconciled = run.results ? run.results.filter(function (r) { return r.kind === 'reconciled' || r.kind === 'archive'; }).length : 0;
   var kept = run.total - reconciled - failures.length;
@@ -690,7 +696,7 @@ function Grid(props) {
                   disabled={props.bulkBusy} onClick={function () { props.onReconcile(r, queue); }}>{run && !run.results ? 'Reconciling…' : 'Reconcile all months (' + queue.length + ')'}</button></div>}
                 {rights.manage && rights.approve && queue.length > 0 && (r.company === 'ktc' || queue.some(function (s) { return s.period_from === '2025-01-01'; })) &&
                   <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves the verified {r.company === 'ktc' ? 'first' : 'Jan 1, 2025'} PDF opening.</div>}
-                {run && <BulkReconcileResults run={run} onOpen={props.onOpen} />}
+                {run && <BulkReconcileResults run={run} statements={g.statements} onOpen={props.onOpen} />}
               </td>
               {ms.map(function (ym) {
                 var c = cellFor(r, ym);
@@ -1046,6 +1052,24 @@ function ReaderNote(props) {
   </div>;
 }
 
+export async function applyConfirmedMatch(d, expected, ask, readPdf) {
+  const read = await readPdf(d);
+  if (read?.fileId !== expected.file || !sameStatementFix(expected, exactStatementFix(read, d))) {
+    throw new Error('The saved PDF or entries changed. Compare again before confirming.');
+  }
+  const reply = await ask({action:'auto_reconcile', statement_id:expected.statement, revision:expected.revision,
+    read:lineWordsOff(read), confirmed_match:expected});
+  const saved = await ask({action:'detail', statement_id:expected.statement});
+  const cleared = saved?.lines?.filter(l => l.cleared) || [];
+  const byId = new Map(cleared.map(l => [l.id, l]));
+  if (!saved?.ok || saved.statement?.id !== expected.statement || saved.statement.effective !== 'reconciled' ||
+      saved.sum?.difference !== 0 || saved.sum.book !== expected.closing || cleared.length !== expected.lines.length ||
+      !expected.lines.every(([id,date,amount]) => byId.get(id)?.date === date && byId.get(id)?.cleared_amount === amount)) {
+    throw new Error(reply?.error || 'Could not verify the result. Refresh before trying again.');
+  }
+  return saved;
+}
+
 function StatementPanel(props) {
   var [d, setD] = useState(null);
   var [err, setErr] = useState('');
@@ -1068,6 +1092,7 @@ function StatementPanel(props) {
   var [msgBad, setMsgBad] = useState(false);  // v55.83-AHN — a refusal shows in red, never grey
   var [editLine, setEditLine] = useState(null);
   var startingMonth = useRef(false);
+  var confirmingMatch = useRef(false);
   var [startNotice, setStartNotice] = useState(null);
 
   function load() {
@@ -1178,6 +1203,25 @@ function StatementPanel(props) {
       await load();
       startingMonth.current = false;
       setWorking(false);
+    }
+  }
+  async function confirmMatches(expected) {
+    if (working || pendingCount || opening || closing || editLine || cmpBusy || fixBusy || confirmingMatch.current ||
+        st.id !== props.id || !expected || cmp?.file !== expected.file) return;
+    confirmingMatch.current = true;
+    setWorking(true); setFixOpen(null);
+    say('Working… Rechecking the PDF and existing Hub entries.');
+    try {
+      const saved = await applyConfirmedMatch(d, expected, api, readSavedStatement);
+      setD(saved);
+      say('Done. Reconciled and locked. ' + expected.lines.length + ' existing entries cleared. Difference 0.00.');
+    } catch (e) {
+      say(e.message || 'The match could not be verified. Refresh to check the saved result.');
+      await load();
+    } finally {
+      delete props.readCache.current[props.id];
+      comparedFor.current = null; setCmp(null);
+      confirmingMatch.current = false; setWorking(false); props.onChanged();
     }
   }
   function reconcileAutomatically() {
@@ -1495,6 +1539,7 @@ function StatementPanel(props) {
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
         detail={d} offerOpening={offerOpening} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
+        onConfirmMatches={!opening && !closing && !editLine && !cmpBusy && !working && !fixBusy ? confirmMatches : null}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
       <div style={{ fontSize: 14, marginTop: 16 }}>
@@ -1565,8 +1610,18 @@ function StatementPanel(props) {
 // stay in this browser. On a phone every line is a stacked card (statement above, Hub below); on a wide screen side by side.
 var TYPE_COLOR = { match: '#86efac', missing: '#fca5a5', extra: '#fca5a5', date_off: '#fcd34d', outside: '#fcd34d', split: '#a3a3a3', split_pdf: '#a3a3a3', amount_off: '#fca5a5' };
 var LEVEL_STYLE = { gap: { bg: C.red, text: 'DIFFERENCE' }, check: { bg: C.amber, text: 'CHECK' }, info: { bg: C.grey, text: 'INFO' } };
-export function ClearingAdvice({ detail, read, pendingCount }) {
+export function ClearingAdvice({ detail, read, pendingCount, onConfirmMatches }) {
   if (pendingCount) { return <div>Review the ticked lines, then press Save ticks. Reconcile after you verify every line and the remaining amount is zero.</div>; }
+  var fix = onConfirmMatches && exactStatementFix(read, detail);
+  if (fix) {
+    var totals = reconcileSum(read.kind, fix.opening, fix.closing, read.lines);
+    return <div>
+      <b>Suggested fix</b> · Clear {fix.lines.length} existing {fix.lines.length === 1 ? 'entry' : 'entries'} and lock this statement.
+      <div>Every date and amount matches. Money in {money(totals.cleared_in)} · Money out {money(totals.cleared_out)} · Closing {money(fix.closing)} · Difference 0.00</div>
+      <div>No new transactions or category changes.</div>
+      <button type="button" style={GREEN_BTN} onClick={() => onConfirmMatches(fix)}>Confirm suggested fix and reconcile</button>
+    </div>;
+  }
   var plan = autoReconcilePlan(read, detail);
   if (plan.ok) { return <div>To lock this month, press Reconcile automatically. The Hub will recheck and tick the matching lines.</div>; }
   return <div style={{ color: '#fcd34d' }}>
@@ -1621,7 +1676,7 @@ function CompareView(props) {
         First statement. The PDF opens at {money(cm.read.opening)}. Save and approve that opening before closing the month.
       </div> : null}
     {!props.offerOpening && c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
-      <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} />
+      <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} onConfirmMatches={props.onConfirmMatches} />
     </div> : null}
     {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : /^Working/.test(props.fixMsg) ? C.dim : '#fca5a5' }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
     {!props.offerOpening && c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>

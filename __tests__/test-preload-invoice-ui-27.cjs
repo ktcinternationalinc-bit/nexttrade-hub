@@ -91,6 +91,7 @@ function setup({ row = draft, write = true, confirm = true, accept = true, respo
     }
   };
   const stubs = {
+    './CategoryPicker': { useAccountingRefresh() {} },
     react: hooks, '../lib/hub-fetch': { hubFetch: api }, '../lib/supabase': { supabase }, '../lib/fetch-all-rows': {},
     './CashOnHandPanel': { CashInvoiceReceipt: () => null },
     '../lib/wave-business': { scopeIfRegistered: rows => rows, getActiveWaveBusiness: () => business },

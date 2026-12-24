@@ -21,12 +21,12 @@ ok('1: migration adds bank_transactions.wave_transaction_id (+ index) so the mir
   exists('sql/v55-83-LF-bank-txn-wave-id.sql') &&
   /ADD COLUMN IF NOT EXISTS wave_transaction_id text/.test(rd('sql/v55-83-LF-bank-txn-wave-id.sql')) &&
   /CREATE INDEX IF NOT EXISTS ix_bt_wave_txn_id/.test(rd('sql/v55-83-LF-bank-txn-wave-id.sql')));
-ok('2: Classification cell shows the WAVE category + origin chip; "⇐ Wave" ONLY for inbound (wave_csv/wave_import), NOT Hub-picked Wave categories (Codex LG)',
-  /t\.wave_account_name/.test(br) &&
+ok('2: Classification cell uses the owning Hub category. The separate origin chip identifies only imported categories',
+  br.includes('ktcCatLabel(t.classification)') && br.includes('t.company_category ? labelize(t.company_category)') &&
   /\(t\.category_source === 'wave_csv' \|\| t\.category_source === 'wave_import'\)/.test(br) &&
   !/\(t\.category_source === 'wave' \|\| t\.category_source === 'wave_csv'\)/.test(br) &&
-  /⇐ Wave/.test(br) &&
-  />Hub</.test(br));
+  /⇐ from Wave/.test(br) &&
+  /Hub only/.test(br));
 ok('3: the Wave badge is SPLIT-AWARE — a matched deposit shows it syncs as a PAYMENT with the linked INV# + status (invoice resolved from match OR matched_invoice_id)',
   br.includes("var ids = ms.length ? ms.map(function (m) { return m.invoice_id; }) : [t.matched_invoice_id];") &&
   br.includes("depositSyncRows(paysByTxn[t.id] || [], ids, invoiceById)") &&
