@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIT', date: '2026-12-24', label: 'Customer ledger: who was invoiced and who paid, by week', items: [
+    'The Customer ledger has a second view, In & out. It shows who was invoiced and who paid in a week, a month or any dates you pick.',
+    'Where: left menu → USA · Money in → Customers & balances → Customer ledger → In & out. Press a customer to see every invoice and every payment on its own line, with what is owed after each one.',
+    'Money that came in and is on no invoice yet is in a yellow box, so nobody forgets to match it. Print and Excel make a copy of what is on the screen.',
+    'The Statement view is the same as before.',
+    'جديد: صفحة حساب العميل فيها شاشة تانية اسمها In & out: مين اتعمله فاتورة ومين دفع في الأسبوع أو الشهر أو أي تواريخ تختارها. اضغط على العميل تشوف كل فاتورة وكل دفعة والباقي عليه.',
+    { superAdminOnly: true, text: 'It only reads: nothing in the database is changed. “Paid” is money that reached the bank, on the bank’s own day, and one deposit is one line even when it paid several invoices. Money kept in Wave before June 2026 has no payment date, so it stands apart. A payment written on a bank line that is a duplicate, not final, money out or of another company is shown in red and not counted. USA side and US dollars only. People need “AR: View Invoice Balances”; totals need Managerial accounting insight; deposits that are on no invoice need “Bank: View Transactions”.' }
+  ] },
   { version: 'v55.83-AIS', date: '2026-12-24', label: 'Work grades: your score for the day, 0 to 10', items: [
     { superAdminOnly: true, text: 'Admin → Attendance & Idle Time → Work grades → Rate the day: give anybody a score from 0 to 10. No score, or 5, changes nothing. Lower takes points off the whole grade, higher adds points. You can add a note that only you see, and change a score later. Every change is kept.' },
     { superAdminOnly: true, text: 'Your score counts strongly, good or bad: each step from 5 moves that day’s whole grade by up to 25 points. A 3 takes up to 50 points off the day, 8.3 off a six-day week and 1.9 off a 26-workday month. A 7 adds the same. It is counted after the four parts, so Attendance, Productivity, Efficiency and Quality still show the work itself. The grade stays between 0 and 100. Report cards leave the score out until you tick it. A score for a team member does not touch the manager’s own grade.' },
