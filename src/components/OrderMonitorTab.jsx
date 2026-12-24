@@ -317,7 +317,7 @@ export default function OrderMonitorTab(props) {
     if (filter === 'deadline' && ['missed', 'overdue_unshipped', 'due_soon', 'short_notice', 'no_schedule'].indexOf(r.deadline.state) < 0) { return false; }
     if (filter === 'invoice' && ((r.invoice_review && r.invoice_review.completed && !r.invoice_review.linked) ||
         !(r.invoice.severe || ['po_so_only', 'cancelled_only', 'missing_overdue', 'draft_only'].indexOf(r.invoice.state) >= 0))) { return false; }
-    if (filter === 'deposit' && !(r.deposit.blocked || r.deposit.status === 'unknown')) { return false; }
+    if (filter === 'deposit' && !(r.deposit.blocked || r.deposit.bank_open || r.deposit.status === 'unknown')) { return false; }
     if (filter === 'shipped' && !r.shipped_outstanding) { return false; }
     if (filter === 'close' && !r.closable) { return false; }
     var t = q.trim().toLowerCase(); if (t && (String(r.release_number) + ' ' + r.id + ' ' + (r.customer || '') + ' ' + (r.country || '') + ' ' + (r.america_match && r.america_match.invoice || '')).toLowerCase().indexOf(t) < 0) { return false; }
@@ -394,7 +394,7 @@ export default function OrderMonitorTab(props) {
               <td className="px-2 py-1.5"><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state] || r.invoice.state}</Pill>{invFix(r.invoice, r.release_number)}
                 <InvoiceReview review={r.invoice_review} canManage={data.can_manage} busy={busy} onSave={function (choice, note) { return saveInvoiceReview(r, 'main', data.source, choice, note); }} />
               </td>
-              <td className="px-2 py-1.5"><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status] || r.deposit.status}</Pill></td>
+              <td className="px-2 py-1.5"><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status] || r.deposit.status}</Pill>{r.deposit.bank_open && <div className="mt-1 text-[11px]" style={{ color: S.wait[0] }}>bank payment not matched yet</div>}</td>
               <td className="px-2 py-1.5" style={{ minWidth: 320, maxWidth: 440, verticalAlign: 'top' }}>{r.next_move ? <NextMove m={r.next_move} link={r.links && r.links.nextrade} /> : (r.outstanding.length > 0 && <div style={{ color: S.blocked[0] }}>{r.outstanding.join(' · ')}</div>)}<div className="mt-1" style={{ color: SUB }}>{r.next_action ? 'Next step: ' + r.next_action : ''}</div></td>
               <td className="px-2 py-1.5" style={{ minWidth: 120 }}><div className="grid gap-1 justify-items-stretch">
                 <Btn onClick={function () { openOrder(r.id); setTimeout(function () { try { document.getElementById('nt-order-report').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }, 80); }}>Open report</Btn>
@@ -494,7 +494,7 @@ function OrderReport(p) {
       </div></div>
       <ShipmentFollowUp row={r} />
       <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-        <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Deposit</span><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status]}</Pill>{bar(r.deposit.required ? Math.min(r.deposit.matched, r.deposit.required) : (r.deposit.status === 'received' || r.deposit.status === 'not_required' ? 1 : 0), r.deposit.required || 1, DEP_KEY[r.deposit.status] || 'na')}<span className="text-[11px]">{r.deposit.words}</span></div>
+        <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Deposit</span><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status]}</Pill>{bar(r.deposit.status === 'received' ? r.deposit.required || 1 : r.deposit.required ? Math.min(r.deposit.matched, r.deposit.required) : (r.deposit.status === 'not_required' ? 1 : 0), r.deposit.required || 1, DEP_KEY[r.deposit.status] || 'na')}<span className="text-[11px]">{r.deposit.words}</span></div>
         <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Invoice</span><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state]}</Pill><span className="text-[11px]">{r.invoice.words}</span>{(r.invoice.items || []).map(function (i) { return <button key={i.id} type="button" onClick={function () { p.openInvoice(i.id); }} className="text-[11px] underline font-bold justify-self-start" style={{ color: '#0f5c8c', background: 'none', border: 0, padding: 0 }}>{'✏ Open invoice ' + i.number}</button>; })}{(j.report.invoice_flags || []).map(function (x) { return <span key={x} className="text-[11px]" style={{ color: S.wait[0] }}>{'⚠ ' + x}</span>; })}
           <InvoiceReview review={r.invoice_review} canManage={p.canManage} busy={p.busy} onSave={function (choice, note) { return p.saveReview(r, 'main', j.source, choice, note); }} />
         </div>

@@ -163,6 +163,9 @@ export function sameCustomer(a, b) {
 // invoicePayments = [{ bank_transaction_id, amount }] matched to this order's CURRENT/IN-APPROVAL invoices (non-voided)
 // links = [{ bank_transaction_id, amount }] payments matched straight to this order (proforma deposits), non-voided
 // A bank transaction is counted ONCE (the larger of its two uses). Unmatched customer money never counts.
+// Max 24 Dec 2026 ("We did receive a deposit, and it says it right in the system"): the warehouse’s own answer decides. Deposit Received
+// = yes with its amount → received, also when no bank payment is matched in the Hub yet (bank_open says so, it blocks nothing); N/A → not
+// needed, also when an amount was left in the box. An empty answer is not a "no", but it is not a yes: then the matched money decides.
 export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   var h = hub || {}; var p = pre || {};
   if (h.status === 'not_required') { return { status: 'not_required', note: h.note || null, required: 0, matched: 0, blocked: false, words: h.note ? 'Not required — ' + h.note : 'Not required — a note is needed', complete: !!h.note }; }
@@ -173,11 +176,13 @@ export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   var matched = loose + r2(Number(importedPaid) || 0);
   Object.keys(byTx).forEach(function (k) { matched = r2(matched + Math.max(byTx[k].inv, byTx[k].link)); });
   var ntx = lc(p.deposit_received);
-  if (!(required > 0)) {
-    if (ntx === 'na' && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write in the Hub why no deposit is needed', complete: false }; }
-    return { status: 'unknown', required: null, matched: matched, blocked: false, words: 'Deposit amount not set in Nextrade (Pre-load)', complete: false };
+  if (required > 0 && matched + 0.005 >= required) { return { status: 'received', required: required, matched: matched, blocked: false, words: '$' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' matched to this order', complete: true }; }
+  if ((ntx === 'na' || ntx === 'n/a') && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write in the Hub why no deposit is needed', complete: false }; }
+  if (!(required > 0)) { return { status: 'unknown', required: null, matched: matched, blocked: false, words: ntx === 'yes' ? 'Nextrade says the deposit was received, but its amount is not typed (Pre-load)' : 'Deposit amount not set in Nextrade (Pre-load)', complete: false }; }
+  if (ntx === 'yes') {
+    return { status: 'received', required: required, matched: matched, blocked: false, bank_open: true, complete: true, words: 'Received: marked Yes in Nextrade (Pre-load), $' + required.toFixed(2) + '. '
+      + (matched > 0 ? 'Only $' + matched.toFixed(2) + ' of it is matched to a bank payment in the Hub so far ($' + r2(required - matched).toFixed(2) + ' still to match).' : 'No bank payment is matched to this order in the Hub yet.') };
   }
-  if (matched + 0.005 >= required) { return { status: 'received', required: required, matched: matched, blocked: false, words: '$' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' matched to this order', complete: true }; }
   if (matched > 0) { return { status: 'partial', required: required, matched: matched, blocked: true, words: 'Partly received: $' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' — shipping blocked', complete: false }; }
   return { status: 'not_received', required: required, matched: 0, blocked: true, words: 'Waiting for deposit — shipping blocked ($' + required.toFixed(2) + ')', complete: false };
 }
@@ -260,6 +265,8 @@ export function evaluateOrder(input, nowMs) {
   else if (o.status === 'cancelled') { readiness = { key: 'na', words: 'Cancelled' }; }
   else if (deposit.blocked && rank < R_SHIPPED) { readiness = { key: 'blocked', words: 'Blocked — deposit' }; }
   else if (deadline.state === 'missed' || deadline.state === 'overdue_unshipped') { readiness = { key: 'blocked', words: deadline.state === 'missed' ? '30-hour deadline missed' : 'Scheduled time passed — not shipped' }; }
+  // in Shipping In Process in time, but the load date has come and nobody marked it Shipped: never "On track" (24 Dec 2026)
+  else if (loadPassed(deadline, nowMs)) { readiness = { key: 'wait', words: 'Load date passed — not marked Shipped' }; }
   else if (shippedOutstanding) { readiness = { key: 'wait', words: 'Shipped — outstanding requirements' }; }
   else if (closure.eligible) { readiness = { key: 'done', words: 'Ready to close' }; }
   else if (outstanding.length) { readiness = { key: 'wait', words: outstanding.length + ' requirement' + (outstanding.length === 1 ? '' : 's') + ' outstanding' }; }
@@ -267,13 +274,15 @@ export function evaluateOrder(input, nowMs) {
   return { order: o, stage: o.status, stage_label: STAGE_LABEL[o.status] || o.status, stage_rank: rank, items: items, outstanding: outstanding,
     invoice: invoice, deposit: deposit, deadline: deadline, closure: closure, readiness: readiness, shipped_outstanding: shippedOutstanding,
     groups: { shipping: group(['preload', 'shipping_in_process']), documents: group(['post_loading_documentation', 'end_stage']) },
-    next_action: nextAction(o, deposit, deadline, invoice, outstanding, closure) };
+    next_action: nextAction(o, deposit, deadline, invoice, outstanding, closure, nowMs) };
 }
-function nextAction(o, deposit, deadline, invoice, outstanding, closure) {
+function loadPassed(deadline, nowMs) { return (deadline.state === 'reached' || deadline.state === 'reached_late') && nowMs >= deadline.scheduled_ms; }
+function nextAction(o, deposit, deadline, invoice, outstanding, closure, nowMs) {
   var rank = stageRank(o.status);
   if (o.status === 'closed' || o.status === 'cancelled') { return null; }
   if (deposit.blocked && rank < R_SHIPPED) { return deposit.status === 'partial' ? 'Collect / match the rest of the deposit' : 'Collect the deposit and match it to this order (or its invoice)'; }
   if (deposit.status === 'unknown') { return 'Enter the deposit amount in Nextrade (Pre-load), or mark it not required in the Hub with a note'; }
+  if (loadPassed(deadline, nowMs)) { return 'If the load left, mark the order Shipped in Nextrade. If it did not, change the load date in Shipping In Process'; }
   if (deadline.state === 'no_schedule' && rank < R_SHIPPED) { return 'Enter the load date and time in Shipping In Process'; }
   if ((deadline.state === 'missed' || deadline.state === 'due_soon' || deadline.state === 'short_notice' || deadline.state === 'overdue_unshipped') && rank < R_SIP) {
     var sipMiss = outstanding.filter(function (it) { return it.stage === 'shipping_in_process' || it.stage === 'preload'; });

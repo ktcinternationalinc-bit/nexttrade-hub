@@ -276,7 +276,7 @@ function rowOf(ev, reviews, archives) {
     readiness: ev.readiness, ...(reviews ? { invoice_review: reviewFor(reviews, archives, 'main', o.id, o.release_number, ev.invoice_release_linked) } : {}),
     invoice: { state: ev.invoice.state, words: ev.invoice.words, severe: ev.invoice.severe, numbers: ev.invoice.all.map(function (i) { return i.number; }), flags: ev.invoice.flags || [],
       items: ev.invoice.all.map(function (i) { return { id: i.id, number: i.number, po_so_only: !!i.po_so_only, approval_status: i.approval_status || null, record_status: i.record_status || 'active' }; }) },
-    deposit: { status: ev.deposit.status, words: ev.deposit.words, blocked: ev.deposit.blocked }, outstanding: ev.outstanding.map(function (i) { return i.label; }),
+    deposit: { status: ev.deposit.status, words: ev.deposit.words, blocked: ev.deposit.blocked, bank_open: ev.deposit.bank_open === true }, outstanding: ev.outstanding.map(function (i) { return i.label; }),
     next_action: ev.next_action, closable: ev.closure.eligible, shipped_outstanding: ev.shipped_outstanding, links: ev.links, next_move: ev.next_move || null };
 }
 

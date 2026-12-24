@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJN', date: '2026-12-24', label: 'Orders: a deposit marked received in Nextrade counts as received', items: [
+    'Orders: when the Pre-load section in Nextrade says Deposit Received: Yes with its amount, the Hub now shows Received. Before, it said “Not received” and “Blocked — deposit” until somebody matched the bank payment to the order.',
+    'If no bank payment is matched to that order yet, a small line under Received says so. It does not block the order. The Deposit button at the top of the list still shows these orders.',
+    'An order where the question is empty, or answered No, stays blocked as before until the money is matched. A deposit marked N/A no longer blocks when an amount was left in the box.',
+    'An order in Shipping In Process whose load date has passed now says “Load date passed — not marked Shipped” instead of “On track”.',
+    'الطلبات: لو Nextrade مكتوب فيه إن العربون وصل ومعاه المبلغ، الهب هيقول Received ومش هيوقف الطلب. لو التحويل البنكي لسه مش مربوط بالطلب هتلاقي سطر صغير بيقول كده.',
+    { superAdminOnly: true, text: 'Technical: no SQL, no warehouse change. depositState (lib/order-lifecycle.js) reads the warehouse answer deposit_received; deposit.bank_open = received there, not fully matched here. Closing an order is not made easier. Test: test-order-deposit-received.js.' },
+  ] },
   { version: 'v55.83-AJL', date: '2026-12-24', label: 'Wells Fargo checks and confirmed statement matches', items: [
     'The reader checks each group of check numbers, amounts and dates against the printed subtotal. It skips the separate list of checks already in account activity.',
     'When every entry matches by date and amount, choose Confirm suggested fix and reconcile. The Hub checks the saved PDF again, clears the existing entries and verifies the locked balance. It leaves categories unchanged.',
