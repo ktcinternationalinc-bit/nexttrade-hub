@@ -13,7 +13,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
-  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue } from '../lib/phone-alerts';
+  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue,
+  alertSleeps, ALERT_SLEEP_WORDS, deskGateState, DESK_SLOW_MS } from '../lib/phone-alerts';
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { useChats, putMessageBoxesOff } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
@@ -23,7 +24,7 @@ import { useChats, putMessageBoxesOff } from './HubChats'; // v55.83-AJF: the me
 // on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
 // front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
 // the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
-var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {} }; // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {}, maySleep: false, slept: {} }; // maySleep, slept (v55.83-AJK): the owner may put an alert to sleep; the ones put to sleep on this page, until the Hub's own answer says so too // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
 function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 function settleOpened() {
   if (!alertsBox.list) { return; }
@@ -44,7 +45,8 @@ export function loadMyAlerts(force) {
   if (!force && alertsBox.list && Date.now() - alertsBox.at < 4000) { return Promise.resolve(alertsBox.list); }
   alertsBox.busy = Promise.resolve().then(function () { return c({ action: 'my_alerts' }); }).then(function (j) {
     if (alertsBox.call === c && j && j.ok && Array.isArray(j.list)) {
-      alertsBox.list = j.list; alertsBox.at = Date.now();
+      // v55.83-AJK: an answer that was already on its way when Sleep was pressed does not bring the box back
+      alertsBox.list = j.list.map(function (a) { return a && alertsBox.slept[a.id] && !a.slept_at ? Object.assign({}, a, { slept_at: alertsBox.slept[a.id] }) : a; }); alertsBox.at = Date.now();
       if (typeof j.now === 'number') { alertsBox.skew = j.now - Date.now(); }
       settleOpened();
       tellAlerts();
@@ -83,8 +85,26 @@ export function remindMyAlertLater(id) {
   alertsBox.later[id] = Date.now() + ALERT_REMIND_MS;
   tellAlerts();
 }
+// v55.83-AJK — "Sleep" on the pop-up, for the owner only (Max 24 Dec 2026: "I can sleep, like a sleep button, so it doesn't come up
+// again ... it remains on the open until the other person closes it"). The box goes at once and never comes back for that alert; the
+// alert keeps waiting on Home and the Hub completes it when the task is finished. If the Hub could not save it, the box comes back.
+export function sleepMyAlert(id) {
+  var c = alertsBox.call;
+  if (!c || !id) { return Promise.resolve(false); }
+  var when = new Date(Date.now() + alertsBox.skew).toISOString();
+  alertsBox.slept[id] = when;
+  if (alertsBox.list) { alertsBox.list = alertsBox.list.map(function (a) { return a && a.id === id && !a.slept_at ? Object.assign({}, a, { slept_at: when }) : a; }); }
+  tellAlerts();
+  var undo = function () {
+    delete alertsBox.slept[id];
+    if (alertsBox.list) { alertsBox.list = alertsBox.list.map(function (a) { if (!a || a.id !== id || a.slept_at !== when) { return a; } var b = Object.assign({}, a); delete b.slept_at; return b; }); }
+    tellAlerts();
+    return false;
+  };
+  return Promise.resolve().then(function () { return c({ action: 'alert_sleep', id: id }); }).then(function (j) { return j && j.ok ? true : undo(); }).catch(undo);
+}
 // for the tests: start again with nothing known
-export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.later = {}; alertsBox.again = {}; tellAlerts(); }
+export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.maySleep = false; alertsBox.slept = {}; alertsBox.later = {}; alertsBox.again = {}; tellAlerts(); }
 
 // v55.83-AIG (Max 20 Dec 2026: "when they log back on. It should pop up at login") — the reminder at sign-in. When the person signs
 // in or opens the Hub, and when they come back to it after a working day, what they opened earlier and did not finish pops up once
@@ -406,7 +426,7 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
 // the tests can render it.
 export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, onGotIt, fmtWhen }) {
   var parts = alertParts(list);
-  var fresh = parts.waiting.filter(function (a) { return !a.opened_at; });
+  var fresh = parts.waiting.filter(function (a) { return !a.opened_at && !a.slept_at; }); // v55.83-AJK: a sleeping alert is not new
   var v = view === 'done' ? 'done' : 'waiting';
   var pool = v === 'done' ? parts.done : parts.waiting;
   // everything that waits is shown; of the completed ones the newest five, "Show all" brings the rest
@@ -440,9 +460,10 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
         </div>
       ) : shown.map(function (a) {
         var isDone = !!a.done_at;
-        var isNew = !isDone && !a.opened_at;
-        var state = isDone ? 'done' : isNew ? 'new' : 'opened';
-        var chip = isDone ? { t: 'Done', bg: C.green, fg: '#000000' } : isNew ? { t: 'New', bg: C.gold, fg: '#000000' } : { t: 'Opened', bg: C.line, fg: C.text };
+        var isAsleep = !isDone && !!a.slept_at; // v55.83-AJK: put to sleep by the owner; it waits until its work is no longer open
+        var isNew = !isDone && !a.opened_at && !isAsleep;
+        var state = isDone ? 'done' : isAsleep ? 'asleep' : isNew ? 'new' : 'opened';
+        var chip = isDone ? { t: 'Done', bg: C.green, fg: '#000000' } : isAsleep ? { t: 'Sleeping', bg: '#ffffff', fg: '#000000' } : isNew ? { t: 'New', bg: C.gold, fg: '#000000' } : { t: 'Opened', bg: C.line, fg: C.text };
         return (
           <div key={a.id} data-phone-alerts="feed-row" data-new={isNew ? '1' : '0'} data-state={state} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 12px', borderTop: '1px solid ' + C.line, boxShadow: isNew ? 'inset 4px 0 0 ' + C.gold : 'none' }}>
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
@@ -453,7 +474,8 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
                 {when(a.at)} · {alertRangWords(a)}{a.opened_at ? ' · opened in the Hub ' + when(a.opened_at) : ''}
               </div>
               {isDone ? <div data-phone-alerts="feed-done" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.green, marginTop: 3 }}>{a.done_how || 'Completed'} · {when(a.done_at)}</div> : null}
-              {!isDone && !isNew && alertWaitWords(a.what) ? <div data-phone-alerts="feed-open-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.amber, marginTop: 3 }}>{alertWaitWords(a.what)}</div> : null}
+              {!isDone && !isNew && !isAsleep && alertWaitWords(a.what) ? <div data-phone-alerts="feed-open-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.amber, marginTop: 3 }}>{alertWaitWords(a.what)}</div> : null}
+              {isAsleep ? <div data-phone-alerts="feed-asleep-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.text, marginTop: 3 }}>{ALERT_SLEEP_WORDS}</div> : null}
             </div>
             {a.url ? (
               <button type="button" data-phone-alerts="feed-open" onClick={function () { if (onOpen) { onOpen(a); } }}
@@ -508,7 +530,8 @@ export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
 // The buttons answer only after a short moment and the keyboard is taken off the screen below, so a click or a key that was
 // already on its way cannot press them. Look: the approved sharp black, every colour set inline.
 export var ALERT_POP_ARM_MS = 900;
-export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater }) {
+// onSleep (v55.83-AJK) = the owner's third button, only on an alert about work somebody else has to finish; null = no such button.
+export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
   var a = alert;
   if (!a) { return null; }
   var more = Math.max(0, Number(count || 1) - 1);
@@ -542,11 +565,23 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater }
               <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Remind me later</span>
               <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>ذكّرني لاحقاً</span>
             </button>
+            {onSleep ? (
+              <button type="button" data-phone-alerts="pop-sleep" disabled={!ready} onClick={onSleep}
+                style={{ flex: '1 1 120px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+                <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Sleep</span>
+                <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>نوم</span>
+              </button>
+            ) : null}
           </div>
           <div style={{ font: '400 12px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>
             {goes ? 'Open it takes you there and leaves the screen you are on: save what you are typing first, or press Remind me later. ' : ''}
             Remind me later closes this box. The alert stays on Home under Phone alerts, and this box comes back in 30 minutes.{more > 0 ? ' ' + more + ' more after this one.' : ''}
           </div>
+          {onSleep ? (
+            <div data-phone-alerts="pop-sleep-note" style={{ font: '400 12px/1.45 ' + SANS, color: C.sub, marginTop: 6 }}>
+              Sleep puts this box away for good. Only you have this button. The alert stays open on Home under Phone alerts and closes by itself when the task is finished.
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
@@ -600,13 +635,14 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
     if (a.url && onOpenLink) { onOpenLink(a.url); }
   };
   var later = function () { if (armed) { remindMyAlertLater(a.id); } };
+  var sleep = alertsBox.maySleep && alertSleeps(a.what) ? function () { if (armed) { sleepMyAlert(a.id); } } : null; // v55.83-AJK: the owner only, a task alert only
   var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
   var seen = function () { alertsBox.done[a.id] = true; if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
       {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
         onOpen={function (row) { if (armed) { seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
-        : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} />}
+        : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} onSleep={sleep} />}
     </div>
   );
   if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(card, document.body); }
@@ -676,6 +712,97 @@ export function PhoneAlertsGate({ gate, busy, error, onPress, onHide }) {
   );
 }
 
+// ---- v55.83-AJK — the same demand on a computer (Max 24 Dec 2026: "Are those instructions on their hub as soon as they open it so
+// that they have to turn on alerts on their system?" ... "specifically on the hub first, and then on the phone. But they have to do
+// it on the hub. Requirement."). A box in the middle of the screen with the steps and one button. Like the bar on a phone, the
+// one-press state cannot be put away unless that press just failed; blocked and unsupported can be put away until the Hub is opened
+// again. gate 'done' = it was just switched on here: the box then gives the steps for the phone. Alerts for you open in front of it.
+export var DESK_GATE_TEXT = {
+  turn_on: { title: 'Turn on Hub alerts on this computer', ar: 'تشغيل تنبيهات الهب على هذا الكمبيوتر', button: 'Turn on alerts' },
+  blocked: { title: 'Hub alerts are blocked on this computer', ar: 'التنبيهات محظورة على هذا الكمبيوتر', button: '' },
+  unsupported: { title: 'This browser cannot show Hub alerts', ar: 'هذا المتصفح لا يعرض التنبيهات', button: '' },
+  done: { title: 'Alerts are on for this computer', ar: 'التنبيهات تعمل على هذا الكمبيوتر', button: 'Send me a test alert' },
+};
+export function PhoneAlertsDeskGate({ gate, busy, error, note, phoneOn, slow, onPress, onHide, onTest, onClose }) {
+  var g = DESK_GATE_TEXT[gate];
+  if (!g) { return null; }
+  var done = gate === 'done';
+  return (
+    <div data-phone-alerts="desk-veil" style={{ position: 'fixed', inset: 0, zIndex: 880, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
+      <div data-phone-alerts="desk-gate" data-gate={gate} role="dialog" aria-modal="true" aria-labelledby="desk-gate-title"
+        style={{ background: C.bg, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, width: '100%', maxWidth: 560, margin: '48px 0', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', fontFamily: SANS }}>
+        <div style={{ background: done ? C.green : C.gold, color: '#000000', padding: '8px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <span style={Object.assign({}, LBL, { color: '#000000' })}>{done ? 'Hub alerts · step 2 of 2: your phone' : 'Hub alerts · required · step 1 of 2: this computer'}</span>
+          <span dir="rtl" lang="ar" style={{ font: '600 12px Tahoma, "Segoe UI", Arial, sans-serif', color: '#000000' }}>{done ? 'الخطوة ٢ من ٢' : 'مطلوب'}</span>
+        </div>
+        <div style={{ padding: '16px 18px 18px' }}>
+          <h2 id="desk-gate-title" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0 }}>{g.title}</h2>
+          <div dir="rtl" lang="ar" style={{ font: '600 13px/1.4 Tahoma, "Segoe UI", Arial, sans-serif', color: C.gold, marginTop: 4 }}>{g.ar}</div>
+          {gate === 'turn_on' ? (
+            <div data-phone-alerts="desk-steps">
+              <div style={{ font: '400 14px/1.55 ' + SANS, color: C.sub, marginTop: 10 }}>
+                Everyone has to do this once on each computer they use. After it, this computer rings when you get a message, a ticket or a signature to give, also when the Hub is behind another window.
+              </div>
+              <Step n="1">Press the gold button below.</Step>
+              <Step n="2">The browser asks near the address bar at the top. Press Allow.</Step>
+              <Step n="3">No question? Click the small bell or lock at the address bar, choose Allow for notifications, then press the gold button again.</Step>
+            </div>
+          ) : null}
+          {gate === 'blocked' ? (
+            <div data-phone-alerts="desk-steps">
+              <div style={{ font: '600 14px/1.55 ' + SANS, color: C.red, marginTop: 10 }}>The browser was told to block alerts from the Hub, so the Hub cannot ask again. Allow them once:</div>
+              <Step n="1">Click the lock (or the small sliders) just left of the Hub address at the top.</Step>
+              <Step n="2">Find Notifications and set it to Allow.</Step>
+              <Step n="3">Reload the page (F5). This box then gives you the Turn on button.</Step>
+            </div>
+          ) : null}
+          {gate === 'unsupported' ? (
+            <div data-phone-alerts="desk-steps" style={{ font: '500 14px/1.55 ' + SANS, color: C.body, marginTop: 10 }}>
+              Open the Hub in Google Chrome or Microsoft Edge on this computer. Those can ring. A private (incognito) window cannot.
+            </div>
+          ) : null}
+          {done ? (
+            <div data-phone-alerts="desk-phone">
+              <div style={{ font: '600 14px/1.55 ' + SANS, color: C.green, marginTop: 10 }}>This computer now rings. Send yourself a test alert to see it.</div>
+              {phoneOn ? (
+                <div data-phone-alerts="desk-phone-on" style={{ font: '500 14px/1.55 ' + SANS, color: C.body, marginTop: 10 }}>Your phone already gets the alerts. You are all set.</div>
+              ) : (
+                <div data-phone-alerts="desk-phone-steps">
+                  <div style={Object.assign({}, LBL, { color: C.gold, marginTop: 16 })}>Now your phone · Android</div>
+                  <Step n="1">Open Chrome on the phone, go to hub.ktcus.com and sign in.</Step>
+                  <Step n="2">Press Turn on in the black bar at the bottom, then Allow.</Step>
+                  <div style={Object.assign({}, LBL, { color: C.gold, marginTop: 16 })}>Now your phone · iPhone</div>
+                  <Step n="1">Open hub.ktcus.com in Safari. Tap Share (the square with the arrow), then Add to Home Screen, then Add.</Step>
+                  <Step n="2">Open KTC Hub from that new icon and sign in.</Step>
+                  <Step n="3">Press Turn on in the black bar at the bottom, then Allow.</Step>
+                </div>
+              )}
+            </div>
+          ) : null}
+          {slow && gate === 'turn_on' && !error ? (
+            <div data-phone-alerts="desk-slow" style={{ font: '600 13.5px/1.5 ' + SANS, color: C.amber, marginTop: 12 }}>
+              No question from the browser? Look at the right end of the address bar for a small bell. Click it and choose Allow. If this box does not change after that, press F5.
+            </div>
+          ) : null}
+          {error ? <div data-phone-alerts="desk-error" role="alert" style={{ font: '600 13.5px/1.45 ' + SANS, color: C.red, marginTop: 12 }}>{error}</div> : null}
+          {note && done ? <div data-phone-alerts="desk-note" style={{ font: '600 13.5px/1.45 ' + SANS, color: C.green, marginTop: 12 }}>{note}</div> : null}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+            {gate === 'turn_on' ? <Btn mark="desk-press" gold onClick={onPress} disabled={!!busy} sub="تشغيل التنبيهات">{busy ? 'Turning on…' : g.button}</Btn> : null}
+            {done ? <Btn mark="desk-test" gold onClick={onTest} disabled={!!busy} sub="تجربة">{busy ? 'Sending…' : g.button}</Btn> : null}
+            {done ? <Btn mark="desk-close" onClick={onClose} sub="إغلاق">Close</Btn> : null}
+            {!done && onHide ? <Btn mark="desk-hide" onClick={onHide} sub="لاحقاً">Later</Btn> : null}
+          </div>
+          {!done ? (
+            <div style={{ font: '400 12px/1.45 ' + SANS, color: C.mute, marginTop: 10 }}>
+              {gate === 'turn_on' && !onHide ? 'This box stays until alerts are on for this computer.' : 'Later puts this box away until the Hub is opened again.'}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, call, onOpenLink }) {
   var [mounted, setMounted] = useState(false);
   var [device, setDevice] = useState(null);
@@ -689,6 +816,11 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [note, setNote] = useState('');
   var [canInstall, setCanInstall] = useState(false);
   var [hidden, setHidden] = useState(false); // the bar was put away until the Hub is opened again (never for the one-tap state)
+  var [deskDone, setDeskDone] = useState(false); // v55.83-AJK: alerts were just switched on in the computer box: it now gives the steps for the phone
+  var deskAsk = useRef(false); // the press came from the computer box
+  var [deskSlow, setDeskSlow] = useState(false); // the browser's question did not come, or stayed unanswered: nobody is left stuck behind the box
+  var deskTimer = useRef(null);
+  useEffect(function () { return function () { clearTimeout(deskTimer.current); }; }, []);
   var [settled, setSettled] = useState(false); // the first check of this device has finished (the bar waits for it, so it never flashes while a phone reconnects)
   var [reach, setReach] = useState({ loading: false, list: null, counts: null, error: '' });
   var [armed, setArmed] = useState(''); // the device whose Remove was pressed once (a second press removes it)
@@ -793,6 +925,9 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       if (alertsBox.call === mineCall) { forgetMyAlerts(); }
     };
   }, [signedIn]);
+
+  // v55.83-AJK — Sleep is the owner's button only (the Hub side refuses everybody else, whatever the page says)
+  useEffect(function () { alertsBox.maySleep = !!signedIn && !!isOwner; tellAlerts(); }, [signedIn, isOwner]);
 
   // Read this device, ask the Hub side, and where alerts are already allowed keep the device ringing for the person signed in now
   // (v55.83-AIC: it also gives the device a fresh address when it has none, e.g. after signing out and in again; it asks nothing).
@@ -911,9 +1046,10 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     }).then(function (j) {
       if (!j || !j.ok) { throw new Error((j && j.error) || 'This device could not be saved.'); }
       setOffReason('');
-      setSubscribed(true); setMine(typeof j.mine === 'number' ? j.mine : null); setNote('Alerts are on for this device. Send yourself a test alert to see it.');
+      setSubscribed(true); setMine(typeof j.mine === 'number' ? j.mine : null); setNote(deskAsk.current ? '' : 'Alerts are on for this device. Send yourself a test alert to see it.');
+      if (deskAsk.current) { setDeskDone(true); } // v55.83-AJK: the computer box goes on to the phone steps
       if (isOwner && open) { peopleRef.current(); }
-    }).catch(fail).then(finish);
+    }).catch(fail).then(function () { deskAsk.current = false; clearTimeout(deskTimer.current); deskTimer.current = null; finish(); });
   };
 
   // the owner only (the Hub side refuses everyone else): switch THIS device off. Only the Hub's line is marked.
@@ -960,6 +1096,8 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var state = known ? alertState(facts) : 'checking';
   var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
   var showBar = gate !== 'none' && mounted;
+  // v55.83-AJK — the same demand on a computer; once switched on there, the box stays for the phone steps until it is closed
+  var desk = !open && mounted ? (deskDone ? 'done' : (known && settled && !hidden ? deskGateState(facts) : 'none')) : 'none';
 
   // while the bar shows, the page gets room underneath so the bar never sits on top of the last line of a screen
   useEffect(function () {
@@ -970,6 +1108,18 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   }, [showBar]);
 
   if (!open) {
+    if (desk !== 'none' && typeof document !== 'undefined' && document.body) {
+      var box = <PhoneAlertsDeskGate gate={desk} busy={desk === 'done' ? busy === 'test' : busy === 'on'} error={error} note={note} phoneOn={phoneOn} slow={deskSlow}
+        onPress={function () {
+          if (busy) { return; }
+          deskAsk.current = true; setDeskSlow(false);
+          clearTimeout(deskTimer.current); deskTimer.current = setTimeout(function () { setDeskSlow(true); }, DESK_SLOW_MS);
+          turnOn();
+        }}
+        onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}
+        onTest={test} onClose={function () { setDeskDone(false); setNote(''); setError(''); }} />;
+      return createPortal(box, document.body);
+    }
     if (!showBar || typeof document === 'undefined' || !document.body) { return null; }
     // one tap is all 'turn_on' needs, so it cannot be put away, unless that tap just failed (a browser that cannot make an alert
     // address, the question closed without an answer): then "Later" is offered so nobody is stuck behind the bar

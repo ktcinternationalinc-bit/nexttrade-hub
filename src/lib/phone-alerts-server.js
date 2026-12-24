@@ -4,7 +4,7 @@
 // that caused it. Nothing is deleted: a phone that is gone is marked off with the reason.
 // SWC-safe: var + string concatenation only.
 import { randomBytes } from 'crypto';
-import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts } from './phone-alerts';
+import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE } from './phone-alerts';
 import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
@@ -120,11 +120,68 @@ export async function myAlerts(db, userId, nowMs) {
   try {
     if (!userId) { return { ok: false, list: [] }; }
     var since = new Date((Number(nowMs) || Date.now()) - ALERTS_DAYS * 24 * 60 * 60 * 1000).toISOString();
-    var r = await db.from(ALERT_LOG).select(ALERT_LOG_COLS).eq('person_id', userId).in('kind', ['rang', 'opened']).gte('at', since).order('id', { ascending: false }).limit(500);
+    var r = await db.from(ALERT_LOG).select(ALERT_LOG_COLS).eq('person_id', userId).in('kind', ['rang', 'opened', SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: false }).limit(500);
     if (!r || r.error) { return { ok: false, list: [] }; }
     var list = myAlertList(r.data || [], userId);
     return { ok: true, list: settleAlerts(list, await alertFacts(db, userId, list)) };
   } catch (err) { return { ok: false, list: [] }; }
+}
+
+// v55.83-AJK — the owner put one of their alerts to sleep (Max 24 Dec 2026: "I can sleep, like a sleep button, so it doesn't come up
+// again ... it remains on the open until the other person closes it. That's only for the super admin."). One "slept" line is added:
+// the history is add-only and nothing in it is changed. Only the owner (role comes from the sign-in), only an alert that rang for
+// them, only the kinds that can sleep, and once per alert.
+export async function sleepAlert(db, userId, role, id) {
+  try {
+    var n = Number(id);
+    if (!maySleepAlerts(role)) { return { ok: false, why: 'not_owner' }; }
+    if (!userId || !Number.isSafeInteger(n) || n <= 0) { return { ok: false, why: 'bad' }; }
+    var f = await db.from(ALERT_LOG).select('id, loop_id, subject, kind, person_id, data').eq('id', n).limit(1);
+    if (!f || f.error) { return { ok: false, why: 'read' }; }
+    var ring = (f.data || [])[0];
+    if (!ring || ring.kind !== 'rang' || ring.person_id !== userId) { return { ok: false, why: 'not_yours' }; }
+    var what = String((ring.data || {}).what || '');
+    if (!alertSleeps(what)) { return { ok: false, why: 'kind' }; }
+    var seen = await db.from(ALERT_LOG).select('id, kind, data').eq('person_id', userId).eq('subject', ring.subject).in('kind', [SLEPT, SLEPT_DONE]).order('id', { ascending: false }).limit(40);
+    if (!seen || seen.error) { return { ok: false, why: 'read' }; }
+    var last = (seen.data || []).filter(function (e) { return String((e.data || {}).what || '') === what; })[0];
+    if (last && last.kind === SLEPT) { return { ok: true, already: true }; } // it sleeps already
+    var w = await db.from(ALERT_LOG).insert({ loop_id: ring.loop_id || null, subject: ring.subject, kind: SLEPT, actor_id: userId, person_id: userId, data: { via: 'hub', rang: n, what: what } });
+    if (!w || w.error) { return { ok: false, why: 'write' }; }
+    return { ok: true };
+  } catch (err) { return { ok: false, why: 'error' }; }
+}
+
+// v55.83-AJK — "it closes on its own when the other person closes it": the 10-minute job asks which pieces of work are still open
+// (openTasks(db, nowMs): a Map by alert name, or null when it could not be read) and writes one "slept_done" line for every
+// sleeping alert whose work is not among them. Nothing sleeps = one small read and nothing else. Not read = nothing is written,
+// and it is tried again 10 minutes later. Answers how many were closed.
+export var SLEPT_AT_ONCE = 50;
+export async function closeSleptAlerts(db, nowMs, openTasks) {
+  try {
+    var now = Number(nowMs) || Date.now();
+    var since = new Date(now - ALERTS_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    var r = await db.from(ALERT_LOG).select('id, loop_id, subject, kind, person_id, data').in('kind', [SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: true }).limit(1000);
+    if (!r || r.error) { return 0; }
+    var asleep = {}; // person | work | kind of alert → the line that put it to sleep, while nothing closed it afterwards
+    (r.data || []).forEach(function (e) {
+      if (!e || !e.person_id || !e.subject) { return; }
+      var key = e.person_id + '|' + e.subject + '|' + String((e.data || {}).what || '');
+      if (e.kind === SLEPT_DONE) { delete asleep[key]; } else if (!asleep[key]) { asleep[key] = e; }
+    });
+    var waiting = Object.keys(asleep).map(function (k) { return asleep[k]; }).filter(function (e) { return alertSleeps(String((e.data || {}).what || '')); });
+    if (!waiting.length || typeof openTasks !== 'function') { return 0; }
+    var open = await openTasks(db, now);
+    if (!open || typeof open.has !== 'function') { return 0; } // not known: they keep sleeping
+    var count = 0;
+    for (var i = 0; i < waiting.length && count < SLEPT_AT_ONCE; i++) {
+      var e = waiting[i];
+      if (open.has(e.subject)) { continue; } // still open: it keeps sleeping
+      var w = await db.from(ALERT_LOG).insert({ loop_id: e.loop_id || null, subject: e.subject, kind: SLEPT_DONE, actor_id: null, person_id: e.person_id, data: { via: 'hub', slept: Number(e.id) || 0, what: String((e.data || {}).what || '') } });
+      if (w && !w.error) { count++; }
+    }
+    return count;
+  } catch (err) { return 0; }
 }
 
 // The person opened one of their alerts in the Hub: one "opened" line is added (the history is add-only; nothing is changed).

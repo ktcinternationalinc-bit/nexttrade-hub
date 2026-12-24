@@ -25,7 +25,7 @@ import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guar
 import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff, isCarried } from '../../../lib/phone-alerts';
 import { ringTicketEvent } from '../../../lib/record-alerts-server'; // v55.83-AIG: a ticket assigned or answered rings too
 import { ticksAbout } from '../../../lib/alert-receipts-server'; // v55.83-AJA
-import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, ringPeople, myAlerts, markAlertOpened } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
+import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, ringPeople, myAlerts, markAlertOpened, sleepAlert } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -63,6 +63,18 @@ export async function POST(req) {
   if (action === 'my_alerts') {
     var mineA = await myAlerts(db, who.userId, Date.now());
     return answer({ ok: true, list: mineA.list, known: mineA.ok, now: Date.now() });
+  }
+  // v55.83-AJK — Sleep: the owner's box for that alert never comes back; the alert closes by itself when its work is finished.
+  // The person and the role are the signed-in ones, never anything the screen sends.
+  if (action === 'alert_sleep') {
+    var sl = await sleepAlert(db, who.userId, who.role, body.id);
+    if (!sl.ok) {
+      if (sl.why === 'not_owner') { return answer({ ok: false, error: 'Only the owner can put an alert to sleep.' }, 403); }
+      if (sl.why === 'kind') { return answer({ ok: false, error: 'This kind of alert cannot be put to sleep.' }, 400); }
+      if (sl.why === 'not_yours' || sl.why === 'bad') { return answer({ ok: false, error: 'That alert is not one of yours.' }, 404); }
+      return answer({ ok: false, error: 'This could not be saved right now.' }, 503);
+    }
+    return answer({ ok: true });
   }
   if (action === 'alert_opened') {
     var op = await markAlertOpened(db, who.userId, body.id);

@@ -6,7 +6,7 @@
 // Nothing runs while no rule is saved (one small read, and it stops). It never throws, never waits longer than WATCH_WAIT_MS, and
 // changes no wire, ticket, bill or question. The people are worked out here from the Hub's own records.
 // SWC-safe: var + string concatenation only.
-import { pushKeys, ringPeople, devicesOf, alertFacts } from './phone-alerts-server';
+import { pushKeys, ringPeople, devicesOf, alertFacts, closeSleptAlerts } from './phone-alerts-server';
 import { ALERT_LOG, ALERT_LOG_COLS, settleAlerts, alertCloses, isRecordId, ticketPeople, ticketCopyPush, ticketLatePush, billsPush, passedPush } from './phone-alerts';
 import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets, withStarts } from './alert-rules';
@@ -314,6 +314,11 @@ export function watchAlertsSoon(db, env, waitMs, nowMs, beganMs) {
     var settled = false;
     var end = function (v) { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
     var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, left);
-    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs, beganMs); }).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
+    // v55.83-AJK — after the alerts, in every case (also at night, when no phone rings): an alert the owner put to sleep closes when
+    // its work is no longer open. It never throws and never holds an alert up; cut short by the wait, it is done 10 minutes later.
+    var wake = function (out) {
+      return closeSleptAlerts(db, Number(nowMs) || Date.now(), openTasks).then(function (n) { if (n && out) { out.woke = n; } return out; }, function () { return out; });
+    };
+    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs, beganMs); }).then(wake).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
   });
 }

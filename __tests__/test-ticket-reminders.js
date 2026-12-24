@@ -101,7 +101,9 @@ async function run(m={rules:T,server:S,watch:W}) {
   ok('a done ticket is in no due list',['Closed','Resolved'].every(s=>mine(R,'late',[ticket({due_date:'2026-12-01',status:s})],LEE)===''));
   const helped=ticket({due_date:'2026-12-01',additional_assignees:JSON.stringify([SAM])}), left=ticket({due_date:'2026-12-01',assigned_to:GONE}), alone=ticket({due_date:'2026-12-01',assigned_to:null});
   ok('a helper has it too',mine(R,'late',[helped],SAM)===helped.ticket_number && mine(R,'late',[helped],LEE)===helped.ticket_number);
-  ok('nobody there any more: the person who opened it',mine(R,'late',[left],DANA)===left.ticket_number && mine(R,'late',[alone],DANA)===alone.ticket_number);
+  // v55.83-AJK (Max 24 Dec: "I should only get the tickets that I've been assigned to ... not the ones I open")
+  ok('nobody there any more: NOT the person who opened it, and still on the team list',mine(R,'late',[left],DANA)==='' && mine(R,'late',[alone],DANA)==='' && mine(R,'late',[left,alone],'team',BOSS)===left.ticket_number+','+alone.ticket_number,[mine(R,'late',[left],DANA),mine(R,'late',[left,alone],'team',BOSS)]);
+  ok('a ticket I opened and gave to somebody is theirs, on every due list',['late','today','soon'].every(l=>mine(R,l,all,DANA)===''));
   const secret=ticket({due_date:'2026-12-01',is_private:true}), conf=ticket({due_date:'2026-12-01',is_confidential:true});
   ok('a private ticket is in no list',mine(R,'late',[secret],LEE)==='' && mine(R,'late',[secret],'team',BOSS)==='');
   ok('a confidential one only for the people on it',mine(R,'late',[conf],LEE)===conf.ticket_number && mine(R,'late',[conf],'team',BOSS)==='' && mine(R,'late',[conf],'team',DANA)===conf.ticket_number);
@@ -189,7 +191,7 @@ function wrong(changes) {
 const BREAKS=[
   ['a ticket due today counts as late','ticket-reminders','due < x.today :','due <= x.today :'],
   ['done tickets stay in the lists','ticket-reminders','if (isDone(t) || !due ||','if (!due ||'],
-  ['the opener gets every ticket','ticket-reminders','  return own.length ? own :','  return false ? own :'],
+  ['the opener gets a ticket nobody has','ticket-reminders',"  return ticketPeople(t, null, 'assigned').filter(on);","  var own = ticketPeople(t, null, 'assigned').filter(on); return own.length ? own : ticketPeople({ created_by: t && t.created_by }, null, 'reply').filter(on);"],
   ['a private ticket shows','ticket-reminders','!!t && t.is_private !== true &&','!!t &&'],
   ['a confidential ticket shows to everybody','ticket-reminders','(t.is_confidential !== true || ticketPeople(t, null, \'reply\').indexOf(viewer) !== -1)','true'],
   ['what I closed myself comes to me','ticket-reminders',' || t.closed_by === t.created_by) {',') {'],

@@ -293,6 +293,19 @@ export function gateState(d) {
   return s === 'off' ? 'turn_on' : s;
 }
 
+// v55.83-AJK — the same demand on a computer. Max 24 Dec 2026: "specifically on the hub first, and then on the phone. But they have to
+// do it on the hub. Requirement." gateState above asks only on a phone or tablet, and stops asking once a phone rings. A computer is
+// asked for itself, whether a phone rings or not: 'none' | 'turn_on' (one press) | 'blocked' | 'unsupported'.
+export var DESK_SLOW_MS = 8000; // the browser's own question did not come, or was not answered, this long after the press: "Later" is offered
+export function deskGateState(d) {
+  var x = d || {};
+  if (!x.signedIn || x.isIos || x.isAndroid) { return 'none'; }
+  if (x.ownerOff) { return 'none'; } // the owner switched this computer off: the box does not ask the owner to undo it
+  var s = alertState(Object.assign({}, x, { phoneOn: false })); // this computer itself, whatever the phone does
+  if (s === 'off') { return 'turn_on'; }
+  return s === 'blocked' || s === 'unsupported' ? s : 'none'; // on, or the Hub cannot send alerts yet: nothing to ask
+}
+
 // may this person switch a device off? Only the owner. Everyone else: alerts stay on (signing out is the one thing that stops a device).
 export function mayTurnOff(role) { return role === 'super_admin'; }
 
@@ -487,7 +500,7 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
 // once, an alert that only has to be opened once it was opened. Questions and team messages are settled by settleAlerts below.
 export function myAlertList(events, personId) {
   var num = function (e) { return Number(e && e.id) || 0; };
-  var mine = (events || []).filter(function (e) { return e && e.person_id === personId && (e.kind === 'rang' || e.kind === 'opened'); });
+  var mine = (events || []).filter(function (e) { return e && e.person_id === personId && (e.kind === 'rang' || e.kind === 'opened' || e.kind === 'slept' || e.kind === 'slept_done'); });
   var groups = {}; var keys = [];
   mine.forEach(function (e) {
     var d = e.data || {};
@@ -503,13 +516,28 @@ export function myAlertList(events, personId) {
     mine.forEach(function (e) {
       if (e.kind === 'opened' && e.subject === top.subject && num(e) > num(top) && (!opened || num(e) < num(opened))) { opened = e; }
     });
-    return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
+    // v55.83-AJK — put to sleep by this person: the same alert (the same piece of work, the same kind), also when it rang again afterwards
+    // slept = the line that put it to sleep; woke = the Hub's line that closed it afterwards (the work is no longer open). An alert
+    // that rings again after it was closed like that is a new one. One that rings again while it sleeps keeps sleeping.
+    var slept = null; var woke = null;
+    if (alertSleeps(d.what)) {
+      var cur = null; var pair = null;
+      mine.filter(function (e) { return (e.kind === 'slept' || e.kind === 'slept_done') && e.subject === top.subject && String((e.data || {}).what || '') === String(d.what || ''); })
+        .sort(function (a, b) { return num(a) - num(b); })
+        .forEach(function (e) {
+          if (e.kind === 'slept') { if (!cur) { cur = e; } return; }
+          if (cur) { pair = { slept: cur, woke: e }; cur = null; }
+        });
+      if (cur) { slept = cur; } else if (pair && num(pair.woke) > num(top)) { slept = pair.slept; woke = pair.woke; }
+    }
+    return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, slept ? { slept_at: slept.at } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
       body: String(d.body || '').substring(0, 300), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
       opened_at: opened ? opened.at : null,
-      done_at: alertCloses(d.what) === 'now' ? top.at : (alertCloses(d.what) === 'open' && opened ? opened.at : null),
-      done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : (alertCloses(d.what) === 'open' && opened ? ALERT_DONE.opened : '') });
+      // v55.83-AJK: put to sleep, it is completed only by the Hub's own line (opening it from Home no longer completes it)
+      done_at: alertCloses(d.what) === 'now' ? top.at : woke ? woke.at : (alertCloses(d.what) === 'open' && opened && !slept ? opened.at : null),
+      done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : woke ? ALERT_DONE.task_done : (alertCloses(d.what) === 'open' && opened && !slept ? ALERT_DONE.opened : '') });
   });
   out.sort(function (a, b) { return b.id - a.id; });
   return out.slice(0, ALERTS_SHOWN);
@@ -531,7 +559,7 @@ export function alertToOpen(list, f) {
   var done = x.done || {};
   var pick = null;
   (list || []).forEach(function (a) {
-    if (!a || a.opened_at || !alertOpens(a.url) || done[a.id]) { return; }
+    if (!a || a.opened_at || a.slept_at || !alertOpens(a.url) || done[a.id]) { return; }
     var at = new Date(a.at).getTime();
     if (!Number.isFinite(at)) { return; }
     var age = now - at;
@@ -582,7 +610,23 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   signed1: 'Signed: the 1st signature is on it', signed2: 'Signed: the 2nd signature is on it (approved)',
   wire_off: 'Closed: the wire no longer waits for a signature', wire_gone: 'Closed: the wire was removed',
   // v55.83-AIH — a new line in a conversation
-  read: 'Read' };
+  read: 'Read',
+  // v55.83-AJK — an alert the owner put to sleep: the piece of work it was about is finished
+  task_done: 'Closed: the task is no longer open' };
+
+// v55.83-AJK — Sleep. Max 24 Dec 2026: "if I'm getting something as a super admin ... I can sleep, like a sleep button, so it doesn't
+// come up again ... it remains on the open until the other person closes it. That's only for the super admin. So if I get a pop-up, I
+// put it to sleep. I don't get that pop-up again. Okay, and it closes on its own when the other person closes it. Okay, for the tasks,
+// if it's late."
+// Only an alert about a piece of work that somebody else has to finish can be put to sleep, and only by the owner. A sleeping alert
+// never pops up again, on any device and after any sign-in (one add-only history line, kind 'slept'). It keeps waiting in the list
+// and is completed when that piece of work is no longer open. Opening it still completes it at once, as before.
+export var SLEEP_KINDS = ['task_started', 'task_due_soon', 'task_late'];
+export var SLEPT = 'slept';
+export var SLEPT_DONE = 'slept_done'; // written by the Hub's 10-minute job when the work behind a sleeping alert is no longer open
+export function alertSleeps(what) { return SLEEP_KINDS.indexOf(String(what || '')) !== -1; }
+export function maySleepAlerts(role) { return role === 'super_admin'; }
+export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes by itself when the task is finished.';
 
 // What completes an alert.
 //   answer — a question about a draft sent to the owners (preload_ask): when the question is answered or closed. The Hub's own
@@ -639,6 +683,7 @@ export function settleAlerts(list, facts) {
   (f.chats || []).forEach(function (r) { if (r && r.chat_id) { chats[String(r.chat_id).toLowerCase()] = r; } });
   return (list || []).map(function (a) {
     if (!a || a.done_at) { return a; }
+    if (a.slept_at && alertSleeps(a.what)) { return a; } // v55.83-AJK: a sleeping alert is closed only by the Hub's own line (myAlertList)
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
     var closes = alertCloses(a.what);
     if (closes === 'sign') {
@@ -685,7 +730,7 @@ export function alertsToPop(list, f) {
   var later = x.later || {};
   var again = x.again || {};
   return (list || []).filter(function (a) {
-    if (!a || a.done_at || (a.opened_at && again[a.id] !== true)) { return false; }
+    if (!a || a.done_at || a.slept_at || (a.opened_at && again[a.id] !== true)) { return false; } // v55.83-AJK: a sleeping alert never pops up
     var w = String(a.what || '');
     if (w === 'team_message' || w === 'test' || (x.chats === true && w === 'chat_line')) { return false; }
     return !(Number(later[a.id]) > now);
@@ -696,7 +741,7 @@ export function alertsToPop(list, f) {
 // that was not given, a signature that is not on the wire). Never a completed one, a team message or a test.
 export function alertsAtLogin(list) {
   return (list || []).filter(function (a) {
-    if (!a || a.done_at || !a.opened_at) { return false; }
+    if (!a || a.done_at || a.slept_at || !a.opened_at) { return false; }
     var w = String(a.what || '');
     return w !== 'team_message' && w !== 'test';
   }).map(function (a) { return a.id; });
@@ -718,7 +763,7 @@ export function nextReminder(list, f) {
   var again = x.again || {};
   var next = 0;
   (list || []).forEach(function (a) {
-    if (!a || a.done_at || (a.opened_at && again[a.id] !== true)) { return; }
+    if (!a || a.done_at || a.slept_at || (a.opened_at && again[a.id] !== true)) { return; }
     var until = Number(later[a.id]);
     if (until > now && (!next || until < next)) { next = until; }
   });

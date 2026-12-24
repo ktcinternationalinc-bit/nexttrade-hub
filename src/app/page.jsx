@@ -5913,7 +5913,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJJ — Hub accounting refresh. The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJK — newest build (alerts: required turn-on box on a computer, Sleep for the owner's task alerts, ticket reminders only for the people assigned; on Codex's AJJ Hub accounting refresh); the badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AJF — (Messages: a box for every message, the side opens by itself and blinks, who acknowledged, opened and replied) */}
               {/* Live clock — also bumped to readable amber. */}
               <span

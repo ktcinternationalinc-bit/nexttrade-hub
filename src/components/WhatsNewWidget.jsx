@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJK', date: '2026-12-24', label: 'Alerts: turn them on at your computer, Sleep for the owner, ticket reminders only for the people assigned', items: [
+    'Everybody: when you open the Hub on a computer whose alerts are off, a box in the middle of the screen asks you to turn them on. Press the gold button, then press Allow when the browser asks at the top. If the browser asks nothing, click the small bell or lock at the address bar and choose Allow. The box comes back every time you open the Hub until alerts are on for that computer.',
+    'Right after that the same box gives the steps for your phone. Android: open Chrome, go to hub.ktcus.com, sign in, press Turn on in the black bar at the bottom, then Allow. iPhone: open hub.ktcus.com in Safari, tap Share, Add to Home Screen, open KTC Hub from the new icon, sign in, press Turn on, then Allow.',
+    'Ticket reminders (due tomorrow, due today, overdue) now go only to the person the ticket is given to and the people added to it. Opening a ticket no longer puts it on your reminder lists. If you opened a ticket and somebody else closed it, you still get the list of those the next morning.',
+    'For the owner: the box of a task alert (a new task, due soon, late) has a third button, Sleep. Press it and that box never comes back. The alert stays under Waiting for you on Home, marked Sleeping, and closes by itself once the task is no longer open. The people doing the task still get their boxes.',
+    'على الكمبيوتر: لما تفتح الهب هتلاقي مربع بيطلب تشغيل التنبيهات. اضغط الزر الأصفر وبعدين Allow. بعدها المربع بيوريك خطوات الموبايل. تذكيرات التذاكر بتروح بس للي التذكرة متعيّنة له.',
+  ] },
   { version: 'v55.83-AJJ', date: '2026-12-24', label: 'Hub transactions and reports follow accounting corrections', items: [
     'KTC and RTM transaction lists and the tax portal check for changes to payment matches, statement records and duplicate decisions, including corrections made after reconciliation.',
     'Bank Review shows the current Hub category and distinguishes statement imports from PNC feed dates. Changes to a payment refresh the matching information too.',

@@ -28,12 +28,15 @@ export function daysBetween(a, b) { return Math.round((Date.parse(b + 'T12:00:00
 export function isSunday(day) { return new Date(day + 'T12:00:00Z').getUTCDay() === 0; }
 export function isDone(t) { var s = String((t && t.status) || ''); return s === 'Closed' || s === 'Resolved'; }
 
-// Who has the ticket: the person it is given to and the helpers; when none of them works here any more, the person who opened it.
+// Who has the ticket: the person it is given to and the helpers, and nobody else.
 // active = { id: true }, or null when that is not known (then everybody named counts).
+// v55.83-AJK (Max 24 Dec 2026: "for the tickets, I should only get the tickets that I've been assigned to. So there could be multiple
+// assigners on a ticket, not the ones I open. I should get reminders on things that I'm assigned to.") — the person who opened a ticket
+// is no longer asked when nobody on it works here any more. Such a ticket is in nobody's own list; it stays on the team's list.
+// The one list for the opener is 'closed': what somebody else closed the day before.
 export function holders(t, active) {
   var on = function (id) { return !active || active[id] === true; };
-  var own = ticketPeople(t, null, 'assigned').filter(on);
-  return own.length ? own : ticketPeople({ created_by: t && t.created_by }, null, 'reply').filter(on);
+  return ticketPeople(t, null, 'assigned').filter(on);
 }
 function mayShow(t, viewer) { return !!t && t.is_private !== true && (t.is_confidential !== true || ticketPeople(t, null, 'reply').indexOf(viewer) !== -1); }
 
