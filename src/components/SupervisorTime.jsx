@@ -306,7 +306,7 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
                     <strong>{day.date} · {line.Status}</strong>
                     <DayAudit member={person.id} date={day.date} row={day.row} score={day.score}/>
                     {line['Work calculation'] && <p>Work points · {line['Work calculation']}</p>}
-                    <p>Personal grade weights · {day.date>=qualityStart && workRows?.some(r=>r.id===person.id && r.quality) ? '35% attendance, 30% productivity, 10% efficiency and 25% quality' : '35% attendance, 30% productivity, 20% efficiency, 10% timeliness and 5% quality & accuracy'}. Missing categories are excluded.</p>
+                    <p>Personal grade weights · {day.date>=qualityStart && workRows?.some(r=>r.id===person.id && r.quality) ? '40% attendance and activity, 30% productivity and 30% quality' : '35% attendance and activity, 30% productivity, 10% timeliness and 5% quality & accuracy'}. Missing categories are excluded.</p>
                   </div>
                 </td></tr>}
               </tbody>;

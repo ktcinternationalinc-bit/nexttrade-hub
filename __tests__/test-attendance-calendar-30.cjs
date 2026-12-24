@@ -33,7 +33,7 @@ const one=memberTime(user,{from:day(5),to:day(5)},today,dates);
 assert.equal(one.score.count,0);
 assert.equal(one.target,0);
 assert.ok(one.days[0].row.times.first);
-assert.equal(workReport(user,one,[],day(5),day(5),today).scores.efficiency,null);
+assert.equal(workReport(user,one,[],day(5),day(5),today).scores.productivity,null);
 assert.equal(summary().target,4*28800);
 const script=fs.readFileSync('src/app/api/session-activity/route.js','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'');
 const token=Buffer.from(JSON.stringify({sub:boss,session_id:id})).toString('base64url');

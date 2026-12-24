@@ -12,7 +12,7 @@ const member=id=>({id,days:[]});
 const row=(id,kind,n=1,date=from)=>({person:id,date,kind,n,source:'hub'});
 const score=(id,rows,first=from,last=to)=>workReport(member(id),person(id),rows,first,last,today);
 
-assert.deepEqual(weights,{attendance:35,productivity:30,efficiency:20,quality:5,timely:10});
+assert.deepEqual(weights,{attendance:35,productivity:30,quality:5,timely:10});
 for(const key of ['ship_day','client_docs']) {
   for(const verdict of ['pass','fail']) {
     const kind=key+'_'+verdict;
@@ -22,7 +22,6 @@ for(const key of ['ship_day','client_docs']) {
     assert.equal(report.scores.timely,verdict==='pass'?100:0);
     assert.equal(report.scores.attendance,88);
     assert.equal(report.scores.productivity,null);
-    assert.equal(report.scores.efficiency,null);
     assert.equal(report.total,0);
     assert.equal(report.sample.productivity.credits,0);
     assert.equal(report.coverage,45);

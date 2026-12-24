@@ -1,8 +1,9 @@
-import { shift, rolloutDate, targetSeconds, excusedDay, dayOff } from './supervisor-time';
+import { shift, excusedDay, dayOff } from './supervisor-time';
 import { qualityPeriod, qualityWeights } from './work-quality';
 
-export const weights = { attendance:35, productivity:30, efficiency:20, quality:5, timely:10 };
-export const names = { attendance:'Attendance & activity', productivity:'Productivity', efficiency:'Efficiency',
+// Periods that end before December 14, 2026. Efficiency was 20 here and never had a score: it needed days from December 15.
+export const weights = { attendance:35, productivity:30, quality:5, timely:10 };
+export const names = { attendance:'Attendance and activity', productivity:'Productivity',
   quality:'Quality & Accuracy', timely:'Timeliness' };
 export const labels = {
   tax_category:'Tax Portal and shared transaction categories',tax_tie:'Tax category mappings',
@@ -49,7 +50,7 @@ export function combine(scores,shares=weights) {
   return { coverage, overall:coverage>0
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
 }
-// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is a quarter
+// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is 30%
 // of the grade and stops at 0 and 100, so most of a strong score would be lost there. The grade itself stays between 0 and 100.
 export function scoredGrade(scores,quality) {
   const plain=combine(scores,quality ? qualityWeights : weights);
@@ -60,11 +61,6 @@ function median(list) {
   if (!list.length) return null;
   const x=[...list].sort((a,b)=>a-b), m=Math.floor(x.length/2);
   return x.length%2 ? x[m] : (x[m-1]+x[m])/2;
-}
-export function relative(value,base) {
-  if (value==null || !(base>0)) return null;
-  const ratio=value/base;
-  return Math.min(100, ratio<=1 ? 85*ratio : 85+60*(ratio-1));
 }
 function mean(list) { return list.length ? list.reduce((a,b)=>a+b,0)/list.length : null; }
 
@@ -150,8 +146,6 @@ export function teamMeans(rows,incomplete,history,scope) {
 }
 
 export const productivityWeights={output:50,workload:35,peers:15};
-export const efficiencyWeights={team:50,target:40,personal:10};
-export const efficiencyTarget=100;
 
 function weightedScore(parts,weights) {
   let weight=0,points=0;
@@ -164,85 +158,6 @@ function weightedScore(parts,weights) {
 }
 export function productivityScore(parts) {
   return weightedScore(parts,productivityWeights);
-}
-
-// Logged time includes idle time. Never extrapolate a short day to eight hours.
-function outputForDay(d,points) {
-  if(d.date<rolloutDate || !Number.isFinite(d.logged) || d.logged<3600 ||
-    !Number.isFinite(d.active) || d.active<0 || d.active>d.logged) return null;
-  return points*targetSeconds/Math.max(targetSeconds,d.logged);
-}
-
-// Server only. Keep the other employees' measurements out of supervisor responses.
-// Each coworker has one vote, regardless of how many days they worked.
-export function efficiencyBenchmarks(people,rows,incomplete,scope,history) {
-  const skip=new Set(incomplete), totals=new Map(), dates=new Map(), result={};
-  for(const r of rows) {
-    if(skip.has(r.person) || !Object.hasOwn(labels,r.kind) || r.date<rolloutDate) continue;
-    const key=r.person+'/'+r.date;
-    const rating=ratingsOn(history,r.date)[r.kind]??5;
-    totals.set(key,(totals.get(key)??0)+r.n*rating);
-  }
-  for(const p of people) {
-    if(skip.has(p.id)) continue;
-    for(const d of p.days) {
-      if(excusedDay(p,d.date)) continue;
-      const value=outputForDay(d,totals.get(p.id+'/'+d.date)??0);
-      if(value==null) continue;
-      if(!dates.has(d.date)) dates.set(d.date,new Map());
-      dates.get(d.date).set(p.id,value);
-    }
-  }
-  const prior=new Map();
-  for(const date of [...dates.keys()].sort()) {
-    const medians=[...prior].map(([id,values])=>({id,value:median(values)}));
-    for(const id of dates.get(date).keys()) {
-      if(!scope.has(id)) continue;
-      const peers=medians.filter(p=>p.id!==id).map(p=>p.value);
-      if(peers.length>=3) {
-        result[id]??={};
-        result[id][date]={base:median(peers),peers:peers.length};
-      }
-    }
-    // Add today's measurements only after every comparison for that date.
-    for(const [id,value] of dates.get(date)) {
-      const days=prior.get(id)??[];
-      days.push(value);
-      if(days.length>30) days.shift();
-      prior.set(id,days);
-    }
-  }
-  return result;
-}
-
-function dayEfficiency(d,prior,team,complete) {
-  const measured=complete ? outputForDay(d,d.credits) : null;
-  // Portal-only work can lack a tracked Hub session. Compare verified points
-  // to the fixed target only, without inventing hours or influencing peer history.
-  const portalOnly=complete && measured==null && d.date>=rolloutDate &&
-    Object.keys(d.counts).some(k=>k.startsWith('tax_'));
-  const value=portalOnly ? d.credits : measured;
-  const bases={team:team?.base??null,target:efficiencyTarget,
-    personal:prior.length>=5 ? median(prior.map(p=>p.value)) : null};
-  const parts=Object.fromEntries(Object.entries(bases).map(([k,base])=>[k,portalOnly && k!=='target' ? null : relative(value,base)]));
-  return {value,portalOnly,parts,bases,n:prior.length,peers:team?.peers,...weightedScore(parts,efficiencyWeights)};
-}
-
-// Average each comparison separately so the period keeps the agreed 50/40/10 split.
-function periodEfficiency(selected) {
-  const valid=selected.filter(d=>d.metrics.efficiency.points!=null);
-  const finished=valid.filter(d=>!d.partial);
-  const used=finished.length ? finished : valid;
-  const parts={}, scores={};
-  for(const d of used) d.metrics.efficiency.used=true;
-  for(const key of Object.keys(efficiencyWeights)) {
-    const values=used.map(d=>d.metrics.efficiency.parts[key]).filter(Number.isFinite);
-    scores[key]=mean(values);
-    parts[key]={days:values.length,score:scores[key]};
-  }
-  const combined=weightedScore(scores,efficiencyWeights);
-  return {...combined,parts,n:used.length,latest:selected.at(-1)?.metrics.efficiency,
-    current:used.some(d=>d.partial),limited:used.some(d=>d.metrics.efficiency.weight<100)};
 }
 
 export function scoreChecks(checks,complete,scores,sample) {
@@ -294,20 +209,17 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
       d.counts[r.kind]=(d.counts[r.kind]||0)+r.n;
     }
   }
-  const history=[], workloadHistory=[], selected=[], counts={}, checks={};
+  const workloadHistory=[], selected=[], counts={}, checks={};
   const comparisons=new Map(benchmarks.filter(b=>b.person===member.id).map(b=>[b.date+'/'+b.kind,b]));
   let hub=0,warehouse=0;
   for (const d of [...days.values()].sort((a,b)=>a.date.localeCompare(b.date))) {
     d.steps=d.hub+d.warehouse;
     d.partial=d.date===today;
     const since=shift(d.date,-60);
-    while(history.length && history[0].date<since) history.shift();
     d.ratings=ratingsOn(settings.history,d.date);
     d.credits=credits(d.counts,d.ratings);
     d.excused=excusedDay(member,d.date);
-    const efficiency=dayEfficiency(d,history,settings.efficiency?.[d.date],complete && !d.excused);
-    d.metrics={efficiency};
-    if(!d.partial && efficiency.value!=null && !efficiency.portalOnly) history.push({date:d.date,value:efficiency.value});
+    d.metrics={};
     while(workloadHistory.length && workloadHistory[0].date<since) workloadHistory.shift();
     const remember=()=>{ if(!d.partial && d.logged>=3600 && d.steps>0) workloadHistory.push(d); };
     if(from && d.date<from) { remember(); continue; }
@@ -355,10 +267,8 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
         influence:metrics.length ? metrics.reduce((n,m)=>n+(m[key]==null?0:productivityWeights[key]*100/m.weight),0)/metrics.length : 0}];
     }))
   };
-  sample.efficiency=periodEfficiency(selected);
-  scores.efficiency=sample.efficiency.points;
   scoreChecks(checks,complete,scores,sample);
-  // From December 14, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep the five grades.
+  // From December 14, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep their own grades.
   const since=person.start || from || selected[0]?.date || to;
   const quality=qualityPeriod(settings.quality,from,to,scheduledDays(member,from && from>since ? from : since,to));
   if(quality) {
@@ -369,6 +279,6 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   const result=scoredGrade(scores,quality);
   return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
     ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
-    complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||
+    complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) ||
       (scores.productivity!=null && (!complete || sample.productivity.current || sample.productivity.estimated || sample.productivity.limited))};
 }

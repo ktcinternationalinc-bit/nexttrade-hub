@@ -71,7 +71,7 @@ for(const weeklyTarget of [2,6]){
 }
 const report=(n,complete=true)=>workReport(member,{score:{points:100}},
   [['accuracy_pass',n],['quality_fail',2]].map(([kind,n])=>({kind,n,date,person:'a',source:'hub'})),date,date,tomorrow,complete);
-assert.deepEqual(weights,{attendance:35,productivity:30,efficiency:20,quality:5,timely:10});
+assert.deepEqual(weights,{attendance:35,productivity:30,quality:5,timely:10});
 assert.equal(report(2).scores.quality,null);
 assert.equal(report(3).scores.quality,60);
 assert.equal(report(3,false).scores.quality,null);

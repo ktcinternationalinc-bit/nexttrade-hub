@@ -20,9 +20,11 @@ const data=x=>({scope:['a','b'],rows:[],incomplete:[],benchmarks:[],history:[],h
 const show=(from,to,x)=>renderToStaticMarkup(React.createElement(Panel,{data:data(x),report:people,members:people,from,to,today:'2026-12-29'}));
 
 const fresh=show('2026-12-23','2026-12-26');
-for(const text of ['Quality<div','25%','10%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Manager’s score −']) assert.ok(fresh.includes(text),text);
+assert.deepEqual([...fresh.matchAll(/<th[^>]*>(Attendance and activity|Productivity|Quality)<div[^>]*>(\d+%)<\/div>/g)].map(m=>m[1]+' '+m[2]),['Attendance and activity 40%','Productivity 30%','Quality 30%']);
+for(const text of ['Quality<div','Quality · 30%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Manager’s score −']) assert.ok(fresh.includes(text),text);
 assert.ok(!/>Timeliness<div|>Quality &amp; Accuracy<div/.test(fresh)); assert.ok(!fresh.includes('waiting?') && !fresh.includes('Left the truck waiting'));
 const old=show('2026-12-07','2026-12-12');
+for(const html of [fresh,old]) assert.ok(!/efficiency/i.test(html),'Efficiency is on no screen');
 assert.ok(old.includes('Timeliness<div') && old.includes('Quality &amp; Accuracy<div') && old.includes('Reviews count on the decision date'));
 const before=show('2026-12-23','2026-12-26',{quality:undefined});
 assert.ok(before.includes('Timeliness<div') && !before.includes('Tasks and rules'),'without the tables nothing changes');
@@ -50,11 +52,11 @@ assert.ok(report.scores.quality===report.sample.quality.score && report.beforeRa
 assert.ok(renderToStaticMarkup(React.createElement(Reopened,{events:data().quality.events,names,onSaved(){}})).includes('Waiting for your answer'));
 
 const day=(date)=>({date,score:{points:80},row:null,excused:null});
-const lines=dailyLines({days:[day('2026-12-24'),day('2026-12-12')]},{...report,days:[{date:'2026-12-24',counts:{},ratings:{},checks:{},metrics:{productivity:{},efficiency:{parts:{}}}},
-  {date:'2026-12-12',counts:{},ratings:{},checks:{timely_pass:3,timely_fail:1},metrics:{productivity:{},efficiency:{parts:{}}}}]},'2026-12-29').map(l=>l.line);
+const lines=dailyLines({days:[day('2026-12-24'),day('2026-12-12')]},{...report,days:[{date:'2026-12-24',counts:{},ratings:{},checks:{},metrics:{productivity:{}}},
+  {date:'2026-12-12',counts:{},ratings:{},checks:{timely_pass:3,timely_fail:1},metrics:{productivity:{}}}]},'2026-12-29').map(l=>l.line);
 // a 1 of 10 takes 100 points off its own day, in the daily list too
 assert.equal(lines[0]['Personal grade'],0); assert.ok(lines[1]['Personal grade']>50);
-assert.equal(lines[0].Timeliness,null); assert.ok(lines[0]['Quality & accuracy']>0); assert.equal(lines[0]['Coverage %'],60);
+assert.equal(lines[0].Timeliness,null); assert.ok(lines[0]['Quality & accuracy']>0); assert.equal(lines[0]['Coverage %'],70);
 assert.equal(lines[1].Timeliness,75); assert.equal(lines[1]['Quality & accuracy'],null); assert.equal(lines[1]['Coverage %'],45);
 assert.ok(individualCsv('Ada',lines.map(line=>({line}))).startsWith('\uFEFF"Team member"'));
 // the owner can take a line off a grade; an employee or a manager only reads

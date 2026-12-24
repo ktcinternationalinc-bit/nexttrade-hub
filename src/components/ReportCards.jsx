@@ -29,7 +29,7 @@ export function periodRows(data,report,period,today,history,means) {
   const range={from:period.from,to:lastDay(period,today)}, coverage=trackedDates(report);
   const people=report.filter(m=>data.scope.includes(m.id)).map(m=>memberTime(m,range,today,coverage));
   const rows=people.map(person=>workReport(report.find(r=>r.id===person.id),person,data.rows,range.from,range.to,today,!data.incomplete.includes(person.id),data.benchmarks,
-    {history,means,efficiency:data.efficiency?.[person.id],quality:data.quality.people[person.id]}));
+    {history,means,quality:data.quality.people[person.id]}));
   addManagement(rows,{id:report.find(m=>m.overallManager)?.id,team:data.team});
   return rows.filter(p=>data.team.includes(p.id)).map(p=>({p,person:people.find(x=>x.id===p.id)}));
 }

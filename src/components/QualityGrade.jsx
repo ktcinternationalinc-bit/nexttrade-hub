@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { rounded } from '../lib/work-grades';
-import { dueShown, qualityParts, partNames, qualityStart, startWords, mistakeCost, minimumChecks, scoreOf } from '../lib/work-quality';
+import { dueShown, qualityParts, qualityWeights, partNames, qualityStart, startWords, mistakeCost, minimumChecks, scoreOf } from '../lib/work-quality';
 
 const muted={color:'#c2d2e6',fontSize:12,lineHeight:1.5};
 const cell={textAlign:'right',padding:'8px 10px',borderBottom:'1px solid #2e4259',fontSize:13,verticalAlign:'top',fontVariantNumeric:'tabular-nums'};
@@ -89,10 +89,10 @@ export default function QualityGrade({p,excuse}) {
 
 export function QualityRules() {
   return <>
-    <p><b>Quality · 25%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. Periods that end before that date keep the earlier grades.</p>
+    <p><b>Quality · {qualityWeights.quality}%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. Periods that end before that date keep the earlier grades.</p>
     <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
     <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out, and so is a day when nobody who answers for the work was there. The first time counts: a later correction does not make on-time work late. A ticket that asks for a shipping rate or a booking needs a line in Shipping within 48 hours, beside its own update. For work the Hub cannot see, the person presses Done and a second person confirms it. The owner can take a line off with a reason. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
     <p><b>Mistakes</b> Good work is a validated bill, an approved invoice, a closed ticket or a passed check. One mistake costs as much as {mistakeCost.bill_reopened} good pieces of work. A reopened invoice costs {mistakeCost.invoice_reopened}, only when it was our mistake, and only for the person who made it. At least {minimumChecks} pieces are needed.</p>
-    <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 25 points off that day’s whole grade and each step above adds up to 25, spread over the workdays of a longer period. It is counted after the four parts, so none of them changes. The grade stays between 0 and 100, so a step can move less there. A manager’s team part does not use these scores.</p>
+    <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 25 points off that day’s whole grade and each step above adds up to 25, spread over the workdays of a longer period. It is counted after Attendance and activity, Productivity and Quality, so none of them changes. The grade stays between 0 and 100, so a step can move less there. A manager’s team part does not use these scores.</p>
   </>;
 }

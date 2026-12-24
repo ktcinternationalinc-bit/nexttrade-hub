@@ -61,7 +61,7 @@ function attendanceLines(person,cost) {
   });
 }
 function dayLines(p,key,cost) {
-  const days=p.days.filter(d=>!d.partial && Number.isFinite(d.metrics[key]?.points) && (key!=='efficiency' || d.metrics[key].used));
+  const days=p.days.filter(d=>!d.partial && Number.isFinite(d.metrics[key]?.points));
   const lost=days.reduce((sum,d)=>sum+Math.max(0,100-d.metrics[key].points),0);
   return days.filter(d=>d.metrics[key].points<100).sort((a,b)=>a.metrics[key].points-b.metrics[key].points).slice(0,8)
     .map(d=>({text:dayWords(d.date)+': '+rounded(d.metrics[key].points)+' out of 100',cost:cost*(100-d.metrics[key].points)/lost}));
@@ -126,9 +126,8 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   });
   const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-p.scores[k])/100) : 0; };
   const lowered=[], add=(area,note,cost,examples)=>{ if(cost>=.05) lowered.push({area,note,cost,examples}); };
-  add('Attendance','Showing up, 9 AM to 5 PM, 8 hours, and little idle time',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
+  add(names.attendance,'Showing up, 9 AM to 5 PM, 8 hours, and little idle time',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
   add('Productivity','Days with less finished work than usual, or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
-  add('Efficiency','Days with less finished work for each 8 hours',lost('efficiency'),lost('efficiency') ? dayLines(p,'efficiency',lost('efficiency')) : []);
   if(q?.score!=null && lost('quality')>=.05) {
     const lines=qualityLines({...q,ticketDaysList:(p.quality?.tickets||[]).filter(([d])=>d>=period.from && d<=period.to)},lost('quality')).filter(l=>l.cost>=.05);
     lowered.push(...lines);
@@ -152,7 +151,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     if(next.length>=5) break;
     const task=tasks.find(t=>t.rule.name===l.area);
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
-    else if(l.area==='Attendance') next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
+    else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');
   }
   const ratings=showRating ? (q?.ratings||[]).map(r=>({date:r.date,points:r.points})) : [];

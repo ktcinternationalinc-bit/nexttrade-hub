@@ -1,11 +1,12 @@
 // One Quality grade (quality, accuracy and timeliness together), from December 14, 2026. Pure rules: no database, no current time.
-// Earlier dates keep the five separate grades in work-grades.js. Nothing here changes a grade that ends before the start date.
+// Earlier dates keep the separate grades in work-grades.js. Nothing here changes a grade that ends before the start date.
 import { nyLocalToUtcMs } from './order-lifecycle';
 import { shift } from './supervisor-time';
 
 export const qualityStart='2026-12-14';
 export const startWords=new Date(qualityStart+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});
-export const qualityWeights={attendance:35,productivity:30,efficiency:10,quality:25};
+// The owner's shares of 24 December 2026, for every period from the start date: Efficiency left, because Productivity covers it.
+export const qualityWeights={attendance:40,productivity:30,quality:30};
 export const qualityParts={tickets:35,duties:35,mistakes:30};
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.

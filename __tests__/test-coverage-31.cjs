@@ -70,7 +70,7 @@ async function test(){
   for(const days of [[],[{date,logged:28800,active:24000}]]){
     const r=workReport({id:me,days},{score:{}},[{date,person:me,source:'hub',kind:'tax_rule',n:1}],date,date,'2026-12-16',true,[]);
     assert.equal(r.sample.productivity.credits,5);
-    assert.equal(r.scores.efficiency,4.25);
+    assert.ok(Math.abs(r.scores.productivity-100*5/15)<1e-9);
   }
   console.log('PASS meeting overlap, early exit, repeated requests, scope, tax deduplication and scores');
  }finally{await db.close()}

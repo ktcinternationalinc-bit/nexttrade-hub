@@ -21,7 +21,7 @@ export function dailyLines(person,work,today) {
     const workCounts=Object.entries(w?.counts||{});
     const detail=workCounts.map(([k,n])=>labels[k]+' '+n+' × '+(w.ratings[k]??5)+' = '+n*(w.ratings[k]??5)).join(' | ');
     const tax=workCounts.filter(([k])=>k.startsWith('tax_')).reduce((sum,[k,n])=>sum+n*(w.ratings[k]??5),0);
-    const scores={attendance:s?.points,productivity:w?.metrics.productivity.points,efficiency:w?.metrics.efficiency.points};
+    const scores={attendance:s?.points,productivity:w?.metrics.productivity.points};
     const sample={};
     if(w) scoreChecks(w.checks,work.complete,scores,sample);
     // One Quality grade from December 14, 2026. Earlier dates keep their own two grades.
@@ -36,7 +36,7 @@ export function dailyLines(person,work,today) {
       'Date ET':date,Status:status,'First login ET':t?.overnight?'Already signed in':first!=null?clock.format(first):null,
       'Late by':time(late),'Final logout ET':t?.open?'Still signed in':t?.continues?'Continued overnight':last!=null?clock.format(last):null,
       'Left early by':time(early),'Logout type':last==null?null:t.automatic?'Automatic':'Recorded',
-      'Attendance /100':s?.points,'Personal grade':overall,'Coverage %':coverage,
+      'Attendance and activity /100':s?.points,'Personal grade':overall,'Coverage %':coverage,
       Logged:time(r?.logged),'8h target %':day.off?null:s?.missed?0:!present||r.logged==null?null:percentage(Math.min(targetSeconds,r.logged),targetSeconds),
       Active:time(r?.active),'Active %':shares.activePct,Idle:time(r?.idle),'Idle %':shares.idlePct,
       'Sign-in pts':s?.signIn,'Schedule pts':number(s?.punctuality),'Start adjustment':number(s?.checks?.start),
@@ -44,9 +44,7 @@ export function dailyLines(person,work,today) {
       'Idle deduction':number(s?.deduction),'Overtime pts':number(s?.bonus),'Idle logouts':r?.timeouts,
       'Work records':!work?'Unavailable':!work.complete?'Incomplete':'Available',
       'Work steps':w?.steps,'Difficulty points':w?.credits,'Tax points':w?tax:null,
-      Productivity:rounded(scores.productivity),Efficiency:rounded(scores.efficiency),
-      'Team comparison':rounded(w?.metrics.efficiency.parts.team),'Target comparison':rounded(w?.metrics.efficiency.parts.target),
-      'History comparison':rounded(w?.metrics.efficiency.parts.personal),
+      Productivity:rounded(scores.productivity),
       Timeliness:rounded(scores.timely),'On time':quality?null:counts(sample.timely),'Quality & accuracy':rounded(scores.quality),
       'Passed checks':quality?null:counts(sample.quality),'Work calculation':detail
     };

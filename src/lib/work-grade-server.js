@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { warehouseFeedConfig, feedIdentityProblem } from './warehouse-feed-config';
 import { readDifficulty } from './work-difficulty';
-import { evidence, labels, peerBenchmarks, teamMeans, efficiencyBenchmarks } from './work-grades';
+import { evidence, labels, peerBenchmarks, teamMeans } from './work-grades';
 import { todayET } from './et-time';
 import { qualityFacts } from './work-quality-server';
 import { ownerCheck } from './alert-rules-server';
@@ -110,9 +110,8 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
   }
   const historyReady=!history?.error && Array.isArray(history?.data);
   const benchmarks=historyReady ? peerBenchmarks(history.data,rows,incomplete,ids) : [];
-  const efficiency=historyReady ? efficiencyBenchmarks(history.data,rows,incomplete,ids,ratings) : {};
   return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids,incomplete),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
     ...(profile.role==='super_admin'?{team:people.filter(u=>u.role!=='super_admin' && u.role!=='accountant').map(u=>u.id)}:{}),
     history:ratings,means:teamMeans(rows,incomplete,ratings,ids),
-    warehouse:!!w,hub:!!h,historyReady,benchmarks,efficiency,fullTeam:profile.role==='super_admin'};
+    warehouse:!!w,hub:!!h,historyReady,benchmarks,fullTeam:profile.role==='super_admin'};
 }

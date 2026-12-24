@@ -3,7 +3,7 @@
 import { rounded } from '../lib/work-grades';
 
 const categories=[
-  ['attendance','Attendance & activity',40],
+  ['attendance','Attendance and activity',40],
   ['productivity','Productivity',35],
   ['timely','Timeliness',25],
   ['quality','Quality',25]
