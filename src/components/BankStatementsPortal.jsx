@@ -164,6 +164,13 @@ function verifiedSegment(d, pdf, checkSavedClosing = true) {
     Number.isSafeInteger(pdf.opening) && Number.isSafeInteger(pdf.closing) && (!checkSavedClosing || pdf.closing === s.closing_minor));
 }
 
+// An account link alone doesn't cover statements issued before its first transaction.
+function beforeBankFeed(d, ledger) {
+  return d.company === 'ktc' && (ledger.source === 'wave' || ledger.source === 'wave+feed') &&
+    /^\d{4}-\d{2}-\d{2}$/.test(ledger.cross_from) && d.statement.period_to < ledger.cross_from &&
+    (!ledger.wave_last_day || d.statement.period_to <= ledger.wave_last_day);
+}
+
 // Compare against one book at a time. The prior statement supplies the opening,
 // never the PDF being checked. Keep every Wave correction available separately.
 export function statementComparison(d, pdf, ledger, prefer) {
@@ -176,6 +183,9 @@ export function statementComparison(d, pdf, ledger, prefer) {
     can_fix: false, can_reconcile_wave: false, bank_view: true });
   var feed = { j: bank, c: compareSavedStatement(d, pdf, bank) };
   if (ledger.source === 'feed') return feed;
+  if (!prefer && s.status === 'open' && beforeBankFeed(d, ledger)) {
+    return Object.assign(original, { alternate: feed });
+  }
   var useBank = prefer === 'feed' || (!prefer && ledger.bank_available && s.status === 'open' && !d.archive?.reconciled) || (!prefer &&
     (s.reconciled_basis === 'lines' || (s.status === 'open' && !(d.archive && d.archive.reconciled))) &&
     verifiedSegment(d, pdf) && !d.chain_break && !d.gap &&
@@ -244,7 +254,30 @@ function needsFirstOpening(d) {
     !(d.archive && d.archive.reconciled);
 }
 
-// This only runs on an explicit account-wide click. The server checks both permissions and the
+function canStartMonth(d, pdf, file) {
+  return !!(d && d.ok && d.statement.status === 'open' && d.can_open_pdf && Number.isSafeInteger(d.statement.revision) &&
+    d.rights.reconcile && d.rights.manage && d.rights.approve && d.files.length === 1 &&
+    file && d.files[0].id === file && needsFirstOpening(d) && verifiedSegment(d, pdf) &&
+    /^[0-9]{4}$/.test(pdf.lastFour) && Array.isArray(pdf.lines) && (pdf.lines.length || pdf.opening === pdf.closing) &&
+    !d.gap && !d.chain_break && !d.statement.changed_lines && !d.too_many_lines && !d.payroll_hidden_count);
+}
+
+// Re-read the saved file on click. A preview can be cached across uploads.
+export async function startStatementMonth(d, preview, file, ask, readPdf) {
+  var changed = 'The statement or PDF changed. Check the opening again before continuing.';
+  if (!canStartMonth(d, preview, file)) { throw new Error(changed); }
+  var current = await ask({ action: 'detail', statement_id: d.statement.id });
+  if (!canStartMonth(current, preview, file) || current.statement.id !== d.statement.id ||
+      current.statement.revision !== d.statement.revision) { throw new Error(changed); }
+  var pdf = await readPdf(current);
+  if (!pdf || pdf.fileId !== file || !canStartMonth(current, pdf, file) || pdf.opening !== preview.opening) {
+    throw new Error(changed);
+  }
+  var approved = await startFirstAccount(current, pdf, ask);
+  return reconcileReadyMonth(approved, pdf, ask);
+}
+
+// Only on an explicit click in the account row or in the month. The server checks both permissions and the
 // super-admin exception for self-approval. Never approve a value from a different revision.
 async function startFirstAccount(d, read, ask) {
   var s = d.statement;
@@ -297,7 +330,8 @@ async function reconcileReadyMonth(d, read, ask) {
   }
   if (result.kind === 'recheck' && !canVerifyAfterOpen(d) && !(d.archive && d.archive.reconciled) && validPdf && d.company === 'ktc' && !d.chain_break && !d.gap) {
     var ledger = await ask({ action: 'compare_lines', statement_id: s.id });
-    if (ledger && ledger.ok && !ledger.bank_available && ledger.can_reconcile_wave && ledger.hub_opening === read.opening && compareSavedStatement(d, read, ledger).status === 'agrees') {
+    if (ledger && ledger.ok && (!ledger.bank_available || (beforeBankFeed(d, ledger) && verifiedSegment(d, read))) && ledger.can_reconcile_wave &&
+        ledger.hub_opening === read.opening && compareSavedStatement(d, read, ledger).status === 'agrees') {
       return finishBulkReconcile(ask, d, 'reconcile_wave', 'Reconciled and locked on KTC’s Wave record.');
     }
   }
@@ -1027,6 +1061,8 @@ function StatementPanel(props) {
   var [fixOpen, setFixOpen] = useState(null); // v55.83-AHN — the statement to open when Reconcile was refused because of it
   var [msgBad, setMsgBad] = useState(false);  // v55.83-AHN — a refusal shows in red, never grey
   var [editLine, setEditLine] = useState(null);
+  var startingMonth = useRef(false);
+  var [startNotice, setStartNotice] = useState(null);
 
   function load() {
     setErr('');
@@ -1043,7 +1079,7 @@ function StatementPanel(props) {
   }, [d, props.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function act(body, after) {
-    setWorking(true); setMsg('');
+    setWorking(true); setMsg(''); setStartNotice(null);
     return api(Object.assign({ statement_id: props.id, revision: d.statement.revision }, body)).then(function (j) {
       setWorking(false);
       if (j && j.ok) {
@@ -1107,9 +1143,30 @@ function StatementPanel(props) {
     if (!a.length && !r.length) { return; }
     act({ action: 'tick', add: a, remove: r, source: props.readCache.current[props.id] ? 'auto' : 'manual' }, 'Ticks saved.');
   }
+  async function saveOpeningAndReconcile() {
+    if (!offerOpening || working || fixBusy || cmpBusy || pendingCount || startingMonth.current || editLine) return;
+    startingMonth.current = true;
+    setWorking(true); setMsg(''); setFixMsg('');
+    setStartNotice({ text: 'Verifying the saved PDF and opening balance…' });
+    try {
+      var result = await startStatementMonth(d, cmp.read, cmp.file, api, readSavedStatement);
+      setStartNotice({ text: result.kind === 'recheck' ? 'Opening approved. ' + result.text : result.text,
+        bad: result.kind === 'recheck' });
+    } catch (e) {
+      setStartNotice({ text: e.message || 'Check the saved opening and approval before trying again.', bad: true });
+    } finally {
+      // The opening can be saved even when approval or the final matching step fails.
+      delete props.readCache.current[props.id];
+      comparedFor.current = null; setCmp(null);
+      props.onChanged();
+      await load();
+      startingMonth.current = false;
+      setWorking(false);
+    }
+  }
   function reconcileAutomatically() {
     if (working || pendingCount) { return; }
-    setWorking(true); setMsg('Reading and matching the saved PDF...');
+    setWorking(true); setMsg('Reading and matching the saved PDF...'); setStartNotice(null);
     if (!d.files.length) { setWorking(false); setMsg('Recheck: add a statement PDF first.'); return; }
     readSavedStatement(d).then(function (seg) {
       return reconcileSavedStatement(d, seg);
@@ -1365,13 +1422,17 @@ function StatementPanel(props) {
       }
     });
   }
-  var mayReconcile = rights.reconcile && !locked && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
+  var firstOpen = !locked && d.first_statement && !(d.archive && d.archive.reconciled);
+  var missingOpening = firstOpen && st.opening_minor === null;
+  var awaitingApproval = firstOpen && st.opening_source === 'typed' && !st.opening_approved_by_name;
+  var mayReconcile = rights.reconcile && !locked && !awaitingApproval && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
+  var offerOpening = missingOpening && cmp && canStartMonth(d, cmp.read, cmp.file);
   return (
     <div style={panel}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <b style={{ fontSize: 16 }}>{accountTitle(d)}</b>
         <span>{st.period_from} to {st.period_to}</span>
-        <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[shownStatus(d).key] || C.grey)}>{statusText(d).toUpperCase()}</span>
+        <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[shownStatus(d).key] || C.grey)}>{missingOpening ? 'OPENING NOT SAVED YET' : awaitingApproval ? 'OPENING NEEDS APPROVAL' : statusText(d).toUpperCase()}</span>
         {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC{st.reconciled_basis === 'archive' ? ' · accepted from the 2025 archive' : st.reconciled_basis === 'wave' ? ' · on KTC’s Wave record' : st.reconciled_basis === 'note' ? ' · with a note' : ''}</span>}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={excel}>Excel</button>
@@ -1381,7 +1442,19 @@ function StatementPanel(props) {
           <button type="button" style={btn} onClick={props.onClose}>Close</button>
         </span>
       </div>
-      <Notice notice={props.notice} />
+      {!offerOpening && !startNotice && <Notice notice={props.notice} />}
+      {startNotice && <div role="status" style={{ color: startNotice.bad ? '#fca5a5' : C.text, marginTop: 10 }}>{startNotice.text}</div>}
+      {offerOpening && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: 12, marginTop: 10, background: '#101c32', borderLeft: '4px solid #60a5fa' }}>
+        <div style={{ flex: '1 1 250px', fontSize: 14 }}>
+          <b>First statement · PDF opening {money(cmp.read.opening)}</b>
+          <div style={{ color: '#cbd5e1', marginTop: 4 }}>{pendingCount ? 'Save or undo your tick changes first.' :
+            editLine ? 'Finish editing the line first.' : 'The opening will be saved and approved. The month locks only if the checks pass.'}</div>
+        </div>
+        <button type="button" style={{ ...btn, fontWeight: 700, padding: '10px 14px', background: '#1d4ed8', whiteSpace: 'normal' }}
+          disabled={working || fixBusy || cmpBusy || !!pendingCount || !!editLine} onClick={saveOpeningAndReconcile}>
+          Save {money(cmp.read.opening)} as the opening, approve it and reconcile
+        </button>
+      </div>}
       {st.status === 'reconciled' && st.reconciled_basis === 'note' && <div data-note-reconciled="1" style={{ background: C.amber, color: '#000', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>Reconciled with a note (a difference was left on purpose){st.reconciled_note ? ': ' + st.reconciled_note : ''}</div>}
       <ArchiveBanner d={d} working={working} onAccept={function () { act({ action: 'archive_accept' }, 'Accepted as reconciled from the 2025 archive.'); }} />
       {d.chain_break && <div style={{ background: C.red, color: '#fff', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>The opening balance ({money(st.opening_minor)}) does not match the previous statement&apos;s closing balance ({money(d.prior && d.prior.closing_minor)}). The chain is broken.</div>}
@@ -1405,7 +1478,7 @@ function StatementPanel(props) {
         {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
-        detail={d} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
+        detail={d} offerOpening={offerOpening} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
       <div style={{ fontSize: 14, marginTop: 16 }}>
@@ -1429,7 +1502,7 @@ function StatementPanel(props) {
         </tbody></table>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 'min(280px, 100%)', maxWidth: '100%' }}>
           {rights.reconcile && !locked && d.first_statement && <span>
-            {cmp && verifiedSegment(d, cmp.read) && needsFirstOpening(d) &&
+            {!offerOpening && cmp && verifiedSegment(d, cmp.read) && needsFirstOpening(d) &&
               <button type="button" style={btn} disabled={working} onClick={function () { setOpening((cmp.read.opening / 100).toFixed(2)); }}>Use PDF opening {money(cmp.read.opening)}</button>}
             <input style={Object.assign({}, ctl, { width: 130, textAlign: 'right' })} placeholder="opening" value={opening} onChange={function (e) { setOpening(e.target.value); }} />
             <button type="button" style={btn} disabled={working || parseCents(opening) === null} onClick={function () { act({ action: 'set_opening', minor: parseCents(opening) }, 'Opening saved. A second person must approve it.'); }}>Type the opening</button>
@@ -1442,7 +1515,7 @@ function StatementPanel(props) {
           </span>}
           {canTick && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button type="button" style={btn} disabled={working} onClick={autoTick}>Auto-tick from the PDF</button>
-            {d.can_open_pdf && <button type="button" style={btn} disabled={working || pendingCount > 0 || !d.files.length} onClick={reconcileAutomatically}>Reconcile automatically</button>}
+            {d.can_open_pdf && !offerOpening && <button type="button" style={btn} disabled={working || pendingCount > 0 || !d.files.length || missingOpening || awaitingApproval} onClick={reconcileAutomatically}>Reconcile automatically</button>}
             <button type="button" style={Object.assign({}, btn, pendingCount ? on : {})} disabled={working || !pendingCount} onClick={saveTicks}>Save ticks{pendingCount ? ' (' + pendingCount + ')' : ''}</button>
             {pendingCount > 0 && <button type="button" style={btn} onClick={function () { setAdd({}); setRem({}); }}>Undo</button>}
           </span>}
@@ -1527,15 +1600,15 @@ function CompareView(props) {
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
-    {props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
+    {!props.offerOpening && props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
        verifiedSegment(props.detail, cm.read) ? <div style={{ color: '#fde68a', fontSize: 13, marginTop: 4 }}>
         First statement. The PDF opens at {money(cm.read.opening)}. Save and approve that opening before closing the month.
       </div> : null}
-    {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
+    {!props.offerOpening && c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
       <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} />
     </div> : null}
     {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : /^Working/.test(props.fixMsg) ? C.dim : '#fca5a5' }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
-    {c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
+    {!props.offerOpening && c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
       <span style={{ color: '#86efac' }}>Everything matches KTC’s Wave record for this month.</span>
       <button type="button" style={GREEN_BTN} disabled={props.fixBusy} onClick={props.onReconcileWave}>Reconcile (Wave record)</button>
       <span style={{ color: C.dim }}>locks the month; the database checks the Wave opening and closing again</span></div> : null}

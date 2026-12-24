@@ -364,7 +364,10 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('it tells about tickets, wires, Waiting for you and Several people', /ticket is assigned to you/.test(top) && /wire is ready for a signature/.test(top) && /Waiting for you/.test(top) && /Several people/.test(top));
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
   check('the earlier builds are still listed', ["version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIC.1'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));
-  check('the page says which build it is (this one, or a later one)', /\{\/\* v55\.83-AI[G-Z][0-9.]* — newest build/.test(page));
+  var badgeVersion = page.match(/\{\/\* (v55\.83-([A-Z]{3})(?:\.\d+)?) — newest build/);
+  var firstVersion = news.match(/export const BUILD_HISTORY = \[\s*\{ version: '([^']+)'/);
+  check('the newest badge matches the top history entry and carries AIG or later',
+    !!badgeVersion && badgeVersion[2] >= 'AIG' && !!firstVersion && firstVersion[1] === badgeVersion[1]);
   check('this test is in the runner list', rd('scripts/run-accounting-bank-regression.js').indexOf("test-alerts-tickets-wires.js") > 0);
   var mine = [lib, rd('__tests__/test-alerts-tickets-wires.js'), top].join('\n');
   check('no real staff member, customer or account is named in the new files', !new RegExp(['Yas' + 'meen', 'Jas' + 'mine', 'Hai' + 'tham', 'Lo' + 'gan', 'Ta' + 'mer', 'Mah' + 'moud'].join('|'), 'i').test(mine));

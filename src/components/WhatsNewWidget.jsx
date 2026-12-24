@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJB', date: '2026-12-24', label: 'Finish a first statement from the month itself', items: [
+    'The first month shows whether the opening balance still needs to be saved or approved. When the PDF verifies the opening, a super admin can save it, approve it and run reconciliation in one click. The month stays open if the checks fail.',
+    'For a KTC statement that ends before the first bank transaction, the comparison starts with the saved Wave history when available. You can still switch to bank transactions.',
+  ] },
   { version: 'v55.83-AJC', date: '2026-12-24', label: 'PNC check columns and KTC category changes', items: [
     'PNC statements can print several checks on one line. The reader now checks each column separately, including check numbers with a gap marker. It still requires the statement to balance.',
     'KTC category changes in either direction now use the same retained transaction as the Tax Portal. Large selections continue after the first 150 entries.',

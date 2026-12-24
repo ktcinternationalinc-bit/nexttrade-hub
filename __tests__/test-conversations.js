@@ -833,7 +833,10 @@ function makeDb(o) {
   check('the Hub was closed: the link in the address opens it after sign-in', page.indexOf("m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=(") > 0 && rd('src/components/PhoneAlerts.jsx').indexOf("match(/[?&](tkt|wire|chat)=(") > 0);
   check('Home → Also here has Messages (once conversations are on)', page.indexOf("if (chatsAreReady()) nhAlso.push({ label: 'Messages', onClick: function () { openChatsPanel(); } });") > 0);
   check('the team message box, the alert box and the rest are mounted as before', (page.match(/<TeamMessagePopup/g) || []).length === 1 && (page.match(/<PhoneAlertsPopup /g) || []).length === 1 && page.indexOf("await dbInsert('announcement_acks', { announcement_id: a.id, user_id: myId, acked_at: ackedAt }, myId);") > 0);
-  check('the page says which build it is (this one, or a later one)', /\{\/\* v55\.83-AI[H-Z][0-9.]* — newest build/.test(page));
+  var badgeVersion = page.match(/\{\/\* (v55\.83-([A-Z]{3})(?:\.\d+)?) — newest build/);
+  var firstVersion = rd('src/components/WhatsNewWidget.jsx').match(/export const BUILD_HISTORY = \[\s*\{ version: '([^']+)'/);
+  check('the newest badge matches the top history entry and carries AIH or later',
+    !!badgeVersion && badgeVersion[2] >= 'AIH' && !!firstVersion && firstVersion[1] === badgeVersion[1]);
 
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n6. The database script');
