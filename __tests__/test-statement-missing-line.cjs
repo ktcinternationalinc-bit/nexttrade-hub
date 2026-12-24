@@ -80,6 +80,16 @@ test('never select the first of several possible opposite-direction corrections'
     }
   }
 });
+test('a duplicate removal requires a retained entry on the actual statement date',()=>{
+  for (const day of ['09','02']) {
+    const rows=[{...bank,date:'2026-01-'+day,in_period:true},{...bank,id:'second',date:day==='02'?'2026-01-03':'2026-01-10',in_period:true}];
+    const detail={...d,lines:rows};
+    const cm={...ui.statementComparison(detail,pdf,{source:'feed',hub:rows}),read:pdf};
+    const offers=diagnose(cm.c,{source:'feed'}).map(x=>ui.statementOffer(x,detail,cm,new Map(rows.map(r=>[r.id,r])),false)).filter(Boolean);
+    assert.equal(offers.length,day==='02'?1:0);
+    if(offers.length)assert.equal(offers[0].body.line_id,'second');
+  }
+});
 test('bank side wins when it matches. Preserve the $412 Wave discrepancy separately',()=>{
   const v=ui.statementComparison(d,pdf,ledger);
   assert.equal(v.c.status,'agrees');

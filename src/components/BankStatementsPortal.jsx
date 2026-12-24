@@ -1619,7 +1619,8 @@ export function statementOffer(x, d, cm, editable, card) {
   }
   if (x.kind === 'extra' && x.keepForReview) {
     var keep = x.keepForReview;
-    if (cm.c.rows.flatMap(r => r.hub).filter(l => l.amount === keep.amount).length !== 2 ||
+    if (!cm.c.rows.some(r => r.type === 'match' && r.hub[0]?.id === keep.id && r.pdf[0]?.date === keep.date) ||
+        cm.c.rows.flatMap(r => r.hub).filter(l => l.amount === keep.amount).length !== 2 ||
         pdf.lines.filter(l => l.amount === keep.amount).length !== 1) return null;
     if (!d.lines.some(l => l.id === keep.id && l.date === keep.date && l.amount === keep.amount &&
       !l.pending && !l.duplicate && !l.payroll_hidden && l.in_period) || !line.in_period) return null;
