@@ -12,6 +12,8 @@ const app = `
 const modules={${modules}},cache={};
 function load(file){if(cache[file])return cache[file].exports;const m={exports:{}};cache[file]=m;modules[file](m,m.exports,name=>{
 if(name==='react')return React;
+if(name==='./BankCompanyForm')return {default:()=>null};
+if(name.endsWith('/et-time'))return {todayET:()=> '2026-02-01'};
 if(name.endsWith('/supabase'))return {supabase:{}};
 if(name.endsWith('/hub-fetch'))return {hubFetch:window.apiFetch};
 if(name.endsWith('/statement-reader'))return {readStatement:()=>({accounts:[window.read]}),accountForLastFour:(r,n)=>r.accounts.find(a=>a.lastFour===n),lineWordsOff:r=>r&&r.lines?Object.assign({},r,{lines:r.lines.map(l=>({date:l.date,amount:l.amount}))}):r};
@@ -69,7 +71,7 @@ try{
  const answers=[];const seen=[];
  page.on('dialog',async dg=>{seen.push({type:dg.type(),message:dg.message()});if(dg.type()==='prompt'){const a=answers.shift();if(a===null)await dg.dismiss();else await dg.accept(a===undefined?dg.defaultValue():a);}else await dg.accept();});
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());await page.goto(origin);
- const box=page.locator('[data-compare="1"]');await page.getByText(/In the Hub, not on the statement: 2026-01-01/).first().waitFor();
+ const box=page.locator('[data-compare="1"]');await page.getByText(/Hub entry without a matching PDF line: 2026-01-01/).first().waitFor();
  const item=box.locator('[data-diag="1"]').first();
  await check('the item says what differs, WHY (the same payment twice; the transfer is right) and the suggested fix',async()=>{const t=await item.innerText();
   assert.match(t,/Why: The Hub has this 100\.00 twice/);assert.match(t,/The transfer is the right one/);assert.match(t,/Cost of goods sold counts the same money a second time/);
@@ -95,7 +97,7 @@ try{
   const t=await box.locator('[data-fixes="1"]').innerText();assert.match(t,/Fixes made from this statement \(1\)/);assert.match(t,/Taken out of the Hub’s record \(Fixture card payment 100\.00\)/);
   assert(await box.locator('[data-fixes="1"]').getByRole('button',{name:'Undo',exact:true}).isVisible());});
  await check('when it agrees: Reconcile (Wave record) is offered',async()=>assert(await box.getByRole('button',{name:'Reconcile (Wave record)',exact:true}).isVisible()));
- answers.push('Fixture: undo to test it again');await box.locator('[data-fixes="1"]').getByRole('button',{name:'Undo',exact:true}).click();await page.getByText(/^Done: the fix was undone/).waitFor();await page.getByText(/In the Hub, not on the statement: 2026-01-01/).first().waitFor();
+ answers.push('Fixture: undo to test it again');await box.locator('[data-fixes="1"]').getByRole('button',{name:'Undo',exact:true}).click();await page.getByText(/^Done: the fix was undone/).waitFor();await page.getByText(/Hub entry without a matching PDF line: 2026-01-01/).first().waitFor();
  await check('Undo asks why (10+ characters), sends fix_undo, and the difference is back',async()=>{const u=await page.evaluate(()=>calls.filter(x=>x.action==='fix_undo'));assert.equal(u.length,1);assert.equal(u[0].fix_id,1);assert.equal(u[0].reason,'Fixture: undo to test it again');
   assert.match(await box.locator('[data-fixes="1"]').innerText(),/undone/);});
  answers.push('Fixture: the transfer copy is the wrong one here');

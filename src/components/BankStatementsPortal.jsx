@@ -248,7 +248,7 @@ function needsFirstOpening(d) {
 // super-admin exception for self-approval. Never approve a value from a different revision.
 async function startFirstAccount(d, read, ask) {
   var s = d.statement;
-  if (s.period_from !== '2025-01-01' && !verifiedSegment(d, read)) {
+  if ((d.company === 'ktc' || s.period_from !== '2025-01-01') && !verifiedSegment(d, read)) {
     throw new Error('Opening unchanged. Check that the PDF lists each transaction or confirms zero deposits and withdrawals.');
   }
   if (!read || !read.checked || read.unread || !/^[0-9]{4}$/.test(read.lastFour) ||
@@ -648,8 +648,8 @@ function Grid(props) {
                 <span style={{ color: C.dim, fontSize: 11 }}>{r.kind === 'card' ? ' card' : ''}{r.source === 'manual' ? ' (added by hand)' : ''}</span>
                 {queue.length > 0 && <div style={{ marginTop: 4 }}><button type="button" style={Object.assign({}, btn, { padding: '5px 9px', fontSize: 12, fontWeight: 700, background: '#1d4ed8', color: '#fff' })}
                   disabled={props.bulkBusy} onClick={function () { props.onReconcile(r, queue); }}>{run && !run.results ? 'Reconciling…' : 'Reconcile all months (' + queue.length + ')'}</button></div>}
-                {rights.manage && queue.some(function (s) { return s.period_from === '2025-01-01'; }) &&
-                  <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves a verified Jan 1, 2025 PDF opening.</div>}
+                {rights.manage && rights.approve && queue.length > 0 && (r.company === 'ktc' || queue.some(function (s) { return s.period_from === '2025-01-01'; })) &&
+                  <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves the verified {r.company === 'ktc' ? 'first' : 'Jan 1, 2025'} PDF opening.</div>}
                 {run && <BulkReconcileResults run={run} onOpen={props.onOpen} />}
               </td>
               {ms.map(function (ym) {
@@ -1592,7 +1592,7 @@ function DiagItem(props) {
     </div>
     {x.why ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><b>Why: </b>{x.why}</div> : null}
     {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
-    {(canEdit || canDo || (s && s.action === 'open_prior') || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
+    {(canEdit || canDo || (s && (s.action === 'open_prior' || s.action === 'bank_view' || (props.open && s.action === 'add_line'))) || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
       {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line</button>}
       {s && s.action === 'add_line' && props.open ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Add missing line</button> : null}
       {s && s.action === 'bank_view' ? <button type="button" style={btn} disabled={props.busy} onClick={function () { props.onFix(s); }}>Use bank transactions</button> : null}

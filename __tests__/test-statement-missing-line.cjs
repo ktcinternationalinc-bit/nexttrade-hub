@@ -79,6 +79,11 @@ test('zero activity requires verified totals. Zero and nonzero mid-year opening 
     assert.equal(ui.statementComparison(first,{...read,checked:false},{source:'feed',hub:[]}).c.status,'unreadable');
     let writes=[];
     const unverified={...read,verifiedNoActivity:false};
+    const {autoReconcilePlan}=require('../src/lib/statement-reconcile');
+    const next={...d,account:{...d.account,bank_name:'PNC'},statement:s,sum:{opening},
+      prior:{...d.prior,period_to:'2025-07-31',closing_minor:opening}};
+    assert.ok(autoReconcilePlan(unverified,next).reasons.some(r=>r.includes('zero deposits')));
+    assert.equal(autoReconcilePlan(read,next).ok,true);
     assert.equal(ui.statementComparison(first,unverified,{source:'feed',hub:[]}).c.status,'unreadable');
     const [blocked]=await ui.reconcileAccountStatements([s],()=>{},async b=>{
       if(b.action!=='detail') writes.push(b.action);

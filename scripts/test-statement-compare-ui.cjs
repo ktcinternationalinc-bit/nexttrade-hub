@@ -12,6 +12,8 @@ const app = `
 const modules={${modules}},cache={};
 function load(file){if(cache[file])return cache[file].exports;const m={exports:{}};cache[file]=m;modules[file](m,m.exports,name=>{
 if(name==='react')return React;
+if(name==='./BankCompanyForm')return {default:()=>null};
+if(name.endsWith('/et-time'))return {todayET:()=> '2026-02-01'};
 if(name.endsWith('/supabase'))return {supabase:{}};
 if(name.endsWith('/hub-fetch'))return {hubFetch:window.apiFetch};
 if(name.endsWith('/statement-reader'))return {readStatement:()=>({accounts:[window.read]}),accountForLastFour:(r,n)=>r.accounts.find(a=>a.lastFour===n),lineWordsOff:r=>r&&r.lines?Object.assign({},r,{lines:r.lines.map(l=>({date:l.date,amount:l.amount}))}):r};
@@ -30,6 +32,10 @@ window.apiFetch=async(url,options)=>{let b=JSON.parse(options.body);calls.push(b
 if(b.action==='detail')data=structuredClone(d);
 else if(b.action==='open_start')data={ok:true,parts:1,bytes:${pdf.length},sha256:'${digest}',ticket:'fixture',expires_at:0};
 else if(b.action==='open_part')return new Response(new Uint8Array(${JSON.stringify([...pdf])}),{headers:{'content-type':'application/octet-stream'}});
+else if(b.action==='add_statement_line'){
+ const added={date:b.date,amount:b.amount,id:'new',text:b.description,source:'feed',in_period:true,ref:{}};
+ d.lines.push(added);cmp.bank_lines.push(added);data={ok:true};
+}
 else if(b.action==='auto_reconcile'){
  if(failNext){failNext=false;data={ok:false,error:'Source line changed. Refresh and recheck.'};}
  else {d.statement.status=d.statement.effective='reconciled';d.statement.revision++;data=lostNext?{ok:false,lost:true,error:'Lost response'}:{ok:true,revision:d.statement.revision};}
@@ -53,9 +59,9 @@ try{
  await check('headline names what to look at and the difference',async()=>{const t=await box.innerText();assert.match(t,/1 on the statement but not in the Hub; 1 in the Hub but not on the statement; 1 close but different/);assert.match(t,/difference 9\.00/);});
  await check('the Hub side is named: KTC Wave record with the account',async()=>assert.match(await box.innerText(),/KTC’s Wave record kept in the Hub \(FIXTURE CHECKING \(101\)\)/));
  await check('summary: opening agrees with the Hub balance, net change differs by 9.00',async()=>{const t=await box.locator('table').innerText();assert.match(t,/Opening\s+1,000\.00\s+1,000\.00\s+0\.00/);assert.match(t,/Net change\s+60\.00\s+51\.00\s+9\.00/);});
- await check('groups: missing, extra, close shown with the PDF words (in this browser only)',async()=>{const t=await box.innerText();assert.match(t,/On the statement, not in the Hub \(1\)/);assert.match(t,/In the Hub, not on the statement \(1\)/);assert.match(t,/Close but different \(1\)/);assert.match(t,/FIXTURE MISSING WORDS/);assert.match(t,/same amount, dates apart/);});
+ await check('groups: missing, extra, close shown with the PDF words (in this browser only)',async()=>{const t=await box.innerText();assert.match(t,/On the statement, not in the Hub \(1\)/);assert.match(t,/Hub entries without a matching PDF line \(1\)/);assert.match(t,/Close but different \(1\)/);assert.match(t,/FIXTURE MISSING WORDS/);assert.match(t,/same amount, dates apart/);});
  await check('matches are folded until Show; a Hub date changed from Wave is pointed out',async()=>{assert.doesNotMatch(await box.innerText(),/FIXTURE DEPOSIT WORDS/);await box.getByRole('button',{name:'Show',exact:true}).click();const t=await box.innerText();assert.match(t,/FIXTURE DEPOSIT WORDS/);assert.match(t,/its date was changed in the Hub \(Wave: 2026-01-19\)/);});
- await check('to-look-at list: differences first, biggest first',async()=>{const t=await box.innerText();assert.ok(t.indexOf('On the statement, not in the Hub: 2026-01-25')<t.indexOf('In the Hub, not on the statement: 2026-01-12'));});
+ await check('to-look-at list: differences first, biggest first',async()=>{const t=await box.innerText();assert.ok(t.indexOf('On the statement, not in the Hub: 2026-01-25')<t.indexOf('Hub entry without a matching PDF line: 2026-01-12'));});
  const before=await page.evaluate(()=>calls.filter(x=>x.action==='compare_lines').length);
  await page.evaluate(()=>{cmp.hub.push({id:'w:5',date:'2026-01-25',amount:2500,text:'Fixture fixed',source:'wave',ref:{}});cmp.hub.splice(2,2);cmp.hub.push({id:'w:6',date:'2026-01-28',amount:-2500,text:'Fixture check',source:'wave',ref:{}});});
  await box.getByRole('button',{name:'Check again',exact:true}).click();await page.getByText(/^Agrees: all 4 statement lines match/).waitFor();
@@ -67,6 +73,32 @@ try{
  }
  await page.getByRole('button',{name:'Reconcile automatically',exact:true}).click();await page.getByText(/Reconciled automatically/).waitFor();
  await check('Reconcile automatically sends the read lines without their words',async()=>{const r=await page.evaluate(()=>calls.filter(x=>x.action==='auto_reconcile')[0].read);assert.equal(r.lines.length,4);assert.ok(r.lines.every(l=>Object.keys(l).join()==='date,amount'));});
+ await page.evaluate(()=>{
+   d.statement.status=d.statement.effective='open';
+   d.lines=[{date:'2026-01-05',amount:10000,id:'h1',text:'Receipt',in_period:true,source:'feed',ref:{}}];
+   read.lines=read.lines.slice(0,2);
+   cmp={ok:true,company:'ktc',source:'wave',wave_last_day:'2026-10-31',wave_accounts:['Testing'],cross_from:'2026-01-01',
+     can_add_line:true,hub_opening:100000,hub:d.lines.slice(),bank_lines:d.lines.slice(),cross:[]};
+   mount();
+ });
+ const addButton=page.getByRole('button',{name:'Add missing line',exact:true});
+ await check('switch to the bank without note permissions before adding',async()=>{
+   const useBank=page.getByRole('button',{name:'Use bank transactions',exact:true});
+   await useBank.waitFor({timeout:8000});assert.equal(await addButton.count(),0);await useBank.click();
+   await addButton.waitFor({timeout:8000});
+ });
+ await check('cancel leaves the data unchanged',async()=>{
+   page.once('dialog',dg=>dg.dismiss());await addButton.click();
+   assert.equal(await page.evaluate(()=>calls.filter(x=>x.action==='add_statement_line').length),0);
+ });
+ await check('confirmation sends one missing fee, checks the refreshed ledger and leaves the month open',async()=>{
+   page.once('dialog',dg=>dg.accept());await addButton.click();
+   await page.getByText(/^Agrees: all 2 statement lines match/).waitFor({timeout:8000});
+   const result=await page.evaluate(()=>({adds:calls.filter(x=>x.action==='add_statement_line'),status:d.statement.status}));
+   assert.equal(result.adds.length,1);const b=result.adds[0];assert.equal(b.amount,-4000);assert.equal(b.file_id,'pdf1');
+   assert.equal(b.bank_view,true);assert.equal(b.description,'FIXTURE CARD WORDS');assert.equal(b.confirmed,true);assert.equal(result.status,'open');
+   assert.ok(b.read.lines.every(l=>Object.keys(l).join()==='date,amount'));assert.equal(await addButton.count(),0);
+ });
  assert.deepEqual(errors,[]);console.log(count+' browser checks passed; screenshots: '+output);
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
