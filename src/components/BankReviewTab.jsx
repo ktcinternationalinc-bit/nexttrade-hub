@@ -2,6 +2,8 @@
 // Money math comes from src/lib/payment-matching.js (validated). Permissions from
 // src/lib/bank-permissions.js. No Wave sync here. No deletes. Approved = locked.
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { depositSyncRows, paymentSyncDisplay } from '../lib/payment-sync-display';
+import { isHubPreload } from '../lib/wave-sync-eligibility';
 import { beginCredit, pendingCredit, finishCredit } from '../lib/bank-credit-intent';
 import RestrictedNotice from './RestrictedNotice';
 import SiloBanner from './SiloBanner';
@@ -97,6 +99,15 @@ export default function BankReviewTab(props) {
   var visFloor = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin: isSuperAdmin }, new Date());
   var [acctCustomers, setAcctCustomers] = useState([]);
   var [acctInvoices, setAcctInvoices] = useState([]);
+  var invoiceById = useMemo(function () {
+    return new Map(acctInvoices.map(function (i) { return [i.id, i]; }));
+  }, [acctInvoices]);
+
+  function syncRowsForDeposit(t) {
+    var ms = matchesByTxn[t.id] || [];
+    var ids = ms.length ? ms.map(function (m) { return m.invoice_id; }) : [t.matched_invoice_id];
+    return depositSyncRows(paysByTxn[t.id] || [], ids, invoiceById);
+  }
   var [registry, setRegistry] = useState([]);
   var [plaidAccts, setPlaidAccts] = useState({});
   function bizLabel(id) { if (!id) { return 'All businesses'; } var e = registry.find(function (r) { return r.wave_business_id === id; }); return e ? (e.label || id) : id; }
@@ -1022,7 +1033,7 @@ export default function BankReviewTab(props) {
     var inv = acctInvoices.find(function (i) { return i.id === invId; });
     var amt = creditPut.id === cr.id && creditPut.amt !== '' ? roundMoney(Number(creditPut.amt)) : null;
     if (amt !== null && !(amt > 0)) { toast.error('Enter an amount greater than zero, or leave it empty for the most it can take.'); return; }
-    if (!window.confirm('Put ' + (amt !== null ? fmt(amt) : 'as much as fits (up to ' + fmt(cr.amount) + ')') + ' of this customer credit on invoice ' + ((inv && inv.invoice_number) || '') + '?\n\nIt becomes a payment from this same deposit — Wave will see this deposit paying both invoices when you push payments. Nothing already recorded is changed; you can undo it until it is pushed to Wave.')) { return; }
+    if (!window.confirm('Put ' + (amt !== null ? fmt(amt) : 'as much as fits (up to ' + fmt(cr.amount) + ')') + ' of this customer credit on invoice ' + ((inv && inv.invoice_number) || '') + '?\n\nIt becomes a payment from this same deposit. ' + (isHubPreload(inv) ? 'This payment stays in the Hub.' : 'Only eligible payments can be pushed to Wave.') + ' Nothing already recorded is changed.')) { return; }
     setBusy(true);
     bankWrite('apply_credit', { credit_id: cr.id, invoice_id: invId, amount: amt })
       .then(function (j) { toast.success('Put ' + fmt(j.applied) + ' on invoice ' + (j.invoice_number || '') + (j.credit_left ? ' · ' + fmt(j.credit_left) + ' of the credit is still open' : '') + '.'); if (j.warning) { toast.error(j.warning); } setCreditPut({ id: null, inv: '', amt: '' }); onReload(); load(); })
@@ -1198,18 +1209,15 @@ export default function BankReviewTab(props) {
                           syncs as an invoice PAYMENT (show INV# + status); an unmatched categorized txn syncs
                           as a money transaction; a category that came FROM Wave shows "⇐ from Wave". */}
                       {(function () {
-                        var ms = matchesByTxn[t.id] || [];
-                        var isPayment = ms.length > 0 || !!t.matched_invoice_id;
-                        if (isPayment) {
-                          // v55.83-LH (Codex) — resolve the invoice from the active match OR the stored
-                          // matched_invoice_id (so the link shows even when no live payment_match row exists).
-                          var invId = ms.length ? ms[0].invoice_id : t.matched_invoice_id;
-                          var inv = invId ? acctInvoices.find(function (iv) { return iv.id === invId; }) : null;
-                          var ps = (paysByTxn[t.id] || []).filter(function (p) { return !isPaymentVoid(p); });
-                          var pushed = ps.some(function (p) { return p.wave_payment_id || p.sync_status === 'synced' || p.sync_status === 'manual_done'; });
-                          var invTxt = inv ? ('INV ' + (inv.invoice_number || inv.id) + (inv.payment_status ? (' · ' + inv.payment_status) : '')) : 'invoice';
-                          var pcls = pushed ? 'bg-emerald-800 text-emerald-100' : 'bg-violet-700 text-white';
-                          return <span className={'block mt-1 text-[9px] px-1.5 py-0.5 rounded font-bold w-fit ' + pcls}>{(pushed ? '✓ Wave payment · ' : '⧖ Pending → Wave · ') + invTxt}</span>;
+                        var rows = syncRowsForDeposit(t);
+                        if (rows.length) {
+                          return rows.map(function (row) {
+                            var inv = row.invoice;
+                            var invTxt = inv ? ('INV ' + (inv.invoice_number || inv.id) + (inv.payment_status ? (' · ' + inv.payment_status) : '')) : 'invoice';
+                            var pcls = row.label === 'Synced to Wave' ? 'bg-emerald-800 text-emerald-100'
+                              : row.label === 'Pending Wave sync' ? 'bg-violet-700 text-white' : 'bg-slate-700 text-slate-100';
+                            return <span key={row.id || 'unknown'} className={'block mt-1 text-[9px] px-1.5 py-0.5 rounded font-bold w-fit ' + pcls}>{row.label + ' · ' + invTxt}</span>;
+                          });
                         }
                         var cs = t.category_status;
                         // v55.83-LG (Codex) — "from Wave" means the category was MIRRORED IN (CSV/import),
@@ -1346,8 +1354,10 @@ export default function BankReviewTab(props) {
                 {(function () {
                   var ps = (paysByTxn[sel.id] || []).filter(function (p) { return !isPaymentVoid(p); });
                   var pushed = ps.some(function (p) { return p.wave_payment_id || p.sync_status === 'synced' || p.sync_status === 'manual_done'; });
-                  var st = pushed ? 'synced to Wave' : (ps.length ? 'pending Wave sync' : 'no payment row');
-                  return <div className="text-[10px] mt-0.5">Wave sync: <b>{st}</b>{ps.length ? (' · ' + ps.length + ' payment row(s)') : ''}. {pushed ? 'Already in Wave — change it in Wave then re-import.' : '“Update amount” reverses & re-applies; “Unmatch” fully reverses.'}</div>;
+                  var st = syncRowsForDeposit(sel).map(function (row) {
+                    return (row.invoice ? 'INV ' + (row.invoice.invoice_number || row.invoice.id) + ' · ' : '') + row.label;
+                  }).join(' / ');
+                  return <div className="text-[10px] mt-0.5">Wave sync: <b>{st}</b>{ps.length ? (' · ' + ps.length + ' payment row(s)') : ''}. {pushed ? 'For payments already in Wave, change them there and re-import.' : '“Update amount” reverses & re-applies; “Unmatch” fully reverses.'}</div>;
                 })()}
                 {mayMatch && !isLocked(sel) && <button onClick={function () { unmatch(sel); }} disabled={busy} className="mt-1.5 px-2 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded text-[11px] font-bold disabled:opacity-50">Unmatch (reverse)</button>}
                 {isLocked(sel) && <div className="text-[10px] mt-1">Reopen the transaction to unmatch.</div>}
@@ -1421,7 +1431,7 @@ export default function BankReviewTab(props) {
                     var inWave = !!(p.wave_payment_id || p.sync_status === 'synced' || p.sync_status === 'manual_done' || p.sync_status === 'syncing'); // review R2 — a push in progress may already be in Wave
                     return (
                       <div key={p.id} className="text-[11px] text-slate-300 flex items-center gap-2 flex-wrap">
-                        <span>{fmt(p.amount)} of credit put on invoice <b>{(inv && inv.invoice_number) || p.accounting_invoice_id}</b> · {inWave ? 'in Wave' : 'waiting for the Wave payment push'}</span>
+                        <span>{fmt(p.amount)} of credit put on invoice <b>{(inv && inv.invoice_number) || p.accounting_invoice_id}</b> · {paymentSyncDisplay(p, inv)}</span>
                         {canAct && !inWave && <button onClick={function () { undoCreditPayment(p); }} disabled={busy} className="px-1.5 py-0.5 bg-rose-700 hover:bg-rose-600 text-white rounded text-[10px] font-bold disabled:opacity-50">Undo</button>}
                       </div>
                     );

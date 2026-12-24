@@ -63,6 +63,11 @@ function setup({ row = draft, write = true, confirm = true, accept = true, respo
     }
   };
   const api = async (url, init) => {
+    if (url === endpoint + '?confirmed_order_id=' + row.order_id) {
+      assert.equal(init.body, undefined);
+      assert.equal(init.cache, 'no-store');
+      return Response.json({ ok: true, draft: { ...row, status:'confirmed', invoice_id:'posted', already_confirmed:true } });
+    }
     // Ask Max has its own route. It is never part of saving or confirming.
     if (url === endpoint + '/ask') {
       asks.push(JSON.parse(init.body));
@@ -474,6 +479,48 @@ test('cancelling the prompt preserves unsaved edits and sends nothing', async ()
   assert.equal(h.reloads(), 0);
 });
 
+test('lost confirmation is checked without a second write, and retains unsaved text for review', async () => {
+  for (const retry of [true,false]) {
+    const h = setup({ row: ready, response: () => {
+      if (!retry) throw Error('lost response');
+      return Response.json({ ok:true, draft:{ ...ready, status:'confirmed', invoice_id:'posted', already_confirmed:true } });
+    } });
+    const editor = await h.open('Edit draft');
+    editor.control('Unit price').onChange({target:{value:'31'}});
+    await h.render().button('Confirm invoice').onClick();
+    if (!retry) {
+      const props=h.render().component('PreloadInvoicePanel');
+      props.onData({ ...props.data,drafts:[] });
+      await h.render().button('Check confirmed invoice').onClick();
+    }
+    const shown=h.render();
+    assert.match(shown.content,/already confirmed/);
+    assert.equal(shown.control('Unit price').value,'31');
+    assert.ok(!shown.button('Confirm invoice') && !shown.button('Save draft'));
+    assert.equal(h.calls.length,1);
+    shown.button('Open confirmed invoice').onClick();
+    assert.equal(h.reloads(),1);
+  }
+});
+test('a newer draft preserves independent changes and requires a choice for conflicts before posting', async () => {
+  for (const [choice,price] of [['Combine and review','31'],['Keep mine for conflicts','31'],['Use saved for conflicts','49']]) {
+    const h=setup({row:ready});
+    const editor=await h.open('Edit draft');
+    editor.control('Unit price').onChange({target:{value:'31'}});
+    const props=editor.component('PreloadInvoicePanel');
+    props.onData({...props.data,drafts:[{...ready,revision:4,header:{...ready.header,notes:'Other person'},
+      items:choice==='Combine and review'?ready.items:[{...ready.items[0],unit_price:'49'}]}]});
+    const stale=h.render();
+    assert.ok(!stale.button('Save draft'));
+    stale.button(choice).onClick();
+    assert.equal(h.calls.length,0);
+    assert.equal(h.render().control('Unit price').value,price);
+    await h.render().button('Save draft').onClick();
+    assert.equal(h.calls[0].revision,4);
+    assert.equal(h.calls[0].header.notes,'Other person');
+    assert.equal(h.calls[0].items[0].unit_price,price);
+  }
+});
 test('view-only, blocked and stale drafts cannot be saved or confirmed', async () => {
   for (const opts of [{ write: false, confirm: false }, { row: { ...review, blocked_reason: 'Unavailable order' } }]) {
     const h = setup(opts);

@@ -56,14 +56,14 @@ test('reopening a Preload invoice never marks it as waiting for Wave', () => {
 test('the history names every field the recording keeps', () => {
   const { invoiceHistoryEntry } = require('../src/lib/invoice-history');
   const invoice = invoiceHistoryEntry({ action: 'invoice_update', at: '2026-12-19T15:00:00Z', actor_name: 'Staff',
-    details: { before: { po_so_number: 'PO 1' }, after: { po_so_number: 'PO 2' } } });
+    details: { before: { po_so_number: 'PO 1' }, after: { po_so_number: 'PO 2' } } }, new Map(), true);
   assert.deepEqual(invoice.changes, [{ field: 'PO / SO number', before: 'PO 1', after: 'PO 2' }]);
   const terms = invoiceHistoryEntry({ action: 'invoice_terms_update', at: '2026-12-19T15:00:00Z', actor_name: 'Staff',
-    details: { before: { basis: 'EXW', embedded_transport: 0 }, after: { basis: 'CNF', embedded_transport: 120 } } });
+    details: { before: { basis: 'EXW', embedded_transport: 0 }, after: { basis: 'CNF', embedded_transport: 120 } } }, new Map(), true);
   assert.deepEqual(terms.changes, [{ field: 'Price basis', before: 'EXW', after: 'CNF' },
     { field: 'Shipping inside the price', before: '$0.00', after: '$120.00' }]);
   const line = invoiceHistoryEntry({ action: 'invoice_item_update', at: '2026-12-19T15:00:00Z', actor_name: 'Staff',
-    details: { before: { sort_order: 0 }, after: { sort_order: 1 } } });
+    details: { before: { sort_order: 0 }, after: { sort_order: 1 } } }, new Map(), true);
   assert.deepEqual(line.changes, [{ field: 'Line 2 · Position', before: 1, after: 2 }]);
 });
 

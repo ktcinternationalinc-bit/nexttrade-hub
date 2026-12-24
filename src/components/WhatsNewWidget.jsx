@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJE', date: '2026-12-24', label: 'Check a confirmation, compare draft changes and see combined activity', items: [
+    'If a confirmation reply is lost, check whether the invoice was posted. If someone saved a newer draft, compare changes and review them before saving.',
+    'Invoice history hides prices, costs and notes from people with audit access alone. Payments for Hub-only invoices are marked Hub only.',
+    'Cash reports use the original bill or invoice category when the payment can be traced reliably. Payroll stays restricted.',
+    'Team Activity and Ask the Hub now use the same daily activity totals as Login History, including time across multiple sessions.',
+  ] },
   { version: 'v55.83-AJD', date: '2026-12-24', label: 'Open a bill from a shipping cost difference', items: [
     'Click a yellow shipping cost warning in My work feed to open the matching bill. If several bills match, choose one by number. If there is no bill to open, you can check the order.',
     'Back to your work feed takes you to the same difference. If the figures are unchanged, enter your reason and save to mark it seen.',

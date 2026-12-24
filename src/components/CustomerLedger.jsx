@@ -13,6 +13,7 @@ import { isArEligible } from '../lib/ar-eligibility';
 import { canViewCustomerAr, canViewInvoices, canViewArInvoiceBalances } from '../lib/bank-permissions';
 import { canSeeInsight } from '../lib/accounting-access'; // Max 9 Dec — the summary TOTALS need Managerial accounting insight
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, canWriteToWaveBusiness } from '../lib/wave-business';
+import { paymentSyncDisplay, paymentSyncSummary } from '../lib/payment-sync-display';
 import { isPaymentVoid as isPaymentVoidCanonical } from '../lib/payment-matching';
 import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
 import { floorDateFor, labelForWindow, isWithinWindow } from '../lib/visibility-window';
@@ -25,6 +26,12 @@ function money(v, cur) { return (cur || 'USD') + ' ' + num(v).toLocaleString('en
 // as LIVE here while the dashboard/BankReview excluded it. Delegate to the canonical helper (adds
 // sync_status) and keep the legacy field checks so nothing that was excluded before regresses.
 function isPaymentVoid(p) { return isPaymentVoidCanonical(p) || (p && (p.is_void === true || p.void === true || p.status === 'void')); }
+function PaymentSyncBadge({ payment, invoice }) {
+  var label = paymentSyncDisplay(payment, invoice);
+  var tone = label === 'Synced to Wave' ? 'bg-emerald-200 text-emerald-950'
+    : label === 'Hub only' ? 'bg-slate-200 text-slate-950' : 'bg-amber-200 text-amber-950';
+  return <span className={'px-1 rounded text-[10px] font-bold ' + tone}>{label}{payment.wave_payment_id ? ' · ' + payment.wave_payment_id : ''}</span>;
+}
 function isDraftInv(inv) { return inv && inv.wave_status === 'DRAFT'; }
 function isDeadInv(inv) { var rs = inv && inv.record_status; return rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted'; }
 function statusLabel(inv) {
@@ -210,7 +217,7 @@ function CustomerStatement(props) {
     payments.forEach(function (p) {
       if (!invIds[p.accounting_invoice_id]) return;
       if (isPaymentVoid(p)) return;
-      if (pendingSyncOnly && p.sync_status !== 'pending_wave_sync') return;
+      if (pendingSyncOnly && paymentSyncDisplay(p, invIds[p.accounting_invoice_id]) !== 'Pending Wave sync') return;
       // v55.83-KD — employees: only payments within the permitted window (matches the rest of the screen).
       var pd = p.payment_date || (invIds[p.accounting_invoice_id] && invIds[p.accounting_invoice_id].invoice_date);
       if (!isWithinWindow(pd, ledgerFloor)) return;
@@ -405,7 +412,7 @@ function CustomerStatement(props) {
                     var settledRow = !dead && !draft && bal > 0.005 && isInvoiceSettled(i); if (settledRow) { bal = 0; } // balance 0 as per settlement
                     var hp = hubPaid(i.id);
                     var rowPays = payByInv[i.id] || [];
-                    var sync = rowPays.length ? (rowPays.every(function (p) { return p.sync_status === 'synced'; }) ? 'synced' : 'pending') : '—';
+                    var sync = paymentSyncSummary(rowPays, i);
                     return (
                       <React.Fragment key={i.id}>
                         <tr className={'border-b border-slate-800 ' + (dead ? 'opacity-50' : draft ? 'bg-slate-800/40' : 'hover:bg-slate-800/40') + ' cursor-pointer'} onClick={function () { toggle(i.id); }}>
@@ -433,7 +440,7 @@ function CustomerStatement(props) {
                                   <span>{p.payment_date || '—'}</span>
                                   <span className="font-bold">{money(p.amount, i.currency)}</span>
                                   <span>{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual' : p.source === 'customer_credit' ? 'Customer credit' : (p.source || '—')}</span>
-                                  <span className={'px-1 rounded text-[10px] font-bold ' + (p.sync_status === 'synced' ? 'bg-emerald-200 text-emerald-950' : 'bg-amber-200 text-amber-950')}>{p.sync_status || 'pending_wave_sync'}{p.wave_payment_id ? ' · ' + p.wave_payment_id : ''}</span>
+                                  <PaymentSyncBadge payment={p} invoice={i} />
                                   {p.notes ? <span className="opacity-70">{p.notes}</span> : null}
                                 </div>;
                               })}
@@ -464,11 +471,11 @@ function CustomerStatement(props) {
                       <td className="px-2 py-1.5 text-slate-300">{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : p.source === 'customer_credit' ? 'Customer credit (from an earlier overpayment)' : (p.source || '—')}</td>
                       <td className="px-2 py-1.5 text-slate-400">{row.inv ? row.inv.invoice_number : '—'}</td>
                       <td className="px-2 py-1.5 text-slate-400">{p.bank_transaction_id ? 'bank txn' : (p.payment_match_id ? 'match' : '—')}</td>
-                      <td className="px-2 py-1.5"><span className={'px-1 rounded text-[10px] font-bold ' + (p.sync_status === 'synced' ? 'bg-emerald-200 text-emerald-950' : 'bg-amber-200 text-amber-950')}>{p.sync_status || 'pending_wave_sync'}{p.wave_payment_id ? ' · ' + p.wave_payment_id : ''}</span></td>
+                      <td className="px-2 py-1.5"><PaymentSyncBadge payment={p} invoice={row.inv} /></td>
                       <td className="px-2 py-1.5 text-slate-400">{p.notes || ''}</td>
                     </tr>;
                   })}
-                  {paymentHistory.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-slate-500">No payments recorded for this customer in {currency}.</td></tr>}
+                  {paymentHistory.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-slate-500">{pendingSyncOnly ? 'No payments pending Wave sync' : 'No payments recorded'} for this customer in {currency}.</td></tr>}
                 </tbody>
               </table>
             </div>

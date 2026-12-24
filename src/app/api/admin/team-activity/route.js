@@ -6,8 +6,8 @@
 //   POST { action: 'report', person_id, from, to }             → in/out per day + Hub actions + NT warehouse actions, one timeline
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
-import { activityAccess, peopleForViewer, cleanRange, workdays, loadHubActions, fetchWarehouseActivity, timeline, nyDay } from '../../../../lib/team-activity-server';
-import { teamNow } from '../../../../lib/team-now'; // new Home: Team right now (super admin only)
+import { activityAccess, peopleForViewer, cleanRange, loadHubActions, fetchWarehouseActivity, timeline, nyDay } from '../../../../lib/team-activity-server';
+import { teamAttendance } from '../../../../lib/team-attendance';
 
 export var dynamic = 'force-dynamic';
 var API_BUILD_MARKER = 'team-activity-v1';
@@ -29,7 +29,7 @@ export async function POST(req) {
   var viewer = users.find(function (u) { return String(u.id).toLowerCase() === String(who.userId).toLowerCase(); }) || null;
   var action = body.action || 'people';
 
-  // New Home "Team right now" (Max 8 Dec 2026): super admin only — who is in today, idle or gone, from today's sign-in sessions.
+  // Old Home clients use this shape. The current Home uses the same presence RPC.
   if (action === 'now') {
     var gNow = activityAccess(users, viewer, null);
     if (!gNow.ok) { return answer({ ok: false, error: gNow.error }, gNow.status); }
@@ -37,9 +37,18 @@ export async function POST(req) {
     var nowIso = new Date().toISOString();
     var todayNy = nyDay(nowIso);
     var nRes;
-    try { nRes = await db.from('user_sessions').select('user_id, login_at, logout_at, last_seen, last_active').eq('date', todayNy).limit(2000); } catch (eN) { nRes = { error: eN }; }
+    try { nRes = await db.rpc('session_activity_presence'); } catch (eN) { nRes = { error: eN }; }
     if (!nRes || nRes.error) { return answer({ ok: false, error: 'Today\'s sign-ins could not be read right now — nothing was shown.' }, 503); }
-    return answer({ ok: true, marker: API_BUILD_MARKER, day: todayNy, people: teamNow(peopleForViewer(users, viewer), nRes.data || [], nowIso) });
+    var states = ['active', 'idle', 'signed_out'];
+    var people = peopleForViewer(users, viewer).map(function (p) {
+      var row = nRes.data.find(function (s) { return s.id === p.id; });
+      var rank = states.indexOf(row && row.status);
+      if (rank < 0) { return null; }
+      return { id: p.id, name: p.name, status: ['in', 'idle', 'left'][rank], label: ['IN NOW', 'IDLE', 'LOGGED OUT'][rank], minutes: null };
+    }).filter(Boolean);
+    var ranks = ['in','idle','left'];
+    people.sort(function (a,b) { return ranks.indexOf(a.status) - ranks.indexOf(b.status); });
+    return answer({ ok: true, marker: API_BUILD_MARKER, day: todayNy, people: people });
   }
 
   if (action === 'people') {
@@ -55,18 +64,16 @@ export async function POST(req) {
   var range = cleanRange(body.from, body.to, nyDay(new Date().toISOString()));
   if (range.error) { return answer({ ok: false, error: range.error }, 400); }
 
-  var sesRes; var sessionsProblem = null;
+  var days = []; var sessionsProblem = null;
   try {
-    sesRes = await db.from('user_sessions').select('id, date, login_at, logout_at, last_seen, last_active, logout_reason')
-      .eq('user_id', person.id).gte('date', range.from).lte('date', range.to).order('login_at', { ascending: true }).limit(2000);
-    if (sesRes && sesRes.error) { sessionsProblem = 'Sign-in records could not be read: ' + (sesRes.error.message || 'error'); }
-  } catch (eS) { sessionsProblem = 'Sign-in records could not be read.'; }
-  var days = workdays((sesRes && sesRes.data) || []);
+    days = await teamAttendance(db, users, viewer, person.id, range);
+  } catch (eS) { sessionsProblem = 'Combined attendance is unavailable. Refresh to retry. Recorded work is shown separately.'; }
 
   var hub = await loadHubActions(db, person.id, range, { superAdmin: access.superAdmin });
   var wh = await fetchWarehouseActivity(process.env, person.email, range);
 
-  var totalMin = 0; days.forEach(function (d) { totalMin += d.minutes; });
+  var totalSeconds = days.reduce(function (n,d) { return n + (d.logged_seconds || 0); }, 0);
+  var totalMin = sessionsProblem || (days.length && !days.some(function (d) { return d.logged_seconds != null; })) ? null : totalSeconds / 60;
   return answer({
     ok: true, marker: API_BUILD_MARKER,
     person: { id: person.id, name: String(person.name || '').trim(), role: person.role || '' },

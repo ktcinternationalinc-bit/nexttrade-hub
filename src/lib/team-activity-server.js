@@ -7,10 +7,7 @@
 //   • super admin → every active team member;
 //   • anyone else → only the active people UNDER them in users.reports_to (direct and below, any depth), never themselves;
 //   • a person with nobody under them is not a manager → refused.
-// IN / OUT: user_sessions (written at Clock In on the sign-in page; logout_at at Log out = "manual", or when the Hub signs an idle
-// person out = "auto_timeout"). A session with no sign-out shows the last moment the Hub saw them (last_seen / last_active), marked
-// "no sign-out". Hours per day = the union of that day's sessions (two tabs open at once count once), each session capped at 16h;
-// a session the Hub closed for idleness ends at the person's last activity, not at the moment the Hub noticed.
+// IN / OUT: team-attendance.js reads combined totals and per-device clock events.
 // WORK: what the Hub already records per person (audit_log, hub_audit_log, vendor_bill_events, customer_history, NT invoice/cost
 // events, daily_log entries). Only WHAT was done and WHEN, never money figures or old/new values.
 // NT WAREHOUSE: read from the warehouse's /api/hub-feed/activity address (same token and address rules as the other warehouse feeds),
@@ -316,8 +313,9 @@ export function timeline(days, hubEvents, whEvents) {
   var all = [];
   (days || []).forEach(function (d) {
     d.sessions.forEach(function (s) {
-      all.push({ at: s.in_at, source: 'Clock', area: 'in', text: 'Clocked in (signed in)' });
-      if (s.out_at) { all.push({ at: s.out_at, source: 'Clock', area: 'out', text: s.out_kind === 'signed_out' ? 'Signed out' : s.out_kind === 'timed_out' ? 'Signed out by the Hub (idle)' : 'Last seen — no sign-out' }); }
+      var prefix = s.source ? s.source + ' session · ' : '';
+      if (s.in_at) { all.push({ at: s.in_at, source: 'Clock', area: 'in', text: prefix + 'Clocked in (signed in)' }); }
+      if (s.out_at) { all.push({ at: s.out_at, source: 'Clock', area: 'out', text: prefix + (s.out_kind === 'signed_out' ? 'Signed out' : s.out_kind === 'timed_out' ? 'Session ended for inactivity' : 'Last seen — no sign-out') }); }
     });
   });
   (hubEvents || []).forEach(function (e) { all.push(e); });

@@ -16,7 +16,9 @@ ok(/ADD COLUMN IF NOT EXISTS wave_invoice_id/.test(sql)&&/wave_customer_id/.test
 ok(/INSERT INTO accounting_invoice_payments/.test(sql)&&/FROM payment_matches pm/.test(sql)&&/NOT EXISTS/.test(sql),'SQL backfills payment rows from matches (dedup-guarded)');
 ok(/UPDATE accounting_invoices ai SET/.test(sql)&&/wave_imported_paid/.test(sql),'SQL reconciles balances (preserves wave_imported_paid)');
 
-ok(/sync_status === 'failed'/.test(ar)&&/pending Wave sync/.test(ar),'AR History shows failed + pending sync states');
+ok(ar.includes("paymentSyncDisplay(p, invoiceById.get(p.accounting_invoice_id))") &&
+  ar.includes("sync === 'failed' || sync === 'sync failed'") && ar.includes("sync === 'Pending Wave sync'"),
+  'AR History shows failed + pending sync states using the payment and its own invoice');
 ok(/>v55\.83-[A-Z]+</.test(p('src/app/page.jsx')),'page has version stamp');
 ok(/version: 'v55\.83-AY'/.test(p('src/components/WhatsNewWidget.jsx')),'WhatsNew AY');
 console.log('\nv55.83-AY payment->wave sync: '+pass+' passed, '+fail+' failed');

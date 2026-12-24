@@ -14,13 +14,102 @@ const cents = r => Math.round(Number(r.amount_abs) * 100);
 const txn = l => l.wave_transaction_id || l.transaction_ref;
 const dc = l => Number(l.debit_minor || 0) - Number(l.credit_minor || 0);
 
-// Invoices create a receivable, not cash. Use the settlement side at payment time.
-// Leave direct sales, their refunds, fees and the accountant's other P&L entries intact.
-export function archiveCash(lines) {
-  const journals = new Map();
+
+const isMoney = l => ['Cash and Bank', 'Credit Card', 'Money in Transit'].includes(l.account_type) ||
+  /\bWave Payments\b/i.test(l.other_accounts || '');
+const isPayroll = l => ['Payroll Expense','Due For Payroll'].includes(l.account_type) ||
+  [l.account_name,l.other_accounts,l.description,l.line_description,l.memo].some(v => PAYROLL_RE.test(v || ''));
+const clean = v => String(v ?? '').trim().toLowerCase();
+function documentKey(l) {
+  if (l.hub_follow || (l.account_type !== AP && l.account_type !== AR)) return null;
+  const bill = l.account_type === AP;
+  const no = clean(bill ? l.bill_number : l.invoice_number);
+  const party = clean(bill ? l.vendor : l.customer);
+  return no && party ? JSON.stringify([l.account_type, no, party]) : null;
+}
+
+export function hasWaveSettlements(lines) {
+  const paid = new Set(lines.filter(isMoney).map(txn));
+  return lines.some(l => paid.has(txn(l)) && documentKey(l));
+}
+
+// Keep document evidence apart from posted money. A bill and its payment
+// have different transaction IDs and may fall in separate reporting years.
+// Never join by amount, contact alone, a guessed number or an invoice date.
+export function waveDocumentIndex(lines) {
+  const byTxn = new Map(), documents = new Map();
   for (const l of lines) {
     const id = txn(l);
     if (!id) continue;
+    if (!byTxn.has(id)) byTxn.set(id, []);
+    byTxn.get(id).push(l);
+  }
+  for (const journal of byTxn.values()) {
+    if (journal.some(isMoney)) continue;
+    const heads = journal.filter(l => l.account_type === AP || l.account_type === AR);
+    for (const head of heads) {
+      const key = documentKey(head);
+      if (!key) continue;
+      const bill = head.account_type === AP;
+      const categories = new Map();
+      let valid = heads.length === 1 && Number.isSafeInteger(dc(head)) && !!dc(head);
+      let sum = 0;
+      for (const part of journal) {
+        if (part === head || !dc(part)) continue;
+        const group = waveGroup(part), account = part.account_name;
+        const partNo = clean(bill ? part.bill_number : part.invoice_number);
+        const partParty = clean(bill ? part.vendor : part.customer);
+        const amount = dc(part);
+        if (!group || !clean(account) || part.account_group !== (bill ? 'Expense' : 'Income') ||
+            !Number.isSafeInteger(amount) || Math.sign(amount) !== -Math.sign(dc(head)) ||
+            (partNo && partNo !== clean(bill ? head.bill_number : head.invoice_number)) ||
+            (partParty && partParty !== clean(bill ? head.vendor : head.customer))) valid = false;
+        const k = JSON.stringify([group,account]);
+        const value = categories.get(k) || { group, account, amount: 0, uncategorized: false };
+        value.amount += Math.abs(amount);
+        if (/^Uncategorized/i.test(part.account_type || '')) value.uncategorized = true;
+        categories.set(k, value);
+        sum += amount;
+      }
+      const document = { date:day(head), payroll:journal.some(isPayroll), amount:Math.abs(dc(head)),
+        parts: valid && sum === -dc(head) ? Array.from(categories.values()) : [] };
+      if (!documents.has(key)) documents.set(key, []);
+      documents.get(key).push(document);
+    }
+  }
+  return documents;
+}
+
+function settlement(l, documents, sensitive) {
+  const key = documentKey(l);
+  const originals = (documents.get(key) || []).filter(d =>
+    !d.date || !day(l) || Math.abs(Date.parse(d.date) - Date.parse(day(l))) <= 366 * 86400000);
+  const doc = originals.length === 1 && originals[0];
+  const payroll = sensitive || originals.some(d => d.payroll);
+  const amount = Math.abs(dc(l));
+  const clear = doc && doc.parts.length && amount > 0 && amount <= doc.amount &&
+    !(Number(l.debit_minor) && Number(l.credit_minor));
+  if (!clear || (doc.parts.length > 1 && amount !== doc.amount)) {
+    // No allocation evidence for a partial split. Keep the full settlement
+    // once, and require payroll rights when the source cannot be established.
+    return { payroll, restricted: !clear && !l.hub_follow };
+  }
+  const parts = doc.parts.map(p => {
+    const line = doc.parts.length === 1 ? l : { ...l,
+      debit_minor: dc(l) > 0 ? p.amount : 0, credit_minor: dc(l) < 0 ? p.amount : 0 };
+    return { line, account:p.account, group:p.group, settlement:true, payroll, uncategorized:p.uncategorized };
+  });
+  return { parts, payroll };
+}
+
+// Invoices create a receivable, not cash. Use the settlement side at payment time.
+// Leave direct sales, their refunds, fees and the accountant's other P&L entries intact.
+export function archiveCash(lines, documents = waveDocumentIndex(lines)) {
+  const journals = new Map(), sensitive = new Set();
+  for (const l of lines) {
+    const id = txn(l);
+    if (!id) continue;
+    if (isPayroll(l)) sensitive.add(id);
     if (!journals.has(id)) journals.set(id, new Set());
     journals.get(id).add(l.account_type);
   }
@@ -33,6 +122,7 @@ export function archiveCash(lines) {
     const ar = l.account_type === AR;
     const ap = l.account_type === AP;
     const pre = l.account_type === PRE;
+    let payroll = sensitive.has(txn(l)) || isPayroll(l), restricted = false;
     let account = l.account_name;
     let group = waveGroup(l);
     if (ar || ap || pre) {
@@ -43,6 +133,12 @@ export function archiveCash(lines) {
       if (ar) {
         totals.collected += Number(l.credit_minor || 0);
         totals.reversed += Number(l.debit_minor || 0);
+      }
+      if (ap || ar) {
+        const resolved = settlement(l, documents, payroll);
+        if (resolved.parts) { rows.push(...resolved.parts); continue; }
+        payroll = resolved.payroll;
+        restricted = !!resolved.restricted;
       }
       account = ap ? 'Vendor bills paid' : pre ? 'Customer advances received' : dc(l) > 0 ? RETURNS : RECEIPTS;
       group = ap ? 'expense' : 'income';
@@ -56,7 +152,7 @@ export function archiveCash(lines) {
       }
     }
     rows.push({ line: l, account, group, settlement: ar || ap || pre,
-      payroll: l.account_type === 'Payroll Expense' || PAYROLL_RE.test(account),
+      payroll, restricted,
       uncategorized: /^Uncategorized/i.test(l.account_type || '') });
   }
   return { rows, totals };
@@ -117,7 +213,7 @@ export function bankCash(lines, accounts, categories) {
       const unknown = !kind || !c.label || /^uncategori[sz]ed/i.test(c.label);
       const account = unknown ? (group === 'income' ? 'Uncategorized Income' : 'Uncategorized Expense') : c.label;
       rows.push({ account, group, uncategorized: unknown, bank: amex && /\d{4}$/.test(r.card_owner || '') ? 'Amex ••' + r.card_owner.slice(-4) : accounts.labels[r.account_id] || 'Bank',
-        payroll: !!accounts.payroll[r.account_id] || PAYROLL_RE.test(account),
+        payroll: !!accounts.payroll[r.account_id] || PAYROLL_RE.test(account), restricted: !!r.waveRestricted,
         line: { posted_date: day(r), description: r.name || r.merchant_name, vendor: r.merchant_name,
           credit_minor: incoming ? p.minor : 0, debit_minor: incoming ? 0 : p.minor } });
     }
@@ -137,7 +233,7 @@ export function cashSummary(rows, source) {
     a.credit_minor += Number(r.line.credit_minor || 0);
     a.amount_minor += (r.group === 'income' || r.group === 'other_income' ? -1 : 1) * dc(r.line);
     if (r.uncategorized) a.uncategorized = true;
-    if (r.payroll) a.payroll = true;
+    if (r.payroll || r.restricted) a.payroll = true;
   }
   return Array.from(byAccount.values());
 }
@@ -148,7 +244,7 @@ export function cashDetails(result, source, accept, who) {
   const rows = [];
   for (const r of result.rows) {
     if (!accept(r)) continue;
-    if (!who.payroll && (r.payroll || PAYROLL_RE.test(r.line.other_accounts || ''))) { leftOut++; continue; }
+    if (!who.payroll && (r.payroll || r.restricted || PAYROLL_RE.test(r.line.other_accounts || ''))) { leftOut++; continue; }
     const l = ieLinesFromWave([r.line], banks)[0];
     l.account = r.account;
     l.source = source;

@@ -9,11 +9,14 @@ function nyToday() {
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()); } catch (e) { return new Date().toISOString().substring(0, 10); }
 }
 function shiftDay(iso, n) { var d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().substring(0, 10); }
-function hm(min) { var m = Math.max(0, Math.round(min || 0)); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; }
+function duration(seconds) {
+  if (seconds == null) return '—';
+  return Math.floor(seconds / 3600) + 'h ' + String(Math.floor(seconds / 60) % 60).padStart(2, '0') + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
+}
 function tm(iso) { if (!iso) return '—'; try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) { return iso; } }
 function dt(iso) { if (!iso) return ''; try { return new Date(iso).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return iso; } }
 function dayLabel(d) { try { return new Date(d + 'T12:00:00Z').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); } catch (e) { return d; } }
-var OUT_WORDS = { signed_out: 'signed out', timed_out: 'Hub signed them out (idle)', no_sign_out: 'no sign-out — last seen' };
+var OUT_WORDS = { signed_out: 'signed out', timed_out: 'idle timeout', unknown: 'unavailable', open: 'still signed in', continues: 'continues overnight' };
 var SOURCE_STYLE = { Clock: 'bg-emerald-100 text-emerald-800', Hub: 'bg-blue-100 text-blue-800', 'NT warehouse': 'bg-amber-100 text-amber-900' };
 
 export default function TeamActivityPanel() {
@@ -99,8 +102,8 @@ export default function TeamActivityPanel() {
       {report && !loading && (
         <div>
           <div className="flex flex-wrap gap-2 mb-3">
-            <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">Days signed in</div><div className="text-lg font-bold">{report.days.length}</div></div>
-            <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">Hours signed in</div><div className="text-lg font-bold">{hm(report.total_minutes)}</div></div>
+            <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">Days signed in</div><div className="text-lg font-bold">{report.sessions_problem ? '—' : report.days.length}</div></div>
+            <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">Time signed in</div><div className="text-lg font-bold">{duration(report.total_minutes == null ? null : Math.round(report.total_minutes * 60))}</div></div>
             <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">Hub actions</div><div className="text-lg font-bold">{report.hub.count}</div></div>
             <div className="border border-slate-200 rounded-lg px-3 py-2"><div className="text-[10px] text-slate-500">NT warehouse actions</div><div className="text-lg font-bold">{report.warehouse.ok ? report.warehouse.count : '—'}</div></div>
           </div>
@@ -122,24 +125,28 @@ export default function TeamActivityPanel() {
           )}
 
           <div className="text-xs font-bold text-slate-700 mb-1">Clock in / clock out</div>
-          <div className="text-[10px] text-slate-500 mb-1">Times in your time zone{tz ? ' (' + tz + ')' : ''}. Days are New York dates, like the rest of the Hub. Hours count overlapping sign-ins once, each sign-in capped at 16h; when the Hub signed someone out for being idle, hours stop at their last activity.</div>
+          <div className="text-xs text-slate-600 mb-1">Times in your time zone{tz ? ' (' + tz + ')' : ''}. New York dates. Hub and Warehouse time counts once. Idle begins after 5 minutes without activity. Only a timeout of the last open session counts as an idle logout.</div>
+          {report.days.some(d => d.legacy) && <div className="text-xs text-amber-800 mb-1">Older sign-in times are estimates when available. Active and idle time were not measured on those days.</div>}
           <div className="overflow-x-auto mb-4">
             <table className="w-full text-xs border border-slate-200">
               <thead className="bg-slate-100 text-slate-600"><tr>
-                <th className="text-left px-2 py-1">Day</th><th className="text-left px-2 py-1">Clocked in</th><th className="text-left px-2 py-1">Clocked out</th><th className="text-right px-2 py-1">Hours</th><th className="text-left px-2 py-1">Sign-ins</th>
+                <th className="text-left px-2 py-1">Day</th><th className="text-left px-2 py-1">Clocked in</th><th className="text-left px-2 py-1">Clocked out</th><th className="text-right px-2 py-1">Logged in</th><th className="text-right px-2 py-1">Active</th><th className="text-right px-2 py-1">Idle</th><th className="text-right px-2 py-1">Idle logouts</th><th className="text-left px-2 py-1">Sessions</th>
               </tr></thead>
               <tbody>
-                {report.days.length === 0 && <tr><td colSpan={5} className="px-2 py-2 text-slate-500">No sign-ins in these days.</td></tr>}
+                {report.days.length === 0 && <tr><td colSpan={8} className="px-2 py-2 text-slate-500">{report.sessions_problem ? 'Attendance unavailable.' : 'No sign-ins in these days.'}</td></tr>}
                 {report.days.map(function (d) {
                   return (
                     <tr key={d.date} className="border-t border-slate-100 align-top">
                       <td className="px-2 py-1 font-semibold whitespace-nowrap">{dayLabel(d.date)}</td>
-                      <td className="px-2 py-1 whitespace-nowrap">{tm(d.first_in)}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">{d.overnight ? 'Already signed in' : tm(d.first_in)}</td>
                       <td className="px-2 py-1 whitespace-nowrap">{d.last_out ? tm(d.last_out) : '—'}{d.last_out_kind && d.last_out_kind !== 'signed_out' ? <span className="text-[10px] text-amber-700 ml-1">({OUT_WORDS[d.last_out_kind]})</span> : null}</td>
-                      <td className="px-2 py-1 text-right font-semibold whitespace-nowrap">{hm(d.minutes)}</td>
+                      <td className="px-2 py-1 text-right font-semibold whitespace-nowrap">{d.legacy && d.logged_seconds != null ? '≈ ' : ''}{duration(d.logged_seconds)}</td>
+                      <td className="px-2 py-1 text-right whitespace-nowrap">{d.legacy ? 'Unmeasured' : duration(d.active_seconds)}</td>
+                      <td className="px-2 py-1 text-right whitespace-nowrap">{d.legacy ? 'Unmeasured' : duration(d.idle_seconds)}</td>
+                      <td className="px-2 py-1 text-right">{d.idle_logouts ?? '—'}</td>
                       <td className="px-2 py-1 text-[10px] text-slate-600">
                         {d.sessions.map(function (s, i) {
-                          return <div key={s.id || i}>{tm(s.in_at)} → {s.out_at ? tm(s.out_at) : '?'} <span className="text-slate-400">({OUT_WORDS[s.out_kind]}{s.idle_from ? ', last active ' + tm(s.idle_from) + ' — idle time not counted' : ''}{s.capped ? ', capped at 16h' : ''})</span></div>;
+                          return <div key={i}>{s.source} · {s.in_at ? tm(s.in_at) : 'Overnight'} → {s.out_at ? tm(s.out_at) : ''} <span className="text-slate-600">({OUT_WORDS[s.out_kind]})</span></div>;
                         })}
                       </td>
                     </tr>

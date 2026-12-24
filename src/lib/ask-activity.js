@@ -7,7 +7,8 @@
 // log). Who may see whom is decided here on the server from the verified signed-in person: the super admin sees everyone; a manager
 // sees only the people under them (never themselves); anyone else is told plainly that it is not open to them. Read-only.
 // Server-only. SWC-safe: var + string concatenation.
-import { activityAccess, workdays, loadHubActions, nyDay } from './team-activity-server';
+import { activityAccess, loadHubActions, nyDay } from './team-activity-server';
+import { teamAttendance } from './team-attendance';
 
 export var ACTIVITY_DAYS = 7;
 export var MAX_PEOPLE = 3;
@@ -65,7 +66,7 @@ function weekday(day) {
   try { if (!NY_WEEKDAY) { NY_WEEKDAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' }); } return NY_WEEKDAY.format(new Date(day + 'T12:00:00Z')); }
   catch (e) { return ''; }
 }
-function hm(min) { var m = Math.max(0, Math.round(Number(min) || 0)); return Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+function duration(s) { return s == null ? 'unavailable' : Math.floor(s / 3600) + ' h ' + Math.floor(s / 60) % 60 + ' min' + (s % 60 ? ' ' + (s % 60) + ' sec' : ''); }
 
 // One person's days → plain lines for the assistant. Pure.
 export function personLines(person, days, events, dayList, problems) {
@@ -77,8 +78,13 @@ export function personLines(person, days, events, dayList, problems) {
     var c = clock[day]; var ev = (byDay[day] || []).slice().sort(function (a, b) { return Date.parse(a.at) - Date.parse(b.at); });
     var head = day + ' (' + weekday(day) + '): ';
     if (c) {
-      head += 'first sign-in ' + nyTime(c.first_in) + ', ' + (c.last_out ? 'last ' + (c.last_out_kind === 'signed_out' ? 'signed out ' : c.last_out_kind === 'timed_out' ? 'signed out by the Hub (idle) ' : 'seen (no sign-out) ') + nyTime(c.last_out) : 'still signed in') + ', ' + hm(c.minutes) + ' on the Hub';
-    } else { head += 'no sign-in recorded'; }
+      head += c.overnight ? 'already signed in' : c.first_in ? 'first sign-in ' + nyTime(c.first_in) : 'sign-in time unavailable';
+      head += ', ' + (c.last_out ? (c.last_out_kind === 'timed_out' ? 'last idle sign-out ' : 'last signed out ') + nyTime(c.last_out)
+        : c.last_out_kind === 'open' ? 'still signed in' : c.last_out_kind === 'continues' ? 'continues overnight' : 'sign-out time unavailable');
+      head += c.legacy ? ', older login estimate ' + duration(c.logged_seconds) + ', active and idle time unmeasured'
+        : ', ' + duration(c.logged_seconds) + ' signed in across Hub and Warehouse, active ' + duration(c.active_seconds) + ', idle ' + duration(c.idle_seconds);
+      head += ', idle logouts ' + (c.idle_logouts == null ? 'unavailable' : c.idle_logouts);
+    } else { head += problems && problems.indexOf('attendance') >= 0 ? 'attendance unavailable' : 'no sign-in recorded'; }
     head += ev.length ? '; ' + ev.length + ' recorded action' + (ev.length === 1 ? '' : 's') + ':' : '; no recorded actions.';
     lines.push(head);
     ev.slice(0, MAX_LINES_PER_DAY).forEach(function (e) { lines.push('   ' + nyTime(e.at) + ' · ' + String(e.text || '').replace(/\s+/g, ' ').substring(0, 180)); });
@@ -118,14 +124,12 @@ export async function activityContext(db, askerId, texts, nowIso) {
     if (!gate.ok) { out.push('-- ' + String(p.name || '').trim() + ': NOT OPEN to this user — ' + gate.error + ' Say exactly that; give nothing about this person\'s activity.'); continue; }
     if (n.shared) { out.push('(Note: more than one team member is called "' + String(p.name).trim().split(/\s+/)[0] + '" — say which one you mean, or ask.)'); }
     var read = await withTimeout((async function (pid) {
-      var sesRes; var probs = [];
+      var days = []; var probs = [];
       try {
-        sesRes = await db.from('user_sessions').select('id, date, login_at, logout_at, last_seen, last_active, logout_reason')
-          .eq('user_id', pid).gte('date', range.from).lte('date', range.to).order('login_at', { ascending: true }).limit(500);
-        if (sesRes && sesRes.error) { probs.push('sign-ins'); }
-      } catch (eS) { probs.push('sign-ins'); }
+        days = await teamAttendance(db, users, viewer, pid, range, nowIso);
+      } catch (eS) { probs.push('attendance'); }
       var hub = await loadHubActions(db, pid, range, { superAdmin: gate.superAdmin });
-      return { days: workdays((sesRes && !sesRes.error && sesRes.data) || []), events: hub.events, problems: probs.concat(hub.problems) };
+      return { days: days, events: hub.events, problems: probs.concat(hub.problems) };
     })(String(p.id)), READ_TIMEOUT_MS, null);
     if (!read) { out.push('-- ' + String(p.name || '').trim() + ': the records could not be read in time — say so and suggest Admin → Team activity.'); continue; }
     out = out.concat(personLines(p, read.days, read.events, dayList, read.problems));

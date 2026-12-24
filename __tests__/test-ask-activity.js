@@ -43,7 +43,8 @@ function seed() {
   var yday = TA.nyDay(ydayIso);
   store = {
     users: USERS,
-    user_sessions: [{ id: 's1', user_id: SARAH, date: yday, login_at: new Date(now - 30 * 3600000).toISOString(), logout_at: new Date(now - 24 * 3600000).toISOString(), last_seen: null, last_active: new Date(now - 24 * 3600000).toISOString(), logout_reason: 'manual' }],
+    session_supervisor_summary_30: [{id:SARAH,days:[{date:yday,logged:21600,active:19080,idle:2520,timeouts:0}]}],
+    session_activity_log: [{ user_id: SARAH, source:'hub', date: yday, login_at: yday+'T13:00:00Z', logout_at: yday+'T19:00:00Z', logout_reason:'manual' }],
     audit_log: [{ id: 'a1', table_name: 'accounting_invoices', action: 'create', changed_by: SARAH, created_at: ydayIso, new_values: { invoice_number: 'INV-9001', total: 123456 } },
       { id: 'a2', table_name: 'accounting_customers', action: 'update', changed_by: SARAH, created_at: ydayIso, new_values: { customer_name: 'Made Up Paper Co' } }],
     hub_audit_log: [{ id: 'h1', at: ydayIso, created_at: ydayIso, actor_id: SARAH, action: 'wire_package_signoff_1', entity: 'wire_package', entity_id: 'w-1' }],
@@ -65,6 +66,7 @@ function q(table) {
     lt: function (c, v) { filters.push(function (r) { return String(r[c]) < String(v); }); return b; },
     in: function (c, vs) { filters.push(function (r) { return vs.indexOf(r[c]) >= 0; }); return b; },
     order: function () { return b; },
+    range: function () { return b; },
     limit: function (n) { lim = n; return b; },
     then: function (ok, ko) {
       reads.push(table);
@@ -75,7 +77,7 @@ function q(table) {
   };
   return b;
 }
-var db = { from: q };
+var db = { from: q, rpc: q };
 
 async function main() {
   console.log('1. who the question names');
@@ -96,7 +98,8 @@ async function main() {
   var d = seed();
   var ctx = await AA.activityContext(db, BOSS, ['What did Salma do yesterday? Did she validate any bills?']);
   check('the block is there with the person and the 7-day range', /TEAM ACTIVITY/.test(ctx) && /-- Salma Sample \(accountant\)/.test(ctx), ctx.slice(0, 400));
-  check('yesterday: first sign-in, last signed out, hours on the Hub', new RegExp(d.yday + ' \\([A-Za-z]+\\): first sign-in \\d{1,2}:\\d{2}\\s?[AP]M, last signed out \\d{1,2}:\\d{2}\\s?[AP]M, 6 h 0 min on the Hub').test(ctx), ctx);
+  check('yesterday: first sign-in, last signed out and combined hours', new RegExp(d.yday + ' \\([A-Za-z]+\\): first sign-in \\d{1,2}:\\d{2}\\s?[AP]M, last signed out \\d{1,2}:\\d{2}\\s?[AP]M, 6 h 0 min signed in across Hub and Warehouse, active 5 h 18 min, idle 0 h 42 min, idle logouts 0').test(ctx), ctx);
+  check('no old log read for measured days', !reads.includes('user_sessions'));
   check('the invoice she added is named', /Added invoice — INV-9001/.test(ctx));
   check('the customer she changed is named', /Changed customer — Made Up Paper Co/.test(ctx));
   check('the bill she validated is named by vendor + bill number', /Bill — validated — Sample Trucking ST-555/.test(ctx));
@@ -115,6 +118,7 @@ async function main() {
   seed();
   var st = await AA.activityContext(db, STAFF, ['What did Salma do yesterday?']);
   check('a staff member (nobody under them) → NOT OPEN, nothing read', /Salma Sample: NOT OPEN/.test(st) && !/INV-9001/.test(st) && reads.indexOf('audit_log') < 0);
+  check('denied viewer never reads combined time', !reads.includes('session_supervisor_summary_30') && !reads.includes('session_activity_log'));
   seed();
   check('no name in the question → nothing added', (await AA.activityContext(db, BOSS, ['How is cash today?'])) === '');
   check('no signed-in person → nothing', (await AA.activityContext(db, null, ['What did Salma do?'])) === '');

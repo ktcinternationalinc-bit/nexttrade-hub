@@ -3,7 +3,7 @@ import { createNoStoreClient as createClient } from '../../../../lib/no-store-db
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
-import { US_INVOICE_EDIT_PERMISSION, US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
+import { isScopedUsInvoice, US_INVOICE_EDIT_PERMISSION, US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { visibleDraft } from '../../../../lib/preload-draft-27';
 import { invoiceHistoryEntry } from '../../../../lib/invoice-history';
 
@@ -57,13 +57,15 @@ export async function GET(req) {
     const win = await windowFloorFor(db, ctx);
     if (win.error) return unavailable();
     let history = db.from('preload_invoice_history_1').select('id,at,actor_id,actor_name,action,details');
+    let scopedEditor = false;
     if (invoice) {
-      const result = await db.from('accounting_invoices').select('id,invoice_date,wave_business_id,currency')
+      const result = await db.from('accounting_invoices').select('id,invoice_date,wave_business_id,currency,record_status')
         .eq('id', invoice).maybeSingle();
       if (result.error) return unavailable();
       const row = result.data;
       if (!row || row.wave_business_id !== US_WAVE_BUSINESS_ID || row.currency === 'EGP' ||
           (win.floor && !(row.invoice_date >= win.floor))) return missing();
+      scopedEditor = has(US_INVOICE_EDIT_PERMISSION) && row.record_status === 'active' && isScopedUsInvoice(row);
       // Use the actual confirmed link, never a caller-provided order or a reused release number.
       const link = await db.from('preload_invoice_drafts_27').select('order_id')
         .eq('invoice_id', invoice).eq('status', 'confirmed').maybeSingle();
@@ -83,8 +85,12 @@ export async function GET(req) {
     const result = await history.order('id', { ascending: false }).limit(pageSize + 1);
     if (result.error || !Array.isArray(result.data)) return unavailable();
     const rows = result.data.slice(0, pageSize);
-    const names = await customerNames(db, rows);
-    return reply({ ok: true, events: rows.map(row => invoiceHistoryEntry(row, names)),
+    // An audit grant allows inspection of which fields changed, not their
+    // contents. Free text and reasons can contain quoted prices as well.
+    const amountsAllowed = ctx.isSuperAdmin === true || scopedEditor ||
+      ['invoices.create', 'invoices.edit', 'invoices.approve'].some(has);
+    const names = amountsAllowed ? await customerNames(db, rows) : new Map();
+    return reply({ ok: true, events: rows.map(row => invoiceHistoryEntry(row, names, amountsAllowed)),
       nextCursor: result.data.length > pageSize ? String(rows[pageSize - 1].id) : null });
   } catch {
     return unavailable();

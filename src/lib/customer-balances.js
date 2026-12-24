@@ -21,7 +21,7 @@ function day(x) { return String(x || '').substring(0, 10); }
 //   credits:  [{ id, accounting_customer_id, amount, status, source_transaction_id, created_at, wave_business_id }],
 //   unapplied:[{ id, accounting_customer_id, amount, status, bank_transaction_id, created_at, wave_business_id }],
 //   applications: (4 Dec 2026) credits put on an invoice = live payment rows with source 'customer_credit':
-//             [{ id, accounting_customer_id, accounting_invoice_id, invoice_number, amount, payment_date, bank_transaction_id, wave_business_id, in_wave }]
+//             [{ id, accounting_customer_id, accounting_invoice_id, invoice_number, amount, payment_date, bank_transaction_id, wave_business_id, in_wave, sync_label }]
 //             Already inside the invoice's amount_paid, so they are a HISTORY list only — never subtracted again.
 //   customerNames: { id: name }, business: the company id, floor: the person's history start (YYYY-MM-DD) or null,
 //   priv: privateScope() result ({ all, hidden: { account_id: true } }), accountOf: { bank_transaction_id: account_id },
@@ -85,7 +85,7 @@ export function customerBalances(input) {
     if (!inWindow(a.payment_date)) { skipped.outside_window++; return; }
     var v = cents(a.amount); if (!(v > 0)) { return; }
     var c = cust(a.accounting_customer_id);
-    c.applied.push({ payment_id: a.id, invoice_id: a.accounting_invoice_id, number: a.invoice_number || '', cents: v, date: day(a.payment_date), in_wave: a.in_wave === true });
+    c.applied.push({ payment_id: a.id, invoice_id: a.accounting_invoice_id, number: a.invoice_number || '', cents: v, date: day(a.payment_date), in_wave: a.in_wave === true, sync_label: a.sync_label || '' });
     c.applied_cents += v;
   });
   // an applied credit whose payment was voided on another screen: in neither the invoice nor the held amount — listed to restore

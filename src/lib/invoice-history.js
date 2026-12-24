@@ -43,7 +43,7 @@ function format(key, value, customers) {
   return value;
 }
 
-export function invoiceHistoryEntry(row, customers = new Map()) {
+export function invoiceHistoryEntry(row, customers = new Map(), showValues = false) {
   const detail = row.details || {};
   const before = detail.before || {}, after = detail.after || {};
   const changes = [];
@@ -51,7 +51,8 @@ export function invoiceHistoryEntry(row, customers = new Map()) {
     for (const [key, label] of Object.entries(names)) {
       const a = format(key,oldValues?.[key],customers);
       const b = format(key,newValues?.[key],customers);
-      if (a !== b) changes.push({ field: prefix + label, before: a, after: b });
+      if (a !== b) changes.push(showValues ? { field: prefix + label, before: a, after: b }
+        : { field: prefix + label, restricted: true });
     }
   }
   const isLine = row.action.startsWith('invoice_item_');
@@ -73,5 +74,5 @@ export function invoiceHistoryEntry(row, customers = new Map()) {
     if (before.approval_status === 'approved' && after.approval_status === 'internal_review') action = 'Invoice reopened';
   }
   const actor = row.actor_name || (row.actor_id ? 'Staff #' + row.actor_id.slice(-8) : 'No user recorded');
-  return { at:row.at, actor, action, changes, reason:typeof detail.reason === 'string' ? detail.reason : null };
+  return { at:row.at, actor, action, changes, reason:showValues && typeof detail.reason === 'string' ? detail.reason : null };
 }

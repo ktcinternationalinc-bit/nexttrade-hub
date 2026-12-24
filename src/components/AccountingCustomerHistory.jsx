@@ -2,7 +2,9 @@
 // summary, invoice history, payment history, proformas. Balance formula (locked):
 //   open = total_amount - wave_imported_paid - SUM(hub/plaid payment rows)
 // Wave imported paid is NEVER turned into payment rows -> no double-count.
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { paymentSyncDisplay } from '../lib/payment-sync-display';
+import { isHubPreload } from '../lib/wave-sync-eligibility';
 import RestrictedNotice from './RestrictedNotice';
 import InvoicePeek from './InvoicePeek'; // v55.83-QN (Max 15:49: "invoices should be clickable and editable")
 import { isArEligible } from '../lib/ar-eligibility';
@@ -40,6 +42,9 @@ export default function AccountingCustomerHistory(props) {
 
   var [customers, setCustomers] = useState([]);
   var [invoices, setInvoices] = useState([]);
+  var invoiceById = useMemo(function () {
+    return new Map(invoices.map(function (i) { return [i.id, i]; }));
+  }, [invoices]);
   var [payments, setPayments] = useState([]);
   var [proformas, setProformas] = useState([]);
   var [bankTxns, setBankTxns] = useState({});
@@ -303,7 +308,7 @@ export default function AccountingCustomerHistory(props) {
                       <td>{i.source === 'wave_import' ? <span className="text-[9px] bg-sky-700 text-white rounded px-1">Wave</span> : <span className="text-[9px] bg-emerald-700 text-white rounded px-1">Hub</span>}{i.is_historical ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1">hist</span> : null}</td>
                       <td>{i.invoice_date || ''}</td><td>{i.due_date || ''}</td><td>{settledRow ? <span className="px-1 rounded text-[10px] font-extrabold" style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>SETTLED</span> : (i.payment_status || '')}{i.record_status && i.record_status !== 'active' ? ' · ' + i.record_status : ''}</td>
                       <td className="text-right">{money(i.total_amount, showAmt)}</td><td className="text-right">{money(i.wave_imported_paid, showAmt)}</td><td className="text-right">{money(hub, showAmt)}</td>
-                      <td className="text-right font-bold">{money(bal, showAmt)}</td><td>{i.wave_sync_status || ''}</td>
+                      <td className="text-right font-bold">{money(bal, showAmt)}</td><td>{isHubPreload(i) && !i.wave_invoice_id && i.wave_sync_status !== 'synced' ? 'Hub only' : i.wave_sync_status || ''}</td>
                     </tr>;
                   })}</tbody>
                 </table></div>
@@ -317,12 +322,14 @@ export default function AccountingCustomerHistory(props) {
                     <thead><tr className="text-slate-400 text-left"><th className="py-1">Date</th><th>Bank description</th><th className="text-right">Amount</th><th>Source</th><th>Sync to Wave</th></tr></thead>
                     <tbody>{paymentsFor(selCust.id).filter(function (p) { return isWithinWindow(p.payment_date || (bankTxns[p.bank_transaction_id] && bankTxns[p.bank_transaction_id].posted_date), arFloor); }).map(function (p) {
                       var bt = p.bank_transaction_id ? bankTxns[p.bank_transaction_id] : null;
+                      var sync = paymentSyncDisplay(p, invoiceById.get(p.accounting_invoice_id));
+                      var failed = sync === 'failed' || sync === 'sync failed';
                       return <tr key={p.id} className="border-t border-slate-800">
                         <td className="py-1">{p.payment_date || (bt && bt.posted_date) || ''}</td>
                         <td>{bt && bt.name ? bt.name : (p.memo || '—')}</td>
                         <td className="text-right font-bold">{money(p.amount, showAmt)}</td>
                         <td>{p.source || ''}</td>
-                        <td>{p.sync_status === 'synced' ? <span className="text-emerald-400">synced</span> : p.sync_status === 'failed' ? <span className="text-rose-400" title={p.sync_error || ''}>failed</span> : <span className="text-amber-400">pending Wave sync</span>}</td>
+                        <td><span title={failed ? p.sync_error || '' : ''} className={sync === 'Synced to Wave' ? 'text-emerald-400' : failed ? 'text-rose-400' : sync === 'Pending Wave sync' ? 'text-amber-400' : 'text-slate-300'}>{sync}</span></td>
                       </tr>;
                     })}</tbody>
                   </table></div>}

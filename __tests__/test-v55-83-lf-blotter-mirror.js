@@ -15,6 +15,7 @@ function ok(label, cond, hint) {
 function rd(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); }
 function exists(p) { try { fs.accessSync(path.join(__dirname, '..', p)); return true; } catch (e) { return false; } }
 var br = rd('src/components/BankReviewTab.jsx');
+var sync = rd('src/lib/payment-sync-display.js');
 
 ok('1: migration adds bank_transactions.wave_transaction_id (+ index) so the mirror can read the Wave txn id',
   exists('sql/v55-83-LF-bank-txn-wave-id.sql') &&
@@ -27,17 +28,18 @@ ok('2: Classification cell shows the WAVE category + origin chip; "⇐ Wave" ONL
   /⇐ Wave/.test(br) &&
   />Hub</.test(br));
 ok('3: the Wave badge is SPLIT-AWARE — a matched deposit shows it syncs as a PAYMENT with the linked INV# + status (invoice resolved from match OR matched_invoice_id)',
-  /var isPayment = ms\.length > 0 \|\| !!t\.matched_invoice_id;/.test(br) &&
-  /var invId = ms\.length \? ms\[0\]\.invoice_id : t\.matched_invoice_id;/.test(br) &&
-  /var inv = invId \? acctInvoices\.find\(function \(iv\) \{ return iv\.id === invId; \}\) : null;/.test(br) &&
-  /'INV ' \+ \(inv\.invoice_number \|\| inv\.id\)/.test(br) &&
-  /\? '✓ Wave payment · ' : '⧖ Pending → Wave · '/.test(br));
+  br.includes("var ids = ms.length ? ms.map(function (m) { return m.invoice_id; }) : [t.matched_invoice_id];") &&
+  br.includes("depositSyncRows(paysByTxn[t.id] || [], ids, invoiceById)") &&
+  br.includes("var rows = syncRowsForDeposit(t)") && br.includes("var inv = row.invoice;") &&
+  br.includes("'INV ' + (inv.invoice_number || inv.id)") &&
+  br.includes("row.label + ' · ' + invTxt") && sync.includes("invoiceById.get(id)"));
 ok('4: "⇐ from Wave" means MIRRORED IN (wave_csv/wave_import) only — a Hub-picked Wave category is NOT labeled inbound (Codex LG)',
   /var fromWave = \(t\.category_source === 'wave_csv' \|\| t\.category_source === 'wave_import'\);/.test(br) &&
   /\(fromWave && cs === 'synced'\) \? '⇐ from Wave'/.test(br));
 ok('5: payment sync state reads the real payment rows (wave_payment_id / synced / manual_done), not just review status',
-  /var ps = \(paysByTxn\[t\.id\] \|\| \[\]\)\.filter\(function \(p\) \{ return !isPaymentVoid\(p\); \}\);/.test(br) &&
-  /var pushed = ps\.some\(function \(p\) \{ return p\.wave_payment_id \|\| p\.sync_status === 'synced' \|\| p\.sync_status === 'manual_done'; \}\);/.test(br));
+  sync.includes("if (isPaymentVoid(payment)) continue;") &&
+  sync.includes("payment.wave_payment_id || payment.sync_status === 'synced' || payment.sync_status === 'manual_done'") &&
+  sync.includes("if (isHubPreload(invoice)) return 'Hub only';"));
 ok('6: preflight-schema now checks bank_transactions.wave_transaction_id (Codex) so a missing migration is caught',
   /wave_transaction_id/.test(rd('src/app/api/wave/preflight-schema/route.js')) &&
   /'category_status', 'wave_transaction_id'\]/.test(rd('src/app/api/wave/preflight-schema/route.js')));

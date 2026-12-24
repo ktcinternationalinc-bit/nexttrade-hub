@@ -41,7 +41,8 @@ function sameCompanyWires(lines) {
   return paired;
 }
 
-export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) {
+export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, protectedIds = new Set()) {
+  const protectedBank = new Set();
   const removed = new Set(), skip = new Set(), buckets = new Map();
   const pairs = new Map(), reserved = new Set();
   const copies = pncStatementCopies(lines, id => mask({account_id:id}, accounts));
@@ -75,6 +76,7 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) 
     for (const a of options) {
       const diff = Math.abs(stamp(a) - stamp(b));
       if (diff > 4 || !Number.isFinite(diff)) continue;
+      if (protectedIds.has(txn(a))) protectedBank.add(b);
       if (!pairs.has(diff)) pairs.set(diff, []);
       pairs.get(diff).push([a,b]);
     }
@@ -108,7 +110,7 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) 
   }
   return {
     archive: archive.filter(a => !removed.has(txn(a))),
-    bank: lines.filter(b => !skip.has(b)),
+    bank: lines.filter(b => !skip.has(b)).map(b => protectedBank.has(b) ? { ...b, waveRestricted:true } : b),
     matched: matched.size, wires: wires.size / 2
   };
 }

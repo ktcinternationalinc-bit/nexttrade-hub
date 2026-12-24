@@ -128,19 +128,20 @@ async function run() {
       select: function () { return chain; },
       eq: function (c, v) { q._eq[c] = v; return chain; },
       gte: function () { return chain; }, lt: function () { return chain; }, lte: function () { return chain; },
-      order: function () { return chain; }, limit: function () { return chain; },
+      order: function () { return chain; }, limit: function () { return chain; }, range: function () { return chain; },
       then: function (res, rej) {
         dbCalls.push(q);
         var data = [];
         if (name === 'users') { data = users; }
-        if (name === 'user_sessions' && q._eq.user_id === REP) { data = [{ id: 's1', date: '2026-12-05', login_at: '2026-12-05T13:00:00Z', logout_at: '2026-12-05T21:00:00Z', logout_reason: 'manual' }]; }
+        if (name === 'session_supervisor_summary_30') { data = [{ id: q._eq.id, days: [{date:'2026-12-05',logged:28800,active:null,idle:null,timeouts:0}] }]; }
+        if (name === 'user_sessions' && q._eq.user_id === REP) { data = [{ user_id: REP, id: 's1', date: '2026-12-05', login_at: '2026-12-05T13:00:00Z', logout_at: '2026-12-05T21:00:00Z', logout_reason: 'manual' }]; }
         if (name === 'audit_log' && q._eq.changed_by === REP) { data = [{ table_name: 'tickets', action: 'INSERT', created_at: '2026-12-05T14:00:00Z', new_values: { ticket_number: 'T-9' } }]; }
         return Promise.resolve({ data: data, error: null }).then(res, rej);
       },
     };
     return chain;
   }
-  var fakeDb = { from: table };
+  var fakeDb = { from: table, rpc: table };
   var realLoad = Module._load;
   Module._load = function (request, parent, isMain) {
     if (/lib\/route-guards$/.test(request)) {
@@ -169,6 +170,7 @@ async function run() {
     var rep = await call({ action: 'report', person_id: REP, from: '2026-12-01', to: '2026-12-06' });
     check('manager → report of their report: 200', rep.status === 200 && rep.body.ok === true, rep.body);
     check('report has the day with 8h', rep.body.days && rep.body.days[0].minutes === 480, rep.body.days);
+    check('unmeasured day retains login estimate, never zero idle', rep.body.days[0].legacy && rep.body.days[0].idle_seconds === null);
     check('report has the Hub action and the in/out in one timeline', rep.body.timeline && rep.body.timeline.some(function (e) { return e.text === 'Added ticket — T-9'; }) && rep.body.timeline.some(function (e) { return e.source === 'Clock'; }), rep.body.timeline);
     check('warehouse not installed is reported, not hidden', rep.body.warehouse && rep.body.warehouse.ok === false && rep.body.warehouse.not_installed === true, rep.body.warehouse);
     check('every Hub read was filtered to that one person', dbCalls.filter(function (q) { return q._t !== 'users'; }).every(function (q) { return Object.keys(q._eq).length === 1 && q._eq[Object.keys(q._eq)[0]] === REP; }), dbCalls);

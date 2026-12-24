@@ -36,11 +36,12 @@ function Entry({ event }) {
           {event.changes.map((change, i) => (
             <div key={i} className="sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)] sm:gap-2">
               <dt className={'font-semibold text-slate-300' + (i === 0 ? ' sm:pt-4' : '')}>{change.field}</dt>
+              {change.restricted ? <dd className="text-slate-300">Values restricted</dd> :
               <dd className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 whitespace-pre-wrap">
                 <span className="text-slate-400"><span className={i ? 'sr-only' : 'block text-[10px] font-bold uppercase tracking-wide'}>Before </span>{valueText(change.before)}</span>
                 <span aria-hidden="true" className={'text-slate-500' + (i === 0 ? ' pt-4' : '')}>→</span>
                 <span className="text-slate-100"><span className={i ? 'sr-only' : 'block text-[10px] font-bold uppercase tracking-wide text-slate-400'}>After </span>{valueText(change.after)}</span>
-              </dd>
+              </dd>}
             </div>
           ))}
         </dl>

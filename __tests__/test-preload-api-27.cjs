@@ -14,6 +14,7 @@ let role=[],floor=null,actor='trusted',draft=row,feed=[{order_id:10,customer_nam
 const writes=[];
 let parts=[],writeError=null,warehouseReads=0,payersReady=false;
 const closedAsks=[];
+let previous=null, posted=null;
 const db={
   rpc:async (name,args)=>{
     if(name==='list_preload_invoices_27') return {data:[draft,{...draft,status:'confirmed',order_id:11}]};
@@ -27,6 +28,11 @@ const db={
     return {data:1};
   },
   from:table=>{
+    if(['preload_invoice_drafts_27','accounting_invoices'].includes(table)) {
+      let record=table==='preload_invoice_drafts_27'?previous:posted;
+      return {select(){return this},eq(key,value){if(record?.[key]!==value)record=null;return this},
+        maybeSingle:async()=>({data:record})};
+    }
     if(table==='pl_invoice_terms') return {select(){return this;},limit:async()=>payersReady?{data:[]}:{error:{code:'42703'}}};
     // Ask Max: a confirmed invoice closes its questions (best effort, after the posting).
     if(table==='preload_invoice_asks_1') return {update(v){closedAsks.push(v);return this},eq(){return this},is(){return this},select:async()=>({data:[]})};
@@ -85,6 +91,24 @@ const discount={description:'Discount',quantity:1,unit_price:'-3.50'};
   await post('confirm',400,{items:[{description:'Goods',quantity:1,unit_price:0.01},{...discount,quantity:0.5,unit_price:-0.01}]});
   await post('confirm',409,{revision:2});
   await post('confirm',404,{order_id:11});
+  const lookup=()=>GET(new Request('https://example.test/?confirmed_order_id=11'));
+  previous={...row,order_id:11,status:'confirmed',invoice_id:'bound',invoice_date:header.invoice_date};
+  posted={id:'bound',invoice_date:header.invoice_date,source:'hub_preload',currency:'USD',record_status:'active',
+    wave_business_id:require(lib+'business-of').US_WAVE_BUSINESS_ID,invoice_number:row.invoice_number,release_number:row.release_number};
+  const beforeReplay=writes.length;
+  const replay=await post('confirm',200,{order_id:11,items:[{unit_price:999}]});
+  assert.equal(replay.draft.already_confirmed,true);
+  assert.equal(replay.draft.invoice_id,'bound');
+  assert.equal(replay.draft.items,undefined);
+  assert.deepEqual(await (await lookup()).json(),replay);
+  const roles=role;role=['invoices.view'];assert.equal((await lookup()).status,403);role=roles;
+  floor='2026-12-17';assert.equal((await lookup()).status,404);floor=null;
+  for(const key of ['id','source','wave_business_id','currency','record_status','invoice_number','release_number']){
+    const value=posted[key];posted[key]='wrong';assert.equal((await lookup()).status,404);posted[key]=value;
+  }
+  assert.equal(writes.length,beforeReplay);
+  assert.equal(closedAsks.length,0);
+  previous=null;posted=null;
   floor='2026-12-01';await post('confirm',403,{header:{...header,invoice_date:'2026-11-30'}});floor=null;
   draft={...row};
   draft.blocked_reason='Customer changed';await post('confirm',409);delete draft.blocked_reason;

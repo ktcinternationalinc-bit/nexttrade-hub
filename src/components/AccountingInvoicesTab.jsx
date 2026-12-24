@@ -16,6 +16,7 @@ import { canViewInvoices, canCreateInvoice, canApproveInvoices, canMatchPayments
 import { roundMoney, isPaymentVoid } from '../lib/payment-matching';
 import { canDeleteInvoices, INVOICE_DELETE_DENIED } from '../lib/invoice-delete-access'; // v55.83-UM
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-UM — signed-in token on lifecycle calls
+import { recoverPreload } from '../lib/preload-recovery';
 import { applyReference, changeInvoiceField, referenceProblem, referenceRelease, watchReference } from '../lib/invoice-reference-ui-25';
 import { dbDelete } from '../lib/supabase';
 import { invoiceLifecycle, proformaLifecycle, archivePatch, voidPatch, restorePatch } from '../lib/record-lifecycle';
@@ -171,8 +172,9 @@ export default function AccountingInvoicesTab(props) {
   const hubOnly = !!preload || editing?.source === 'hub_preload';
   const staleDraft = !!preload && !preloadData?.drafts.some(row => row.order_id === preload.order_id &&
     row.revision === preload.revision && row.status === preload.status && !row.blocked_reason);
-  const canWriteDraft = !staleDraft && !preload?.blocked_reason && preloadData?.canWrite;
-  const canConfirmDraft = !staleDraft && !preload?.blocked_reason && preloadData?.canConfirm;
+  const [postedCheck, setPostedCheck] = useState(null);
+  const canWriteDraft = !postedCheck && !staleDraft && !preload?.blocked_reason && preloadData?.canWrite;
+  const canConfirmDraft = !postedCheck && !staleDraft && !preload?.blocked_reason && preloadData?.canConfirm;
   // Ask Max (optional): the question typed in the draft, and whether the Ask Max box is switched on for this person.
   const [askNote, setAskNote] = useState('');
   const [askReady, setAskReady] = useState(false);
@@ -200,8 +202,11 @@ export default function AccountingInvoicesTab(props) {
   function openPeekInvoice(id) { setPeekPf(null); setPeekInv(id); }
   function openPeekProforma(id) { setPeekInv(null); setPeekPf(id); }
 
+  const pendingView = useRef(null);
+  if (pendingView.current && (pendingView.current.viewer !== viewer || !preloadScope)) pendingView.current = null;
   async function load() {
     setLoading(true);
+    const requested = pendingView.current;
     // v55.83-JL — admin history-visibility floor. Apply at the QUERY (not fetch-then-hide) so older
     // rows never enter non-super-admin state. invoices floor on invoice_date, proformas on proforma_date.
     var _floor = null;
@@ -228,6 +233,14 @@ export default function AccountingInvoicesTab(props) {
       setRegisterUnavailable(failed);
       var invRows = failed ? [] : r[2].data;
       setInvoices(invRows);
+      if (requested && requested === pendingView.current) {
+        pendingView.current = null;
+        const invoice = invRows.find(i => i.id === requested.invoice_id && i.source === 'hub_preload' &&
+          i.invoice_number === requested.invoice_number && i.release_number === requested.release_number &&
+          i.wave_business_id === US_WAVE_BUSINESS_ID && i.record_status === 'active');
+        if (invoice) openView(invoice);
+        else toast.error('Could not open the verified invoice. Refresh Invoices and search for ' + requested.invoice_number + '.');
+      }
       setProformas((r[3] && r[3].data) || []); setCompany((r[4] && r[4].data && r[4].data[0]) || null);
       var pm = {}; ((r[5] && r[5].data) || []).forEach(function (row) { if (row && row.invoice_id && row.voided !== true) pm[row.invoice_id] = true; }); setPmCount(pm);
       // v55.83-JL/JM — payment rows: when a visibility floor is active (non-super-admin), DON'T load
@@ -862,18 +875,105 @@ export default function AccountingInvoicesTab(props) {
     setSaveBlock('');
     setScopedMarkupRequired(false);
     setAskNote('');
+    setPostedCheck(null);
     // Deliberately no invoice id, item ids or legacy approval fields in this editor.
     setEditing({ preload: row, viewer });
-    const header = { invoice_date: localToday(), accounting_customer_id: '', ...row.header,
-      invoice_number: row.invoice_number, release_number: row.release_number };
+    const [header, shown] = draftForm(row);
     setHdr(header);
+    setItems(shown);
+    preloadOpened.current = JSON.stringify([header, shown]);
+  }
+  function draftForm(row, defaultDate = localToday()) {
+    const header = { invoice_date: defaultDate, accounting_customer_id: '', ...row.header,
+      invoice_number: row.invoice_number, release_number: row.release_number };
     const lines = (row.items || []).map(line => ({
       description: line.description || '', quantity: String(line.quantity ?? ''), unit_price: String(line.unit_price ?? ''),
       sku: line.sku || '', product_ref: line.product_ref || ''
     }));
-    const shown = lines.length ? lines : [blankItem()];
-    setItems(shown);
-    preloadOpened.current = JSON.stringify([header, shown]);
+    return [header, lines.length ? lines : [blankItem()]];
+  }
+  function recoveryOptions() {
+    if (!staleDraft || !preloadData?.canWrite || !preloadOpened.current || editing.viewer !== viewer || preload.blocked_reason) return null;
+    const row = preloadData.drafts.find(r => r.order_id === preload.order_id);
+    if (!row || row.blocked_reason || !(row.revision > preload.revision) ||
+        row.invoice_number !== preload.invoice_number || row.release_number !== preload.release_number ||
+        row.warehouse_customer !== preload.warehouse_customer) return null;
+    const base = JSON.parse(preloadOpened.current);
+    const saved = draftForm(row, base[0].invoice_date);
+    return { row, saved, ...recoverPreload(base, [hdr, items], saved) };
+  }
+  function reviewChanges(choice) {
+    const options = recoveryOptions();
+    if (!options || busy || preloadPending.current) return;
+    const [header, lines] = options[choice];
+    setEditing({ preload: options.row, viewer });
+    setHdr(header);
+    setItems(lines);
+    preloadOpened.current = JSON.stringify(options.saved);
+    forgetShipActual();
+    setScopedMarkupRequired(false);
+    setSaveBlock('');
+    setPostedCheck(null);
+    toast.success('Changes combined for review. Nothing has been saved yet.');
+  }
+  function verifiedPost(row) {
+    return row?.status === 'confirmed' && row.invoice_id && row.already_confirmed === true &&
+      Number(row.order_id) === Number(preload.order_id) && row.invoice_number === preload.invoice_number &&
+      row.release_number === preload.release_number;
+  }
+  async function checkPosted() {
+    if (!preloadData?.canConfirm || editing.viewer !== viewer || busy || preloadPending.current) return;
+    preloadPending.current = true;
+    setBusy(true);
+    try {
+      const res = await hubFetch('/api/accounting/preload-invoices?confirmed_order_id=' + encodeURIComponent(preload.order_id), { cache: 'no-store' });
+      const result = await res.json();
+      if (!res.ok || !result.ok || !verifiedPost(result.draft)) {
+        setSaveBlock(result.error || 'Could not verify this invoice. Refresh Drafts before continuing.');
+        return;
+      }
+      setPostedCheck(result.draft);
+      setSaveBlock('');
+    } catch {
+      setSaveBlock('Could not check the confirmation. Try again when connected.');
+    } finally {
+      preloadPending.current = false;
+      setBusy(false);
+      setPreloadVersion(v => v + 1);
+    }
+  }
+  function recoveryNotice() {
+    if (postedCheck && verifiedPost(postedCheck)) return <div role="status" className="bg-emerald-950 text-emerald-100 p-3 rounded">
+      Invoice #{postedCheck.invoice_number} is already confirmed for release {postedCheck.release_number}. No additional changes were posted. Review your entries here before leaving.
+      <button type="button" className="ml-2 underline font-bold" disabled={busy} onClick={() => {
+        pendingView.current = { ...postedCheck, viewer };
+        setEditing(null); setDraftTab(false); setPreloadList(null); setSearch(postedCheck.invoice_number);
+        if (M && props.onGo) props.onGo('invoices');
+        load();
+      }}>Open confirmed invoice</button>
+    </div>;
+    const options = recoveryOptions();
+    const button = 'mt-2 mr-2 rounded bg-sky-800 px-3 py-2 text-white font-bold';
+    return <div role="alert" className="bg-amber-950 text-amber-100 p-3 rounded">
+      {staleDraft && 'This draft is no longer current. '}
+      {options ? <>
+        A newer draft is available. Keep changes made in different fields and review before saving.
+        {options.conflicts.length > 0 ? <>
+          <p>Both versions changed the sections below. Choose which version to keep for those sections.</p>
+          {options.conflicts.map(c => <details key={c.label} className="my-2"><summary className="cursor-pointer font-bold">{c.label} · Compare changes</summary>
+            <div className="grid md:grid-cols-2 gap-2">{[['Yours', c.typed], ['Saved', c.latest]].map(([label, value]) =>
+              <div key={label}><b>{label}</b>{(Array.isArray(value) ? value : [value]).map((obj, n) =>
+                <div key={n} className="border-t border-amber-700 py-1 break-words">{Object.entries(obj).map(([k,v]) =>
+                  <div key={k}>{k.replaceAll('_', ' ')} · {k === 'accounting_customer_id' ? (draftCustomers.find(d => d.id === v)?.company_name || v || '—') : String(v === '' ? '—' : v)}</div>)}</div>)}</div>)}</div>
+          </details>)}
+          <button type="button" disabled={busy} className={button} onClick={() => reviewChanges('mine')}>Keep mine for conflicts</button>
+          <button type="button" disabled={busy} className={button} onClick={() => reviewChanges('theirs')}>Use saved for conflicts</button>
+        </> : <button type="button" disabled={busy} className={button} onClick={() => reviewChanges('mine')}>Combine and review</button>}
+      </> : <>
+        {staleDraft && 'Check the invoice or refresh Drafts before continuing.'}
+        {preloadData?.canConfirm && <button type="button" disabled={busy} className={button} onClick={checkPosted}>Check confirmed invoice</button>}
+      </>}
+    </div>;
   }
   async function postPreload(action) {
     if (!preload || editing.viewer !== viewer || busy || preloadPending.current || !preloadScope) return;
@@ -906,7 +1006,12 @@ export default function AccountingInvoicesTab(props) {
     preloadPending.current = true;
     setBusy(true);
     try {
-      await updatePreload(preload, action, canWriteDraft ? hdr : null, lines);
+      const result = await updatePreload(preload, action, canWriteDraft ? hdr : null, lines);
+      if (result.already_confirmed) {
+        if (!verifiedPost(result)) return problem('The saved invoice details changed. Check Invoices before continuing.');
+        setPostedCheck(result);
+        return;
+      }
       setEditing(null);
       toast.success('Invoice #' + preload.invoice_number + (action === 'save' ? ' saved as a draft.' : ' confirmed.'));
       if (action === 'confirm') {
@@ -1639,7 +1744,7 @@ export default function AccountingInvoicesTab(props) {
             </div>
             <div>Check who to bill. Changing the accounting customer leaves the order unchanged. The invoice counts toward sales and balances only after confirmation.</div>
             {preload.blocked_reason && <div role="alert" className="text-rose-200">{preload.blocked_reason}</div>}
-            {!preload.blocked_reason && staleDraft && <div role="alert" className="text-rose-200">This draft is no longer current. Close it and refresh Drafts.</div>}
+            {!preload.blocked_reason && (staleDraft || postedCheck || (saveBlock && preloadData?.canConfirm)) && recoveryNotice()}
             {hdr.accounting_customer_id && !billTo && <div role="alert" className="text-rose-200">The selected billing customer is unavailable. Check the customer before confirming.</div>}
           </div>}
           {scopedEditor(editing) && getInvStatus(editing) === 'approved' && <p className="mb-2 text-xs text-slate-300">Saving sends this invoice back for approval.</p>}

@@ -9,6 +9,7 @@ import { readPreloadOrders } from '../../../../lib/preload-warehouse-27';
 import { DraftIssue, draftDetails, validateBilling, visibleDraft } from '../../../../lib/preload-draft-27';
 import { closeAsksOnConfirm } from '../../../../lib/preload-ask';
 import { invoicePayersReady } from '../../../../lib/invoice-payer-readiness';
+import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 
 export const dynamic='force-dynamic';
 export const maxDuration=60;
@@ -67,9 +68,38 @@ async function reserved(req,id) {
   if(enqueue.error) throw new DraftIssue('Draft observation unavailable.',503);
   return response({ok:true});
 }
+// A confirmation can commit while the response is lost. Identify the posted
+// invoice by its durable order link, never by searching for a similar number.
+async function confirmation(db,id,floor) {
+  const link=await db.from('preload_invoice_drafts_27')
+    .select('order_id,invoice_id,invoice_number,release_number,created_at,header->>invoice_date')
+    .eq('order_id',id).eq('status','confirmed').maybeSingle();
+  if(link.error) throw new DraftIssue('Could not check the saved confirmation. Try again.',503);
+  const d=link.data;
+  if(!d?.invoice_id || Number(d.order_id)!==id ||
+      !visibleDraft({created_at:d.created_at,header:{invoice_date:d.invoice_date}},floor)) return null;
+  const posted=await db.from('accounting_invoices').select('id,invoice_number,release_number,invoice_date')
+    .eq('id',d.invoice_id).eq('source','hub_preload').eq('wave_business_id',US_WAVE_BUSINESS_ID)
+    .eq('currency','USD').eq('record_status','active').maybeSingle();
+  if(posted.error) throw new DraftIssue('Could not verify the posted invoice. Try again.',503);
+  const i=posted.data;
+  if(!i || i.id!==d.invoice_id || i.invoice_number!==d.invoice_number || i.release_number!==d.release_number ||
+      (floor && (!i.invoice_date || i.invoice_date<floor))) return null;
+  return {order_id:id,status:'confirmed',invoice_id:i.id,invoice_number:i.invoice_number,
+    release_number:i.release_number,already_confirmed:true};
+}
 export async function GET(req) {
   try {
     const {db,floor,canWrite,canConfirm}=await access(req,{});
+    const check=new URL(req.url).searchParams.get('confirmed_order_id');
+    if(check!==null) {
+      if(!canConfirm) throw new DraftIssue('Invoice approval access is required.',403);
+      const id=Number(check);
+      if(!Number.isSafeInteger(id) || id<=0) throw new DraftIssue('Choose a valid order.');
+      const draft=await confirmation(db,id,floor);
+      if(!draft) throw new DraftIssue('No current confirmation could be verified. Check Invoices and refresh Drafts.',404);
+      return response({ok:true,draft});
+    }
     return response({ok:true,drafts:await list(db,floor),canWrite,canConfirm,who_pays_ready:await invoicePayersReady(db)});
   } catch(error) { return failure(error); }
 }
@@ -92,6 +122,10 @@ export async function POST(req) {
     const supplied='header' in body || 'items' in body;
     if(supplied && !canWrite) throw new DraftIssue('Editing this invoice requires invoice edit access.',403);
     const row=(await list(db,floor)).find(d=>Number(d.order_id)===id);
+    if(!row && confirming) {
+      const posted=await confirmation(db,id,floor);
+      if(posted) return response({ok:true,draft:posted});
+    }
     if(!row) throw new DraftIssue('The draft is unavailable. Refresh Invoices to check whether it was confirmed.',404);
     if(revision!==row.revision) throw new DraftIssue('This draft changed. Reload before continuing.',409);
     if(row.blocked_reason) throw new DraftIssue(row.blocked_reason,409);
@@ -111,6 +145,10 @@ export async function POST(req) {
     const result=await db.rpc(confirming && payersReady ? 'write_preload_invoice_shipping_1' : 'write_preload_invoice_direct_1',{p_order_id:id,p_revision:revision,p_actor:actor,
       p_action:action,p_header:details.header,p_items:details.items});
     if(result.error || !result.data) {
+      if(confirming) {
+        const posted=await confirmation(db,id,floor);
+        if(posted) return response({ok:true,draft:posted});
+      }
       if(['PGRST202','42883'].includes(result.error?.code))
         throw new DraftIssue('The Preload invoice update is unavailable. Ask an administrator to check the database upgrade.',503);
       const msg=result.error?.message||'';

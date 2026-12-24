@@ -55,7 +55,10 @@ var realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (/lib\/route-guards$/.test(request)) {
     return {
-      requireSignedIn: async function () { return signedAs ? { userId: signedAs, authUserId: 'auth-' + signedAs, db: { from: from } } : { error: 'Sign in again.', status: 401 }; },
+      requireSignedIn: async function () { return signedAs ? { userId: signedAs, authUserId: 'auth-' + signedAs, db: { from: from, rpc: function(name) {
+        if (name !== 'session_activity_presence' || failSessions) return {error: {message:'down'}};
+        return {data:store.users.map(function(u) {return {id:u.id,status:u.id===STAFF?'active':u.id===IDLE?'idle':'signed_out'};})};
+      } } } : { error: 'Sign in again.', status: 401 }; },
       sameCaller: function (who, c) { return !c || String(c).toLowerCase() === String(who.userId).toLowerCase(); },
       guardFail: function (r) { return Response.json({ ok: false, error: r.error }, { status: r.status || 401 }); },
     };
@@ -102,6 +105,7 @@ async function main() {
   var s1 = await callNow(SUPER);
   check('super admin → every active person, today only', s1.status === 200 && s1.body.ok && s1.body.people.length === 6 && s1.body.people[0].name === 'Staff Person' && s1.body.people[0].status === 'in' && s1.body.people.filter(function (p) { return p.status === 'in'; }).length === 1, s1.body);
   var s2 = await callNow(MANAGER);
+  check('combined source reports idle despite stale legacy rows, without sending elapsed times', s1.body.people.some(p=>p.id===IDLE && p.status==='idle') && s1.body.people.every(p=>p.minutes===null));
   check('a manager (has people under them) → 403, nothing shown', s2.status === 403 && !s2.body.people, s2);
   var s3 = await callNow(STAFF);
   check('a staff member → 403', s3.status === 403 && !s3.body.people, s3);
@@ -128,7 +132,12 @@ async function main() {
   check('super admin scope line', /Super admin: sees everything — always asks before a change/.test(supHtml));
   check('super admin chips include "Who signed in today?"', /Who signed in today\?/.test(supHtml));
   check('the work feed sits in the page', /WORK FEED HERE/.test(supHtml));
-  check('super admin: Team right now + Money today', /Team right now/.test(supHtml) && /Money today/.test(supHtml) && /\$1,000/.test(supHtml));
+  check('super admin: Money today and amount', /Money today/.test(supHtml) && /\$1,000/.test(supHtml));
+  var host = fs.readFileSync(path.join(ROOT, 'src/app/page.jsx'), 'utf8');
+  var presence = fs.readFileSync(path.join(ROOT, 'src/components/TeamPresence.jsx'), 'utf8');
+  check('Home separately mounts Team Presence and gates its history shortcut', /<TeamPresence onOpenHistory=\{isAdmin \|\| .*reports_to === userProfile\.id/.test(host) &&
+    /onOpenHistory && <button/.test(presence) && /session-activity\?presence=1/.test(presence));
+  check('no second real-time status panel inside NewHome', !/Team right now/.test(supHtml));
   check('my tickets with LATE', /TKT-0001/.test(supHtml) && /LATE/.test(supHtml) && /2 open/.test(supHtml));
   check('Also here + Show the rest of the old Home', /Also here/.test(supHtml) && /Calendar/.test(supHtml) && /Show the rest of the old Home/.test(supHtml));
   var regHtml = render({ userProfile: { id: STAFF, name: 'Staff Person' }, isSuperAdmin: false, workFeed: feedSlot, money: null, myTickets: [], also: [] });

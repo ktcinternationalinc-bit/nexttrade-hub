@@ -27,6 +27,7 @@ import { revenueScope, stripRevenue, stripProfitabilitySales, REVENUE_REFUSAL, w
 import { nameKey, relKey, PRICING_BASES, DEFAULT_UNIT_FACTORS, unitKey } from '../../../../lib/profitability';
 import { buildInboundTrucking } from '../../../../lib/inbound-trucking'; // v55.83-VR — tracking only
 import { assembleProfitability } from '../../../../lib/profitability-assemble';
+import { paymentSyncDisplay } from '../../../../lib/payment-sync-display';
 import { customerBalances } from '../../../../lib/customer-balances'; // v55.83-WY — held for / still owed by each customer, today
 import { privateScope } from '../../../../lib/private-accounts-server'; // v55.83-WY — private bank accounts stay private
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
@@ -140,7 +141,7 @@ export async function POST(req) {
     // customer) and what each still owes (every live invoice with an open balance). Not part of any profit figure. Same P&L
     // permission; the person's history window and private bank accounts apply; another company's records are left out.
     if (action === 'customer_balances') {
-      var cbInv = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, amount_paid, balance_due, record_status, currency, wave_business_id').order('id', { ascending: true }); });
+      var cbInv = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, amount_paid, balance_due, record_status, currency, wave_business_id, source').order('id', { ascending: true }); });
       var cbCs = await fetchAll(function () { return db.from('accounting_customers').select('id, company_name, contact_name, business_tag').order('id', { ascending: true }); });
       var cbNames = {}; var cbTag = {}; cbCs.forEach(function (c) { cbNames[c.id] = c.company_name || c.contact_name || ''; if (c.business_tag) { cbTag[c.id] = c.business_tag; } });
       var cbCr = await db.from('customer_credits').select('id, accounting_customer_id, amount, status, source_transaction_id, applied_to_invoice_id, created_at, wave_business_id').in('status', ['open', 'applied']).limit(5000);
@@ -151,12 +152,12 @@ export async function POST(req) {
       var cbApAll; try { cbApAll = await fetchAll(function () { return db.from('accounting_invoice_payments').select('id, accounting_customer_id, accounting_invoice_id, amount, payment_date, bank_transaction_id, wave_business_id, wave_payment_id, sync_status, sync_error, voided').eq('source', 'customer_credit').order('id', { ascending: true }); }); } catch (eAp) { return bad('The applied customer credits could not be read (' + ((eAp && eAp.message) || eAp) + ').', 503); }
       var cbAppliedCr = await db.from('customer_credits').select('id, accounting_customer_id, amount, source_transaction_id, applied_to_invoice_id, wave_business_id, created_at').eq('status', 'applied_by_payment').limit(5000);
       if (cbAppliedCr.error) { return bad('The applied customer credits could not be read (' + cbAppliedCr.error.message + ').', 503); }
-      var cbInvNo = {}; var cbInvBiz = {}; cbInv.forEach(function (i) { cbInvNo[i.id] = i.invoice_number || ''; cbInvBiz[i.id] = i.wave_business_id || null; });
+      var cbInvNo = {}; var cbInvBiz = {}; var cbInvById = {}; cbInv.forEach(function (i) { cbInvById[i.id] = i; cbInvNo[i.id] = i.invoice_number || ''; cbInvBiz[i.id] = i.wave_business_id || null; });
       function cbVoid(a) { return a.voided === true || a.sync_status === 'void' || a.sync_status === 'voided_reconcile' || a.sync_status === 'needs_wave_reversal'; }
       function cbInWave(a) { return !!(a.wave_payment_id || a.sync_status === 'synced' || a.sync_status === 'manual_done' || a.sync_status === 'syncing' || (a.sync_error && String(a.sync_error).trim())); }
       var cbLive = {}; var cbVoided = {};
       cbApAll.forEach(function (a) { var k = a.bank_transaction_id + '|' + a.accounting_invoice_id; if (cbVoid(a)) { cbVoided[k] = a; } else { cbLive[k] = a; } });
-      var cbApps = []; Object.keys(cbLive).forEach(function (k) { var a = cbLive[k]; cbApps.push(Object.assign({}, a, { wave_business_id: a.wave_business_id || cbInvBiz[a.accounting_invoice_id] || null, invoice_number: cbInvNo[a.accounting_invoice_id] || '', in_wave: cbInWave(a) })); });
+      var cbApps = []; Object.keys(cbLive).forEach(function (k) { var a = cbLive[k]; cbApps.push(Object.assign({}, a, { wave_business_id: a.wave_business_id || cbInvBiz[a.accounting_invoice_id] || null, invoice_number: cbInvNo[a.accounting_invoice_id] || '', in_wave: cbInWave(a), sync_label: paymentSyncDisplay(a, cbInvById[a.accounting_invoice_id]) })); });
       // an applied credit whose payment was voided on another screen (e.g. Wave Reconciliation): the money is in neither place — listed with a Restore button
       var cbOrphans = []; (cbAppliedCr.data || []).forEach(function (c) { var k = c.source_transaction_id + '|' + c.applied_to_invoice_id; if (!cbLive[k] && cbVoided[k]) { cbOrphans.push({ payment_id: cbVoided[k].id, accounting_customer_id: c.accounting_customer_id, accounting_invoice_id: c.applied_to_invoice_id, invoice_number: cbInvNo[c.applied_to_invoice_id] || '', amount: c.amount, payment_date: cbVoided[k].payment_date || c.created_at, bank_transaction_id: c.source_transaction_id, wave_business_id: c.wave_business_id || cbInvBiz[c.applied_to_invoice_id] || null }); } });
       var cbPriv = await privateScope(db, userId); if (cbPriv && cbPriv.error) { return bad(cbPriv.error + ' — nothing shown.', 503); }
@@ -541,4 +542,3 @@ export async function POST(req) {
     return NextResponse.json({ ok: false, error: (e && e.message) || 'profitability failed', api_build_marker: API_BUILD_MARKER }, { status: 500 });
   }
 }
-

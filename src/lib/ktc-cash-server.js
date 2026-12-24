@@ -1,8 +1,8 @@
 import { KTC_WAVE_LAST_DAY } from './tax-pack-reports';
-import { bankAccounts, bankLines } from './tax-pack-server';
+import { bankAccounts, bankLines, waveLines } from './tax-pack-server';
 import { waveLinesFollow } from './hub-follow-server';
 import { combineKtcSources } from './ktc-cash-reconciliation';
-import { archiveCash, bankCash, cashSummary } from './ktc-cash';
+import { archiveCash, bankCash, cashSummary, hasWaveSettlements, waveDocumentIndex } from './ktc-cash';
 
 export const directCash = (company, basis, segment) =>
   company === 'ktc' && basis === 'cash' && segment.to >= '2025-01-01';
@@ -96,9 +96,32 @@ async function load(db, who, s) {
     if (!line.classification || !parts.every(p => p.category === line.classification)) line.classification = null;
     delete line.parts;
   }
+  // A one-year window on each side also covers payments posted before an
+  // invoice. Only the document index sees the extra records. Neither cash flow
+  // nor the detail rows, report dates or permission window expand.
+  const context = [archive.rows];
+  if (hasWaveSettlements(archive.rows)) {
+    const begin = shift(s.from, -366);
+    const floor = who.historyFloor && who.historyFloor > begin ? who.historyFloor : begin;
+    const ranges = [[floor, shift(from,-1)], [shift(to,1), shift(s.to,366)]];
+    const more = await Promise.all(ranges.filter(([a,b]) => a <= b).map(([a,b]) => waveLines(db,a,b)));
+    for (const part of more) {
+      if (part.error || !part.complete) return failed('Could not verify KTC payment categories. Refresh the report.');
+      context.push(part.rows);
+    }
+  }
+  const documents = waveDocumentIndex(context.flat().filter(l => !who.historyFloor || (l.posted_date || l.date) >= who.historyFloor));
+  // A saved bank classification can replace its archive journal. Carry any
+  // restriction over to that line without replacing the chosen category.
+  const protectedIds = new Set();
+  if (!who.payroll) {
+    for (const r of archiveCash(archive.rows, documents).rows) {
+      if (r.payroll || r.restricted) protectedIds.add(r.line.wave_transaction_id || r.line.transaction_ref);
+    }
+  }
   // The feed holds approved choices. A read must never promote a suggestion to a saved category.
-  const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll, KTC_WAVE_LAST_DAY);
-  return { held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
+  const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll, KTC_WAVE_LAST_DAY, protectedIds);
+  return { documents, held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
     archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
     categories: categories.data, hidden: eligible.filter(l => inRange(l,s)).length - visible.length };
 }
@@ -122,9 +145,14 @@ export async function cashSegment(db, who, s, out, range) {
   const badSplits = data.allocationReview.filter(l => inRange(l,s)).length;
   if (badSplits && out.notes) out.notes.push('Please review the splits on ' + badSplits + (badSplits === 1 ? ' bank entry.' : ' bank entries.') + ' Each original payment counts once.');
   const archive = data.archive.filter(l => inRange(l, s));
-  const a = archiveCash(archive);
+  const a = archiveCash(archive, data.documents);
   const b = bankCash(data.visible.filter(l => inRange(l, s)), data.accounts, data.categories);
   const rows = a.rows.concat(b.rows);
+  // Even a drill response contains period totals in its source notes.
+  // Stop before preparing notes, exports, category totals or detail records.
+  if (!who.payroll && rows.some(r => r.restricted || (r.settlement && r.payroll))) {
+    return { fail: 'A Wave settlement contains payroll or its source could not be verified. Payroll access is required.', status: 403 };
+  }
   const summary = cashSummary(rows, s.source);
   const t = a.totals;
   const net = t.collected - t.reversed;
