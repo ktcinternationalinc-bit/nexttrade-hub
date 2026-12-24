@@ -33,6 +33,6 @@ check('14: a bill that is gone says so instead of opening something else', BT.in
 check('15: the Back button is on the Bills screen itself', BT.indexOf('{props.onBackFromBill && <button onClick={props.onBackFromBill}') > 0 && BT.indexOf("{'← Back to ' + (props.backFromBillLabel || 'the Waiting list')}") > 0 /* v55.83-AAA: the label names the work feed when opened from it */);
 check('16: opening a bill writes nothing (the effect calls no api)', (function () { var i = BT.indexOf('var xlDone = useRef(0);'); var j = BT.indexOf('}, [xlN, data]);'); return i > 0 && j > i && BT.slice(i, j).indexOf('api(') < 0; })());
 var WN = read('src/components/WhatsNewWidget.jsx'); var PG = read('src/app/page.jsx');
-check('17: What\'s New has the XL entry and the badge names the newest entry (XL or later)', /version: 'v55\.83-XL'/.test(WN) && (function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55\.83-[A-Z]+)'/.exec(WN); return !!top && PG.indexOf('>' + top[1] + '</span>') > 0; })());
+check('17: What\'s New has the XL entry and the badge reads the newest entry', /version: 'v55\.83-XL'/.test(WN) && /BUILD_HISTORY = \[\s*\{\s*version: 'v55\.83-[A-Z]+/.test(WN) && PG.includes('>{BUILD_HISTORY[0].version}</span>'));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) { process.exit(1); }

@@ -559,7 +559,8 @@ export function WorkFeedView(props) {
           <a href={warning.href} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-xs font-bold" style={{ background: AMBER, color: BG }}>Review payments ↗</a>
         </div>)}
       </section>}
-      {view === 'todo' && !subject && reviewPayments && asgReady && <BillEstimateWarnings userId={me} isSuper={isSuper} refresh={activityRefresh} />}
+      {view === 'todo' && !subject && reviewPayments && asgReady && <BillEstimateWarnings userId={me} isSuper={isSuper} refresh={activityRefresh}
+        canOpenBills={personalAccess.canBills} onOpen={props.onOpen} shippingReview={props.shippingReview} onReviewHandled={props.onReviewHandled} />}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {showInbound && feed?.inbound?.notice && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }} data-testid="inbound-coverage-notice">{feed.inbound.notice}</p>}
       {showInbound && feed?.inbound?.coverageLine && <div className="mb-3">{fold('details:inbound-coverage', 'Details: which warehouse loads were checked',

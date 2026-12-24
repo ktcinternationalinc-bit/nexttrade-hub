@@ -78,7 +78,7 @@ const Widget = require('../src/components/BillEstimateWarnings').default;
 Module._load = load;
 
 function reset() {
-  viewer = {role:'manager','orders.manage':true,'accounting.view':true};
+  viewer = {role:'manager','orders.manage':true,'accounting.view':true,'accounting.clickbooks.access':true,'bills.view':true};
   doc = 19; floor = null; accessDenied = missing = false; fail = null;
   data = {
     users:[{id:'manager',name:'Reviewer'}],pl_warehouse_settings:[{key:'active_source',value:'nextrade-live'}],
@@ -101,6 +101,7 @@ const request = async (body = {}, status = 200) => {
   return out;
 };
 async function first() { return (await request()).open[0]; }
+function linkedBills(warning) { return warning.billLinks.map(b => [b.id,b.number]).sort(); }
 const bank = {id:'debit',posted_date:'2026-06-04',direction:'out',pending:false,wave_business_id:RTM,iso_currency:'USD',amount_abs:103};
 function payment() {
   data.vendor_bill_payments = [{id:'p',bill_id:'a',voided:false,method:'wire',bank_transaction_id:'debit',amount:100,paid_date:'2026-06-03'}];
@@ -116,6 +117,9 @@ async function run() {
   assert.deepEqual(warning.differences.map(d => [d.kind,d.cents]),[['bill_vs_estimate',1],['bill_vs_typed',-1]]);
   assert.equal(warning.paidCents,null);
   assert.equal(warning.bills[0].originalCents,14000);
+  assert.deepEqual(linkedBills(warning),[['a','A1']]);
+  const order = {id:74,source:'nextrade-live',release:'8123-1'};
+  assert.deepEqual(warning.order,order);
   assert(!JSON.stringify(initial).includes('original.pdf'));
   assert.match(differenceText(warning.differences[1]),/0\.01 under/);
   renders = { ...initial,viewer:'manager' };
@@ -125,12 +129,17 @@ async function run() {
   reset(); floor = '2026-06-01';
   data.accounting_invoices[0].invoice_date = '2026-05-30';
   data.vendor_bills[0].bill_date = '2026-05-31';
+  data.pl_warehouse_shipping[0].bill_checks = [{part:'freight',bills:[{id:'a'}]}];
   const scoped = await first();
   assert.equal(scoped.estimateSource,'Warehouse');
   assert.equal(scoped.billCents,null);
   assert.deepEqual(scoped.bills,[]);
+  assert.deepEqual(scoped.billLinks,[]);
   reset(); viewer.excludePayroll=true;
-  assert.equal((await first()).billCents,null);
+  data.pl_warehouse_shipping[0].bill_checks = [{part:'freight',bills:[{id:'a'}]}];
+  const excluded = await first();
+  assert.equal(excluded.billCents,null);
+  assert.deepEqual(excluded.billLinks,[]);
   fail='payroll';
   await request({},503);
   await request({action:'mark_seen',key:warning.key,fingerprint:warning.fingerprint,reason:'Reviewed'},503);
@@ -145,6 +154,34 @@ async function run() {
   assert.equal((await first()).differences[0].cents,100);
   console.log('PASS cost estimates, customer switches, one cent over and under, date window and yellow warning');
 
+  reset(); viewer['bills.view']=false;
+  const restricted = await first();
+  assert.deepEqual(restricted.billLinks,[]);
+  assert.deepEqual(restricted.order,order);
+  assert.equal(restricted.fingerprint,warning.fingerprint,'link permissions never change review evidence');
+  viewer['bills.manage']=true;
+  assert.deepEqual(linkedBills(await first()),[['a','A1']]);
+  viewer={role:'super_admin',isSuperAdmin:true};
+  assert.deepEqual(linkedBills(await first()),[['a','A1']]);
+  reset(); data.vendor_bills=[];
+  const unbilled = await first();
+  assert.equal(unbilled.billStatus,'none');
+  assert.deepEqual(unbilled.billLinks,[]);
+  assert.deepEqual(unbilled.order,order);
+  reset(); data.vendor_bills[0].validation_status='draft';
+  const pending = await first();
+  assert.equal(pending.billStatus,'waiting');
+  assert.deepEqual(linkedBills(pending),[['a','A1']]);
+  assert.deepEqual(pending.bills,[]);
+  assert.equal(data.bill_estimate_reviews.length,0);
+  const review = {action:'mark_seen',key:pending.key,fingerprint:pending.fingerprint,reason:'Checked tentative rate'};
+  assert((await request(review)).saved);
+  assert.deepEqual(data.bill_estimate_reviews[0].bill_ids,[],'navigation does not make a pending bill official');
+  assert.deepEqual((await request()).open,[]);
+  data.vendor_bills[0].validation_status='validated';
+  assert.notEqual((await first()).fingerprint,pending.fingerprint);
+  console.log('PASS exact bill and order targets, bill permissions and separate review evidence');
+
   for (const patch of [{disputed:true},{record_status:'void'},{deleted_at:'today'},{currency:'CAD'},{validation_status:'draft'},
     {shipment_direction:'inbound'},{bill_type:'other_services'},{release_number:'8123-1,8123-2'},{release_number:'8812'},
     {vendor_name:'Different carrier'},{wave_business_id:RTM},{attachment_path:null}]) {
@@ -152,10 +189,22 @@ async function run() {
     const w = await first();
     assert.equal(w.billCents,null,JSON.stringify(patch));
     assert(w.differences.some(d => d.kind==='typed_vs_estimate'));
+    if (patch.deleted_at || patch.record_status || patch.shipment_direction || patch.bill_type ||
+        patch.release_number==='8812' || patch.wave_business_id===RTM) assert.deepEqual(w.billLinks,[],JSON.stringify(patch));
   }
-  reset(); doc=0; assert.equal((await first()).billStatus,'no_document');
-  reset(); data.pl_warehouse_shipping[0].bill_checks=[{part:'freight',bills:[{id:'gone'}]}]; assert.equal((await first()).billCents,null);
-  reset(); data.vendor_bills.push({...data.vendor_bills[0],id:'b',total_amount:10}); assert.equal((await first()).billCents,13000);
+  reset(); doc=0;
+  const missingDoc = await first();
+  assert.equal(missingDoc.billStatus,'no_document');
+  assert.deepEqual(linkedBills(missingDoc),[['a','A1']]);
+  reset(); data.pl_warehouse_shipping[0].bill_checks=[{part:'freight',bills:[{id:'gone'}]}];
+  const stale = await first();
+  assert.equal(stale.billCents,null);
+  assert.deepEqual(linkedBills(stale),[['a','A1']]);
+  reset(); data.vendor_bills.push({...data.vendor_bills[0],id:'b',total_amount:10});
+  data.vendor_bills.push({...data.vendor_bills[0],id:'other-lane',bill_type:'trucking'});
+  const multiple = await first();
+  assert.equal(multiple.billCents,13000);
+  assert.deepEqual(linkedBills(multiple),[['a','A1'],['b','A1']],'distinguish same-number bills by ID and lane');
   data.vendor_bills[1].disputed=true; assert.equal((await first()).billCents,null);
   console.log('PASS stale, shared, disputed and incomplete bills never supply an official total');
 
@@ -193,6 +242,7 @@ async function run() {
     assert.equal(data.bill_estimate_reviews.length,0);
   }
   missing=false; assert((await request(mark)).saved); assert.deepEqual((await request()).open,[]);
+  assert.deepEqual(data.bill_estimate_reviews[0].bill_ids,['a']);
   missing='page'; assert.equal((await request()).open.length,1); missing=false;
   assert.deepEqual((await request()).history,[]); await request(mark,409);
   data.vendor_bills[0].total_amount=121; assert.notEqual((await first()).fingerprint,mark.fingerprint);

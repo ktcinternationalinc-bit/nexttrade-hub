@@ -94,15 +94,19 @@ function bundle() {
       if(cache[name])return cache[name].exports;if(!definitions[name])throw Error('Missing browser module '+name);
       const m={exports:{}};cache[name]=m;definitions[name](m,m.exports);return m.exports;}
     window.billLinks=[];window.changeEvents=0;window.addEventListener('nt-ktc-expenses-changed',()=>window.changeEvents++);
-    function App(){const [perms,setPerms]=React.useState(${JSON.stringify(permissions)});
+    function App(){const shipping=location.search==='?shipping';
+      const [perms,setPerms]=React.useState(shipping?${JSON.stringify({...ordersPermissions,'orders.manage':true,'bills.view':true})}:${JSON.stringify(permissions)});
       const [invoiceStatus,setStatus]=React.useState({ok:true,n:1});const [visible,setVisible]=React.useState(true);
       const [order,setOrder]=React.useState(null);const [backN,setBackN]=React.useState(0);
+      const [shippingReview,setShippingReview]=React.useState(null);
       window.setFixturePerms=setPerms;window.setFixtureInvoicesStatus=setStatus;window.setFixtureVisible=setVisible;
-      if(order)return React.createElement('button',{onClick:()=>{setOrder(null);setBackN(value=>value+1);}},'Back from order '+order.id);
+      if(order)return React.createElement('button',{onClick:()=>{setOrder(null);setBackN(value=>value+1);}},'Back from '+order.kind+' '+order.id);
       return visible?React.createElement(load('src/components/WorkFeed.jsx').default,{
-        userProfile:{id:'${user}',role:'staff'},modulePerms:perms,isSuperAdmin:false,
+        userProfile:{id:'${user}',role:shipping?'manager':'staff'},modulePerms:perms,isSuperAdmin:false,
         invoices:[{id:'invoice1',order_number:'EG-1',customer_name:'Fixture customer',total_pending_bank:100}],invoicesStatus:invoiceStatus,
-        backN,onOpen:(target,context)=>{window.billLinks.push({target,context});if(target.kind==='order')setOrder(target);}}):null;}
+        backN,shippingReview,onReviewHandled:()=>setShippingReview(null),
+        onOpen:(target,context)=>{window.billLinks.push({target,context});if(context.shippingReview)setShippingReview(context.shippingReview);
+          if(target.kind==='order'||context.shippingReview)setOrder(target);}}):null;}
     ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));` };
 }
 async function main() {
@@ -110,7 +114,7 @@ async function main() {
   const playwright = process.env.PLAYWRIGHT_MODULE_PATH ? require(process.env.PLAYWRIGHT_MODULE_PATH) : req('playwright');
   const packed = bundle();
   const tree = req('postcss').parse(read('src/app/globals.css')); tree.walkAtRules('import', r => r.remove());
-  const css = (await req('postcss')([req('tailwindcss')({ content: [{ raw: read('src/components/WorkFeed.jsx'), extension: 'jsx' }], theme: { extend: {} }, plugins: [] })]).process(tree, { from: undefined })).css;
+  const css = (await req('postcss')([req('tailwindcss')({ content: [{ raw: read('src/components/WorkFeed.jsx') + read('src/components/BillEstimateWarnings.jsx'), extension: 'jsx' }], theme: { extend: {} }, plugins: [] })]).process(tree, { from: undefined })).css;
   const assets = { '/app.js': packed.script, '/style.css': css + '\n' + packed.css,
     '/react.js': fs.readFileSync(path.join(path.dirname(req.resolve('react/package.json')), 'umd/react.development.js')),
     '/react-dom.js': fs.readFileSync(path.join(path.dirname(req.resolve('react-dom/package.json')), 'umd/react-dom.development.js')),
@@ -128,13 +132,24 @@ async function main() {
     page.on('pageerror', e => errors.push(e.message));
     let feed = feedFixture(), mapping = mappingFixture(), mode = 'ok', billFailure = false, holdBills = false;
     let orders = ordersFixture(), holdOrders = false;
+    let differences = [];
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin !== origin) { external.push(request.url()); return route.abort('blockedbyclient'); }
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const body = request.postData() ? request.postDataJSON() : {};
       requests.push({ path: url.pathname, body, authorization: request.headers().authorization });
-      if (url.pathname === '/api/work-feed/assignments') return route.fulfill({ json: { ok: true, tasks: { invoice_bank: { primary: user } }, names: {} } });
+      if (url.pathname === '/api/work-feed/assignments') {
+        // Shipping warnings are personal, even when the reviewer has no assigned bill tasks.
+        const owned = page.url().endsWith('?shipping') ? [] : ['invoice_bank', 'inbound_bill_missing', 'inbound_bill_backfill', 'bill_validate', orderType];
+        const tasks = Object.fromEntries(owned.map(key => [key, { primary: user, backup: 'other-person' }]));
+        return route.fulfill({ json: { ok: true, tasks, names: {} } });
+      }
+      if (url.pathname === '/api/work-feed/corrected') return route.fulfill({ json: { ok: true, claims: [] } });
+      if (url.pathname === '/api/work-feed/bill-estimate') {
+        if (body.action === 'mark_seen') differences = differences.filter(w => w.key !== body.key || w.fingerprint !== body.fingerprint);
+        return route.fulfill({ json: { ok: true, ready: true, open: differences } });
+      }
       if (url.pathname === '/api/work-feed/team') return route.fulfill({ json: url.searchParams.has('user')
         ? { access: { any: true, canBills: true, canInvoices: true, canInbound: true, perms: { bills: true }, orderKeys: [orderType] } }
         : { people: [{ id: 'other-person', name: 'Other person' }] } });
@@ -207,7 +222,7 @@ async function main() {
       await noFetch(async () => { await page.getByLabel('Candidate bills only').uncheck(); assert.equal(await page.getByRole('button', { name: /OTHER.*Not a candidate/ }).count(), 1); await page.getByLabel('Candidate bills only').check(); await draft(); });
       assert.equal(await receipt().inputValue(), 'r1'); assert.match(await receipt().locator('option').nth(1).innerText(), /Work feed load/);
       assert.match(await panel().innerText(), /Unvalidated cost evidence \/ Not payable/);
-      assert.equal(await page.getByRole('button', { name: /wire|pay bill|validate bill/i }).count(), 0);
+      assert.equal(await panel().getByRole('button', { name: /wire|pay bill|validate bill/i }).count(), 0);
     });
     await test('Hide cannot discard draft; close and bill navigation require confirmation', async () => {
       assert.equal(await page.getByRole('button', { name: /Hide/ }).isDisabled(), true);
@@ -385,6 +400,11 @@ async function main() {
       assert.ok(overflow.width <= width + 1, JSON.stringify(overflow)); assert.deepEqual(overflow.controls, []);
       await page.screenshot({ path: path.join(output, 'feed-mapping-' + width + '.png'), fullPage: true });
     });
+    const openOrderGroup = async () => {
+      const toggle = page.locator('[data-feed-group-toggle="' + orderType + '"]');
+      await toggle.waitFor();
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    };
     await test('slow Orders leaves the existing feed usable and Back waits for the same release to be verified', async () => {
       await page.setViewportSize({ width: 1440, height: 1000 });
       await reset();
@@ -396,6 +416,7 @@ async function main() {
       assert.equal(typeof releaseOrders, 'function');
       holdOrders = false;
       releaseOrders();
+      await openOrderGroup();
       const order = page.locator('[data-feed-item="' + orderKey + '"]');
       await order.getByRole('button', { name: 'Go resolve →' }).click();
       assert.deepEqual(await page.evaluate(() => window.billLinks.at(-1).target), orderTarget);
@@ -409,6 +430,7 @@ async function main() {
     await test('a Warehouse outage stays unverified until a later successful check', async () => {
       await reset();
       await page.evaluate(switches => window.setFixturePerms(switches), { ...permissions, ...ordersPermissions });
+      await openOrderGroup();
       const order = page.locator('[data-feed-item="' + orderKey + '"]');
       await order.getByRole('button', { name: 'Go resolve →' }).click();
       orders = { ok: false, status: 503 };
@@ -424,6 +446,7 @@ async function main() {
     await test('an order that disappears without confirmation is unverified, and team cards are read-only', async () => {
       await reset();
       await page.evaluate(switches => window.setFixturePerms(switches), { ...permissions, ...ordersPermissions });
+      await openOrderGroup();
       const order = page.locator('[data-feed-item="' + orderKey + '"]');
       await order.getByRole('button', { name: 'Go resolve →' }).click();
       orders = { ...ordersFixture(), tasks: [] };
@@ -432,9 +455,86 @@ async function main() {
       assert.equal(await page.getByTestId('feed-back-resolved').count(), 0);
       orders = ordersFixture();
       await teamSelect().selectOption('other-person');
+      await openOrderGroup();
       await order.waitFor();
       assert.equal(await order.getByRole('button', { name: 'Go resolve →' }).count(), 0);
       assert.equal(requests.filter(entry => entry.body.action === 'work_feed').at(-1).body.feed_for, 'other-person');
+    });
+    const bill = { id: billId, number: '34224', vendor: 'Sample Trucking' };
+    const warning = { key: 'sample:10021156:trucking', fingerprint: 'first', reviewable: true, partLabel: 'Trucker',
+      release: '1002-1156', vendor: bill.vendor, shipDate: '2026-06-30', estimateSource: 'Warehouse', estimateCents: 185000,
+      typedCents: 2012100, billCents: null, billStatus: 'no_document', bills: [bill], billLinks: [bill],
+      differences: [{ kind: 'typed_vs_estimate', cents: 1827100 }] };
+    const orderOnly = { ...warning, key: 'sample:10029991:freight', fingerprint: 'other', partLabel: 'Freight forwarder',
+      release: orderTarget.release, billStatus: 'none', bills: [], billLinks: [], order: { id: orderTarget.id, source, release: orderTarget.release } };
+    const marks = () => requests.filter(r => r.body.action === 'mark_seen');
+    const lastTarget = () => page.evaluate(() => window.billLinks.at(-1).target);
+    const back = () => page.getByRole('button', { name: /^Back from/ }).click();
+    const warningRow = page.getByTestId('bill-estimate-warning').filter({ hasText: warning.release });
+    await test('shipping difference opens the exact bill and returns to the same warning after reordering, with explicit save only', async () => {
+      // Reload moves the chosen release below the fold. Position-based navigation would land on the wrong row.
+      differences = [warning, orderOnly, ...Array.from({ length: 14 }, (_, i) => ({
+        ...orderOnly, key: 'other-' + i, fingerprint: 'other-' + i, release: '1002-' + (4000 + i), order: null,
+      }))];
+      await page.goto(origin + '/?shipping');
+      await warningRow.screenshot({ path: path.join(output, 'shipping-warning.png') });
+      await warningRow.getByText(/The tentative amount/).click();
+      assert.deepEqual(await lastTarget(), { kind: 'bill', id: billId, title: 'Bill 34224', bill_number: '34224', section: 'bill_validate' });
+      differences.reverse();
+      await back();
+      const input = warningRow.getByLabel('Reason');
+      await input.waitFor();
+      assert(await input.evaluate(el => el === document.activeElement));
+      assert(await warningRow.evaluate(el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight));
+      assert.equal(marks().length, 0);
+      const save = warningRow.getByRole('button', { name: /Save.*mark seen/ });
+      assert(await save.isDisabled());
+      await input.fill('Checked the trucker charge');
+      await warningRow.getByRole('button', { name: /^Open bill 34224/ }).press('Enter');
+      await back();
+      assert.equal(await input.inputValue(), 'Checked the trucker charge');
+      assert.equal(marks().length, 0);
+      await save.click();
+      await warningRow.waitFor({ state: 'detached' });
+      assert.deepEqual(marks().map(r => r.body), [{ user_id: user, action: 'mark_seen', key: warning.key, fingerprint: 'first', reason: 'Checked the trucker charge' }]);
+      await page.getByRole('button', { name: /^Open order for Release/ }).press('Enter');
+      assert.deepEqual(await lastTarget(), orderTarget);
+      await back();
+      await page.getByLabel('Reason').waitFor();
+      assert.equal(marks().length, 1);
+    });
+    await test('same-number bills are separate choices and changed facts do not reopen a draft', async () => {
+      const other = { ...bill, id: secondBill };
+      differences = [{ ...warning, billLinks: [bill, other], bills: [bill, other] }];
+      await page.goto(origin + '/?shipping');
+      await warningRow.getByRole('button', { name: 'Mark seen…' }).click();
+      await warningRow.getByLabel('Reason').fill('Old amount');
+      await warningRow.getByRole('button', { name: /Open bill 34224.*2 of 2/ }).click();
+      assert.equal((await lastTarget()).id, secondBill);
+      differences[0].fingerprint = 'revised';
+      await back();
+      await page.getByText(/changed. Review them again/).waitFor();
+      assert.equal(await warningRow.getByLabel('Reason').count(), 0);
+      await warningRow.getByRole('button', { name: /Open bill 34224.*1 of 2/ }).press('Enter');
+      assert.equal((await lastTarget()).id, billId);
+      differences = [];
+      await back();
+      await page.getByText(/is no longer open/).waitFor();
+      assert.equal(marks().length, 1);
+    });
+    await test('shipping review respects current Bills access and fits a phone', async () => {
+      differences = [{ ...warning, order: { id: 922, source, release: warning.release } }, orderOnly];
+      await page.setViewportSize({ width: 390, height: 840 });
+      await page.goto(origin + '/?shipping');
+      const openBill = page.getByRole('button', { name: /^Open bill 34224/ });
+      await openBill.waitFor();
+      assert(await openBill.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      await page.getByTestId('bill-estimate-warnings').screenshot({ path: path.join(output, 'shipping-phone.png') });
+      await page.evaluate(p => window.setFixturePerms(p), { ...ordersPermissions, 'orders.manage': true });
+      await openBill.waitFor({ state: 'detached' });
+      assert.equal(await page.getByRole('button', { name: /^Open order for Release/ }).count(), 2);
+      await teamSelect().selectOption('other-person');
+      await page.getByTestId('bill-estimate-warnings').waitFor({ state: 'detached' });
     });
     await test('no reports, payments, validations, external requests or browser errors', async () => {
       assert.equal(requests.some(r => /profitability-cash-flow|wire|payment|validate/.test(r.path)), false);

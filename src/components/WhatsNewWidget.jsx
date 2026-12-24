@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJD', date: '2026-12-24', label: 'Open a bill from a shipping cost difference', items: [
+    'Click a yellow shipping cost warning in My work feed to open the matching bill. If several bills match, choose one by number. If there is no bill to open, you can check the order.',
+    'Back to your work feed takes you to the same difference. If the figures are unchanged, enter your reason and save to mark it seen.',
+  ] },
   { version: 'v55.83-AJA', date: '2026-12-24', label: 'See whether your alert arrived and was opened', items: [
     'When you assign or answer a ticket, or ask Max about a draft, you now see one short line for each person who was alerted: Sent, On the phone, Tapped or Opened, with the time.',
     'On a ticket the lines are under the box with the assignees. On a draft they are in the Ask Max box, while the question waits.',

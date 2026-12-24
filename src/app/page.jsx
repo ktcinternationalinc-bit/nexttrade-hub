@@ -511,6 +511,7 @@ function HubApp() {
   // Accounting places use the SO Back bar (acctReturn, label "your work feed" + what to do); a Sales invoice uses feedReturn.
   const [feedReturn, setFeedReturn] = useState(null); // { y, title, todo } | null
   const [feedBackN, setFeedBackN] = useState(0); // counts Backs to the feed, so it says Fixed / Still open only after a real Back
+  const [shippingReview, setShippingReview] = useState(null);
   const openFromFeed = (target, info) => {
     if (!target) { return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
@@ -524,7 +525,7 @@ function HubApp() {
       return;
     }
     setFeedReturn(null);
-    setAcctReturn({ tab: 'dashboard', y: y0, label: 'your work feed', note: todo, workFeed: info?.workFeed });
+    setAcctReturn({ tab: 'dashboard', y: y0, label: 'your work feed', note: todo, workFeed: info?.workFeed, shippingReview: info?.shippingReview });
     if (target.kind === 'bill') { setAcctDeepLink({ sub: 'bills', bill: { id: target.id, bill_number: target.bill_number || '', title: target.title || '', section: target.section || '' } }); }
     else if (target.kind === 'wire') { setAcctDeepLink({ sub: 'wires', wire: { id: target.id } }); }
     else if (target.kind === 'profitability') { setAcctDeepLink({ sub: 'profitability', profitabilityTask: { month: target.month, task: target.task } }); }
@@ -539,6 +540,9 @@ function HubApp() {
   const returnFromAccounting = () => {
     var r0 = acctReturn; if (!r0) { return; }
     setAcctReturn(null); setAcctDeepLink(null); if (r0.tab === 'dashboard') { setFeedBackN(function (k) { return k + 1; }); } setTab(r0.tab);
+    // The warning list loads after the dashboard. Let it find the same release and cost once loaded.
+    setShippingReview(r0.shippingReview || null);
+    if (r0.shippingReview) return;
     setTimeout(function () { try { window.scrollTo(0, r0.y || 0); } catch (e1) {} }, 80);
   };
   // v55.83-A.6.13 (Max May 14 2026) — when user clicks a ticket from
@@ -3221,6 +3225,7 @@ function HubApp() {
     if (t !== 'accounting') { setAcctDeepLink(null); } // v55.83-IN — clear stale Bank Review deep-link on manual nav elsewhere
     setAcctReturn(null); // v55.83-SO — a manual move to another tab is a fresh start, no Back
     setFeedReturn(null); // v55.83-AAA — same for a jump from the work feed
+    setShippingReview(null);
     setTab(t); setQuery(''); setCustomerFilter(''); setSelectedCustomer(null); setSelectedDebtor(null);
     setSelectedInvoice(null); setDrillType(null); setTreasuryDrill(null); setSelectedMonth(null);
     if (opts && opts.from && opts.to) {
@@ -5896,7 +5901,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJA — newest build (ticks for the sender: did the phone alert arrive, was it opened); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJD — open the bill from a shipping cost difference. The badge reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -10632,7 +10637,8 @@ function HubApp() {
             <PhoneAlertsFeed onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
             {(() => {
               // ONE work feed: shown alone (switch OFF, as before) or inside the new Home (switch ON)
-              var homeFeed = <WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN} />;
+              var homeFeed = <WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN}
+                shippingReview={shippingReview} onReviewHandled={() => setShippingReview(null)} />;
               if (!newFrameOn) return homeFeed;
               var nhMe = userProfile?.id || user?.id;
               var nhToday = todayET();

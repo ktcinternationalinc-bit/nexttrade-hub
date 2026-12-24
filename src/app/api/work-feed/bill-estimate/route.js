@@ -52,7 +52,7 @@ async function loadTerms(db, rows, floor) {
   return ready;
 }
 
-async function currentWarnings(db, source, floor) {
+async function currentWarnings(db, source, floor, canOpenBills) {
   const warehouse = await fetchAllPagesStrict((from, to) => db.from('pl_warehouse_shipping')
     .select('id,source,section,order_id,status,is_shipped,conflict,release_number,release_key,customer_name,ship_date,shipped_date,freight_estimate,trucking_estimate,freight_final,trucking_final,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,invoice_matches,detail,bill_checks,flags')
     .eq('source',source).eq('section','main').eq('superseded',false).eq('in_latest_feed',true)
@@ -102,7 +102,7 @@ async function currentWarnings(db, source, floor) {
   }
   const termsReady = await loadTerms(db,rows,floor);
   const wires = await loadVerifiedWires(db,[...bills.values()]);
-  const warnings = billEstimateWarnings(rows, wires, data => createHash('sha256').update(data).digest('hex'));
+  const warnings = billEstimateWarnings(rows, wires, data => createHash('sha256').update(data).digest('hex'), canOpenBills);
   return { warnings, termsReady };
 }
 
@@ -152,7 +152,9 @@ export async function POST(request) {
     if (problem) return respond({ ok:false,error:problem },400);
     const payroll = await payrollBillScope(db, caller.userId);
     if (!payroll || payroll.error) return respond({ ok:false, error:'Could not verify bill access. Try again.' },503);
-    const facts = await currentWarnings(payrollFilteredDb(db,payroll),cfg.source,window.floor);
+    const canOpenBills = viewer.isSuperAdmin === true || (userHasPermission(viewer, 'accounting.clickbooks.access') &&
+      (userHasPermission(viewer, 'bills.view') || userHasPermission(viewer, 'bills.manage')));
+    const facts = await currentWarnings(payrollFilteredDb(db,payroll),cfg.source,window.floor,canOpenBills);
     const now = await readReviews(db,facts,action === 'list' && viewer.isSuperAdmin === true);
     if (action === 'list') return respond({ ok:true,...now });
     if (!now.ready) return respond({ ok: false, error: 'Review storage is not available. Nothing was saved.' }, 409);

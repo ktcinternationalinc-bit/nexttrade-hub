@@ -57,7 +57,7 @@ function paidState(bill) {
 
 // Pure comparison for one account-visible set of loads. Each row carries only the
 // unique invoice's terms, and a freshly checked group of bills for each lane.
-export function billEstimateWarnings(rows, wires, fingerprintFor) {
+export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills = false) {
   const open = [];
   for (const row of rows) {
     for (const part of BILL_PARTS) {
@@ -88,6 +88,13 @@ export function billEstimateWarnings(rows, wires, fingerprintFor) {
       if (paidStatus === 'unmatched') differences.push({ kind: 'wire_unmatched' });
       if (!differences.length) continue;
       const bills = bill.bills || [];
+      // A pending bill can be opened for review without counting it as an official amount.
+      // Old matches and out-of-window placeholders must never become navigation targets.
+      const billLinks = canOpenBills ? group
+        .filter(b => b.id && !b.stale && !b.deleted_at && b.record_status === 'active')
+        .map(b => ({ id: b.id, number: String(b.bill_number || ''), vendor: String(b.vendor_name || '').trim() })) : [];
+      const order = row.order_id && row.source && row.release_number
+        ? { id: row.order_id, source: row.source, release: String(row.release_number).trim() } : null;
       const key = [row.source, row.release_key, part].join(':');
       // Include supporting facts even for a tentative warning. No document paths
       // or bank identifiers are sent to the client.
@@ -98,7 +105,7 @@ export function billEstimateWarnings(rows, wires, fingerprintFor) {
         vendor, estimateSource, estimateCents, typedCents, typedShared, bill.status, evidence]));
       const reviewable = !group.some(b => wires?.get(String(b.id))?.status === 'unavailable');
       open.push({ key, fingerprint, reviewable, part, partLabel: PART_LABEL[part], release: row.release_number || row.release_key,
-        customer: row.customer_name || '', vendor, bills, billStatus: bill.status, estimateSource, estimateCents,
+        customer: row.customer_name || '', vendor, bills, billLinks, order, billStatus: bill.status, estimateSource, estimateCents,
         typedCents, typedShared, billCents, paidCents, creditCents, paidStatus, differences, shipDate: row.day,
         biggestCents: Math.max(...differences.map(d => Math.abs(d.cents || 0))) });
     }
