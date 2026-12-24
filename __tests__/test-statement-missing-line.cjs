@@ -19,8 +19,20 @@ function compile(relative, stub, extra = '') {
 const ui = compile('src/components/BankStatementsPortal.jsx', {
   '../lib/supabase': {}, '../lib/hub-fetch': {hubFetch(){ throw Error('offline'); }}
 });
-const {diagnose,blocksStatementAdd} = require('../src/lib/statement-compare');
-const statement = {id:'m',period_from:'2026-01-01',period_to:'2026-01-30',status:'open',
+const {diagnose,blocksStatementAdd,canAddOnDate} = require('../src/lib/statement-compare');
+test('PNC empty month needs explicit zero totals on a complete PDF', () => {
+  const {readStatement} = require('../src/lib/statement-reader');
+  const page = rows => rows.flatMap((s,i)=>s.split('|').map((str,j)=>({str,x:20+j*125,y:730-i*15,w:str.length*4})));
+  const read = (flow,second) => readStatement([page(['PNC Bank','Business Checking','Primary account number: XXXX-4567',
+    'Page 1 of 2','For the period 08/21/2025 to 08/29/2025','Balance Summary',
+    'Beginning|Deposits and|Checks and other|Ending','balance|other additions|deductions|balance',
+    '0.00|'+flow+'|'+flow+'|0.00']),page(second)]).accounts[0];
+  const zeros = ['Page 2 of 2','Total|0|0.00|Total|0|0.00'];
+  assert.equal(read('0.00',zeros).verifiedNoActivity,true);
+  assert.ok(!read('0.00',[])?.verifiedNoActivity);
+  assert.ok(!read('5,000.00',['Page 2 of 2','Total|1|5,000.00|Total|1|5,000.00'])?.verifiedNoActivity);
+});
+const statement = {id:'m',account_key:'bank:4213:pnc',period_from:'2026-01-01',period_to:'2026-01-30',status:'open',
   effective:'open',revision:1,closing_minor:46741,closing_source:'read',opening_minor:null};
 const d = {ok:true,company:'ktc',statement,account:{last_four:'4213',kind:'bank'},
   files:[{id:'file'}],can_open_pdf:true,rights:{payroll:true,upload:true,manage:true,approve:true,reconcile:true},
@@ -62,10 +74,18 @@ test('zero activity requires verified totals. Zero and nonzero mid-year opening 
   for(const opening of [0,87941]){
     let s={...statement,period_from:'2025-08-01',period_to:'2025-08-29',closing_minor:opening};
     let first={...d,statement:s,prior:null,first_statement:true,sum:{opening:null}};
-    let read={...pdf,periodFrom:s.period_from,periodTo:s.period_to,opening,closing:opening,lines:[]};
+    let read={...pdf,periodFrom:s.period_from,periodTo:s.period_to,opening,closing:opening,lines:[],verifiedNoActivity:true};
     assert.equal(ui.statementComparison(first,read,{source:'feed',hub:[]}).c.status,'agrees');
     assert.equal(ui.statementComparison(first,{...read,checked:false},{source:'feed',hub:[]}).c.status,'unreadable');
     let writes=[];
+    const unverified={...read,verifiedNoActivity:false};
+    assert.equal(ui.statementComparison(first,unverified,{source:'feed',hub:[]}).c.status,'unreadable');
+    const [blocked]=await ui.reconcileAccountStatements([s],()=>{},async b=>{
+      if(b.action!=='detail') writes.push(b.action);
+      return structuredClone(first);
+    },()=>unverified);
+    assert.equal(blocked.kind,'recheck');
+    assert.deepEqual(writes,[]);
     const [result]=await ui.reconcileAccountStatements([s],()=>{},async b=>{
       if(b.action==='detail')return structuredClone(first);
       writes.push(b.action);
@@ -76,6 +96,14 @@ test('zero activity requires verified totals. Zero and nonzero mid-year opening 
     assert.deepEqual(writes,['set_opening','approve_opening','auto_reconcile']);
     assert.equal(result.kind,'reconciled');
   }
+});
+test('a Wave-only gap cannot backdate or duplicate the bank feed',()=>{
+  const v={source:'wave',wave_last_day:'2026-10-31',can_add_line:true,cross_from:'2026-01-01'};
+  assert.equal(canAddOnDate(v,'2025-12-31',true),false);
+  assert.equal(canAddOnDate(v,'2026-01-02',false),false);
+  assert.equal(canAddOnDate(v,'2026-01-02',true),true);
+  assert.equal(canAddOnDate({...v,cross_from:null},'2026-01-02',true),false);
+  assert.equal(canAddOnDate(v,'2026-11-01',false),true);
 });
 test('only a missing line with import permission gets an Add button',()=>{
   const v=ui.statementComparison(d,pdf,{source:'feed',hub:[]});
@@ -118,7 +146,7 @@ function writer() {
     export function testWrite(w,b,open) {
       detailAction = async()=>json(w.detail);
       statementRow = async()=>({s:{revision:1,status:open?'open':'reconciled'}});
-      compareLinesAction = async(_,__,t)=>{ t.id='manual';t.revision=1;return json({can_add_line:true,statement_id:'m',hub:[]}); };
+      compareLinesAction = async(_,__,t)=>{ t.id='manual';t.revision=1;return json({can_add_line:true,source:'feed',statement_id:'m',hub:[]}); };
       return addStatementLine(w,b,{});
     }`).testWrite;
   const body={statement_id:'m',revision:1,file_id:'file',date:fee.date,amount:fee.amount,description:fee.text,
@@ -140,6 +168,15 @@ test('confirmed addition stays in scope, keeps evidence and cannot overwrite a r
   assert.equal(row.account_id,'manual');assert.equal(row.wave_business_id,'company');
   assert.equal(row.amount,12);assert.equal(row.direction,'out');
   assert.equal(row.raw.statement_line.file_id,'file');
+});
+test('an altered opening cannot hide a changed amount. Concurrent descriptions collide on one key',async()=>{
+  const w=writer();
+  const fake={...pdf,opening:48941,lines:[{...fee,amount:-2200}]};
+  assert.equal((await w.run({read:fake,amount:-2200})).status,409);
+  assert.equal(w.saved.length,0);
+  const responses=await Promise.all([w.run(),w.run({description:'Service-charge'})]);
+  assert.deepEqual(responses.map(x=>x.status).sort(),[200,409]);
+  assert.equal(w.saved.length,1);
 });
 test('save rechecks permission, active period and duplicates on the linked account',async()=>{
   const w=writer();

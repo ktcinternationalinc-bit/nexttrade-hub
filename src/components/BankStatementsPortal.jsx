@@ -159,7 +159,7 @@ function compareSavedStatement(d, read, ledger) {
 
 function verifiedSegment(d, pdf) {
   var s = d.statement;
-  return !!(pdf && pdf.checked && !pdf.unread && pdf.lastFour === d.account.last_four &&
+  return !!(pdf && pdf.checked && !pdf.unread && (pdf.lines?.length || pdf.verifiedNoActivity === true) && pdf.lastFour === d.account.last_four &&
     pdf.kind === d.account.kind && pdf.periodFrom === s.period_from && pdf.periodTo === s.period_to &&
     Number.isSafeInteger(pdf.opening) && Number.isSafeInteger(pdf.closing) && pdf.closing === s.closing_minor);
 }
@@ -248,6 +248,9 @@ function needsFirstOpening(d) {
 // super-admin exception for self-approval. Never approve a value from a different revision.
 async function startFirstAccount(d, read, ask) {
   var s = d.statement;
+  if (s.period_from !== '2025-01-01' && !verifiedSegment(d, read)) {
+    throw new Error('Opening unchanged. Check that the PDF lists each transaction or confirms zero deposits and withdrawals.');
+  }
   if (!read || !read.checked || read.unread || !/^[0-9]{4}$/.test(read.lastFour) ||
       read.lastFour !== d.account.last_four || read.kind !== d.account.kind ||
       read.periodFrom !== s.period_from || read.periodTo !== s.period_to || !Number.isSafeInteger(read.opening) ||
@@ -1169,7 +1172,7 @@ function StatementPanel(props) {
     setFixBusy(true); setFixMsg('Working…');
     try {
       var result = await api({ action: 'add_statement_line', statement_id: st.id, revision: st.revision,
-        file_id: cmp.file, date: line.date, amount: line.amount, description: label, confirmed: true,
+        file_id: cmp.file, bank_view: cmp.j.bank_view === true, date: line.date, amount: line.amount, description: label, confirmed: true,
         read: { lastFour: cmp.read.lastFour, kind: cmp.read.kind, periodFrom: cmp.read.periodFrom,
           periodTo: cmp.read.periodTo, opening: cmp.read.opening, closing: cmp.read.closing, checked: cmp.read.checked,
           unread: cmp.read.unread, lines: cmp.read.lines.map(function (l) { return { date: l.date, amount: l.amount }; }) } });
@@ -1330,7 +1333,11 @@ function StatementPanel(props) {
   ];
   var diag = cmp ? diagnose(cmp.c, {
     canAdd: cmp.j.can_add_line && verifiedSegment(d, cmp.read) && !pendingCount && !st.changed_lines &&
+      !d.gap && !d.chain_break && cmp.read.opening === (d.prior ? d.prior.closing_minor :
+        st.opening_approved_by_name ? st.opening_minor : null) &&
       !(d.archive && d.archive.reconciled) && !cmpBusy,
+    importView: cmp.j.bank_view && cmp.alternate ? cmp.alternate.j : cmp.j,
+    bankView: cmp.j.bank_view === true,
     alternate: cmp.alternate && cmp.alternate.j.hub,
     bankCandidates: d.lines || [],
     own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,

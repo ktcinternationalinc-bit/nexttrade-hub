@@ -32,7 +32,7 @@ import { PAYROLL_RE, KTC_WAVE_LAST_DAY } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
 import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan } from './statement-reconcile';
-import { blocksStatementAdd, waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
+import { canAddOnDate, blocksStatementAdd, waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
 import { waveLines, waveTotals } from './tax-pack-server';
 
 import { bankCompanyId, bankCompanyLabel } from './bank-company-directory';
@@ -910,6 +910,11 @@ async function prepareStatementLine(who, body) {
     return { fail: fail('Choose a dated statement line with a description and a nonzero amount.', 400) };
   }
   var pdf = body.read;
+  var trustedOpening = d.prior && !d.gap ? d.prior.closing_minor :
+    s.opening_approved_by_name ? s.opening_minor : null;
+  if (!Number.isSafeInteger(trustedOpening) || d.gap || d.chain_break || !pdf || pdf.opening !== trustedOpening) {
+    return { fail: fail('Verify the opening against the previous closing or approve the first opening before adding a line.', 409) };
+  }
   if (!pdf || pdf.lastFour !== d.account.last_four || pdf.kind !== d.account.kind || pdf.periodFrom !== s.period_from ||
       pdf.periodTo !== s.period_to || !pdf.checked || pdf.unread || !Number.isSafeInteger(pdf.opening) ||
       !Number.isSafeInteger(pdf.closing) || pdf.closing !== s.closing_minor || !Array.isArray(pdf.lines) ||
@@ -925,14 +930,17 @@ async function prepareStatementLine(who, body) {
   var response = await compareLinesAction(who, body, target);
   if (!response.ok) return { fail: response };
   var view = await response.json();
-  if (!view.can_add_line || !target.id || target.revision !== body.revision || view.statement_id !== s.id) {
+  if (!canAddOnDate(view, day, body.bank_view === true)) {
+    return { fail: fail('Check the account and bank feed coverage before importing this date.', 409) };
+  }
+  if (!target.id || target.revision !== body.revision || view.statement_id !== s.id) {
     return { fail: fail('A single active bank account and an unchanged statement are required.', 409) };
   }
   var nearby = [view.hub, view.bank_lines || [], d.lines || []].some(function (book) {
     return blocksStatementAdd({ date: day, amount: amount }, pdf.lines, book);
   });
   if (nearby) return { fail: fail('A possible matching line already exists. Check again before adding another.', 409) };
-  return { target: target.id, company: who.ids[d.company], mask: d.account.last_four,
+  return { target: target.id, accountKey: s.account_key, company: who.ids[d.company], mask: d.account.last_four,
     row: { date: day, direction: amount > 0 ? 'in' : 'out', amount_abs: Math.abs(amount) / 100, name: words },
     evidence: { statement_id: s.id, file_id: file.id, revision: s.revision, confirmed_by: who.profileId } };
 }
@@ -965,8 +973,10 @@ async function addStatementLine(who, body, req) {
   var last = await statementRow(who, body.statement_id);
   if (last.fail) return last.fail;
   if (last.s.status !== 'open' || Number(last.s.revision) !== body.revision) return fail('Statement changed. Refresh first.', 409);
-  var key = [plan.target, row.date, row.amount_abs.toFixed(2), row.direction, row.name.toLowerCase(), 1].join('|');
-  var id = 'manual-' + createHash('sha1').update(key).digest('hex');
+  // The action only handles a single unambiguous occurrence. Reuploads, two
+  // callers, or differently spelled labels must contend on the same unique key.
+  var key = ['statement-line', plan.company, plan.accountKey, 'USD', row.date, row.direction, body.amount].join('|');
+  var id = 'manual-' + createHash('sha256').update(key).digest('hex');
   var record = { connection_id: a.data.connection_id, account_id: plan.target, business_id: b.data.business_id || null,
     wave_business_id: plan.company, bank_source: '[PDF] ' + (b.data.institution_name || 'statement'), plaid_transaction_id: id,
     date: row.date, posted_date: row.date, amount: row.direction === 'out' ? row.amount_abs : -row.amount_abs,

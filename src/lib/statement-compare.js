@@ -195,7 +195,7 @@ export function compareStatement(input) {
   var concerns = [];
   // row: the comparison row the concern is about (null for the whole statement); kind: what it is (v55.83-AHH: diagnose() reads it)
   function add(level, amount, text, row, kind) { concerns.push({ level: level, amount: Math.abs(amount || 0), text: text, row: row || null, kind: kind || (row ? row.type : null) }); }
-  var quiet = pdf.checked === true && !pdf.unread && expectedNet === 0 &&
+  var quiet = pdf.verifiedNoActivity === true && pdf.checked === true && !pdf.unread && expectedNet === 0 &&
     isCents(pdf.opening) && pdf.opening === pdf.closing && pdf.periodFrom === from && pdf.periodTo === to;
   if (!quiet && !pdfLines.length && !(pdf.lines || []).length) { add('gap', 0, 'No lines could be read from the PDF, so nothing was compared. Open the PDF and check it, or type the lines.', null, 'no_lines'); }
   if (pdf.unread) { add('gap', 0, pdf.unread + ' line' + (pdf.unread === 1 ? '' : 's') + ' on the PDF could not be read, so they are missing from this comparison.', null, 'unread'); }
@@ -282,6 +282,11 @@ export function blocksStatementAdd(line, pdfLines, candidates) {
     counts.set(h.date, available - 1);
     return false;
   });
+}
+export function canAddOnDate(view, day, bankView) {
+  if (!view || !view.can_add_line) return false;
+  if (view.source === 'feed' || (view.wave_last_day && day > view.wave_last_day)) return true;
+  return !!(bankView && view.cross_from && day >= view.cross_from);
 }
 var FAR_FIX_DAYS = 62;
 function monthWords(d) {
@@ -429,6 +434,13 @@ export function diagnose(c, ctx) {
       var pdfLines = c.rows.flatMap(function (row) { return row.pdf; });
       var exists = [x.bankCandidates || [], x.alternate || [], c.rows.flatMap(function (row) { return row.hub; })]
         .some(function (book) { return blocksStatementAdd(p, pdfLines, book); });
+      var bankDate = !x.importView || canAddOnDate(x.importView, p.date, x.bankView);
+      if (x.canAdd && !exists && !bankDate) {
+        var switchable = canAddOnDate(x.importView, p.date, true);
+        it.suggest = switchable ? { action: 'bank_view', label: 'Switch to bank transactions to check this line before adding it.' } :
+          { action: 'none', label: 'This date precedes the bank feed. Check the Wave archive before importing older history.' };
+        return it;
+      }
       it.suggest = x.canAdd && !exists && p.amount && within(p.date, c.period.from, c.period.to)
         ? { action: 'add_line', line: p, label: 'Add this dated amount once to the bank account and check the comparison again.' }
         : { action: 'none', label: exists ? 'Review the similar bank entries before adding another.' :
