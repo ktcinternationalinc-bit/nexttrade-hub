@@ -33,7 +33,7 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   { version: 'v55.83-AJH', date: '2026-12-24', label: 'One clear card for each bill, and who paid the extra', items: [
-    'Bills: open a bill and everything is on one card. You see the estimate, the bill and the extra, who validated it and their exact words, the charges, the bill file and the history. A vendor credit is named with its amount. The customer and the invoice are shown only to people who manage bills or may see invoices.',
+    'Bills: open a bill and everything is on one card. You see the estimate, the bill and the extra, who validated it and their exact words, the charges, the bill file and the history. A vendor credit is named with its amount. The customer and the lines of the invoice are shown only to people who manage bills or may see invoices. The saved answer, with its invoice number and amount, is shown to everybody who can open the bill.',
     'When a trucking or shipping bill is above its estimate, the Hub asks who paid the extra: charged to the customer (which invoice and how much), or KTC paid it. The answer is saved with a note, the name and the time.',
     'A new list in Bills, “Who paid the extra?”, shows the validated bills that still need this answer. Press Answer and the bill opens.',
     'Profitability has a line with the extras charged to customers and the extras KTC paid. It is information only and does not change the profit.',

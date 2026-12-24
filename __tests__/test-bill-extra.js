@@ -306,6 +306,8 @@ console.log('Who paid the extra? — rules, route, screens, bills with no file')
   var dv = html(h(D, { bill: row(1), canManage: true, also: [row(2)], api: props.api }));
   check('8m: the file box offers the vendor’s other bills with no file; the other screens that use it are unchanged', /Is it a statement/.test(dv) && /Bill T-2/.test(dv) && !/Is it a statement/.test(html(h(D, { bill: row(1), canManage: true, api: props.api }))));
   check('8n: the words about the invoice never say that the extra was charged', /Check if the extra is in it/.test(Q.invoiceWords({ invoices: [{ number: '1', lines: [{ description: 'Trucking', amount: 200 }] }] })) && /found no invoice/.test(Q.invoiceWords({ invoices: [] })) && /older than the dates/.test(Q.invoiceWords({ invoices: [], hidden: 1 })));
+  var tabSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'components', 'BillsTab.jsx'), 'utf8');
+  check('8o: a new price check clears the "estimate not read" mark in the open Validate window, not only on the row', /setValidating\(current => current\?\.bill\.id === billId \? \{ \.\.\.current, flags: null, err: '', bill: afterCheck\(\{ \.\.\.current\.bill, \.\.\.fields \}\) \} : current\);/.test(tabSrc));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

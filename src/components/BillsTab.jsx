@@ -739,7 +739,8 @@ export default function BillsTab(props) {
   }
   function applyValidationPriceCheck(billId, result) {
     const fields = { price_check: result.price_check, price_check_status: result.price_check.status, ...(result.resolution_cleared ? { price_resolved_note: null, price_resolved_at: null } : {}) };
-    setValidating(current => current?.bill.id === billId ? { ...current, flags: null, err: '', bill: { ...current.bill, ...fields } } : current);
+    // the same as on the row: an estimate that could not be read when the list opened is known again after this check, so the open window asks too
+    setValidating(current => current?.bill.id === billId ? { ...current, flags: null, err: '', bill: afterCheck({ ...current.bill, ...fields }) } : current);
     setData(current => current?.bills ? { ...current, bills: current.bills.map(bill => bill.id === billId ? afterCheck({ ...bill, ...fields }) : bill) } : current);
   }
   // v55.83-AJH — opening a bill that is not validated runs its price check again (as before the card): the row and the card show the new result
