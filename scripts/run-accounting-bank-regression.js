@@ -12,6 +12,9 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  // Run the offline PostgreSQL checks separately with node __tests__/test-shipping-migrations.cjs.
+  { f: 'test-v55-83-aht-invoice-who-pays.js', label: 'new', why: 'v55.83-AIU. US invoice payer choices, estimates and Preload confirmation.' },
+  { f: 'test-v55-83-ahu-bill-estimate-warnings.js', label: 'new', why: 'v55.83-AIU. Compare shipping estimates with bills, payments and credits, and retain reviewed differences.' },
   { f: 'test-alert-popup-and-queue.js', label: 'new', why: 'v55.83-AIC.3 (Max 20 Dec: "wherever they are in the portal, a pop-up box shows up ... they have to acknowledge ... and go right there, or ... remind me later"; "the one that\'s completed, it\'ll go up into a filter that\'s completed"): an alert pops up on every screen (Open it / Remind me later), Phone alerts splits into Waiting for you and Completed from the Hub\'s own records, and an Android phone takes the same roads' },
   // Work grades: the database test (test-work-quality-db-32.cjs) runs the script on a real PostgreSQL and needs NODE_PATH, so it is run by hand beside this runner.
   { f: 'test-work-quality-32.cjs', label: 'new', why: 'Work grades (Max 23 Dec: attendance 35, productivity 30, efficiency 10, quality 25; "new rules to be implemented from dec 14"): the clocks, tickets, shares, mistakes, the daily rating and the rules the owner sets.' },

@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIU', date: '2026-12-23', label: 'Who pays for trucking and freight', items: [
+    'On a US invoice, choose who pays for trucking and who pays for freight. You can enter a separate estimate for each.',
+    'In Work Feed, compare the estimate with the bill and the verified payment. Vendor credits appear separately. A missing bill or payment is marked for review.',
+    'You can record why you reviewed a difference. If the figures change, the warning comes back. Reviewing a difference leaves invoices and payments unchanged.',
+    'في الفاتورة الأمريكية، اختار مين بيدفع النقل البري ومين بيدفع الشحن. في قائمة العمل تقدر تقارن التقدير بالفاتورة والمبلغ المدفوع وتسجّل سبب المراجعة.',
+  ] },
   { version: 'v55.83-AIP', date: '2026-12-23', label: 'New alerts for work that is still not done', items: [
     'The owner of the company can now make alerts himself: when something happens (a load date is typed, an order ships, a bill is entered) and something is still not done after some hours, the Hub tells the people he picked. When nobody opens it, it goes on to the next person.',
     'If you get one, press it: it opens that order. Finish the work and it does not go on to anybody else.',
