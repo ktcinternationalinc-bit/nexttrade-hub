@@ -1,9 +1,10 @@
 'use client';
 // v55.83-AIJ — "Alerts & messages", left menu → Set-up. Only the owner's own sign-in sees it (Max 23 Dec 2026: "where I can select who
 // that message goes to originally ... an admin portal where I see all the messages that are sent ... Like only me").
-//   1 · Who gets which alert: one row per automatic alert, the names it goes to, who gets it when nobody opened it in 2 hours, ON / OFF.
+//   1 · Your own alerts (OwnAlerts.jsx, v55.83-AIP): the owner makes alerts himself.
+//   2 · Who gets which alert: one row per automatic alert, the names it goes to, who gets it when nobody opened it in 2 hours, ON / OFF.
 //       Every tap is saved at once as a new line; the old line stays (Show the changes).
-//   2 · Every message sent in the Hub: conversations, team messages, Ask Max and automatic alerts in one list. Read only: nothing here
+//   3 · Every message sent in the Hub: conversations, team messages, Ask Max and automatic alerts in one list. Read only: nothing here
 //       marks a message as read, and nobody is told.
 // It never talks to the database itself: everything goes through /api/alerts-messages (the `call` the page gives it), and the server
 // checks on every call that the caller is the owner. It reads when it is opened, on a filter and on Refresh; it never polls.
@@ -11,12 +12,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ALERT_ROWS, alertRow } from '../lib/alert-rules';
 import { MSG_KIND_WORDS, waitWords } from '../lib/all-messages';
+import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
+import OwnAlerts from './OwnAlerts'; // v55.83-AIP
 
-var C = { bg: '#000000', panel: '#0b0f14', panel2: '#151c24', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc',
-  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', grey: '#9aa6b4' };
-var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
-var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
-var LBL = { font: '700 11px ' + SANS, letterSpacing: '.1em', textTransform: 'uppercase' };
 var TONE = { green: C.green, amber: C.amber, red: C.red, grey: C.grey };
 // columns that stay in line on a desk; on a phone the same cells stand under each other
 var CSS = '[data-am="grid"]{display:grid;grid-template-columns:minmax(200px,1.15fr) minmax(280px,2fr) minmax(190px,1.1fr) 84px;column-gap:16px}' +
@@ -28,43 +26,6 @@ var CSS = '[data-am="grid"]{display:grid;grid-template-columns:minmax(200px,1.15
   '[data-am="one-table"] td{display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px;border-bottom:0!important;padding:4px 0!important}[data-am="one-table"] td [data-am="small"]{padding-top:3px}' +
   '[data-am="two"]{grid-template-columns:minmax(0,1fr)}[data-am="two"][data-one="1"] [data-am="left"]{display:none}[data-am="two"][data-one="0"] [data-am="right"]{display:none}}' +
   '@media (min-width:900px){[data-am="back"]{display:none!important}}';
-
-function Block({ color, children, mark }) {
-  return <span data-am={mark || 'block'} style={Object.assign({}, LBL, { display: 'inline-block', background: color, color: '#000000', padding: '4px 8px', borderRadius: 2 })}>{children}</span>;
-}
-function Btn({ mark, onClick, disabled, on, children, small }) {
-  return (
-    <button type="button" data-am={mark} aria-pressed={on === undefined ? undefined : !!on} disabled={!!disabled} onClick={onClick}
-      style={{ background: on ? C.gold : '#000000', color: on ? '#000000' : C.text, border: '1px solid ' + (on ? C.gold : C.line2), borderRadius: 2, padding: small ? '6px 10px' : '9px 13px', minHeight: small ? 34 : 40, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.6 : 1, font: '600 13px ' + SANS }}>{children}</button>
-  );
-}
-function Err({ text }) { return text ? <div data-am="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13.5px/1.45 ' + SANS, padding: '9px 12px', borderRadius: 2, margin: '10px 0' }}>{text}</div> : null; }
-var BOX = { background: C.panel, border: '1px solid ' + C.line, borderRadius: 2, padding: '16px 18px', marginBottom: 16 };
-var H2 = { font: '700 18px/1.3 ' + SANS, color: C.text, margin: 0 };
-var SUB = { font: '400 13.5px/1.5 ' + SANS, color: C.sub, margin: '3px 0 0' };
-var ARL = { font: '400 13px/1.6 ' + AR, color: C.sub, margin: '2px 0 0' };
-var CHIP = { display: 'inline-flex', alignItems: 'center', gap: 2, background: C.panel2, border: '1px solid ' + C.line2, borderRadius: 2, minHeight: 34, font: '600 13.5px ' + SANS, color: C.text };
-
-// one name, with × when it can be taken off
-function Chip({ name, onOff, busy, bad, fixed, mark }) {
-  return (
-    <span data-am={mark || 'chip'} style={Object.assign({}, CHIP, { borderColor: fixed ? C.green : bad ? C.red : C.line2, padding: onOff ? '0 0 0 10px' : '0 10px' })}>
-      <span dir="auto">{name}</span>
-      {onOff ? <button type="button" data-am="off" aria-label={'Take off ' + name} disabled={!!busy} onClick={onOff} style={{ background: 'transparent', color: C.sub, border: 0, padding: '0 10px', minHeight: 34, minWidth: 34, cursor: busy ? 'default' : 'pointer', font: '700 15px ' + SANS }}>×</button> : null}
-    </span>
-  );
-}
-// "+ add": the phone's own list of names
-function Add({ people, onPick, busy, mark }) {
-  if (!people.length) { return null; }
-  return (
-    <select data-am={mark || 'add'} aria-label="Add a person" value="" disabled={!!busy} onChange={function (e) { if (e.target.value) { onPick(e.target.value); } }}
-      style={{ background: '#000000', color: C.gold, border: '1px dashed ' + C.gold, borderRadius: 2, minHeight: 34, padding: '0 6px', font: '700 13.5px ' + SANS, cursor: 'pointer', maxWidth: 130 }}>
-      <option value="" style={{ background: '#000000', color: C.gold }}>+ add</option>
-      {people.map(function (p) { return <option key={p.id} value={p.id} style={{ background: '#000000', color: '#ffffff' }}>{p.name}</option>; })}
-    </select>
-  );
-}
 
 var WARN = {
   nobody_today: 'Nobody on this list can get it any more, so it goes to the people the Hub picks, as before.',
@@ -140,7 +101,7 @@ export function messageWords(item, nameOf) {
   if (item.kind === 'team') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Team message · “' + item.title + '”' + (d.off ? ' · taken down' : '') }; }
   if (item.kind === 'ask') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Ask Max · draft invoice ' + (d.invoice || '(number not known)') }; }
   var to = toWords(item, nameOf);
-  var how = d.via === 'passed' ? 'passed on to ' + to + ' after 2 hours' : d.via === 'copy' ? d.what + (d.what === 'given to' ? ' someone' : '') + ' · copy to ' + to : d.what === 'given to' ? 'given to ' + to : (d.what ? d.what + ' · ' : '') + 'to ' + to;
+  var how = d.via === 'passed' ? 'passed on to ' + to + ' after ' + (d.hours === 1 ? '1 hour' : (d.hours || 2) + ' hours') : d.via === 'copy' ? d.what + (d.what === 'given to' ? ' someone' : '') + ' · copy to ' + to : d.what === 'given to' ? 'given to ' + to : (d.what ? d.what + ' · ' : '') + 'to ' + to;
   return { top: item.title, under: 'Automatic · ' + how };
 }
 function statusWord(s, fmtWhen, nowMs) {
@@ -221,7 +182,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
   var [me, setMe] = useState('');
   var [listBusy, setListBusy] = useState(false);
   var [listError, setListError] = useState('');
-  var [now, setNow] = useState(0);
+  var [now, setNow] = useState(0); var [turn, setTurn] = useState(0); // turn: Refresh was pressed
   var [one, setOne] = useState(null); var [oneKey, setOneKey] = useState(''); var [oneBusy, setOneBusy] = useState(false); var [oneError, setOneError] = useState('');
   var callRef = useRef(call); callRef.current = call;
   var saving = useRef(false); var alive = useRef(true); var asked = useRef(0); var opened = useRef(0);
@@ -276,7 +237,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
       setOne(function (o) { return earlier && o && o.key === j.one.key ? Object.assign({}, o, { lines: j.one.lines.concat(o.lines), more: j.one.more }) : j.one; });
     });
   }
-  function refresh() { setErrs({}); setUndo(null); setChanges(null); loadRules(); loadList(q, null); if (oneKey) { openOne(oneKey); } }
+  function refresh() { setErrs({}); setUndo(null); setChanges(null); setTurn(function (n) { return n + 1; }); loadRules(); loadList(q, null); if (oneKey) { openOne(oneKey); } }
   var people = view ? view.people.map(function (p) { return { id: p.id, name: nameOf(p.id) }; }) : [];
 
   return (
@@ -291,8 +252,10 @@ export default function AlertsMessages({ call, fmtWhen }) {
         <Btn mark="refresh" onClick={refresh} disabled={listBusy && !list}>Refresh</Btn>
       </div>
 
+      <OwnAlerts go={go} nameOf={nameOf} take={take} when={when} turn={turn} />
+
       <section data-am="rules" style={BOX}>
-        <h2 style={H2}>1 · Who gets which alert</h2>
+        <h2 style={H2}>2 · Alerts the Hub already sends</h2>
         <p style={SUB}>Press × to take a name off, or + add to put one on. Every tap is saved, and it works from the next alert on.</p>
         <p data-am="hours" style={SUB}>Passing on after 2 hours, bills to check and late tickets only ring from 8 AM to 8 PM Eastern. What waits at night goes out at 8 AM.</p>
         <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>مين يوصله كل تنبيه: × تشيل اسم، و + تزود اسم.</p>
@@ -325,7 +288,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
       </section>
 
       <section data-am="messages" style={BOX}>
-        <h2 style={H2}>2 · Every message sent in the Hub</h2>
+        <h2 style={H2}>3 · Every message sent in the Hub</h2>
         <p style={SUB}>Team messages, conversations, Ask Max and automatic alerts, in one list. You read them here; nobody is told and nothing changes.</p>
         <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>كل الرسائل اللي اتبعتت في الهَب، للقراية بس: محدش بيعرف إنك قريتها.</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>

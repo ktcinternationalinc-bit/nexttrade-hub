@@ -174,14 +174,14 @@ function reached(facts,name,stage) {
   const at=exact??seen?.at??null;
   return {at,unseen:exact==null && !!seen && !seen.proven,back,last:back.length ? back.at(-1)[1] : at};
 }
-export function buildOrder(id,facts,delivery,release,invoiced) {
+export function buildOrder(id,facts,delivery,release,invoiced) {   // queue and te are for the owner's own alerts only
   const last=name=>facts[name]?.at(-1)?.value||'';
   const papers=delivery && !delivery.invalidated ? time(delivery.first_yes) : null;
   const yes=delivery?.doc_value==='yes';
   const steps={left:reached(facts,'left','preload'),inProcess:reached(facts,'sip','shipping_in_process'),shipped:reached(facts,'ship','shipped')};
   return {
     id,release,label:release ? 'Order '+release : 'Order #'+id,
-    load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),
+    load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),queue:facts.queue,te:facts.te,
     left:steps.left.at,inProcess:steps.inProcess.at,shipped:steps.shipped.at,unseen:Object.keys(steps).filter(k=>steps[k].unseen),
     back:Object.fromEntries(Object.entries(steps).map(([k,s])=>[k,s.back])),sent:steps.shipped.last,shippedDay:last('shipday')||null,invoiced,
     papers,papersNotNeeded:delivery?.doc_value==='na',papersUnproven:yes && papers==null,
@@ -207,7 +207,7 @@ export function papersSeen(delivery,look) {
   if(!delivery || (look!=null && time(delivery.seen_at)<look)) return false;
   return ['yes','no','na'].includes(delivery.doc_value) || ['pending','overdue'].includes(delivery.doc_state);
 }
-async function orderFacts(db) {
+export async function orderFacts(db) {
   const [look,rows,delivery,index,invoices,warnings]=await once('orders',async ()=>[await lastLook(db),...await Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
     readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,seen_at,doc_state,doc_value,invalidated').order('order_id')),
@@ -237,7 +237,8 @@ async function orderFacts(db) {
     return {...buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null),
       papersUnseen:!papersSeen(papers.get(id),look)};
   });
-  return {orders,releaseOf};
+  // since = the first time the Hub wrote anything down: what was there then has no known beginning
+  return {orders,releaseOf,look,since:rows.reduce((first,r)=>Math.min(first,Date.parse(r.seen_at)),Infinity)};
 }
 
 // ── money and bills ──
@@ -267,8 +268,8 @@ async function moneyFacts(db,orders,releaseOf) {
   });
 }
 const billLog=db=>once('bill log',()=>readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',['bill_validated','bill_validation_reopened']).gte('at','2026-11-01').order('at').order('id')));
-async function billFacts(db) {
-  const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status')
+export async function billFacts(db) {
+  const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status,disputed')
     .eq('record_status','active').gte('created_at',ordersSince).order('id'))),billLog(db)]);
   const proofs=new Map(rows.map(r=>[String(r.id),[]]));
   for(const b of log) {
@@ -281,7 +282,7 @@ async function billFacts(db) {
     // Not valid now, and the log does not say since when: open, as if it was never validated.
     return valid || !list.some(p=>p.gone===null) ? covered(list) : {done:null};
   };
-  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,url:'/?bills=check',
+  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,url:'/?bills=check',disputed:r.disputed===true,
     label:'Bill'+(r.release_number ? ' for '+String(r.release_number).slice(0,24) : '')+' entered '+etDay(Date.parse(r.created_at))}));
 }
 
@@ -371,7 +372,7 @@ export function dueDays(rule,today) {
 // facts = {orders, money, bills, rates, wires, presses, works, blind}, rows = the daily counts of the grade.
 // works(person,date,sunday) = scheduled that day. blind = the people whose Warehouse work could not be read.
 // Every piece of work of one rule: {line,label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
-function ruleItems(task,rule,facts,rows,now) {
+export function ruleItems(task,rule,facts,rows,now) {
   const today=etDay(now), out=[], none={start:null,due:null,done:null};
   const here=facts.works ? date=>rule.people.some(p=>facts.works(p.id,date,rule.sunday)) : ()=>true;
   const add=(ref,label,item,scores,more)=>out.push({line:lineKey(task.task,ref),label,start:item.start,due:item.due,done:item.done,scores,...more});

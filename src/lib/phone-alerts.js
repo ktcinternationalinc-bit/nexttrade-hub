@@ -184,10 +184,12 @@ export function taskPush(kind, item, url, nowMs) {
 // v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so (the alert was not opened; whether
 // somebody saw the record by another road is not claimed).
 export function passedPush(alert) {
-  var a = alert || {};
-  var p = { kind: a.kind, id: a.id, title: String(a.title || 'KTC Hub').substring(0, 120), body: ('Nobody opened this alert in 2 hours. ' + String(a.body || '')).trim().substring(0, 200),
+  var a = alert || {}; var h = Number(a.hours) > 0 ? Number(a.hours) : 2; var why = 'Nobody opened this alert in ' + h + (h === 1 ? ' hour. ' : ' hours. ');
+  var p = { kind: a.kind, id: a.id, title: String(a.title || 'KTC Hub').substring(0, 120), body: (why + String(a.body || '')).trim().substring(0, 200),
     tag: ('passed-' + String(a.kind || '') + '-' + String(a.id || '')).substring(0, 60), urgent: false, url: a.url || '/', via: 'passed' };
   if (Number(a.line) > 0) { p.line = Number(a.line); }
+  if (a.inside) { p.inside = why + String(a.inside); }
+  if (h !== 2) { p.hours = h; }
   return p;
 }
 
@@ -418,6 +420,8 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
     s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
+  } else if (/^own_[a-z0-9]{6,12}$/.test(kind)) { // v55.83-AIP — OWN:<the owner's own alert>:<order, bill or day>
+    s = p.id ? 'OWN:' + String(p.id) : '';
   } else if (kind === 'task_started' || kind === 'task_due_soon' || kind === 'task_late') { // TASK:<order, payment or ticket>:<when its clock started>:<task>
     s = p.id ? 'TASK:' + String(p.id) : '';
   }
@@ -455,6 +459,8 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
     // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
     if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
     if (p.event) { rang.data.event = String(p.event).substring(0, 40); } // v55.83-AIJ — rung in two parts (the people of a ticket, and the added names): the same event in both
+    if (p.inside) { rang.data.push = rang.data.body; rang.data.body = String(p.inside).substring(0, 300); } // v55.83-AIP — the owner's own words are read in the Hub; the phone showed only `push`
+    if (p.via === 'passed' && Number(p.hours) > 0) { rang.data.hours = Number(p.hours); }
     if (p.via === 'copy' || p.via === 'passed') { rang.data.via = p.via; } // v55.83-AIJ — to a person who asked to be told / to the next person after 2 hours
     rows.push(rang);
     tried.forEach(function (d) {
@@ -489,7 +495,7 @@ export function myAlertList(events, personId) {
       if (e.kind === 'opened' && e.subject === top.subject && num(e) > num(top) && (!opened || num(e) < num(opened))) { opened = e; }
     });
     return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
-      body: String(d.body || '').substring(0, 200), url: alertOpens(d.url), at: top.at, times: rings.length,
+      body: String(d.body || '').substring(0, 300), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
       opened_at: opened ? opened.at : null,

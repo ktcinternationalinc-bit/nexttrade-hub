@@ -7,6 +7,11 @@
 //   POST { action: 'rules' }                                    -> { ok, rows, people, names }   who gets which alert
 //   POST { action: 'save', kind, on, people, next, was }        -> { ok, rows, ... }             change one alert (adds one line; the old one stays)
 //   POST { action: 'changes' }                                  -> { ok, list }                  who changed what, and when
+//   v55.83-AIP — the owner's own alerts (sql/v55-83-AIP-own-alerts.sql):
+//   POST { action: 'own' }                                      -> { ok, rows, may, people }     his alerts, and what each one finds now
+//   POST { action: 'own_try', rule, alert }                     -> { ok, now, blind, look }      what a rule would find now, before it is saved
+//   POST { action: 'own_save', alert, was, on, away, rule, people, next } -> { ok, rows, ... }   make or change one (adds a version; the old one stays)
+//   POST { action: 'own_changes' }                              -> { ok, list }                  who changed what, and when
 //   POST { action: 'list', kind, person, waiting, before }      -> { ok, list, next, names }     every message, newest first, 20 at a time
 //   POST { action: 'one', key, earlier }                        -> { ok, one, names }            one message in full, and how far it got with each person
 // Reading marks nothing as read and tells nobody: list and one only read. Nothing can be edited or deleted here.
@@ -15,6 +20,7 @@
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { ownerCheck, rulesView, saveRule, ruleChanges } from '../../../lib/alert-rules-server';
 import { listMessages, oneMessage } from '../../../lib/all-messages-server';
+import { ownView, saveOwn, tryOwn, ownChanges } from '../../../lib/own-alerts-server'; // v55.83-AIP
 
 export var dynamic = 'force-dynamic';
 export var revalidate = 0;
@@ -57,6 +63,24 @@ export async function POST(req) {
     var c = await ruleChanges(db);
     if (!c.ok) { return answer({ ok: false, error: SORRY }, 503); }
     return answer({ ok: true, list: c.list, more: c.more });
+  }
+  if (action === 'own' || action === 'own_save') {
+    if (action === 'own_save') {
+      var os = await saveOwn(db, me, body, Date.now());
+      if (!os.ok) { return answer({ ok: false, error: os.error, stale: os.stale === true }, os.status || 400); }
+    }
+    var ov = await ownView(db, Date.now());
+    if (!ov.ok) { return answer({ ok: false, saved: action === 'own_save', not_ready: ov.why === 'not_ready', error: action === 'own_save' ? 'It is saved, but the list could not be read again. Press Refresh.' : SORRY }, 503); }
+    return answer(Object.assign(ov, { me: me }));
+  }
+  if (action === 'own_try') {
+    var ot = await tryOwn(db, body.rule, Date.now(), body.alert);
+    return answer(ot.ok ? ot : { ok: false, error: ot.error }, ot.ok ? 200 : ot.status);
+  }
+  if (action === 'own_changes') {
+    var oc = await ownChanges(db);
+    if (!oc.ok) { return answer({ ok: false, error: SORRY }, 503); }
+    return answer({ ok: true, list: oc.list });
   }
   if (action === 'list') {
     var l = await listMessages(db, body);

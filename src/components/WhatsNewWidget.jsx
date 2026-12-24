@@ -37,6 +37,14 @@ export const BUILD_HISTORY = [
     { superAdminOnly: true, text: 'The score is now inside Quality, so the parts add up to the grade. Each step from 5 moves that day’s grade by up to 5 points: a 1 takes up to 20 points off one day, which is up to 3.3 points off a six-day week. It moves less when Quality reaches 0 or 100. For somebody without a Quality grade the score moves the grade itself. Report cards leave the score out until you tick it. A score for a team member does not touch the manager’s own grade.' },
     { superAdminOnly: true, text: 'How. The score is saved as before, as points of that day: (score − 5) × 5 (supabase/work-day-score.sql widens one check). The five earlier buttons keep their meaning: Very bad is 1, Bad is 3, Nothing is 5, Good is 6, Great is 7.' },
   ] },
+  { version: 'v55.83-AIP', date: '2026-12-23', label: 'New alerts for work that is still not done', items: [
+    'The owner of the company can now make alerts himself: when something happens (a load date is typed, an order ships, a bill is entered) and something is still not done after some hours, the Hub tells the people he picked. When nobody opens it, it goes on to the next person.',
+    'If you get one, press it: it opens that order. Finish the work and it does not go on to anybody else.',
+    'He can also set a reminder in his own words, for example every Monday at 9:00 AM. These alerts ring from 8 AM to 8 PM Eastern. The phone shows the order number and what is not done, never a customer or an amount.',
+    'جديد: صاحب الشركة يقدر يعمل تنبيه بنفسه: لو حصلت حاجة ولسه في شغل ناقص بعد كام ساعة، التنبيه يوصل للناس اللي اختارها. لو وصلك تنبيه، اضغط عليه وهيفتحلك الأوردر، وخلّص الشغل.',
+    { superAdminOnly: true, text: 'For the owner only: left menu → Set-up → Alerts & messages → 1 · Your own alerts → + New alert. Before you save, it shows which orders are late right now; those are sent only when you tick that. You can change, switch off or take out an alert at any time, and Show the changes says who changed what.' },
+    { superAdminOnly: true, text: 'How. One new add-only table, hub_own_alerts (sql/v55-83-AIP-own-alerts.sql); nothing that was there is changed. The clocks are the ones of Tasks and rules. “Nothing in the order queue” starts by itself when the Warehouse sends the number of order queue lines (orders[].queue_lines).' }
+  ] },
   { version: 'v55.83-AIR', date: '2026-12-23', label: 'Phone extensions, statements and CRM notes', items: [
     'During a call, tap or type the extension, * or #. The keypad shows how many tones you sent.',
     'Reconcile reads opening and closing balances on PNC business statements. A missing PDF warning stays separate from the month’s reconciliation status.',
