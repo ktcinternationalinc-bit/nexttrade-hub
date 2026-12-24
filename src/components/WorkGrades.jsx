@@ -33,7 +33,7 @@ function Combined({person:p}) {
     {(p.provisional || p.coverage<100) && <div style={{...secondary,color:'#93c5fd'}}>Provisional</div>}
     {p.management?.score!=null && <div style={{...secondary,color:'#8ae8d1'}}>Management {p.management.score}{p.management.adjustment!=null?' ('+(p.management.adjustment>0?'+':'')+p.management.adjustment+')':''}</div>}
     <div style={secondary}>{p.management?'Personal · ':''}{p.coverage}% coverage</div>
-    {p.beforeRating!=null && <div style={{...secondary,color:'#fcd34d'}}>Manager’s score {(p.management?.personal??p.overall)<p.beforeRating?'−':'+'}{rounded(Math.abs((p.management?.personal??p.overall)-p.beforeRating))}</div>}
+    {p.beforeRating!=null && <div style={{...secondary,color:'#fcd34d'}}>{p.management?'Personal · ':''}Manager’s score {(p.management?.personal??p.overall)<p.beforeRating?'−':'+'}{rounded(Math.abs((p.management?.personal??p.overall)-p.beforeRating))}</div>}
     {one && p.management?.score==null && <div style={{...secondary,whiteSpace:'normal'}}>{source} only</div>}
     {!one && included.length>0 && p.coverage<100 && <div style={secondary}>{included.length} of {keys.length} grades</div>}
   </>;
@@ -182,7 +182,7 @@ function Breakdown({p,excuse}) {
     <strong>{p.name} · {p.complete?p.total+' recorded steps':'Partial counts · one or more sources unavailable'}</strong>
     {p.share!=null && <div style={{color:'#93c5fd'}}>Team volume · {p.total} of {p.teamSteps} steps ({p.share}%). Daily contribution uses difficulty points.</div>}
     <div style={{marginTop:8}}>Combined grade · {keys.filter(k=>Number.isFinite(p.scores[k])).map(k=>nameOf(p,k)+' '+rounded(p.scores[k])+' × '+weights[k]+'%').join(' + ') || 'No scored categories yet'}{p.coverage>0 && p.coverage<100?' · divided by '+p.coverage+'% available weight':''}</div>
-    {p.beforeRating!=null && <div style={{color:'#fcd34d'}}>Manager’s score · {p.sample.quality.score==null?'':'Quality '+rounded(p.sample.quality.score)+' becomes '+rounded(p.scores.quality)+', '}{p.sample.quality.score==null?'The grade ':'the grade '}{p.beforeRating} becomes {p.management?.personal??p.overall}</div>}
+    {p.beforeRating!=null && <div style={{color:'#fcd34d'}}>Manager’s score · {p.sample.quality.score==null?'':'Quality '+rounded(p.sample.quality.score)+' becomes '+rounded(p.scores.quality)+', '}{p.sample.quality.score==null?'The ':'the '}{p.management?'personal grade ':'grade '}{p.beforeRating} becomes {p.management?.personal??p.overall}</div>}
     <ManagementGrade p={p}/>
     <Productivity p={p}/>
     <Efficiency p={p}/>

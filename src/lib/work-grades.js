@@ -1,5 +1,5 @@
-import { shift, rolloutDate, targetSeconds, excusedDay } from './supervisor-time';
-import { qualityPeriod, qualityWeights, isSunday } from './work-quality';
+import { shift, rolloutDate, targetSeconds, excusedDay, dayOff } from './supervisor-time';
+import { qualityPeriod, qualityWeights } from './work-quality';
 
 export const weights = { attendance:35, productivity:30, efficiency:20, quality:5, timely:10 };
 export const names = { attendance:'Attendance & activity', productivity:'Productivity', efficiency:'Efficiency',
@@ -50,7 +50,8 @@ export function combine(scores,shares=weights) {
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
 }
 // The grade with the manager's score in it. The score moves Quality, which stays between 0 and 100, by as much as the whole grade has to move:
-// the same for everybody, also when only some parts are measured. Without a Quality grade there is nothing to move there, so the grade itself moves.
+// the same for everybody, also when only some parts are measured, and less only when Quality reaches 0 or 100.
+// Without a Quality grade there is nothing to move there, so the grade itself moves.
 export function scoredGrade(scores,quality) {
   const shares=quality ? qualityWeights : weights, plain=combine(scores,shares), kept=n=>Math.min(100,Math.max(0,n));
   if(!quality?.adjustment || plain.overall==null) return {...plain,scores};
@@ -275,7 +276,7 @@ function dayProductivity(d,prior,meanCredit,peer,complete) {
 // The days a person was expected in a period. The owner's daily rating moves one day, so it is spread over these.
 function scheduledDays(member,from,to) {
   let count=0;
-  for(let date=from;date && date<=to;date=shift(date,1)) if(!isSunday(date) && !excusedDay(member,date)) count++;
+  for(let date=from;date && date<=to;date=shift(date,1)) if(!dayOff(member,date)) count++;
   return count;
 }
 

@@ -119,7 +119,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   const shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(scores[k]));
   const ownBase=p.management?.personal??p.overall, own=!showRating && p.beforeRating!=null ? p.beforeRating : ownBase;
   const team=p.management?.score!=null ? p.management.score : null;
-  const final=own==null ? null : rounded(team==null ? own : (80*own+20*team)/100);
+  const mixed=n=>n==null ? null : rounded(team==null ? n : (80*n+20*team)/100), final=mixed(own);
   const total=keys.reduce((sum,k)=>sum+shares[k],0);
   const parts=keys.map(k=>{
     const weight=100*shares[k]/total;
@@ -158,7 +158,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   }
   const ratings=showRating ? (q?.ratings||[]).map(r=>({date:r.date,points:r.points})) : [];
   return cleanCard({person:p.id,name:p.name,kind:period.kind,title:period.name,from:period.from,to:period.to,grade:final,parts,lowered,helped,next,
-    team:team==null || own==null ? null : {score:team,own:rounded(own)},ratings,rated:ratings.length ? rounded(p.overall==null ? 0 : ownBase-p.beforeRating) : 0});
+    team:team==null || own==null ? null : {score:team,own:rounded(own)},ratings,rated:ratings.length && final!=null && p.beforeRating!=null ? rounded(final-mixed(p.beforeRating)) : 0});
 }
 
 const words=(value,limit)=>typeof value==='string' ? value.replace(/[\u0000-\u001f\u007f<>]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit) : '';

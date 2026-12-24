@@ -178,6 +178,10 @@ export function activityShares(active,idle) {
   const activePct = percentage(active,active+idle);
   return {activePct,idlePct:activePct==null ? null : Math.round(100*(100-activePct))/100};
 }
+// A day nobody expects this person: vacation, the weekly day off, or a Sunday from before the calendar.
+export function dayOff(member,date) {
+  return !!excusedDay(member,date) || ((!member.calendar || date<rolloutDate) && new Date(date+'T12:00:00Z').getUTCDay()===0);
+}
 export function memberTime(member, period, today, coverage=trackedDates([member])) {
   const [from, through] = periodRange(period, today);
   const start = !from || member.since > from ? member.since : from;
@@ -189,7 +193,7 @@ export function memberTime(member, period, today, coverage=trackedDates([member]
     const sunday = new Date(date + 'T12:00:00Z').getUTCDay() === 0;
     const row = lookup.get(date);
     const excused=excusedDay(member,date);
-    const off=!!excused || ((!member.calendar || date<rolloutDate) && sunday);
+    const off=dayOff(member,date);
     if (!off) expected++;
     days.push({ date, sunday, row,off,excused });
     if (!row) continue;

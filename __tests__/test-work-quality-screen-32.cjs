@@ -42,7 +42,7 @@ const seen=tasks.map(t=>t.task==='orange'?{...t,rule:{...t.rule,on:true}}:t);
 assert.ok(renderToStaticMarkup(React.createElement(TaskList,{tasks:seen,members:people,names,hidden:3,onSaved(){}})).includes('cannot see the orange boxes of 3 shipped orders'));
 assert.equal(allowed({starts:'weekly',when:2}),'Every Tuesday');
 const rateDay=renderToStaticMarkup(React.createElement(DayRating,{people:{a:facts},members:people,today:'2026-12-24',onSaved(){}})), pressed=rateDay.match(/<button[^>]*aria-pressed="true"[^>]*>/g);
-assert.ok(rateDay.includes('Left the truck waiting') && rateDay.includes('Quality −80 for this day. The grade of a six-day week moves by about −3.3.')); assert.equal(rateDay.match(/aria-label="\d+ of 10"/g).length,22,'0 to 10 for two people');
+assert.ok(rateDay.includes('Left the truck waiting') && rateDay.includes('Takes up to 20 points off the grade of this day. For a six-day week that is up to 3.3.')); assert.equal(rateDay.match(/aria-label="\d+ of 10"/g).length,22,'0 to 10 for two people');
 assert.equal(pressed.length,1); assert.ok(pressed[0].includes('"1 of 10"')); assert.ok(rateDay.includes('No score yet. That counts as 5.'),'nobody has a score until the owner gives one');
 assert.ok(report.scores.quality<report.sample.quality.score && report.beforeRating>report.overall); assert.ok(card.includes(Math.round(report.scores.quality*10)/10+' out of 100'),'the grade screen shows Quality with the score in it');
 assert.ok(renderToStaticMarkup(React.createElement(Reopened,{events:data().quality.events,names,onSaved(){}})).includes('Waiting for your answer'));
@@ -60,6 +60,7 @@ const {default:Card}=require('../src/components/ReportCard'), {periodRows,replie
 const period={kind:'month',name:'December 2026 (from 14 December)',from:'2026-12-14',to:'2026-12-31'}, all=periodRows({...data(),team:['a']},people,period,'2026-12-29',[],undefined);
 assert.deepEqual(all.map(x=>x.p.id),['a'],'only the team'); const sheet=buildCard(all[0].p,all[0].person,{period,tasks});
 const page=x=>renderToStaticMarkup(React.createElement(Card,{card:sheet,note:'Thank you.\nKeep going <b>',...x}));
+for(const [rated,said] of [[-2.4,'This moved your grade by −2.4.'],[1,'This moved your grade by +1.0.'],[0,'This did not change your grade.']]) assert.ok(page({card:{...sheet,ratings:[{date:'2026-12-24',points:-20}],rated}}).includes('December 24, 1 of 10. 5 is normal. '+said),said);
 for(const text of ['Ada Reed','December 14, 2026 to December 31, 2026','Points you earned','What lowered your grade','Order 1009-41','What to do next','Keep going &lt;b&gt;','Print or save as PDF']) assert.ok(page().includes(text),text);
 assert.ok(!page().includes('I disagree') && !/Ben Cole|Left the truck waiting/.test(page()));
 const {cardLines}=require('../src/lib/work-cards'), {line,sentence}=cardLines(sheet).find(l=>l.line), said=[{id:1,kind:'disagree',line:sentence,words:'No, it was ready'},{id:2,kind:'answer',answers:1,accepted:true,words:'Right'}];

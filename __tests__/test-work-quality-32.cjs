@@ -5,6 +5,7 @@ const q=require('../src/lib/work-quality');
 const t=require('../src/lib/work-tasks');
 const {orderFacts,orangeValue}=require('../src/lib/work-order-facts');
 const {workReport,weights,combine,scoredGrade}=require('../src/lib/work-grades');
+const {memberTime,dayOff}=require('../src/lib/supervisor-time');
 const {addManagement}=require('../src/lib/work-management');
 
 const at=(date,clock='00:00')=>Date.parse(new Date(Date.parse(date+'T'+clock+':00Z')+5*3600000).toISOString()); // December = UTC-5
@@ -303,6 +304,17 @@ test('the manager score 0 to 10 moves Quality, by the same amount of the whole g
   const week=workReport({id:A,name:'Ada',days:[]},{id:A,start:'2026-12-01',score:{points:80}},[],'2027-01-04','2027-01-09','2027-01-30',true,[],{quality:facts});
   near(week.sample.quality.adjustment,-10/6); assert.equal(week.sample.quality.score,60); assert.equal(week.sample.quality.ratings.length,2);
   near(week.beforeRating-week.overall,10/6,'the whole grade'); near((week.scores.quality*25+80*35)/60,week.overall);
+});
+test('a score is spread over the days this person is expected, whatever the weekly day off is',()=>{
+  const facts={...blank,tickets:[['2027-01-05',60]],ratings:[{date:'2027-01-04',points:-20,note:''}]}, monday='2027-01-04';
+  const week=(calendar,from=monday,to='2027-01-10')=>{ const m={id:A,name:'Ada',since:'2026-01-01',days:[],...(calendar ? {calendar} : {})}, person=memberTime(m,{from,to},'2027-01-30');
+    return {...workReport(m,{...person,score:{points:80}},[],from,to,'2027-01-30',true,[],{quality:facts}),expected:person.days.filter(d=>!d.off).length}; };
+  const sunday=week({off:{},vacation:{}}), friday=week({off:{[monday]:'2027-01-08'},vacation:{}}), away=week({off:{},vacation:{'2027-01-06':true}}), old=week(null);
+  assert.deepEqual([sunday,friday,away,old].map(w=>w.expected),[6,6,5,6]);
+  for(const w of [sunday,friday,old]) { near(w.sample.quality.adjustment,-20/6); assert.equal(w.beforeRating,71.7); assert.equal(w.overall,68.3); }
+  near(away.sample.quality.adjustment,-20/5,'five expected days with a vacation day');
+  // before the calendar started a Sunday was never expected, also for somebody who has a calendar now
+  assert.equal(dayOff({calendar:{off:{},vacation:{}}},'2026-07-05'),true); assert.equal(dayOff({calendar:{off:{[monday]:'2027-01-08'},vacation:{}}},'2027-01-10'),false); assert.equal(dayOff({calendar:{off:{[monday]:'2027-01-08'},vacation:{}}},'2027-01-08'),true);
 });
 test('the daily score of a team member does not move the manager',()=>{
   const row=(id,scores,extra)=>({id,overall:70,coverage:100,complete:true,scores,...extra}), of=x=>addManagement([row('boss',{},{weights:q.qualityWeights}),row('a',{attendance:80,productivity:60,quality:20},x)],{id:'boss',team:['a']})[0].management.parts.quality.score;

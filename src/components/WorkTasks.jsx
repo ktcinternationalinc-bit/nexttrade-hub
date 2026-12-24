@@ -171,7 +171,6 @@ export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
 }
 
 const colour=n=>n>5?'#0f7a48':n<5?'#c8402f':'#d7e3f0';
-const signed=n=>(n>0?'+':'−')+Math.abs(rounded(n));
 function RateRow({member,day,saved,onSaved}) {
   const before=saved ? scoreOf(saved.points) : null;
   const [score,setScore]=useState(before);
@@ -196,7 +195,7 @@ function RateRow({member,day,saved,onSaved}) {
       <button type="button" disabled={!changed || state==='saving'} style={changed?primary:{...button,opacity:.6,cursor:'default'}} onClick={save}>{state==='saving'?'Saving…':'Save'}</button>
     </div>
     <div style={muted}>{score==null ? 'No score yet. That counts as 5.' : score===5 ? '5 changes nothing.' :
-      'Quality '+signed(points*4)+' for this day. The grade of a six-day week moves by about '+signed(points/6)+'.'}</div>
+      (score<5 ? 'Takes up to '+(-points)+' points off' : 'Adds up to '+points+' points to')+' the grade of this day. For a six-day week that is up to '+rounded(Math.abs(points)/6)+'.'}</div>
     {state==='saved' && !changed && <div role="status" style={fine}>Saved</div>}
     {state && !['saved','saving'].includes(state) && <div role="alert" style={bad}>{state}</div>}
     {saved?.was?.length>0 && <div style={muted}>Before · {saved.was.map(w=>scoreOf(w.points)+' of 10'+(w.note?' “'+w.note+'”':'')).join(' · ')}</div>}
