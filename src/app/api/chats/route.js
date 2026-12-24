@@ -2,7 +2,8 @@
 // them ... message back and forth until the conversation closes."). The one door to the conversation tables.
 // Every call needs the sign-in token; the person is the verified signed-in person, never an id from the screen. A person reads and
 // writes only the conversations they are in.
-//   POST { action: 'list' }                         -> { ok, ready, list, now }                 my conversations: open ones, then the newest closed ones
+//   POST { action: 'list', fates }                  -> { ok, ready, list, boxes, waiting, now } my conversations: open ones, then the newest closed ones; boxes = the messages I have neither opened nor acknowledged (v55.83-AJF); fates = also what happened with my own newest messages
+//   POST { action: 'ack', id, line }                -> { ok, already }                          Acknowledge on the box of one message (it stays new in Messages)
 //   POST { action: 'open', id, before }             -> { ok, chat, members, lines, more, about } one conversation: its newest lines (or the ones before a line)
 //   POST { action: 'look', id, read, here, after }  -> { ok, chat, members, lines, more }       the lines after the one the screen has; read = I read up to this line, here = it is on my screen
 //   POST { action: 'leave', id, read }              -> { ok }                                   it is no longer on my screen (my phone rings again for it, also for a line I left unread)
@@ -16,7 +17,7 @@
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
-import { myChats, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat } from '../../../lib/chats-server';
+import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat } from '../../../lib/chats-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -38,6 +39,7 @@ var WHY = {
   inactive: ['One of these people cannot be reached in the Hub (not an active person).', 400],
   other_open: ['You already have an open conversation with the same people. Your line belongs there.', 409],
   nobody_left: ['Nobody else in this conversation can sign in to the Hub any more, so nobody would read it. Nothing was sent.', 409],
+  not_saved: ['This could not be saved right now. Press Acknowledge again.', 503],
   bad: ['That request is not complete.', 400],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   own: ['This is your own message.', 400],
@@ -66,19 +68,24 @@ export async function POST(req) {
   var me = who.userId;
 
   if (action === 'list') {
-    var l = await myChats(db, me);
+    var l = await myChats(db, me, body.fates === true, Date.now());
     if (!l.ok) { return refused({ why: 'read' }); }
-    return answer({ ok: true, ready: l.ready, list: l.list, now: Date.now() });
+    return answer({ ok: true, ready: l.ready, list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, now: Date.now() });
+  }
+  if (action === 'ack') {
+    var ak = await ackLine(db, me, body.id, body.line);
+    if (!ak.ok) { return refused(ak); }
+    return answer({ ok: true, already: ak.already === true });
   }
   if (action === 'open') {
     var o = await openChat(db, me, body.id, body.before);
     if (!o.ok) { return refused(o); }
-    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, now: Date.now() });
+    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, now: Date.now() });
   }
   if (action === 'look') {
     var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
     if (!k.ok) { return refused(k); }
-    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, now: Date.now() });
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, now: Date.now() });
   }
   if (action === 'leave') {
     var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());

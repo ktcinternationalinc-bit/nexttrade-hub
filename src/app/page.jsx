@@ -5901,7 +5901,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJE — newest build (invoice recovery, payroll privacy and combined activity). The badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJF — newest build (Messages: a box for every message, the side opens by itself and blinks, who acknowledged, opened and replied); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"

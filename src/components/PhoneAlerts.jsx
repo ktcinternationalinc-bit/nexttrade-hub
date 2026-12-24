@@ -14,6 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
   alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue } from '../lib/phone-alerts';
+import { useChats, putMessageBoxesOff } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
@@ -561,7 +562,8 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
     return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
   var now = Date.now();
-  var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : [];
+  var chats = useChats().ready;
+  var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again, chats: chats }) : [];
   var a = due[0] || null;
   var aId = a ? a.id : null;
   var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
@@ -745,6 +747,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         // v55.83-AIC.3: the Hub is going to that record now, so the other alerts do not pop up over it. They wait on Home, and
         // their box comes back later like after "Remind me later".
         alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o2) { if (o2.id !== pick.id) { alertsBox.later[o2.id] = Date.now() + ALERT_REMIND_MS; } });
+        putMessageBoxesOff(); // v55.83-AJF: and no message box over it either
         markMyAlertOpened(pick.id);
         if (openLinkRef.current) { openLinkRef.current(pick.url); }
       });

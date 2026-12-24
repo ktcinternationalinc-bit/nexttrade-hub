@@ -669,7 +669,8 @@ export function alertParts(list) {
 }
 
 // The alerts that pop up on the screen now, newest first: waiting, not opened by this person yet, and not put off with "Remind me
-// later". A team message is left out (it has its own pop-up with Acknowledge), and so is a test.
+// later". A team message is left out (it has its own pop-up with Acknowledge), and so is a test. f.chats (v55.83-AJF) = the messages of
+// a conversation have their own boxes now (HubChats), so only THAT kind is left out too; every other alert pops up exactly as before.
 // f = { nowMs: this device's clock, later: { id: the moment the box may come back }, again: { id: true } }
 // again (v55.83-AIG) = the alerts that pop up once more although the person opened them: the reminder at sign-in (alertsAtLogin).
 export function alertsToPop(list, f) {
@@ -680,7 +681,7 @@ export function alertsToPop(list, f) {
   return (list || []).filter(function (a) {
     if (!a || a.done_at || (a.opened_at && again[a.id] !== true)) { return false; }
     var w = String(a.what || '');
-    if (w === 'team_message' || w === 'test') { return false; }
+    if (w === 'team_message' || w === 'test' || (x.chats === true && w === 'chat_line')) { return false; }
     return !(Number(later[a.id]) > now);
   }).sort(function (a, b) { return Number(b.id) - Number(a.id); });
 }

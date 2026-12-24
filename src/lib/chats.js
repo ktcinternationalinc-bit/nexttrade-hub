@@ -262,3 +262,157 @@ export function replyRefused(message, me) {
   if (!a.posted_by) { return 'no_sender'; }
   return '';
 }
+
+// ---- v55.83-AJF — a box for every message, and what each person did with it (Max 24 Dec 2026: "if there's multiple messages ... you
+// have multiple boxes cascading against each other. They have to respond to each one"; "if they acknowledge it, you send me that they
+// acknowledge it. They didn't open it yet"; "the first 50 characters ... So you kind of get an idea of what that message is about") ----
+// Two things are written down for a message, in the Hub's add-only alert record (subject CHAT:<conversation>): somebody pressed
+// Acknowledge on its box ('chat_acked'), and somebody had the conversation on their screen ('chat_opened', from the line they had read
+// before up to the line they read now). Acknowledge never counts as opened: the message stays new in their Messages.
+export var CHAT_ACKED = 'chat_acked';
+export var CHAT_OPENED = 'chat_opened';
+export var CHAT_BOX_START = 50;                       // the box shows about this many letters of the message
+export var CHAT_BOXES = 20;                           // at most this many boxes are sent to the screen (the newest)
+export var CHAT_BOXES_DRAWN = 4;                      // and this many are drawn at once; the rest follow as these are answered
+export var CHAT_BOX_ARM_MS = 900;                     // the buttons answer after this long, so a click already on its way presses nothing
+export var CHAT_BOX_LATER_MS = 30 * 60 * 1000;        // "Remind me in 30 minutes"
+export var CHAT_BOX_HOLD_MS = 90 * 1000;              // after Open and reply its boxes stay away this long, until the Hub knows it was read
+export var CHAT_BOX_TYPING_MS = 4000;                 // boxes wait until the person stopped typing for this long
+// Max, the same day: "if you've already acknowledged and then there's a conversation going back and forth, you don't need to pop up each
+// time on the same conversation, but that sidebar should open and you should see it blinking there". Back and forth = a message that
+// came within two hours after this person acknowledged, opened or wrote there. Two hours without an answer from them: its box comes.
+export var CHAT_TALK_MS = 2 * 60 * 60 * 1000;
+export var CHAT_LIVE_MS = 10 * 60 * 1000;             // this long after a person wrote, opened or acknowledged, the list is read
+export var CHAT_LIVE_LIST_MS = 10000;                 // every 10 seconds instead of every 30
+export var CHAT_SIDE_MIN_PX = 768;                    // on a narrower screen (a phone) the side would cover everything: there the Messages tab blinks
+
+// The first letters of a message, for its box: one line, cut at a word where that is possible. cut = there is more than this.
+export function lineStart(body) {
+  var all = Array.from(String(body || '').replace(/\s+/g, ' ').trim());
+  if (all.length <= CHAT_BOX_START) { return { text: all.join(''), cut: false }; }
+  var s = all.slice(0, CHAT_BOX_START).join('');
+  var next = all[CHAT_BOX_START];
+  var at = s.lastIndexOf(' ');
+  if (next !== ' ' && at >= Math.floor(CHAT_BOX_START * 0.6)) { s = s.substring(0, at); }
+  return { text: s.replace(/[\s,;:.\-]+$/, '') + '…', cut: true };
+}
+
+// What the Hub's record says about the messages of a conversation. rows = lines of the alert record. Anything else in it is left out.
+export function chatMarks(rows) {
+  var out = [];
+  (rows || []).forEach(function (r) {
+    if (!r || !r.person_id || (r.kind !== CHAT_ACKED && r.kind !== CHAT_OPENED)) { return; }
+    var d = r.data && typeof r.data === 'object' ? r.data : {};
+    var line = lineNo(d.line);
+    if (!line) { return; }
+    out.push({ chat_id: String(r.subject || '').replace(/^CHAT:/, '').toLowerCase(), person_id: String(r.person_id).toLowerCase(), kind: r.kind === CHAT_ACKED ? 'acked' : 'opened', line: line, from: lineNo(d.from), at: r.at || null });
+  });
+  return out;
+}
+
+// What ONE person did with one of my messages, the furthest step wins:
+//   'replied'  they wrote in the conversation after it        'opened'  the conversation was on their screen with this message in it
+//   'acked'    they pressed Acknowledge on its box, not opened yet     'none'  nothing yet (why: 'rang' their phone took the alert,
+//              'no_phone' they have no phone or computer with alerts on, '' not known)
+// line = my message, member = their line in the conversation, marks = chatMarks, lines = every message written since.
+export function personFate(line, member, marks, lines) {
+  var id = lineNo(line && line.id);
+  var p = String((member && member.person_id) || '').toLowerCase();
+  var out = { person_id: p, state: 'none', at: null, why: '' };
+  if (!id || !p) { return out; }
+  var reply = (lines || []).filter(function (l) { return l && l.kind === 'text' && lineNo(l.id) > id && String(l.person_id || '').toLowerCase() === p; })
+    .sort(function (a, b) { return lineNo(a.id) - lineNo(b.id); })[0];
+  if (reply) { out.state = 'replied'; out.at = reply.at || null; return out; }
+  var mine = (marks || []).filter(function (m) { return m && m.person_id === p; });
+  if (lineNo(member.read_line_id) >= id) {
+    out.state = 'opened';
+    var seen = mine.filter(function (m) { return m.kind === 'opened' && m.from < id && m.line >= id; }).sort(function (a, b) { return stamp(a.at) - stamp(b.at); })[0];
+    out.at = seen ? seen.at : lineNo(member.read_line_id) === id ? member.read_at || null : null;
+    return out;
+  }
+  var ack = mine.filter(function (m) { return m.kind === 'acked' && m.line === id; })[0];
+  if (ack) { out.state = 'acked'; out.at = ack.at; return out; }
+  if (lineNo(member.rang_line_id) > lineNo(member.read_line_id)) { out.why = member.rang_ok === true ? 'rang' : !member.rang_at ? 'no_phone' : ''; }
+  return out;
+}
+var FATE_ORDER = { none: 0, acked: 1, opened: 2, replied: 3 };
+// Everybody else in the conversation, the ones who did the least on top.
+export function lineFates(line, members, marks, lines, me) {
+  var mine = String(me || '').toLowerCase();
+  return (members || []).filter(function (m) { return m && m.person_id && String(m.person_id).toLowerCase() !== mine; })
+    .map(function (m) { return personFate(line, m, marks, lines); })
+    .sort(function (a, b) { return FATE_ORDER[a.state] - FATE_ORDER[b.state]; });
+}
+export var FATE_WORDS = {
+  none: { label: 'No answer', ar: 'لا رد', tone: 'red' }, acked: { label: 'Acknowledged', ar: 'أكد الاستلام', tone: 'blue' },
+  opened: { label: 'Opened', ar: 'فتحها', tone: 'amber' }, replied: { label: 'Replied', ar: 'رد', tone: 'green' },
+};
+// the small words beside the block: when, and what did not happen yet
+export function fateNote(f, fmtWhen) {
+  var x = f || {};
+  var when = '';
+  try { when = x.at && fmtWhen ? fmtWhen(x.at) : ''; } catch (e) { when = ''; }
+  if (x.state === 'none') { return x.why === 'rang' ? 'Not opened. The alert reached a phone or computer.' : x.why === 'no_phone' ? 'Not opened. No phone or computer with alerts on.' : 'Not acknowledged, not opened'; }
+  var tail = x.state === 'acked' ? 'not opened yet' : x.state === 'opened' ? 'no reply yet' : '';
+  return when + (when && tail ? ' · ' : '') + tail;
+}
+// One block for a whole conversation in the list, about the newest message I wrote in it: { state, n, of } or null when I wrote none.
+// With one other person: what they did. In a group: how many replied; nobody yet, how many opened; nobody yet, how many acknowledged.
+export function rowFate(fates) {
+  var all = fates || [];
+  if (!all.length) { return null; }
+  var count = function (least) { return all.filter(function (f) { return FATE_ORDER[f.state] >= least; }).length; };
+  var state = count(3) ? 'replied' : count(2) ? 'opened' : count(1) ? 'acked' : 'none';
+  return { state: state, n: count(FATE_ORDER[state]), of: all.length };
+}
+export function rowFateWords(r) {
+  if (!r || !FATE_WORDS[r.state]) { return null; }
+  var w = FATE_WORDS[r.state];
+  if (r.of < 2 || r.state === 'none') { return { label: w.label, tone: w.tone }; }
+  return { label: r.n + ' of ' + r.of + ' ' + w.label.toLowerCase(), tone: r.state === 'replied' && r.n < r.of ? 'amber' : w.tone };
+}
+
+// Does this message belong to a conversation that is going back and forth now (then the side opens and blinks, and no box comes)?
+// at = when it was written, touches = the moments this person acknowledged, opened or wrote in that conversation.
+export function inTalk(at, touches, nowMs) {
+  var a = stamp(at); var now = Number(nowMs) || 0;
+  var t = (touches || []).map(stamp).filter(function (x) { return x > 0; });
+  if (!a || !t.length || now - Math.max.apply(null, t) >= CHAT_TALK_MS) { return false; }
+  return t.some(function (x) { return x <= a && a - x < CHAT_TALK_MS; });
+}
+
+// The boxes to show now, the newest first. boxes = what the Hub sent. f = { nowMs, later: { message: until }, done: { message: true },
+// held: { conversation: until }, off: { upTo, until } = every message up to that one (null = every one there is) is put off until then, showing: the
+// conversation that is on the screen now }.
+function isOff(b, off) { return !!off && (off.upTo === null || lineNo(b.id) <= Number(off.upTo)); } // by the number of the message, never by a clock
+export function boxesToShow(boxes, f) {
+  var x = f || {};
+  var now = Number(x.nowMs) || 0;
+  var later = x.later || {}; var done = x.done || {}; var held = x.held || {};
+  var showing = String(x.showing || '').toLowerCase();
+  return (boxes || []).filter(function (b) {
+    return !!b && !(isOff(b, x.off) && Number(x.off.until) > now) && lineNo(b.id) > 0 && done[b.id] !== true && !(Number(later[b.id]) > now) && !(Number(held[b.chat]) > now) && !(showing && b.chat === showing);
+  }).sort(function (a, b) { return lineNo(b.id) - lineNo(a.id); });
+}
+// The newest message nobody could miss: not acknowledged, not opened, not in the conversation on the screen, not put off. When it is newer
+// than the one the side was opened for last, the side opens again. f = { nowMs, off, showing }. 0 = none.
+export function newsTop(rows, f) {
+  var x = f || {};
+  var top = 0;
+  (rows || []).forEach(function (r) {
+    var id = r && r.news ? lineNo(r.news.top) : 0;
+    if (id > top && r.id !== x.showing && !(isOff({ id: id }, x.off) && Number(x.off.until) > Number(x.nowMs))) { top = id; }
+  });
+  return top;
+}
+// When the next box that was put off or held comes back, or 0.
+export function nextBoxAt(boxes, f) {
+  var x = f || {};
+  var now = Number(x.nowMs) || 0;
+  var next = 0;
+  (boxes || []).forEach(function (b) {
+    if (!b || (x.done || {})[b.id] === true) { return; }
+    [Number((x.later || {})[b.id]), Number((x.held || {})[b.chat]), isOff(b, x.off) ? Number(x.off.until) : 0].forEach(function (t) { if (t > now && (!next || t < next)) { next = t; } });
+  });
+  return next;
+}

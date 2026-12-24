@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJF', date: '2026-12-24', label: 'Messages: a box for every message, the side opens and blinks', items: [
+    'When somebody writes to you in Messages, a box opens on any screen with who wrote, the time and the first words. Several messages make several boxes, one behind the other. Press a box behind to bring it to the front.',
+    'Open and reply opens the conversation, ready to type. Acknowledge tells the sender you got it; the message stays new in your Messages until you open it. Remind me in 30 minutes puts the box away until then.',
+    'After you acknowledged, opened or answered, that conversation does not pop up for every new message. Messages opens by itself on the right side and the conversation blinks NEW. If you do nothing there for two hours, the box comes back.',
+    'On a phone the side would cover the whole screen, so the Messages tab blinks there instead.',
+    'Under your own message you now see each person by name: No answer, Acknowledged, Opened or Replied, with the time. The list of Messages shows the same for your newest message.',
+    'All other pop-ups stay as they were: signatures, tickets, Ask Max, bills, tasks, your own alerts and team messages.',
+    'كل رسالة جديدة بتفتح مربع لوحدها: افتح ورد، أو تأكيد الاستلام، أو تأجيل نص ساعة. بعد ما ترد، الرسائل بتفتح لوحدها على الجنب وبتنوّر "NEW". واللي بعت بيشوف بالاسم مين أكد ومين فتح ومين رد.',
+  ] },
   { version: 'v55.83-AJE', date: '2026-12-24', label: 'Check a confirmation, compare draft changes and see combined activity', items: [
     'If a confirmation reply is lost, check whether the invoice was posted. If someone saved a newer draft, compare changes and review them before saving.',
     'Invoice history hides prices, costs and notes from people with audit access alone. Payments for Hub-only invoices are marked Hub only.',
