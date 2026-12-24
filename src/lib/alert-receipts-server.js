@@ -8,7 +8,7 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { ALERT_LOG, alertSubject, phoneOpensIt, withPhoneLink } from './phone-alerts';
-import { TICK_KINDS, RECEIPT_KINDS, tickSubject, maySeeTicket, ticksOf } from './alert-ticks';
+import { TICK_KINDS, RECEIPT_KINDS, tickSubject, maySeeTicket, ticksOf, askScope } from './alert-ticks';
 
 export var RECEIPT_DAYS = 14;    // a phone that was off for a while can still report; later than this it adds nothing
 export var ARM_WAIT_MS = 2500;   // the one write before an alert leaves is waited for no longer than this
@@ -105,12 +105,12 @@ export async function recordReceipt(db, token, kind, env, nowMs) {
   } catch (err) { return false; }
 }
 
-// Which of these may this person ask about? A team message: the one who sent it. A ticket: whoever may see that ticket. A draft: only
-// their own alerts are shown anyway (ringsFor). The owner of the Hub: all. Answers { ok, list }.
+// Which of these may this person ask about? A team message: the one who sent it. A ticket: whoever may see that ticket. The owner of
+// the Hub: all. A draft is never asked about here: that goes through the Ask Max route (askTicksFor below), which first checks invoice
+// access and that this draft may be seen. Answers { ok, list }.
 async function allowed(db, who, subjects) {
   var idsOf = function (kind) { return subjects.filter(function (s) { return s.indexOf(kind + ':') === 0; }).map(function (s) { return s.substring(4); }); };
   var may = {};
-  subjects.forEach(function (s) { if (s.indexOf('ASK:') === 0) { may[s] = true; } });
   var msgs = idsOf('MSG');
   if (msgs.length) {
     var m = await db.from('announcements').select('id, posted_by').in('id', msgs).limit(ABOUT_MAX);
@@ -129,7 +129,36 @@ async function linesAbout(db, subjects) {
   var r = await db.from(ALERT_LOG).select('id, subject, kind, actor_id, person_id, data, at').in('subject', subjects).in('kind', TICK_KINDS).order('id', { ascending: false }).limit(ABOUT_ROWS);
   return r && !r.error ? { ok: true, rows: r.data || [], full: (r.data || []).length >= ABOUT_ROWS } : { ok: false, rows: [], full: false };
 }
-// The sender's question. who = { userId, authUserId, role }, the verified signed-in person; about = ['MSG:<id>', 'TKT:<id>', 'ASK:<order>'].
+// The names beside the ticks, in the order of the alphabet.
+async function named(db, ticks) {
+  var ids = [];
+  Object.keys(ticks).forEach(function (s) { ticks[s].forEach(function (x) { if (ids.indexOf(x.id) === -1) { ids.push(x.id); } }); });
+  var names = {};
+  if (ids.length) {
+    var u = await db.from('users').select('id, name').in('id', ids).limit(500);
+    if (u && !u.error) { (u.data || []).forEach(function (x) { if (x && x.id) { names[x.id] = String(x.name || '').trim(); } }); }
+  }
+  Object.keys(ticks).forEach(function (s) {
+    ticks[s] = ticks[s].map(function (x) { return { id: x.id, name: names[x.id] || 'Someone', t: x.t }; })
+      .sort(function (x, y) { return x.name.localeCompare(y.name); });
+  });
+  return ticks;
+}
+// Ask Max: how far the alert about the current question of one draft got, for whoever asked it, or for whoever answered it.
+// ONLY for a caller that has already checked that this person may see this draft. asks = the questions of that draft, as saved. Never throws.
+export async function askTicksFor(db, who, orderId, asks) {
+  try {
+    var s = tickSubject('ASK:' + orderId); var one = askScope(asks, who);
+    if (!s || !one) { return { ok: true, ticks: {} }; }
+    var g = await linesAbout(db, [s]);
+    if (!g.ok) { return { ok: false, ticks: {} }; }
+    var list = ticksOf(g.rows, s, who, one); var ticks = {};
+    if (list.length) { ticks[s] = list; }
+    return { ok: true, ticks: await named(db, ticks) };
+  } catch (err) { return { ok: false, ticks: {} }; }
+}
+
+// The sender's question. who = { userId, authUserId, role }, the verified signed-in person; about = ['MSG:<id>', 'TKT:<id>'].
 // Answers { ok, ticks: { about: [{ id, name, t }] } }; what may not be seen, or never rang, is simply not in it. Never throws. No token,
 // no fingerprint and no device address is read here.
 export async function ticksAbout(db, who, about) {
@@ -140,13 +169,8 @@ export async function ticksAbout(db, who, about) {
     if (!subjects.length) { return { ok: true, ticks: {} }; }
     var a = await allowed(db, who, subjects);
     if (!a.ok) { return { ok: false, ticks: {} }; }
-    var ticks = {}; var ids = [];
-    var put = function (s, rows) {
-      var list = ticksOf(rows, s, who);
-      if (!list.length) { return; }
-      ticks[s] = list;
-      list.forEach(function (x) { if (ids.indexOf(x.id) === -1) { ids.push(x.id); } });
-    };
+    var ticks = {};
+    var put = function (s, rows) { var list = ticksOf(rows, s, who); if (list.length) { ticks[s] = list; } };
     for (var i = 0; i < a.list.length; i += ABOUT_GROUP) {
       var group = a.list.slice(i, i + ABOUT_GROUP);
       var g = await linesAbout(db, group);
@@ -158,15 +182,6 @@ export async function ticksAbout(db, who, about) {
         put(group[j], one.rows);
       }
     }
-    var names = {};
-    if (ids.length) {
-      var u = await db.from('users').select('id, name').in('id', ids).limit(500);
-      if (u && !u.error) { (u.data || []).forEach(function (x) { if (x && x.id) { names[x.id] = String(x.name || '').trim(); } }); }
-    }
-    Object.keys(ticks).forEach(function (s) {
-      ticks[s] = ticks[s].map(function (x) { return { id: x.id, name: names[x.id] || 'Someone', t: x.t }; })
-        .sort(function (x, y) { return x.name.localeCompare(y.name); });
-    });
-    return { ok: true, ticks: ticks };
+    return { ok: true, ticks: await named(db, ticks) };
   } catch (err) { return { ok: false, ticks: {} }; }
 }

@@ -1,6 +1,7 @@
 // Ask Max: an optional second look at a Preload draft invoice.
 //   GET  ?order_id=N | ?invoice_id=uuid  -> the questions and answers on that draft (staff with invoice access)
 //   GET  ?open=1                         -> the unanswered questions, for the owner's sign-in only
+//   GET  ?ticks=1&order_id=N             -> how far MY phone alert about the draft's current question (or my answer to it) got (v55.83-AJA)
 //   POST { action:'ask', order_id, revision, note }                -> the maker asks (needs invoice create or edit)
 //   POST { action:'answer', ask_id, revision, answer, note }       -> only the owner's own sign-in answers
 // The answer is advice: it never posts an invoice and Confirm never waits for it.
@@ -15,6 +16,7 @@ import { visibleDraft } from '../../../../../lib/preload-draft-27';
 import { ASK_TABLE, DRAFT_TABLE, ASK_ANSWERS, ASK_NOTE_MAX, ANSWER_NOTE_MAX, CHANGES_NOTE_MIN, OPEN_STATUSES,
   cleanNote, askNotSetUp, askView, askAlert, answerAlert, askPush, answerPush } from '../../../../../lib/preload-ask';
 import { ringPeople } from '../../../../../lib/phone-alerts-server'; // v55.83-AIA: the same people also get the alert on their phone
+import { askTicksFor } from '../../../../../lib/alert-receipts-server'; // v55.83-AJA
 import { alertPeople } from '../../../../../lib/alert-rules-server'; // v55.83-AIJ: who gets the question is Max's own list; with no list saved, the owners as before
 
 export const dynamic = 'force-dynamic';
@@ -112,8 +114,19 @@ async function owners(db) {
 
 export async function GET(req) {
   try {
-    const { db, floor, canAsk, canAnswer } = await access(req, {});
+    const { db, actor, floor, canAsk, canAnswer } = await access(req, {});
     const q = new URL(req.url).searchParams;
+    if (q.get('ticks') === '1') {
+      // The same doors as the questions themselves: invoice access now, the history window, and this draft.
+      const about = q.get('order_id');
+      if (!wholeNumber(about)) throw new Stop('Choose one invoice or draft.', 400);
+      const seen = await draftByOrder(db, Number(about), floor);
+      const asked = rows(await db.from(ASK_TABLE).select(askColumns).eq('order_id', seen.order_id)
+        .order('id', { ascending: false }).limit(1)) || [];
+      const told = await askTicksFor(db, { userId: actor }, Number(seen.order_id), asked);
+      if (!told.ok) throw new Stop('This could not be read right now.', 503);
+      return reply({ ok: true, ticks: told.ticks });
+    }
     if (q.get('open') === '1') {
       // The owner's own list: questions still waiting on a draft that is still a draft.
       if (!canAnswer) return reply({ ok: true, asks: [] });

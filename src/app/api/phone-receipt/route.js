@@ -21,12 +21,25 @@ function worthTrying(token, kind) {
   return TRIES[key] <= 3;
 }
 
+// Reads no more than BODY_MAX bytes, whatever the sender says about the length: the reading stops there and nothing is used.
+async function smallBody(req) {
+  if (!req.body || typeof req.body.getReader !== 'function') { var t = await req.text(); return Buffer.byteLength(t) <= BODY_MAX ? t : ''; }
+  var reader = req.body.getReader(); var parts = []; var size = 0;
+  for (;;) {
+    var r = await reader.read();
+    if (r.done) { return Buffer.concat(parts).toString('utf8'); }
+    size += r.value.length;
+    if (size > BODY_MAX) { try { await reader.cancel(); } catch (e) { /* closed already */ } return ''; }
+    parts.push(Buffer.from(r.value));
+  }
+}
+
 export async function POST(req) {
   try {
     var said = Number(req.headers.get('content-length'));
     if (!(said > BODY_MAX)) {
-      var text = await req.text();
-      if (text.length <= BODY_MAX) {
+      var text = await smallBody(req);
+      if (text) {
         var b = JSON.parse(text);
         if (b && (b.k === 'reached' || b.k === 'tapped') && receiptTokenOk(b.t, process.env) && worthTrying(b.t, b.k)) {
           var db = serviceDb(process.env);

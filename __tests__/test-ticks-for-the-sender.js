@@ -284,25 +284,47 @@ var states = function (answer, about) { return ((answer.j.ticks || {})[about] ||
   db2.tables.announcements[0].posted_by = 'the-sign-in-id-of-dana';
   check('sent under the sign-in id instead of the Hub id: still theirs', states(await askTicks(db2, { userId: DANA, authUserId: 'the-sign-in-id-of-dana' }, [ms]), ms) === 'Sam:sent' && states(await askTicks(db2, { userId: DANA }, [ms]), ms) === '');
   // a draft
-  var db5 = makeDb(); db5.tables.hub_push_subscriptions.push(makePhone('d9', BOSS, 'iPhone').row); var ASK = require('../src/lib/preload-ask');
+  var db5 = makeDb(); db5.tables.hub_push_subscriptions.push(makePhone('d9', BOSS, 'iPhone').row); var ASK = require('../src/lib/preload-ask'); var dr = 'ASK:9001';
+  var draftTicks = async function (d, who, asks) { var r = await R.askTicksFor(d, { userId: who }, 9001, asks); return { status: r.ok ? 200 : 503, j: r }; };
+  var q1 = { id: 1, asked_by: DANA, asked_at: iso(db5.clock), answered_at: null, answered_by: null, closed_at: null };
   await SRV.ringPeople(db5, [BOSS], ASK.askPush({ order_id: 9001, invoice_number: 'TEST 9001', release_number: '1002-9001' }, 'Dana'), ENV, { actorId: DANA });
-  check('a question about a draft: only the one who asked', states(await askTicks(db5, { userId: DANA }, ['ASK:9001']), 'ASK:9001') === 'Boss:sent' && states(await askTicks(db5, { userId: LEE }, ['ASK:9001']), 'ASK:9001') === '');
+  check('a question about a draft: only the one who asked', states(await draftTicks(db5, DANA, [q1]), dr) === 'Boss:sent' && states(await draftTicks(db5, LEE, [q1]), dr) === '' && states(await draftTicks(db5, BOSS, [q1]), dr) === '');
+  db5.calls.length = 0; var side = await askTicks(db5, { userId: DANA }, [dr]); var sideOwner = await askTicks(db5, { userId: BOSS, role: 'super_admin' }, [dr]);
+  check('a draft is never answered here, not even to the owner or to the one who asked: only its own route does, which checks the draft first', side.status === 200 && j(side.j.ticks) === '{}' && j(sideOwner.j.ticks) === '{}' && db5.calls.length === 0);
+  // Lee asks again about the same draft: from then on it is about that question, and what happens with it is no news about the first one
+  db5.clock += 10 * MIN; var q1b = Object.assign({}, q1, { closed_at: iso(db5.clock), closed_reason: 'superseded' }); var q2 = { id: 2, asked_by: LEE, asked_at: iso(db5.clock), answered_at: null, answered_by: null, closed_at: null };
+  await SRV.ringPeople(db5, [BOSS], ASK.askPush({ order_id: 9001, invoice_number: 'TEST 9001', release_number: '1002-9001' }, 'Lee'), ENV, { actorId: LEE });
+  await SRV.markAlertOpened(db5, BOSS, db5.log.filter(function (l) { return l.kind === 'rang' && l.actor_id === LEE; })[0].id);
+  check('somebody else asked again and that one was opened: the first asker is not told "Opened", the second one is', states(await draftTicks(db5, DANA, [q2, q1b]), dr) === '' && states(await draftTicks(db5, LEE, [q2, q1b]), dr) === 'Boss:opened');
+  // the same person asks again: the older alert of that person does not count for the new question
+  var q3 = { id: 3, asked_by: LEE, asked_at: iso(db5.clock + 10 * MIN), answered_at: null, answered_by: null, closed_at: null };
+  check('asked again and nobody was alerted about it: the opened alert of the older question is not shown for it', states(await draftTicks(db5, LEE, [q1b, q3, q2]), dr) === '');
+  // the answer
+  db5.clock += 10 * MIN; var q2a = Object.assign({}, q2, { answered_at: iso(db5.clock), answered_by: BOSS });
+  await SRV.ringPeople(db5, [LEE], ASK.answerPush({ order_id: 9001, invoice_number: 'TEST 9001', release_number: '1002-9001' }, 'looks_good'), ENV, { actorId: BOSS });
+  check('answered: the one who answered sees whether the answer arrived; the asker sees no line any more', states(await draftTicks(db5, BOSS, [q2a, q1b]), dr) === 'Lee:none' && states(await draftTicks(db5, LEE, [q2a, q1b]), dr) === '');
+  check('a closed question, no question, or a time that cannot be read: no line', states(await draftTicks(db5, LEE, [Object.assign({}, q2, { closed_at: iso(db5.clock) })]), dr) === '' && states(await draftTicks(db5, LEE, []), dr) === '' && states(await draftTicks(db5, LEE, [Object.assign({}, q2, { asked_at: 'x' })]), dr) === '');
+  check('who may have a line at all: the one who asked while it waits, the one who answered after that', !!T.askScope([q2], { userId: LEE }) && T.askScope([q2], { userId: DANA }) === null && !!T.askScope([q2a], { userId: BOSS }) && T.askScope([q2a], { userId: LEE }) === null && T.askScope([q2], null) === null);
+  var scoped = { actor: LEE, person: '', since: T0 }; var other = { id: 1, subject: dr, kind: 'rang', actor_id: DANA, person_id: BOSS, at: iso(T0 + MIN), data: {} };
+  check('and only the alerts of that person, also when somebody else rang after the question', T.ringsFor([other], { userId: LEE }, scoped).length === 0 && T.ringsFor([Object.assign({}, other, { actor_id: LEE })], { userId: LEE }, scoped).length === 1);
   // what cannot be read is not shown as "nothing"
-  db5.failOn['hub_loop_events:select'] = true; var broken = await askTicks(db5, { userId: DANA }, ['ASK:9001']);
+  db5.failOn['hub_loop_events:select'] = true; var broken = await draftTicks(db5, LEE, [q2]);
   check('the history cannot be read: said so, never shown as "nobody was alerted"', broken.status === 503 && broken.j.ok === false);
   db.failOn['tickets:select'] = true; var broken2 = await askTicks(db, { userId: DANA }, [tk]); db.failOn = {};
   check('the ticket cannot be read: refused, not shown', broken2.status === 503);
-  var many = []; for (var m = 1; m <= 40; m++) { many.push('ASK:' + m); } many.push('junk', null); db5.failOn = {}; db5.calls.length = 0;
+  db5.failOn = {}; var tktNo = function (n) { return ('0000000' + n).slice(-8) + '-0000-4000-8000-000000000000'; };
+  var many = []; for (var m = 1; m <= 40; m++) { many.push('TKT:' + tktNo(m)); db5.tables.tickets.push({ id: tktNo(m), created_by: DANA }); } many.push('junk', null); db5.calls.length = 0;
   await askTicks(db5, { userId: DANA }, many);
-  check('at most ' + R.ABOUT_MAX + ' things in one question, read a few at a time', db5.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length === 5 && [].concat.apply([], db5.calls.map(function (c) { return c.note[0][1]; })).length === R.ABOUT_MAX, db5.calls.length);
+  check('at most ' + R.ABOUT_MAX + ' things in one question, read a few at a time', db5.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length === 5 && [].concat.apply([], db5.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).map(function (c) { return c.note[0][1]; })).length === R.ABOUT_MAX, db5.calls.length);
   db5.calls.length = 0; await askTicks(db5, { userId: DANA }, 'junk'); check('nothing sensible asked: the database is not touched', db5.calls.length === 0);
   // a busy record next to a quiet one: the answer is cut, so each is read by itself and nobody is left out
   var db6 = makeDb();
-  var quiet = await SRV.noteRing(db6, [LEE], { kind: 'preload_ask', id: 1, url: '/?ask=1', title: 'x' }, [], DANA);
-  var busy = []; for (var b = 0; b < 1200; b++) { busy.push({ subject: 'ASK:2', kind: 'rang', actor_id: DANA, person_id: SAM, data: { ring: b + '-x', started: b + 1, devices: 0 } }); }
+  var tk1 = 'TKT:' + TKT, tk2 = 'TKT:' + TKT2; db6.tables.tickets.push({ id: TKT, created_by: DANA }, { id: TKT2, created_by: DANA });
+  await db6.from('hub_loop_events').insert([{ subject: tk1, kind: 'rang', actor_id: DANA, person_id: LEE, data: { ring: '1-q', started: 1, devices: 0 } }]);
+  var busy = []; for (var b = 0; b < 1200; b++) { busy.push({ subject: tk2, kind: 'rang', actor_id: DANA, person_id: SAM, data: { ring: b + '-x', started: b + 1, devices: 0 } }); }
   await db6.from('hub_loop_events').insert(busy);
-  var both = await askTicks(db6, { userId: DANA }, ['ASK:1', 'ASK:2']);
-  check('a very busy record does not push a quiet one out of the answer', quiet === true && states(both, 'ASK:1') === 'Lee:none' && states(both, 'ASK:2') === 'Sam:none', both.j);
+  var both = await askTicks(db6, { userId: DANA }, [tk1, tk2]);
+  check('a very busy record does not push a quiet one out of the answer', states(both, tk1) === 'Lee:none' && states(both, tk2) === 'Sam:none', both.j);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n5. Everything that read the history before reads the same');
@@ -410,7 +432,10 @@ var states = function (answer, about) { return ((answer.j.ticks || {})[about] ||
   check('the ticket: the line stands under the box with the assignees', gridAt > 0 && stripAt > gridAt && tickets.slice(gridAt, stripAt).indexOf('Assigned To') > 0 && tickets.split('<AlertTicks').length === 2);
   check('after an alert was sent the ticket asks again', tickets.indexOf('window.dispatchEvent(new Event(RANG_EVENT));') > 0);
   var askBox = rd('src/components/PreloadAskBox.jsx');
-  check('the draft: under the questions, for a saved draft only', askBox.indexOf("<AlertTicks about={'ASK:' + Number(orderId)} again={rang} fmtWhen={when} />") > askBox.indexOf('{asks.map(ask => <AskEntry') && askBox.indexOf("Number(orderId) > 0 ? ticksWorthShowing(asks, mayAnswer) : ''") > 0);
+  check('the draft: under the questions, for a saved draft only', askBox.indexOf("<AlertTicks about={'ASK:' + Number(orderId)} again={rang} fmtWhen={when}") > askBox.indexOf('{asks.map(ask => <AskEntry') && askBox.indexOf("Number(orderId) > 0 ? ticksWorthShowing(asks, mayAnswer) : ''") > 0);
+  var AB = require('../src/components/PreloadAskBox'); var w = AB.ticksWorthShowing; var qa = { id: '7', state: 'waiting', answered_at: null }, qb = { id: '6', state: 'looks_good', answered_at: iso(T0) };
+  check('only the newest question counts: the maker while it waits, the owner once it is answered', w([qa, qb], false) === '7:asked' && w([qa, qb], true) === '' && w([qb], true) === '6:answered' && w([qb, qa], false) === '' && w([], true) === '' && w(null, false) === '');
+  check('the line says what it is about: the question, or the answer', askBox.indexOf("mayAnswer ? 'Phone alert about your answer' : 'Phone alert about this question'") > 0);
   var askSrc = rd('src/app/api/accounting/preload-invoices/ask/route.js');
   var iFn = askSrc.indexOf('async function ring(db, userIds, alert, push, asker) {'); var fnText = askSrc.slice(iFn, askSrc.indexOf('\n}\n', iFn) + 3); var got = [];
   var ringFn = new Function('alertPeople', 'ringPeople', 'rows', 'return ' + fnText)(async function (d, k, ids) { return { people: ids }; }, async function (d, ids, p, env, opts) { got.push([ids.join(), p.kind, opts && opts.actorId]); }, null);
@@ -419,6 +444,10 @@ var states = function (answer, about) { return ((answer.j.ticks || {})[about] ||
   check('the question goes out in the name of the one who asked, the answer in the name of the one who answered', j(got) === j([[BOSS, 'preload_ask', DANA], [DANA, 'preload_answer', BOSS]]) && /answerPush\(draft, body\.answer\), actor\)/.test(askSrc) && /askPush\(draft, askerName\), actor\)/.test(askSrc), got);
   var door = rd('src/app/api/phone-alerts/route.js');
   check('the question sits after the sign-in, and the person is never taken from the screen', door.indexOf("if (action === 'ticks') {") > door.indexOf('var who = await requireSignedIn(req);') && door.indexOf('ticksAbout(db, { userId: who.userId, authUserId: who.authUserId, role: who.role }, body.about)') > 0);
+  // the 200 bytes are counted while reading: a body that says nothing about its length, or lies about it, is put down at once
+  var pulled = 0; var endless = new ReadableStream({ pull: function (c) { pulled++; c.enqueue(new Uint8Array(150).fill(32)); } }, { highWaterMark: 0 });
+  SERVICE_DB = makeDb(); var big = await RECEIPT.POST(new Request('https://hub.example/api/phone-receipt', { method: 'POST', body: endless, duplex: 'half', headers: { 'content-length': '70' } }));
+  check('an endless report is cut off after 200 bytes and never reaches the database', big.status === 204 && pulled <= 3 && SERVICE_DB.calls.length === 0, pulled);
   var recSrc = rd('src/lib/alert-receipts-server.js'); var recRoute = rd('src/app/api/phone-receipt/route.js');
   check('the call without a sign-in: small, answers nothing, tells no log', recRoute.indexOf('console.') < 0 && recRoute.indexOf('Response.json') < 0 && recRoute.indexOf('new Response(null, { status: 204') > 0 && /export var maxDuration = 10;/.test(recRoute) && !/export (async function|var) (GET|PUT|DELETE|PATCH)/.test(recRoute));
   check('server code in the house style, and nothing is ever changed or deleted', [recSrc, recRoute, rd('src/lib/alert-ticks.js')].every(function (s) { return !/\b(const|let)\s/.test(s) && s.indexOf('=>') < 0 && s.indexOf('`') < 0 && s.replace(/createH(ash|mac)\([^\n]*?\)\.update\(/g, '').indexOf('.update(') < 0 && s.indexOf('.delete(') < 0; }));

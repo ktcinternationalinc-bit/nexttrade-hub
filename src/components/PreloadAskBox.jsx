@@ -49,10 +49,12 @@ export function askStatus(ask, revision) {
   return { tone: ask.state === 'looks_good' ? 'good' : 'change', text: said };
 }
 
-// v55.83-AJA: whose phone alert is worth a line now? For the maker the open question; for the owner the answer that was given.
-// '' = none, and then the Hub is not asked. The Hub itself only answers about alerts this person sent.
+// v55.83-AJA: is a phone alert worth a line now? Only about the current question (the newest; the list comes newest first): for the maker
+// while it waits, for the owner once it is answered. '' = no, and then the Hub is not asked. The Hub itself answers only the person who
+// asked this question, or who answered it, and only about that one alert.
 export function ticksWorthShowing(asks, mayAnswer) {
-  return (asks || []).filter(ask => mayAnswer ? !!ask.answered_at : ask.state === 'waiting').map(ask => ask.id).join(',');
+  const now = (asks || [])[0];
+  return now && (mayAnswer ? !!now.answered_at : now.state === 'waiting') ? now.id + (now.answered_at ? ':answered' : ':asked') : '';
 }
 
 // True when a question is still waiting on the draft's current revision.
@@ -180,7 +182,8 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
             </div>)} />)}
       </ol>}
       {/* v55.83-AJA — did the alert about the question (for the owner: about the answer) arrive, was it opened */}
-      {rang && <div className="mt-2"><AlertTicks about={'ASK:' + Number(orderId)} again={rang} fmtWhen={when} /></div>}
+      {rang && <div className="mt-2"><AlertTicks about={'ASK:' + Number(orderId)} again={rang} fmtWhen={when}
+        title={mayAnswer ? 'Phone alert about your answer' : 'Phone alert about this question'} /></div>}
       {mayAsk && askedThisRevision && <p className="mt-2 text-slate-300">Max has been asked about this revision. Change the draft and press Ask Max again to ask about the new one.</p>}
       {mayAsk && (
           <label className="mt-2 block">

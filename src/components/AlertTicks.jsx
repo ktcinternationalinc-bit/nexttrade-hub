@@ -16,9 +16,13 @@ var SOON_MS = 10000; var LATER_MS = 60000; var MOST = 120; // a phone reports wi
 
 export var RANG_EVENT = 'hub-alert-rang'; // a screen that just rang somebody says so, and the ticks are read again at once
 
-// Asks the Hub. Answers { about: [{ id, name, t }] }, or null when it could not be read.
+// Asks the Hub. Answers { about: [{ id, name, t }] }, or null when it could not be read. A draft (ASK:<order>) is asked about alone, at the
+// Ask Max route, which checks first that this person may see that draft.
 export function readTicks(about) {
-  return hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ticks', about: about }) })
+  var draft = about && about.length === 1 ? String(about[0]).match(/^ASK:([1-9][0-9]*)$/) : null;
+  var asked = draft ? hubFetch('/api/accounting/preload-invoices/ask?ticks=1&order_id=' + draft[1], { method: 'GET', cache: 'no-store' })
+    : hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ticks', about: about }) });
+  return asked
     .then(function (r) { return r.json(); })
     .then(function (j) { return j && j.ok ? (j.ticks || {}) : null; })
     .catch(function () { return null; });
@@ -82,17 +86,17 @@ export function TickLines({ list, fmtWhen, ar }) {
 }
 
 // The small black strip for a ticket and for a draft.
-export function TickStrip({ list, fmtWhen, ar }) {
+export function TickStrip({ list, fmtWhen, ar, title }) {
   if (!Array.isArray(list) || !list.length) { return null; }
   return (
     <div data-ticks="strip" style={{ background: C.bg, border: '1px solid ' + C.line, borderRadius: 2, padding: '10px 12px', margin: '0 0 16px' }}>
-      <div style={Object.assign({}, LBL, { color: C.gold, marginBottom: 7 })}>{'Phone alerts' + (ar ? ' / تنبيهات الموبايل' : '')}</div>
+      <div style={Object.assign({}, LBL, { color: C.gold, marginBottom: 7 })}>{(title || 'Phone alerts') + (ar ? ' / تنبيهات الموبايل' : '')}</div>
       <TickLines list={list} fmtWhen={fmtWhen} ar={ar} />
     </div>
   );
 }
 
-export default function AlertTicks({ about, again, fmtWhen, ar }) {
+export default function AlertTicks({ about, again, fmtWhen, ar, title }) {
   var ticks = useAlertTicks([about], again);
-  return <TickStrip list={ticks[about]} fmtWhen={fmtWhen} ar={ar} />;
+  return <TickStrip list={ticks[about]} fmtWhen={fmtWhen} ar={ar} title={title} />;
 }

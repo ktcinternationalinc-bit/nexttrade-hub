@@ -52,14 +52,30 @@ function later(a, b) {
 // Which rings the person asking may see: the ones they sent themselves; the owner of the Hub all of them. Left out for everybody:
 // a copy to a name that was added to the alert, and an alert that was passed on to the next person (neither was sent by them), and
 // alerts to the person asking (their own phone is no news to them).
-export function ringsFor(events, who) {
+//
+// A draft can be asked about more than once, so its rings are taken for ONE question only (askScope, below): one = { actor, person, since }.
+export function ringsFor(events, who, one) {
   var w = who || {};
   return (events || []).filter(function (e) {
     if (!e || e.kind !== 'rang' || !e.person_id || e.person_id === w.userId) { return false; }
     var via = String((e.data && e.data.via) || '');
     if (via === 'copy' || via === 'passed') { return false; }
+    if (one) { return !!one.actor && e.actor_id === one.actor && (!one.person || e.person_id === one.person) && new Date(e.at).getTime() >= one.since; }
     return w.role === 'super_admin' || (!!e.actor_id && (e.actor_id === w.userId || e.actor_id === w.authUserId));
   });
+}
+
+// Ask Max: which alert is worth a line now? Only one about the CURRENT question of the draft (the newest one; asks = its questions).
+//   while it waits: whoever asked it sees whether the question arrived     once answered: whoever answered sees whether the answer arrived
+// An older question on the same draft is history: what happened with it says nothing about this one. null = no line.
+export function askScope(asks, who) {
+  var a = null; var me = (who && who.userId) || '';
+  (asks || []).forEach(function (x) { if (x && (!a || num(x.id) > num(a.id))) { a = x; } });
+  if (!a || !me || a.closed_at) { return null; }
+  var from = a.answered_at ? a.answered_at : a.asked_at;
+  var since = new Date(from).getTime() - 2000; // the two times can come from two clocks
+  if (!from || !(since > 0) || (a.answered_at ? a.answered_by : a.asked_by) !== me) { return null; }
+  return { actor: me, person: a.answered_at ? a.asked_by : '', since: since };
 }
 
 // How far the newest of these rings got with one person:
@@ -99,9 +115,9 @@ export function tickOf(events, rings, personId) {
 }
 
 // Everybody the person asking rang about one thing: [{ id, t }], in the order they were first rung.
-export function ticksOf(events, subject, who) {
+export function ticksOf(events, subject, who, one) {
   var mine = (events || []).filter(function (e) { return e && e.subject === subject; });
-  var rings = ringsFor(mine, who);
+  var rings = ringsFor(mine, who, one);
   var ids = [];
   rings.slice().sort(function (a, b) { return num(a.id) - num(b.id); }).forEach(function (e) { if (ids.indexOf(e.person_id) === -1) { ids.push(e.person_id); } });
   return ids.map(function (id) { return { id: id, t: tickOf(mine, rings, id) }; }).filter(function (x) { return !!x.t; });

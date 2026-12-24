@@ -269,6 +269,36 @@ const quiet = text => {
   db.from = realFrom;
   assert.deepEqual([tables.preload_invoice_asks_1.length, asked.ask.asked_by_name, asked.alerted], [1, 'Other', 0]);
 
+  // v55.83-AJA: how far the phone alert about the current question got. The same doors as the questions, asked again every time.
+  reset(); actor = maker;
+  await post({ action: 'ask', order_id: 10, revision: 1 });
+  const askedAt = Date.parse(tables.preload_invoice_asks_1[0].asked_at), at = sec => new Date(askedAt + sec * 1000).toISOString();
+  const rang = (id, by, person, sec) => ({ id, subject: 'ASK:10', kind: 'rang', actor_id: by, person_id: person, at: at(sec), data: { ring: id + '-a', started: askedAt + sec * 1000, devices: 0 } });
+  tables.hub_loop_events = [rang(1, maker, owner, -600), rang(2, maker, owner, 1)];
+  let ticks = await get('ticks=1&order_id=10');
+  assert.deepEqual([ticks.ticks['ASK:10'].length, ticks.ticks['ASK:10'][0].name, ticks.ticks['ASK:10'][0].t.rang_at], [1, 'Owner Person', at(1)]);
+  actor = viewerOnly; assert.deepEqual((await get('ticks=1&order_id=10')).ticks, {}); // did not ask
+  actor = owner; assert.deepEqual((await get('ticks=1&order_id=10')).ticks, {}); // nothing answered yet
+  actor = null; await get('ticks=1&order_id=10', 401);
+  actor = 'no-view'; await get('ticks=1&order_id=10', 403);
+  actor = 'tax'; await get('ticks=1&order_id=10', 403);
+  actor = maker;
+  await get('ticks=1', 400); await get('ticks=1&order_id=abc', 400); await get('ticks=1&order_id=999', 404);
+  const had = people[maker].perms; people[maker].perms = ['invoices.create']; // invoice access taken away after asking
+  await get('ticks=1&order_id=10', 403); people[maker].perms = had;
+  floor = '2026-12-17'; await get('ticks=1&order_id=10', 404); floor = null; // the draft is outside this person's history window
+  // Somebody else asks about a newer revision: from then on the first asker has no line, whatever is opened later.
+  people['maker-2'] = { role: 'team', perms: ['invoices.view', 'invoices.create'] };
+  tables.preload_invoice_drafts_27[0].revision = 2; actor = 'maker-2';
+  await post({ action: 'ask', order_id: 10, revision: 2 });
+  tables.preload_invoice_asks_1[1].asked_at = at(60);
+  tables.hub_loop_events.push(rang(3, 'maker-2', owner, 61), { id: 4, subject: 'ASK:10', kind: 'opened', actor_id: owner, person_id: owner, at: at(90), data: {} });
+  assert.equal((await get('ticks=1&order_id=10')).ticks['ASK:10'][0].t.state, 'opened');
+  actor = maker; assert.deepEqual((await get('ticks=1&order_id=10')).ticks, {});
+  tables.hub_loop_events = undefined; // the history cannot be read: said so, never shown as "nobody was alerted"
+  actor = 'maker-2'; await get('ticks=1&order_id=10', 503);
+  delete people['maker-2']; actor = maker;
+
   // Before the database part is installed: the box reports "not switched on", and Confirm is unaffected.
   reset(); missing = true;
   box = await get('order_id=10', 503);
