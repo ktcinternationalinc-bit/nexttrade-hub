@@ -47,6 +47,7 @@ export var ACCOUNTING_RELOAD_ACTIONS = [
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
   'bill_category_corrected', 'bill_category_rule_applied', 'nextrade_bill_category_split', 'nextrade_category_mapped',
   'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp',
+  'order_deposit_linked', 'order_deposit_unlinked', 'order_deposit_status_set', // AJN: a deposit matched, undone or decided on Orders
   'bill_extra_answered' // AJH: who paid the extra on a bill (the "Extra shipping charges" line of the open profit report)
 ];
 export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 'category_tie', 'category_sync_switch', 'category_decide',

@@ -737,6 +737,7 @@ export async function POST(req) {
       var fik = Object.keys(fInvIds); var fw;
       for (fw = 0; fw < fik.length; fw++) { await recompute(db, fik[fw]); }
       await db.from('bank_transactions').update({ linked_type: null, linked_id: null, matched_invoice_id: null, review_status: 'unreviewed', reviewed_by: null, reviewed_at: null, updated_by: by }).eq('id', fbid);
+      await audit(db, by, 'match_reversed', 'bank_transaction', fbid, { invoices: fik.length, pushed_to_wave: waveTodo.length }); // v55.83-AJN — recorded like a plain unmatch, so open screens read again
       return NextResponse.json({ ok: true, unmatched_invoices: fik.length, wave_reversal_needed: waveTodo, note: waveTodo.length ? 'Now delete these payment(s) inside Wave — the Hub has already reversed them here.' : 'Nothing was pushed to Wave — fully reversed here.', api_build_marker: API_BUILD_MARKER });
     }
 
@@ -1066,6 +1067,7 @@ export async function POST(req) {
       // 4) re-stamp the deposit to the new invoice.
       var uStamp = await db.from('bank_transactions').update({ classification: uTx.classification || 'customer_payment', linked_type: 'invoice', linked_id: uNi.id, matched_invoice_id: uNi.id, accounting_customer_id: body.match_customer_id || uNi.accounting_customer_id || uTx.accounting_customer_id || null, updated_by: by }).eq('id', uTid);
       if (uStamp && uStamp.error) { uWarn = 'transaction re-link failed: ' + uStamp.error.message; }
+      await audit(db, by, 'deposit_matched_to_invoice', 'bank_transaction', uTid, { invoice_id: uNi.id, invoice_number: uNi.invoice_number || null, applied: uCc.applied_to_invoice, deposit_currency: uTx.iso_currency || uNi.currency || null, payment_record: 'changed' }); // v55.83-AJN — a changed match is recorded too
       return NextResponse.json({ ok: true, applied: uCc.applied_to_invoice, overpayment: uCc.overpayment, type: uCc.type, new_invoice_id: uNi.id, invoice: uRecomputed, reversed_invoices: uOldKeys.length, warning: uWarn, api_build_marker: API_BUILD_MARKER });
     }
 

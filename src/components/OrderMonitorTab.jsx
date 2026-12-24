@@ -5,6 +5,7 @@
 // person's decisions (deposit not required, a deposit matched to an order, overrides, a manual close) — each with a reason.
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { useAccountingRefresh } from './CategoryPicker';
 import { sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
 
 var INK = '#14202e'; var SUB = '#5b6676'; var LINE = '#dfe3ea'; var BG = '#f6f7f9';
@@ -130,6 +131,11 @@ function InvoiceReview(p) {
   var [editing, setEditing] = useState(false);
   var [note, setNote] = useState('');
   var [saving, setSaving] = useState(false);
+  useEffect(function () {
+    if (!p.onEditing) { return undefined; }
+    p.onEditing(editing);
+    return function () { p.onEditing(false); };
+  }, [editing, p.shownIn]); // eslint-disable-line
   var r = p.review;
   if (!r) { return null; }
   var fromArchive = r.origin === 'orders_archive';
@@ -160,6 +166,9 @@ function InvoiceReview(p) {
   </div>;
 }
 
+// v55.83-AJN (Max: the screens update by themselves) — at most one background read a minute: each one asks the live warehouse again
+var QUIET_GAP_MS = 60000;
+var READ_ACTIONS = { report: true, order: true, reconcile: true, deposit_candidates: true };
 export default function OrderMonitorTab(props) {
   var userProfile = props.userProfile; var toast = props.toast || { success: function () {}, error: function () {} };
   var s1 = useState(null); var data = s1[0]; var setData = s1[1];
@@ -176,6 +185,13 @@ export default function OrderMonitorTab(props) {
   var s11 = useState(null); var archF = s11[0]; var setArchF = s11[1]; // v55.83-UC — { id, choice, note }: the row being marked Non issue / Corrected
   var s12 = useState(null); var backF = s12[0]; var setBackF = s12[1]; // v55.83-UC — { id, note }: the archived row being put back
   const orderRead = useRef(0);
+  const listRead = useRef({ asked: 0, shown: 0, at: 0 }); // the newest answer wins, whichever read finished last; at = when the server read it
+  const writes = useRef(0);                         // moves with every save made here: a background answer from before it is thrown away
+  const quiet = useRef({ running: false, again: null, at: 0, timer: null, why: null, stop: false });
+  const quietNow = useRef(null);
+  const openForms = useRef({});                     // rows with an invoice review being written → the filter they are open in
+  const screen = useRef(null);
+  const openRep = useRef(null); openRep.current = openId && rep;
   const orderFocus = props.deepLink?.order;
 
   function call(payload) {
@@ -183,12 +199,20 @@ export default function OrderMonitorTab(props) {
       var token = sres && sres.data && sres.data.session ? sres.data.session.access_token : '';
       // v55.83-TO — one request id per click for the actions that write money / close an order (a retry never does it twice)
       var rid = (payload && (payload.action === 'link_deposit' || payload.action === 'close_order' || payload.action === 'archive_row') && !payload.request_id) ? { request_id: 'om-' + Date.now().toString(36) + Math.random().toString(36).substring(2, 10) } : {};
+      if (!READ_ACTIONS[payload.action]) { writes.current++; }
       return fetch('/api/accounting/order-monitor', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id }, rid, payload)) });
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ').' }; }); })
-      .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
+      .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; })
+      .then(function (j) { if (!READ_ACTIONS[payload.action]) { writes.current++; } return j; });
+  }
+  function showList(n, j) {
+    if (n < listRead.current.shown) { return; }
+    listRead.current.shown = n;
+    listRead.current.at = Date.parse(j.generated_at) || 0;
+    setData(j);
   }
   // UC (Codex QA 12:05) — load() returns the fresh report (or null when it could not be read), so callers can wait for it
-  function load() { setBusy(true); setErr(''); return call({ action: 'report' }).then(function (j) { if (j && j.ok) { setData(j); return j; } setErr((j && j.error) || 'Could not load the orders.'); return null; }).finally(function () { setBusy(false); }); }
+  function load() { var n = ++listRead.current.asked; setBusy(true); setErr(''); return call({ action: 'report' }).then(function (j) { if (j && j.ok) { showList(n, j); return j; } setErr((j && j.error) || 'Could not load the orders.'); return null; }).finally(function () { setBusy(false); }); }
   function openOrder(id, expected) {
     const request = ++orderRead.current;
     setOpenId(id);
@@ -206,6 +230,69 @@ export default function OrderMonitorTab(props) {
       }
     });
   }
+  // The open report is read again without closing it: what somebody is typing in it stays. The answer is used only while the same order
+  // is still open, from the same warehouse copy.
+  function rereadReport() {
+    const open = openRep.current;
+    if (!open) { return Promise.resolve(); }
+    const request = orderRead.current;
+    const saves = writes.current;
+    return call({ action: 'order', order_id: open.report.id }).then(result => {
+      if (request !== orderRead.current) { return; }
+      if (saves !== writes.current) { quiet.current.again = {}; return; }
+      if (result?.ok && result.source === open.source && Number(result.report?.id) === Number(open.report.id)) {
+        setRep(result);
+      } else {
+        setErr(result?.error || 'the open order could not be read again');
+      }
+    });
+  }
+  // A match, an undo or another change made on a different screen (or by a colleague): the list, its counts and the open report are read
+  // again in the background. Nothing is greyed out and no form is closed. why.changed = when that change was made: a list read after it
+  // already has it. why.now = straight away (somebody just came back to this screen).
+  function quietRefresh(why) {
+    const st = quiet.current;
+    if (st.stop || (why.changed && Date.parse(why.changed) < listRead.current.at - 5000)) { return; }
+    if (st.running) { st.again = why; return; }
+    // behind another screen: not read there, it is read on the way back
+    if (!why.now && screen.current && !screen.current.getClientRects().length) { return; }
+    const wait = why.now ? 0 : st.at + QUIET_GAP_MS - Date.now();
+    if (wait > 0) {
+      st.why = why;
+      if (!st.timer) { st.timer = setTimeout(() => { st.timer = null; quietNow.current(st.why); }, wait); }
+      return;
+    }
+    clearTimeout(st.timer);
+    Object.assign(st, { running: true, again: null, at: Date.now(), timer: null });
+    const n = ++listRead.current.asked;
+    const saves = writes.current;
+    const source = data.source;
+    call({ action: 'report' }).then(j => {
+      if (st.stop) { return; }
+      if (saves !== writes.current) { st.again = {}; return; }
+      if (n > listRead.current.shown) {
+        if (!j?.ok || j.source !== source) {
+          setErr(j?.ok ? 'the Hub now reads another warehouse copy' : (j?.error || 'Could not load the orders.'));
+          return;
+        }
+        showList(n, j);
+        setErr('');
+      }
+      return rereadReport();
+    }).finally(() => {
+      st.running = false;
+      if (st.again && !st.stop) { quietNow.current(st.again); }
+    });
+  }
+  quietNow.current = quietRefresh;
+  useAccountingRefresh(at => quietRefresh({ changed: at }), !!data && !busy);
+  useEffect(() => {
+    const st = quiet.current;
+    st.stop = false;
+    function onBack(e) { if (e.detail?.sub === 'orders') { quietNow.current({ now: true }); } }
+    window.addEventListener('nt-acct-returned', onBack);
+    return () => { st.stop = true; clearTimeout(st.timer); st.timer = null; window.removeEventListener('nt-acct-returned', onBack); };
+  }, []);
   useEffect(function () {
     load();
     if (orderFocus?.id) {
@@ -312,7 +399,9 @@ export default function OrderMonitorTab(props) {
   var FILTERS = [['all', 'All open'], ['deadline', 'Deadline'], ['client_docs', 'Client documents due/late · ' + rows.filter(docsDue).length], ['invoice', 'Invoice problems'], ['invoice_completed', 'Invoice completed · ' + invoiceCompleted.length], ['deposit', 'Deposit'], ['shipped', 'Shipped — outstanding'], ['close', 'Ready to close'], ['archived', '🗄 Archived · ' + archivedAll.length]];
   var tq = q.trim().toLowerCase();
   var archShown = archivedAll.filter(function (a) { var x = a.archive; var sn = x.snapshot || {}; return !tq || (String(x.release_number || '') + ' ' + x.order_id + ' ' + (sn.customer || '') + ' ' + (sn.country || '') + ' ' + (x.note || '') + ' ' + x.by_name + ' ' + x.choice_words).toLowerCase().indexOf(tq) >= 0; });
-  function inF(r) {
+  // a row whose note is being written stays in this list, also when a background read says it no longer belongs here
+  function writing(r) { return openForms.current[r.id] === filter || (archF && archF.id === r.id && archF.shownIn === filter); }
+  function fits(r) {
     if (filter === 'client_docs' && !docsDue(r)) { return false; }
     if (filter === 'deadline' && ['missed', 'overdue_unshipped', 'due_soon', 'short_notice', 'no_schedule'].indexOf(r.deadline.state) < 0) { return false; }
     if (filter === 'invoice' && ((r.invoice_review && r.invoice_review.completed && !r.invoice_review.linked) ||
@@ -320,6 +409,10 @@ export default function OrderMonitorTab(props) {
     if (filter === 'deposit' && !(r.deposit.blocked || r.deposit.bank_open || r.deposit.status === 'unknown')) { return false; }
     if (filter === 'shipped' && !r.shipped_outstanding) { return false; }
     if (filter === 'close' && !r.closable) { return false; }
+    return true;
+  }
+  function inF(r) {
+    if (!fits(r) && !writing(r)) { return false; }
     var t = q.trim().toLowerCase(); if (t && (String(r.release_number) + ' ' + r.id + ' ' + (r.customer || '') + ' ' + (r.country || '') + ' ' + (r.america_match && r.america_match.invoice || '')).toLowerCase().indexOf(t) < 0) { return false; }
     return true;
   }
@@ -343,7 +436,7 @@ export default function OrderMonitorTab(props) {
     </div>;
   }
 
-  return <div className="grid gap-3" style={{ color: INK }}>
+  return <div ref={screen} className="grid gap-3" style={{ color: INK }}>
     <div className="rounded-xl" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
       <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid ' + LINE, background: BG }}>
         <b className="text-[14px]">🚚 Orders — stage and what is missing</b>
@@ -352,7 +445,7 @@ export default function OrderMonitorTab(props) {
         <span className="text-[11px]" style={{ color: SUB }}>{'Overnight review: ' + (runs.last_ok_nightly ? when(runs.last_ok_nightly) + ' ✓' : 'not run yet') + ' · 30-hour check: ' + (runs.last_ok_deadline ? when(runs.last_ok_deadline) : 'not run yet') + ' · alerts ' + (set.alerts_enabled === true ? 'ON' : 'OFF')}</span>
         {runs.nightly && runs.nightly.ok === false && <span className="text-[11px] font-bold" style={{ color: '#b42318' }}>{'⛔ last review failed: ' + (runs.nightly.error || '')}</span>}
         <Btn dark={view === 'recon'} disabled={busy} onClick={function () { setView(view === 'recon' ? 'orders' : 'recon'); }}>{view === 'recon' ? '← Back to orders' : '🔎 Releases with no KTC invoice'}</Btn>
-        <Btn onClick={function () { if (view === 'recon') { setReconRefresh(function (n) { return n + 1; }); } else { load(); } }} disabled={busy}>{busy ? 'Reading…' : '↻ Refresh'}</Btn>
+        <Btn onClick={function () { if (view === 'recon') { setReconRefresh(function (n) { return n + 1; }); } else { load(); rereadReport(); } }} disabled={busy}>{busy ? 'Reading…' : '↻ Refresh'}</Btn>
         {data.is_super_admin && <Btn onClick={function () { setShowSet(!showSet); }}>⚙ Alerts & closing</Btn>}
       </div>
       {err && <div className="px-3 py-2 text-[12px] font-bold" style={{ background: '#fde8e6', color: '#b42318' }}>{'⚠ The last refresh failed (' + err + ') — the list and the counts below may be out of date. Press ↻ Refresh.'}</div>}
@@ -392,18 +485,18 @@ export default function OrderMonitorTab(props) {
               <td className="px-2 py-1.5"><Pill k={r.stage === 'closed' ? 'done' : 'prog'}>{r.stage_label}</Pill><DocsSummary docs={r.client_docs} /></td>
               <td className="px-2 py-1.5"><Pill k={r.readiness.key}>{r.readiness.words}</Pill></td>
               <td className="px-2 py-1.5"><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state] || r.invoice.state}</Pill>{invFix(r.invoice, r.release_number)}
-                <InvoiceReview review={r.invoice_review} canManage={data.can_manage} busy={busy} onSave={function (choice, note) { return saveInvoiceReview(r, 'main', data.source, choice, note); }} />
+                <InvoiceReview review={r.invoice_review} canManage={data.can_manage} busy={busy} shownIn={filter} onEditing={function (on) { if (on) { openForms.current[r.id] = filter; } else { delete openForms.current[r.id]; } }} onSave={function (choice, note) { return saveInvoiceReview(r, 'main', data.source, choice, note); }} />
               </td>
               <td className="px-2 py-1.5"><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status] || r.deposit.status}</Pill>{r.deposit.bank_open && <div className="mt-1 text-[11px]" style={{ color: S.wait[0] }}>bank payment not matched yet</div>}</td>
               <td className="px-2 py-1.5" style={{ minWidth: 320, maxWidth: 440, verticalAlign: 'top' }}>{r.next_move ? <NextMove m={r.next_move} link={r.links && r.links.nextrade} /> : (r.outstanding.length > 0 && <div style={{ color: S.blocked[0] }}>{r.outstanding.join(' · ')}</div>)}<div className="mt-1" style={{ color: SUB }}>{r.next_action ? 'Next step: ' + r.next_action : ''}</div></td>
               <td className="px-2 py-1.5" style={{ minWidth: 120 }}><div className="grid gap-1 justify-items-stretch">
                 <Btn onClick={function () { openOrder(r.id); setTimeout(function () { try { document.getElementById('nt-order-report').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }, 80); }}>Open report</Btn>
                 {canArchive && (!r.invoice_review || r.invoice_review.origin !== 'orders_archive') && (!archF || archF.id !== r.id) && <>
-                  <Btn disabled={busy} onClick={function () { setArchF({ id: r.id, choice: 'non_issue', note: '', rid: newRid() }); }} style={{ color: '#6b7380' }}>Non issue</Btn>
-                  <Btn disabled={busy} onClick={function () { setArchF({ id: r.id, choice: 'corrected', note: '', rid: newRid() }); }} style={{ color: S.done[0], border: '1px solid ' + S.done[0] }}>✓ Corrected</Btn></>}
+                  <Btn disabled={busy} onClick={function () { setArchF({ id: r.id, choice: 'non_issue', note: '', rid: newRid(), shownIn: filter }); }} style={{ color: '#6b7380' }}>Non issue</Btn>
+                  <Btn disabled={busy} onClick={function () { setArchF({ id: r.id, choice: 'corrected', note: '', rid: newRid(), shownIn: filter }); }} style={{ color: S.done[0], border: '1px solid ' + S.done[0] }}>✓ Corrected</Btn></>}
                 {canArchive && archF && archF.id === r.id && <div className="grid gap-1 p-1.5 rounded-lg" style={{ border: '1px solid ' + LINE, background: '#fbfcfd', width: 190 }}>
                   <b className="text-[11px]">{(archF.choice === 'corrected' ? '✓ Corrected' : 'Non issue') + ' — move to the archive'}</b>
-                  <input id={'nt-om-arch-note-' + r.id} autoFocus value={archF.note} onChange={function (e) { var v = e.target.value; setArchF(function (c) { return Object.assign({}, c, { note: v, rid: newRid() }); }); }} onKeyDown={function (e) { if (e.key === 'Enter' && !busy) { archiveRow(r, archF.choice, archF.note, archF.rid); } if (e.key === 'Escape') { setArchF(null); } }} placeholder="note (optional)" className="px-1.5 py-1 rounded text-[11px] nt-light" style={{ border: '1px solid ' + LINE, color: INK, background: '#ffffff' }} />
+                  <input id={'nt-om-arch-note-' + r.id} autoFocus value={archF.note} onChange={function (e) { var v = e.target.value; setArchF(function (c) { return Object.assign({}, c, { note: v, rid: newRid(), shownIn: filter }); }); }} onKeyDown={function (e) { if (e.key === 'Enter' && !busy) { archiveRow(r, archF.choice, archF.note, archF.rid); } if (e.key === 'Escape') { setArchF(null); } }} placeholder="note (optional)" className="px-1.5 py-1 rounded text-[11px] nt-light" style={{ border: '1px solid ' + LINE, color: INK, background: '#ffffff' }} />
                   <div className="flex gap-1"><Btn dark disabled={busy} onClick={function () { archiveRow(r, archF.choice, archF.note, archF.rid); }}>Archive</Btn><Btn onClick={function () { setArchF(null); }}>Cancel</Btn></div>
                   <span className="text-[10px]" style={{ color: SUB }}>Kept with your name and the time; 🗄 Archived → Put back returns it.</span></div>}
               </div></td></tr>; })}

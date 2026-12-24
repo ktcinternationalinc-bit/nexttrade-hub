@@ -37,8 +37,11 @@ export const BUILD_HISTORY = [
     'If no bank payment is matched to that order yet, a small line under Received says so. It does not block the order. The Deposit button at the top of the list still shows these orders.',
     'An order where the question is empty, or answered No, stays blocked as before until the money is matched. A deposit marked N/A no longer blocks when an amount was left in the box.',
     'An order in Shipping In Process whose load date has passed now says “Load date passed — not marked Shipped” instead of “On track”.',
+    'Orders now updates by itself, like the other accounting screens. When a payment is matched, changed or undone on the Bank screen, the list, the counts and the open order show it, usually within a minute or two. What you are typing stays.',
+    'Audit trail: “Unmatch anyway” and a changed match on the Bank screen now leave a line with the name and the time. They left none before.',
     'الطلبات: لو Nextrade مكتوب فيه إن العربون وصل ومعاه المبلغ، الهب هيقول Received ومش هيوقف الطلب. لو التحويل البنكي لسه مش مربوط بالطلب هتلاقي سطر صغير بيقول كده.',
-    { superAdminOnly: true, text: 'Technical: no SQL, no warehouse change. depositState (lib/order-lifecycle.js) reads the warehouse answer deposit_received; deposit.bank_open = received there, not fully matched here. Closing an order is not made easier. Test: test-order-deposit-received.js.' },
+    'شاشة الطلبات بقت تتحدث لوحدها: لما تحويل يتربط أو يتفك من شاشة البنك، القايمة والطلب المفتوح بيتغيروا من غير Refresh، واللي بتكتبه بيفضل مكانه.',
+    { superAdminOnly: true, text: 'Technical: no SQL, no warehouse change. depositState (lib/order-lifecycle.js) reads the warehouse answer deposit_received; deposit.bank_open = received there, not fully matched here. Closing an order is not made easier. Orders reads again in the background on the shared accounting refresh signal (useAccountingRefresh), at most once a minute, never while hidden; bank-write now records force_unmatch_wave and update_match. Tests: test-order-deposit-received.js, test-orders-refresh-by-itself.js.' },
   ] },
   { version: 'v55.83-AJL', date: '2026-12-24', label: 'Wells Fargo checks and confirmed statement matches', items: [
     'The reader checks each group of check numbers, amounts and dates against the printed subtotal. It skips the separate list of checks already in account activity.',

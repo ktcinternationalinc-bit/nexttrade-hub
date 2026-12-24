@@ -196,7 +196,7 @@ export function describeAudit(row, ctxIn) {
       if (refs.release) fact('Release ' + refs.release);
       if (refs.deposit_name || refs.deposit_date) fact('Deposit from ' + (refs.deposit_name || 'the bank') + (refs.deposit_date ? ' on ' + niceDate(refs.deposit_date) : ''));
       if (isNum(d.deposit_remaining)) fact(Number(d.deposit_remaining) === 0 ? 'Deposit fully allocated' : format(d.deposit_remaining) + ' left to allocate');
-      fact(d.payment_record === 'restored' ? 'Restored a previous payment record' : d.payment_record === 'created' ? 'Created a payment record' : null);
+      fact(d.payment_record === 'restored' ? 'Restored a previous payment record' : d.payment_record === 'created' ? 'Created a payment record' : d.payment_record === 'changed' ? 'Changed an earlier match' : null);
       if (isNum(d.invoice_balance_after)) {
         var balanceFormat = function (v) { return auditAmount(v, d.invoice_currency || currency); };
         var balanceAfter = balanceFormat(d.invoice_balance_after);
