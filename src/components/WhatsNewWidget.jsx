@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIS', date: '2026-12-24', label: 'Work grades: your score for the day, 0 to 10', items: [
+    { superAdminOnly: true, text: 'Admin → Attendance & Idle Time → Work grades → Rate the day: give anybody a score from 0 to 10. No score, or 5, changes nothing. Lower takes points off that day’s Quality, higher adds points. Quality stays between 0 and 100. You can add a note that only you see, and change a score later. Every change is kept.' },
+    { superAdminOnly: true, text: 'The score is now inside Quality, so the parts add up to the grade. A 1 for one day lowers a six-day week by about 3.3 points for everybody. Report cards leave the score out until you tick it. A score for a team member does not touch the manager’s own grade.' },
+    { superAdminOnly: true, text: 'How. The score is saved as before, as points of that day: (score − 5) × 5 (supabase/work-day-score.sql widens one check). The five earlier buttons keep their meaning: Very bad is 1, Bad is 3, Nothing is 5, Good is 6, Great is 7.' },
+  ] },
   { version: 'v55.83-AIR', date: '2026-12-23', label: 'Phone extensions, statements and CRM notes', items: [
     'During a call, tap or type the extension, * or #. The keypad shows how many tones you sent.',
     'Reconcile reads opening and closing balances on PNC business statements. A missing PDF warning stays separate from the month’s reconciliation status.',

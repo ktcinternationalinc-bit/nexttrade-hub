@@ -49,6 +49,15 @@ export function combine(scores,shares=weights) {
   return { coverage, overall:coverage>0
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
 }
+// The grade with the manager's score in it. The score moves Quality, which stays between 0 and 100, by as much as the whole grade has to move:
+// the same for everybody, also when only some parts are measured. Without a Quality grade there is nothing to move there, so the grade itself moves.
+export function scoredGrade(scores,quality) {
+  const shares=quality ? qualityWeights : weights, plain=combine(scores,shares), kept=n=>Math.min(100,Math.max(0,n));
+  if(!quality?.adjustment || plain.overall==null) return {...plain,scores};
+  if(scores.quality==null) return {...plain,scores,beforeRating:plain.overall,overall:rounded(kept(plain.overall+quality.adjustment))};
+  const moved={...scores,quality:kept(scores.quality+quality.adjustment*plain.coverage/qualityWeights.quality)};
+  return {...combine(moved,shares),scores:moved,beforeRating:plain.overall};
+}
 function median(list) {
   if (!list.length) return null;
   const x=[...list].sort((a,b)=>a-b), m=Math.floor(x.length/2);
@@ -359,12 +368,8 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
     scores.quality=quality.score;
     sample.quality=quality;
   }
-  const result=combine(scores,quality ? qualityWeights : weights);
-  if(quality?.adjustment && result.overall!=null) {
-    result.beforeRating=result.overall;
-    result.overall=rounded(Math.min(100,Math.max(0,result.overall+quality.adjustment)));
-  }
-  return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
+  const result=scoredGrade(scores,quality);
+  return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,
     ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
     complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||
       (scores.productivity!=null && (!complete || sample.productivity.current || sample.productivity.estimated || sample.productivity.limited))};

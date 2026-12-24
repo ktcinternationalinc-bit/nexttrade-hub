@@ -112,18 +112,20 @@ const advice={
 };
 
 // p = one row of the grade screen (workReport, and addManagement for the manager). tasks = the owner's list, for the advice.
-// showRating = the owner allows the person to see the daily rating. If not, the card shows the grade without it, so the numbers add up.
+// showRating = the owner allows the person to see the manager's score of each day. If not, the card shows the grade without it, so the numbers add up.
 export function buildCard(p,person,{period,tasks=[],showRating=false}) {
-  const q=p.sample.quality, shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(p.scores[k]));
+  // The parts and the lost points are always the work itself. The manager's score is one sentence of its own.
+  const q=p.sample.quality, scores=q ? {...p.scores,quality:q.score} : p.scores;
+  const shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(scores[k]));
   const ownBase=p.management?.personal??p.overall, own=!showRating && p.beforeRating!=null ? p.beforeRating : ownBase;
   const team=p.management?.score!=null ? p.management.score : null;
   const final=own==null ? null : rounded(team==null ? own : (80*own+20*team)/100);
   const total=keys.reduce((sum,k)=>sum+shares[k],0);
   const parts=keys.map(k=>{
     const weight=100*shares[k]/total;
-    return {key:k,name:names[k]&&k!=='quality' ? names[k] : 'Quality',score:rounded(p.scores[k]),weight:rounded(weight),earned:rounded(weight*p.scores[k]/100)};
+    return {key:k,name:names[k]&&k!=='quality' ? names[k] : 'Quality',score:rounded(scores[k]),weight:rounded(weight),earned:rounded(weight*scores[k]/100)};
   });
-  const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-p.scores[k])/100) : 0; };
+  const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-scores[k])/100) : 0; };
   const lowered=[], add=(area,note,cost,examples)=>{ if(cost>=.05) lowered.push({area,note,cost,examples}); };
   add('Attendance','Showing up, 9 AM to 5 PM, 8 hours, and little idle time',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
   add('Productivity','Days with less finished work than usual, or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
@@ -183,7 +185,7 @@ export function cleanCard(raw) {
       examples:apart(list(l?.examples,80).map(e=>({...(words(e?.line,160) ? {line:words(e.line,160)} : {}),text:words(e?.text,240),cost:number(e?.cost)})),'text')})),'area'),
     helped:list(raw.helped,20).map(t=>words(t,200)).filter(Boolean),next:list(raw.next,8).map(t=>words(t,300)).filter(Boolean),
     team:raw.team ? {score:number(raw.team.score),own:number(raw.team.own)} : null,
-    ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-20,10)})),rated:number(raw.rated,-100,100)??0};
+    ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-25,25)})),rated:number(raw.rated,-100,100)??0};
   return card.name && card.title && card.parts.length ? card : null;
 }
 // Every sentence of a card a person can disagree with, and the piece of work behind it.

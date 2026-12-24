@@ -4,7 +4,7 @@ require('sucrase/register');
 const q=require('../src/lib/work-quality');
 const t=require('../src/lib/work-tasks');
 const {orderFacts,orangeValue}=require('../src/lib/work-order-facts');
-const {workReport,weights,combine}=require('../src/lib/work-grades');
+const {workReport,weights,combine,scoredGrade}=require('../src/lib/work-grades');
 const {addManagement}=require('../src/lib/work-management');
 
 const at=(date,clock='00:00')=>Date.parse(new Date(Date.parse(date+'T'+clock+':00Z')+5*3600000).toISOString()); // December = UTC-5
@@ -275,7 +275,7 @@ test('the whole grade: 35, 30, 10, 25 from December 14, the old five parts befor
   assert.deepEqual(weights,{attendance:35,productivity:30,efficiency:20,quality:5,timely:10});
   assert.deepEqual(combine({attendance:80,timely:0}),{coverage:45,overall:62.2});
 });
-test('the owner rating moves one day, about 3 points in a six-day week',()=>{
+test('without any Quality grade the score moves the grade itself, about 3 points in a six-day week',()=>{
   const person={id:A,start:'2026-12-01',score:{points:80}}, member={id:A,name:'Ada',days:[]};
   const rate=(points,from,to)=>workReport(member,person,[],from,to,'2027-01-30',true,[],{quality:{...blank,ratings:[{date:'2027-01-05',points,note:''}]}});
   assert.equal(rate(-20,'2027-01-04','2027-01-09').overall,76.7);
@@ -283,6 +283,30 @@ test('the owner rating moves one day, about 3 points in a six-day week',()=>{
   assert.equal(rate(10,'2027-01-05','2027-01-05').overall,90);
   assert.equal(rate(0,'2027-01-05','2027-01-05').overall,80);
   assert.equal(rate(-20,'2027-01-06','2027-01-09').overall,80,'another day is not touched');
+});
+test('the manager score 0 to 10 moves Quality, by the same amount of the whole grade for everybody',()=>{
+  assert.deepEqual([0,1,2,3,4,5,6,7,8,9,10].map(q.pointsOf),[-25,-20,-15,-10,-5,0,5,10,15,20,25]);
+  for(let s=0;s<=10;s++) { assert.equal(q.scoreOf(q.pointsOf(s)),s); assert.ok(q.isDayPoints(q.pointsOf(s))); }
+  for(const wrong of [-30,30,7,-1,2.5,NaN,null,undefined,'5']) assert.equal(q.isDayPoints(wrong),false,String(wrong));
+  const move=(scores,adjustment)=>scoredGrade(scores,{adjustment}), full={attendance:80,productivity:60,efficiency:50,quality:60};
+  const low=move(full,-20/6), only=move({quality:60},-20/6);
+  near(low.scores.quality,60-80/6); assert.equal(low.beforeRating,66); near(low.overall,66-20/6);
+  near(low.overall,(80*35+60*30+50*10+low.scores.quality*25)/100,'the four parts add up to the grade');
+  assert.equal(only.beforeRating,60); near(only.overall,60-20/6,'somebody with only a Quality grade loses the same');
+  assert.equal(full.quality,60,'the measured Quality is not touched');
+  assert.equal(move(full,-25).scores.quality,0); assert.equal(move(full,-25).overall,51,'Quality never goes under 0'); assert.equal(move(full,25).scores.quality,100); assert.equal(move(full,25).overall,76,'nor over 100');
+  const none=move({attendance:80,quality:null},-10); assert.equal(none.overall,70); assert.equal(none.scores.quality,null); assert.equal(move({attendance:5},-10).overall,0); assert.equal(move({},-10).overall,null);
+  for(const same of [scoredGrade(full,{adjustment:0}),scoredGrade(full,{})]) { assert.equal(same.overall,66); assert.ok(!('beforeRating' in same)); }
+  assert.equal(scoredGrade({attendance:80,timely:0},null).overall,62.2,'earlier periods stay as they were');
+  // a week: two scores on two of six workdays, and a 5 counts for nothing
+  const facts={...blank,tickets:[['2027-01-05',60]],ratings:[['2027-01-04',-20],['2027-01-05',10],['2027-01-06',0]].map(([date,points])=>({date,points,note:''}))};
+  const week=workReport({id:A,name:'Ada',days:[]},{id:A,start:'2026-12-01',score:{points:80}},[],'2027-01-04','2027-01-09','2027-01-30',true,[],{quality:facts});
+  near(week.sample.quality.adjustment,-10/6); assert.equal(week.sample.quality.score,60); assert.equal(week.sample.quality.ratings.length,2);
+  near(week.beforeRating-week.overall,10/6,'the whole grade'); near((week.scores.quality*25+80*35)/60,week.overall);
+});
+test('the daily score of a team member does not move the manager',()=>{
+  const row=(id,scores,extra)=>({id,overall:70,coverage:100,complete:true,scores,...extra}), of=x=>addManagement([row('boss',{},{weights:q.qualityWeights}),row('a',{attendance:80,productivity:60,quality:20},x)],{id:'boss',team:['a']})[0].management.parts.quality.score;
+  assert.equal(of({beforeRating:75,sample:{quality:{score:40}}}),40); assert.equal(of({sample:{quality:{score:20}}}),20);
 });
 test('the manager grade reads Quality in new periods and Timeliness in old ones',()=>{
   const row=(id,scores,extra)=>({id,overall:70,coverage:100,complete:true,scores,...extra});

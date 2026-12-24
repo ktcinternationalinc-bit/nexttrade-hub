@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { labels } from '../lib/work-grades';
-import { qualityStart, ratingChoices, isSunday } from '../lib/work-quality';
+import { labels, rounded } from '../lib/work-grades';
+import { qualityStart, scoreOf, pointsOf, isSunday } from '../lib/work-quality';
 import ReportCards from './ReportCards';
 import { starts, dones, lists, flags, flagNames, flagApplies, timed, startsFor, kindsFor, maxPeople } from '../lib/work-tasks';
 
@@ -170,31 +170,36 @@ export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
   </section>;
 }
 
+const colour=n=>n>5?'#0f7a48':n<5?'#c8402f':'#d7e3f0';
+const signed=n=>(n>0?'+':'−')+Math.abs(rounded(n));
 function RateRow({member,day,saved,onSaved}) {
-  const [points,setPoints]=useState(saved?.points??0);
+  const before=saved ? scoreOf(saved.points) : null;
+  const [score,setScore]=useState(before);
   const [note,setNote]=useState(saved?.note??'');
   const [state,setState]=useState('');
-  const changed=points!==(saved?.points??0) || note.trim()!==(saved?.note??'');
-  useEffect(()=>{ if(saved) { setPoints(saved.points); setNote(saved.note); } },[saved?.version]);
+  const changed=score!==before || note.trim()!==(saved?.note??''), points=pointsOf(score??5);
+  useEffect(()=>{ if(saved) { setScore(scoreOf(saved.points)); setNote(saved.note); } },[saved?.version]);
   async function save() {
     setState('saving');
     try {
       const {rating}=await saveWork({action:'rating',member:member.id,day,points,note,version:saved?.version??0});
       setState('saved');
-      onSaved(member.id,{...rating,was:saved?[{points:saved.points,note:saved.note},...(saved.was||[])]:undefined});
+      onSaved(member.id,{...rating,was:saved?[...(saved.was||[]),{points:saved.points,note:saved.note}]:undefined});
     } catch(e) { setState(e.message); }
   }
   return <div style={{padding:'10px 0',borderBottom:'1px solid #2e4259'}}>
     <div style={row}><b style={{minWidth:150}}>{member.name}</b>
-      <span role="group" aria-label={'Rating for '+member.name} style={{...row,gap:6}}>{ratingChoices.map(([n,label])=>
-        <button key={n} type="button" aria-pressed={points===n} onClick={()=>{setPoints(n);setState('');}} style={{...button,padding:'7px 10px',
-          ...(points===n?{background:n>0?'#0f7a48':n<0?'#c8402f':'#d7e3f0',borderColor:n>0?'#0f7a48':n<0?'#c8402f':'#d7e3f0',color:n===0?'#07172b':'#fff'}:{})}}>{label}{n?' '+(n>0?'+':'−')+Math.abs(n):''}</button>)}</span>
+      <span role="group" className="nt-score" aria-label={'Score for '+member.name+', 0 to 10'}>{Array.from({length:11},(_,n)=>
+        <button key={n} type="button" aria-pressed={score===n} aria-label={n+' of 10'} onClick={()=>{setScore(n);setState('');}} style={{...button,padding:0,fontSize:15,
+          ...(score===n?{background:colour(n),borderColor:colour(n),color:n===5?'#07172b':'#fff'}:{})}}>{n}</button>)}</span>
       <input aria-label={'Note for '+member.name} placeholder="Note (optional)" maxLength={500} value={note} onChange={e=>{setNote(e.target.value);setState('');}} style={{...field,flex:'1 1 180px'}}/>
       <button type="button" disabled={!changed || state==='saving'} style={changed?primary:{...button,opacity:.6,cursor:'default'}} onClick={save}>{state==='saving'?'Saving…':'Save'}</button>
     </div>
+    <div style={muted}>{score==null ? 'No score yet. That counts as 5.' : score===5 ? '5 changes nothing.' :
+      'Quality '+signed(points*4)+' for this day. The grade of a six-day week moves by about '+signed(points/6)+'.'}</div>
     {state==='saved' && !changed && <div role="status" style={fine}>Saved</div>}
     {state && !['saved','saving'].includes(state) && <div role="alert" style={bad}>{state}</div>}
-    {saved?.was?.length>0 && <div style={muted}>Before · {saved.was.map(w=>(w.points>0?'+':w.points<0?'−':'')+Math.abs(w.points)+(w.note?' “'+w.note+'”':'')).join(' · ')}</div>}
+    {saved?.was?.length>0 && <div style={muted}>Before · {saved.was.map(w=>scoreOf(w.points)+' of 10'+(w.note?' “'+w.note+'”':'')).join(' · ')}</div>}
   </div>;
 }
 export function DayRating({people,members,today,onSaved}) {
@@ -203,8 +208,8 @@ export function DayRating({people,members,today,onSaved}) {
   return <section aria-label="Rate the day" style={box}>
     <div style={row}><b style={{fontSize:16}}>Rate the day</b>
       <input type="date" aria-label="Day to rate" min={qualityStart} max={today} value={day} style={field} onChange={e=>setDay(e.target.value)}/>
-      {valid && isSunday(day) && <span style={muted}>This is a Sunday. A rating still counts.</span>}</div>
-    <p style={{...muted,margin:'6px 0'}}>A rating moves that day’s whole grade. Nothing means no change. One Very bad lowers a six-day week by about 3 points. Every change is kept.</p>
+      {valid && isSunday(day) && <span style={muted}>This is a Sunday. A score still counts.</span>}</div>
+    <p style={{...muted,margin:'6px 0'}}>Give a score from 0 to 10 for the day. 5, or no score, changes nothing. Lower takes points off that day’s Quality, higher adds points. Quality stays between 0 and 100. Every change is kept.</p>
     {valid ? members.map(m=><RateRow key={m.id+day} member={m} day={day} saved={people[m.id]?.ratings.find(r=>r.date===day)} onSaved={onSaved}/>) :
       <p style={{color:'#fcd34d'}}>Choose a day from {date(qualityStart)} to today.</p>}
   </section>;
@@ -274,7 +279,7 @@ function OwnView({settings,onSaved}) {
   }
   return <div style={{...row,...box,padding:'10px 14px'}}>
     <button type="button" role="switch" aria-checked={settings.ownView} style={{...button,minWidth:58,textAlign:'center',...(settings.ownView?{background:'#0f7a48',borderColor:'#0f7a48',color:'#fff'}:{})}} onClick={change}>{settings.ownView?'On':'Off'}</button>
-    <span style={{flex:'1 1 300px'}}><b>Everybody sees their own list</b><br/><span style={muted}>{settings.ownView?'Each person can open My tasks (My day → My work) and see their own open tasks and what lowered their Quality grade. Never another name, and never your ratings.':'My tasks shows only for a person with a report card or a task with a Done button.'}</span></span>
+    <span style={{flex:'1 1 300px'}}><b>Everybody sees their own list</b><br/><span style={muted}>{settings.ownView?'Each person can open My tasks (My day → My work) and see their own open tasks and what lowered their Quality grade. Never another name, and never your scores for the day.':'My tasks shows only for a person with a report card or a task with a Done button.'}</span></span>
     {error && <span role="alert" style={bad}>{error}</span>}</div>;
 }
 
@@ -300,6 +305,8 @@ export default function WorkTasks({quality,members,today,refresh,data,history,me
       .nt-work-tasks input[type=checkbox] {width:16px;height:16px;margin:0;flex:none}
       .nt-work-tasks :focus-visible {outline:2px solid #8ad4ff !important;outline-offset:2px}
       .nt-work-tasks button {transition:none}
+      .nt-score {display:grid;grid-template-columns:repeat(11,36px);grid-auto-rows:36px;gap:4px}
+      @media (max-width:700px) {.nt-score {grid-template-columns:repeat(6,44px);grid-auto-rows:44px;gap:6px}}
     `}</style>
     <div style={row}>
       {tab('tasks','Tasks and rules',missing?missing+' without a person':'')}

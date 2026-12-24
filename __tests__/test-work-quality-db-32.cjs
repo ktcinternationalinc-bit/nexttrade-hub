@@ -42,6 +42,11 @@ const [ADA,BEN,NOBODY]=[1,2,7].map(n=>'00000000-0000-4000-8000-'+String(n).padSt
   await add('work_task_rules_32',rule); await refuse('23505','work_task_rules_32',rule); await refuse('23514','work_task_rules_32',{...rule,version:2,effective:'2026-12-13'}); await refuse('23514','work_task_rules_32',{...rule,task:'No'}); await refuse('23514','work_task_rules_32',{...rule,version:0}); await refuse('23514','work_task_rules_32',{...rule,version:2,rule:[]}); await refuse('23503','work_task_rules_32',{...rule,version:2,changed_by:NOBODY});
   const rating={person:ADA,day:'2026-12-14',version:1,points:-20,...by};
   await add('work_day_ratings_32',rating); await refuse('23505','work_day_ratings_32',rating); await refuse('23514','work_day_ratings_32',{...rating,version:2,points:7}); await refuse('23514','work_day_ratings_32',{...rating,day:'2026-12-13'}); await refuse('23514','work_day_ratings_32',{...rating,version:2,note:'x'.repeat(501)});
+  // the manager's score 0 to 10: a second, small file
+  await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/work-day-score.sql'),'utf8'));
+  for(let score=0;score<=10;score++) await add('work_day_ratings_32',{...rating,version:2+score,points:(score-5)*5});
+  for(const points of [-30,30,7,-1]) await refuse('23514','work_day_ratings_32',{...rating,version:20,points});
+  assert.deepEqual(await rows(`select points from public.work_day_ratings_32 where version=1`),[{points:-20}],'an earlier rating stays as it was');
   const mistake={event:5,invoice:ADA,day:'2026-12-20',version:1,answer:'ours',person:ADA,...by};
   await add('work_mistakes_32',mistake); await refuse('23514','work_mistakes_32',{...mistake,version:2,person:null}); await refuse('23514','work_mistakes_32',{...mistake,version:2,answer:'maybe'}); await refuse('23505','work_mistakes_32',mistake);
   const done={task:'own_photos',day:'2027-01-01',version:1,state:'done',person:ADA,changed_by:ADA};

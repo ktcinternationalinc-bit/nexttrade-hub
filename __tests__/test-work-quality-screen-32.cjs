@@ -20,7 +20,7 @@ const data=x=>({scope:['a','b'],rows:[],incomplete:[],benchmarks:[],history:[],h
 const show=(from,to,x)=>renderToStaticMarkup(React.createElement(Panel,{data:data(x),report:people,members:people,from,to,today:'2026-12-29'}));
 
 const fresh=show('2026-12-23','2026-12-26');
-for(const text of ['Quality<div','25%','10%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Rating −']) assert.ok(fresh.includes(text),text);
+for(const text of ['Quality<div','25%','10%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Manager’s score −']) assert.ok(fresh.includes(text),text);
 assert.ok(!/>Timeliness<div|>Quality &amp; Accuracy<div/.test(fresh)); assert.ok(!fresh.includes('waiting?') && !fresh.includes('Left the truck waiting'));
 const old=show('2026-12-07','2026-12-12');
 assert.ok(old.includes('Timeliness<div') && old.includes('Quality &amp; Accuracy<div') && old.includes('Reviews count on the decision date'));
@@ -32,7 +32,7 @@ assert.ok(!manager.includes('Rate the day') && !manager.includes('Tasks and rule
 
 const report=workReport(people[0],people[0],[],'2026-12-23','2026-12-26','2026-12-29',true,[],{quality:facts});
 const card=renderToStaticMarkup(React.createElement(Quality,{p:report}));
-for(const text of ['Order 1009-41','Orange boxes after shipping','70%','Still open','no update for 4 workdays','Invoice &lt;7&gt;','counts as 10','Left the truck waiting','−']) assert.ok(card.includes(text),text);
+for(const text of ['Order 1009-41','Orange boxes after shipping','70%','Still open','no update for 4 workdays','Invoice &lt;7&gt;','counts as 10','Left the truck waiting','1 of 10','Manager’s score','Quality moves from ']) assert.ok(card.includes(text),text);
 const names=new Map(people.map(p=>[p.id,p.name]));
 const list=renderToStaticMarkup(React.createElement(TaskList,{tasks,members:people,names,onSaved(){}}));
 for(const rule of Object.values(defaults)) assert.ok(list.includes(rule.name),rule.name);
@@ -41,7 +41,10 @@ assert.ok(!list.includes('cannot see'));
 const seen=tasks.map(t=>t.task==='orange'?{...t,rule:{...t.rule,on:true}}:t);
 assert.ok(renderToStaticMarkup(React.createElement(TaskList,{tasks:seen,members:people,names,hidden:3,onSaved(){}})).includes('cannot see the orange boxes of 3 shipped orders'));
 assert.equal(allowed({starts:'weekly',when:2}),'Every Tuesday');
-assert.ok(renderToStaticMarkup(React.createElement(DayRating,{people:{a:facts},members:people,today:'2026-12-24',onSaved(){}})).includes('Left the truck waiting'));
+const rateDay=renderToStaticMarkup(React.createElement(DayRating,{people:{a:facts},members:people,today:'2026-12-24',onSaved(){}})), pressed=rateDay.match(/<button[^>]*aria-pressed="true"[^>]*>/g);
+assert.ok(rateDay.includes('Left the truck waiting') && rateDay.includes('Quality −80 for this day. The grade of a six-day week moves by about −3.3.')); assert.equal(rateDay.match(/aria-label="\d+ of 10"/g).length,22,'0 to 10 for two people');
+assert.equal(pressed.length,1); assert.ok(pressed[0].includes('"1 of 10"')); assert.ok(rateDay.includes('No score yet. That counts as 5.'),'nobody has a score until the owner gives one');
+assert.ok(report.scores.quality<report.sample.quality.score && report.beforeRating>report.overall); assert.ok(card.includes(Math.round(report.scores.quality*10)/10+' out of 100'),'the grade screen shows Quality with the score in it');
 assert.ok(renderToStaticMarkup(React.createElement(Reopened,{events:data().quality.events,names,onSaved(){}})).includes('Waiting for your answer'));
 
 const day=(date)=>({date,score:{points:80},row:null,excused:null});
