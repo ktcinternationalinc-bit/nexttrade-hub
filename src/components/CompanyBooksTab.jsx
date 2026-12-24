@@ -182,8 +182,19 @@ export default function CompanyBooksTab(props) {
   // v55.83-AHI — the one picker: what the last change did (with Undo); the lines reload quietly when a category changes anywhere
   var sChgA = useState(null); var lastChange = sChgA[0]; var setLastChange = sChgA[1];
   var catHubA = hubCategoryApi(companyKey);
-  function quietLines() { if (busy) { return; } api({ action: 'lines', from: from, to: to }).then(function (j) { if (j && j.ok) { setLines(j.lines || []); setCats(j.categories || cats); } }); }
-  useCategoryPulse(catHubA.pulse, quietLines, view === 'lines');
+  function quietLines() {
+    if (view === 'totals') {
+      return loadTotals(totals ? totals.from : from, totals ? totals.to : to);
+    }
+    if (wireView) { return loadLines(from, to, false, true); }
+    return api({ action: 'lines', from: from, to: to }).then(function (j) {
+      if (j && j.ok) {
+        setLines(j.lines || []); setLinesCapped(j.capped === true); setCats(j.categories || cats);
+        setPnlChoiceError(j.ktc_pnl_error || '');
+      } else { setErr((j && j.error) || 'Transactions could not refresh. Reload before making changes.'); }
+    });
+  }
+  useCategoryPulse(catHubA.pulse, quietLines, !!comp && !busy && (view === 'lines' || view === 'totals' || wireView));
   function undoChangeA(changeId) {
     return catHubA.undo(changeId).then(function (j) {
       if (j && j.ok) { toast.success(j.message || 'Undone.'); setLastChange(null); if (comp.key === 'nextrade') { notifyKtcExpensesChanged(); } return loadLines(); }

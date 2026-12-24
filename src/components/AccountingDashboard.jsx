@@ -4,6 +4,7 @@
 //   open = total_amount - wave_imported_paid - SUM(non-void hub/plaid payments)
 // Excludes void/cancelled/archived/deleted. Ignored overdue invoices are kept out
 // of overdue totals unless the toggle is on.
+import { useAccountingRefresh } from './CategoryPicker';
 import { useState, useEffect } from 'react';
 import RestrictedNotice from './RestrictedNotice';
 import InvoicePeek from './InvoicePeek'; // 5 Dec (Max): click any invoice in a card's list to open it
@@ -272,6 +273,7 @@ export default function AccountingDashboard(props) {
       });
     }).catch(function (e) { console.error('[acctdash]', e); }).finally(function () { setLoading(false); setRefreshing(false); setLastLoaded(new Date()); });
   }
+  useAccountingRefresh(function () { setDrill(null); load(true); }, anyAccess && !loading && !refreshing);
   useEffect(function () { if (anyAccess) load(false, '2026-06-01', '', 'US'); else setLoading(false); }, []);
 
   function toggleIgnore(row, ignore) {

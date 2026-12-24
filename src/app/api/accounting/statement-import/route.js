@@ -199,7 +199,7 @@ export async function POST(req) {
       var exRows = [];
       for (var pgE = 0; pgE < 40; pgE++) {
         var exP = await d.from('bank_transactions')
-          .select('id, account_id, date, posted_date, amount_abs, direction, name, check_number, iso_currency, pending, plaid_transaction_id, review_status, bank_source')
+          .select('id, account_id, date, posted_date, amount_abs, direction, name, check_number, iso_currency, pending, plaid_transaction_id, review_status, bank_source, account_type, authorized_date, bank_datetime:raw->>datetime')
           .in('account_id', twinsI[target] || [target]).eq('wave_business_id', silo).gte('date', shiftDay(minD, -1)).lte('date', shiftDay(maxD, 1))
           .order('id', { ascending: true }).range(pgE * 1000, pgE * 1000 + 999);
         if (exP.error) { return NextResponse.json({ ok: false, error: exP.error.message }, { status: 400 }); }

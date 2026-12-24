@@ -5,6 +5,7 @@
 // and lets a person make the REPORT decisions (names that belong together, units, pricing basis, …).
 // Nothing on this screen changes an invoice, a bill, inventory or the ledger.
 // All colours are inline: the dark theme repaints the bg-white class, which is how the Stats table became unreadable.
+import { useAccountingRefresh } from './CategoryPicker';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom'; // v55.83-UM — full screen above the Hub header
 import WarehouseShippingPanel from './WarehouseShippingPanel'; // v55.83-TG
@@ -491,6 +492,7 @@ export default function ProfitabilityTab(props) {
     // dates, the status, busy or a message (two reloads finishing out of order can no longer put old figures under a newer "ok")
     return runReportLoad({ seqRef: loadSeq, call: call, setRefresh: setRefresh, setBusy: setBusy, setData: setData, setApplied: setApplied, toastError: function (m) { toast.error(m); } }, f === undefined ? from : f, t === undefined ? to : t);
   }
+  useAccountingRefresh(function () { load(applied.from, applied.to); }, !!data && !busy && !Object.values(catSaving).some(Boolean));
   useEffect(function () { load(from, to); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Profitability merge redo (5 Dec 2026): the merged screen owns ONE date range and ONE Refresh (props.sharedDates = { from, to, seq }:
   // a new seq loads those dates) and shows headline cards from this report (props.onData). Without these props nothing below runs.

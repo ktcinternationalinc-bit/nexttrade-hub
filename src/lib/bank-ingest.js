@@ -14,6 +14,58 @@ export function deriveDirection(amount) {
   return Number(amount) < 0 ? 'in' : 'out';
 }
 
+// Match statement imports without rewriting a bank's posted date or using a
+// general +/- one day rule. PNC stamps end-of-day Eastern in UTC. Require
+// both that exact boundary and the bank's independent authorization date.
+var easternClock;
+export function statementMatchDate(row) {
+  var posted = row.posted_date || row.date;
+  if (row.pending || row.bank_source !== 'PNC' || row.iso_currency !== 'USD' ||
+      row.account_type !== 'depository' || !row.authorized_date || !posted ||
+      row.authorized_date === posted) { return posted; }
+  var stamp = row.bank_datetime || (row.raw && row.raw.datetime);
+  if (typeof stamp !== 'string' || stamp.slice(0, 10) !== posted ||
+      !/T0[34]:59:59(?:\.0+)?Z$/.test(stamp)) { return posted; }
+  var instant = new Date(stamp);
+  if (!Number.isFinite(instant.getTime())) { return posted; }
+  if (!easternClock) {
+    easternClock = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', hourCycle: 'h23'
+    });
+  }
+  var parts = {};
+  easternClock.formatToParts(instant).forEach(function (p) { parts[p.type] = p.value; });
+  var local = parts.year + '-' + parts.month + '-' + parts.day;
+  return parts.hour === '23' && local === row.authorized_date ? local : posted;
+}
+
+// Bank Review can flag both copies without hiding either or making an
+// accounting decision. Only compare already-visible rows within a company.
+export function statementPairHints(rows, accounts) {
+  var pairs = new Map(), hints = new Map();
+  (rows || []).forEach(function (t) {
+    if (!t.id || !t.wave_business_id || t.pending || t.review_status === 'duplicate' ||
+        t.iso_currency !== 'USD' || !(Number(t.amount_abs) > 0)) return;
+    var account = accounts && accounts[t.account_id];
+    if (!account || !account.mask) return;
+    var csv = t.bank_source === '[CSV] PNC' && t.channel === 'statement_import';
+    var day = statementMatchDate(t);
+    if (!day || (!csv && day === (t.posted_date || t.date))) return;
+    var key = [t.wave_business_id, account.mask, day, t.direction, Math.round(Number(t.amount_abs) * 100)].join('|');
+    if (!pairs.has(key)) pairs.set(key, { statement: [], feed: [] });
+    pairs.get(key)[csv ? 'statement' : 'feed'].push(t);
+  });
+  pairs.forEach(function (p) {
+    if (p.statement.length !== 1 || p.feed.length !== 1) return;
+    var a = p.statement[0], b = p.feed[0];
+    if (a.check_number && b.check_number && a.check_number !== b.check_number) return;
+    hints.set(a.id, b.posted_date || b.date);
+    hints.set(b.id, a.posted_date || a.date);
+  });
+  return hints;
+}
+
 export function deriveChannel(t) {
   // Prefer Plaid's transaction_code (ach/wire/check/...) when present, then fall
   // back to payment_channel (online / in store / other).

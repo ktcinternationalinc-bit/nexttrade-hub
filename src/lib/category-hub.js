@@ -34,11 +34,24 @@ export var CATEGORY_SCREENS = {
 export function screenOf(s) { return Object.prototype.hasOwnProperty.call(CATEGORY_SCREENS, s) ? s : 'unknown'; }
 export function screenWords(s) { return CATEGORY_SCREENS[s] || 'another screen'; }
 
-// the audit actions a category change writes (the "anything changed?" question looks only at these)
+// These changes affect membership, allocations or totals, so a category-only
+// patch cannot refresh the screen. Include corrections after reconciliation.
+export var ACCOUNTING_RELOAD_ACTIONS = [
+  'bank_duplicate_removed', 'bank_duplicate_auto_removed', 'bank_duplicate_restored', 'bank_duplicate_marked',
+  'bank_reporting_date_change', 'bank_ownership_reconciled', 'bank_link_lines_moved', 'bank_account_assigned',
+  'bank_account_history_visibility', 'bank_account_unlinked', 'bank_link_deleted', 'bank_account_made_private',
+  'statement_rows_imported', 'bank_transaction_added_by_hand', 'bank_archive_credit_imported',
+  'deposit_matched_to_invoice', 'deposit_split_saved', 'match_reversed', 'invoice_payment_reallocated',
+  'customer_credit_applied', 'customer_credit_restored_after_void', 'customer_credit_unapplied', 'customer_credit_reconciled',
+  'rtm_bank_matching_undone', 'rtm_bank_reconciled', 'rtm_payment_flagged', 'party_historical_reconciliation',
+  'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
+  'bill_category_corrected', 'bill_category_rule_applied', 'nextrade_bill_category_split', 'nextrade_category_mapped',
+  'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp'
+];
 export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 'category_tie', 'category_sync_switch', 'category_decide',
   'archive_line_move', 'bulk_categorized', 'bank_classify', 'company_category_set', 'company_rules_applied', 'rule_applied_now',
   'rule_applied_on_categorize', 'transfer_paired', 'transfer_unpaired', 'category_pick_undone', 'category_removed', 'company_category_created',
-  'company_category_edited'];
+  'company_category_edited'].concat(ACCOUNTING_RELOAD_ACTIONS);
 
 export var COMPANY_FIELDS = { ktc: 'classification', nextrade: 'company_category', rtm: 'company_category' };
 export function categoryField(company) { return COMPANY_FIELDS[company] || null; }

@@ -2,6 +2,7 @@
 // v55.83-OJ — Accounting > Open Balances: who owes what, period-scoped,
 // overdue rows highlighted light orange (Max's spec).
 import React, { useState, useEffect } from 'react';
+import { useAccountingRefresh } from './CategoryPicker';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 
 export default function OpenBalancesTab(props) {
@@ -31,7 +32,9 @@ export default function OpenBalancesTab(props) {
     ['All history', '', '']
   ];
 
+  var lastRange = React.useRef(null);
   function load(f, t, b) {
+    lastRange.current = [f, t, b || biz];
     setBusy(true);
     hubFetch('/api/reconcile/nexttrade', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'open_balances', user_id: userProfile && userProfile.id, date_from: f || null, date_to: t || null, business: b || biz }) })
@@ -41,6 +44,7 @@ export default function OpenBalancesTab(props) {
       .finally(function () { setBusy(false); });
   }
   useEffect(function () { load(agoDays(90), ''); }, []);
+  useAccountingRefresh(function () { load.apply(null, lastRange.current); }, !!data && !busy);
 
   function csv() {
     if (!data || !data.rows || !data.rows.length) { return; }

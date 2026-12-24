@@ -12,6 +12,7 @@
 //     round is never seen from a bank, so it is asked, not decided;
 //   - one stored line stands for one payment: it can answer for one incoming line only;
 //   - same amount one day apart with OTHER words is never dropped: it is 'check', and a person says which it is.
+import { statementMatchDate } from './bank-ingest';
 var DAY = 86400000;
 
 export function dayOf(v) { return String(v || '').substring(0, 10); }
@@ -87,7 +88,22 @@ export function pairAcrossDays(incoming, stored, start, incomingIs) {
     var byId = {}, incById = {}, takenBy = {}, has = {}, seen = {};
     g.sto.forEach(function (s) { byId[s.id] = s; });
     g.inc.forEach(function (r) { incById[r.id] = r; var s = (start || {})[r.id]; if (s && byId[s]) { has[r.id] = s; takenBy[s] = r.id; } });
-    function said(r, s) { var c = r.id + '>' + s.id; if (!seen[c]) { seen[c] = compareLines(r.row, s.row); } return seen[c]; }
+    function said(r, s) {
+      var c = r.id + '>' + s.id;
+      if (!seen[c]) {
+        var verdict = compareLines(r.row, s.row);
+        var feed = incomingIs === 'link' ? r : s;
+        var statement = incomingIs === 'link' ? s : r;
+        // A date-only description has no payee. When the bank supplies a
+        // timestamp, require it to corroborate the statement day. Leave
+        // ambiguous pairs in the existing one-to-one review path.
+        if (verdict === 'weak' && linkIsNextDay(r, s) && feed.row.bank_source === 'PNC' &&
+            statement.row.name === statement.day && (feed.row.bank_datetime || (feed.row.raw && feed.row.raw.datetime)) &&
+            statementMatchDate(feed.row) !== statement.day) { verdict = 'other'; }
+        seen[c] = verdict;
+      }
+      return seen[c];
+    }
     function mayTake(r, s) {
       var gap = Math.abs(dayGap(r.day, s.day));
       if (gap === 0) { return has[r.id] === s.id || said(r, s) !== 'different'; }

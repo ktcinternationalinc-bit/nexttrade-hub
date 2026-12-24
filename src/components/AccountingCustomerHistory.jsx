@@ -2,6 +2,7 @@
 // summary, invoice history, payment history, proformas. Balance formula (locked):
 //   open = total_amount - wave_imported_paid - SUM(hub/plaid payment rows)
 // Wave imported paid is NEVER turned into payment rows -> no double-count.
+import { useAccountingRefresh } from './CategoryPicker';
 import { useState, useEffect, useMemo } from 'react';
 import { paymentSyncDisplay } from '../lib/payment-sync-display';
 import { isHubPreload } from '../lib/wave-sync-eligibility';
@@ -61,7 +62,7 @@ export default function AccountingCustomerHistory(props) {
   var arFloor = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin: isSuperAdmin }, new Date());
 
   function safe(q) { return q.then(function (r) { return r && r.data ? r.data : []; }).catch(function () { return []; }); }
-  useEffect(function () {
+  function loadHistory() {
     if (!mayView) { setLoading(false); return; }
     fetch('/api/admin/visibility').then(function (x) { return x.json(); }).then(function (j) { if (j && j.value) { setVisCfg(j.value); } }).catch(function () {});
     Promise.all([
@@ -78,7 +79,9 @@ export default function AccountingCustomerHistory(props) {
       var bt = {}; (res[4] || []).forEach(function (t) { bt[t.id] = t; }); setBankTxns(bt);
     }).catch(function (e) { console.error('[ar] load', e); toast.error('Failed to load AR history'); })
       .finally(function () { setLoading(false); });
-  }, []);
+  }
+  useEffect(loadHistory, []);
+  useAccountingRefresh(loadHistory, mayView && !loading);
 
   // payments grouped by invoice
   function hubPaidForInvoice(invId) {

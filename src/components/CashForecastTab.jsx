@@ -6,6 +6,7 @@
 // coming from... invoices or expenses that have not been flagged yet."
 // OVERDUE gets its own column: money already late is never sold as
 // "coming in the next 30 days". Every drill-down sums to its card.
+import { useAccountingRefresh } from './CategoryPicker';
 import { acctAccess } from '../lib/accounting-access'; // v55.83-RE
 import React, { useState, useEffect } from 'react';
 import InvoicePeek from './InvoicePeek'; // v55.83-PS — click a reference → the invoice pops up
@@ -39,6 +40,7 @@ export default function CashForecastTab(props) {
       .then(function (j) { if (j && j.ok) { setData(j); } else { toast.error((j && j.error) || 'Could not load the forecast.'); } })
       .finally(function () { setBusy(false); });
   }
+  useAccountingRefresh(load, canView && !busy);
   useEffect(function () { if (canView) { load(); } }, []); // eslint-disable-line
 
   if (!canView) {

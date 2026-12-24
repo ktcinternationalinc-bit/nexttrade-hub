@@ -185,7 +185,7 @@ export default function AllTransactionsTab(props) {
   var [transfersOpen, setTransfersOpen] = useState(false); // v55.83-AHL — the Transfers check
   var catHub = hubCategoryApi('ktc');
   function pulseReload() { quietReload(); api('list').then(function (jl) { if (jl && jl.ok) { setCats((jl.categories || []).filter(function (c) { return c.active !== false; })); } }); }
-  useCategoryPulse(catHub.pulse, pulseReload, canUse);
+  useCategoryPulse(catHub.pulse, pulseReload, canUse && !busy);
   function undoChange(changeId) {
     return catHub.undo(changeId).then(function (j) {
       if (j && j.ok) { toast.success(j.message || 'Undone.', { duration: 9000 }); setLastChange(null); notifyKtcExpensesChanged(); quietReload(); }

@@ -21,7 +21,7 @@ import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { PAYROLL_RE } from './tax-pack-reports';
 import { ieTargetsFromWave } from './portal-income-expenses';
 import { categorizeLine, partyName } from './nextrade-bills-server';
-import { CATEGORY_SETTINGS_KEY, CATEGORY_SYNC_LAST_DAY, CATEGORY_CHANGE_ACTIONS, CATEGORY_MATCH_DAYS, addDays, lineDate, hubCents, waveCents,
+import { CATEGORY_SETTINGS_KEY, CATEGORY_SYNC_LAST_DAY, CATEGORY_CHANGE_ACTIONS, ACCOUNTING_RELOAD_ACTIONS, CATEGORY_MATCH_DAYS, addDays, lineDate, hubCents, waveCents,
   waveId, pairOneToOne, waveSideOf, waveTransferOf, isBankSide, categoriesForAccount, decisionRows, isLoneTransfer, isPnlKind, tieSuggestions, screenOf,
   categoryField } from './category-hub';
 
@@ -164,10 +164,24 @@ export async function categoriesNow(db, company, ids) {
 // ── "anything changed?" — the newest category change anywhere (every open screen asks every 30 seconds) ─────────────────────────
 // the rules job records each run (expense-rules-server runRulesAndRecord: { at, filled, flagged }); only a run that filled lines counts as a change
 function rulesFilled(v) { return !!v && ((Number(v.filled) || 0) + (Number(v.flagged) || 0) + (Number(v.changed) || 0)) > 0; }
+// The two statement workflows write their own audit trails. Expose only a
+// timestamp. Every consumer then re-reads through its own permission checks.
+async function latestStatementChange(db) {
+  var results = await Promise.all(['acct_stmt_events', 'monthly_bank_statement_audit'].map(async function (table) {
+    var q = await db.from(table).select('at').neq('action', 'open_file').order('at', { ascending: false }).limit(1);
+    if (q.error && q.error.code !== '42P01' && q.error.code !== 'PGRST205') { throw q.error; }
+    return q.data && q.data[0] && q.data[0].at || '';
+  }));
+  return results.sort().pop();
+}
 export async function categoryPulse(db) {
   var r = await db.from('hub_audit_log').select('at').in('action', CATEGORY_CHANGE_ACTIONS).order('at', { ascending: false }).limit(1);
   if (r.error) { return { error: r.error }; }
   var at = r.data && r.data[0] ? r.data[0].at : null;
+  try {
+    var statementAt = await latestStatementChange(db);
+    if (statementAt && (!at || statementAt > at)) { at = statementAt; }
+  } catch (e) { return { error: e }; }
   try {
     var s = await db.from('app_settings').select('value, updated_at').eq('key', RULES_LAST_RUN).limit(1);
     var v = s && !s.error && s.data && s.data[0] ? s.data[0] : null;
@@ -186,14 +200,17 @@ export async function changedLines(db, o) {
   var since = String((o && o.since) || '');
   if (!since || isNaN(Date.parse(since))) { return { too_many: true }; }
   try {
+    if ((await latestStatementChange(db)) > since) { return { too_many: true }; }
+  } catch (e) { return { too_many: true }; }
+  try {
     var s = await db.from('app_settings').select('value').eq('key', RULES_LAST_RUN).limit(1);
     var v = s && !s.error && s.data && s.data[0] ? s.data[0].value : null;
     if (v && rulesFilled(v) && v.at && v.at > since) { return { too_many: true }; }
   } catch (eR) { return { too_many: true }; }
-  var r = await db.from('hub_audit_log').select('at, entity_id, details').in('action', CATEGORY_CHANGE_ACTIONS).gt('at', since).order('at', { ascending: false }).limit(CHANGED_MAX + 1);
+  var r = await db.from('hub_audit_log').select('at, action, entity_id, details').in('action', CATEGORY_CHANGE_ACTIONS).gt('at', since).order('at', { ascending: false }).limit(CHANGED_MAX + 1);
   if (r.error) { return { error: r.error }; }
   var rows = r.data || [];
-  if (rows.length > CHANGED_MAX) { return { too_many: true }; }
+  if (rows.length > CHANGED_MAX || rows.some(function (a) { return ACCOUNTING_RELOAD_ACTIONS.indexOf(a.action) >= 0; })) { return { too_many: true }; }
   var ids = []; var at = rows.length ? rows[0].at : since;
   function add(x) { x = String(x || ''); if (UUID_RE.test(x) && ids.indexOf(x) < 0) { ids.push(x); } }
   rows.forEach(function (a) {

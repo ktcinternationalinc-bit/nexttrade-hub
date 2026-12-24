@@ -2,6 +2,7 @@
 // v55.83-PH — Accounting > 📉 Stats (Max, Nov 6): "i need a tab from june 1st
 // on for both invoices and bills to see stats". Default June 1, 2026 → today;
 // invoices and bills side by side; month-by-month table; CSV.
+import { useAccountingRefresh } from './CategoryPicker';
 import { remainderRows, spendingCategoryBankRows } from '../lib/paid-through-blocks'; // v55.83-SR
 import { spendingByCategoryCsv, spendingDetailCsv, incomeStatementCsv, taxPackBlocked } from '../lib/tax-pack'; // v55.83-WF step C — the accountant pack's spending files
 import React, { Fragment, useState, useEffect } from 'react';
@@ -273,6 +274,7 @@ export default function PeriodStatsTab(props) {
       .catch(function () { toast.error('Could not refresh the report. Select Go to reload it.'); setData({ denied: true, error: 'Could not load stats.' }); })
       .finally(function () { setBusy(false); });
   }
+  useAccountingRefresh(function () { load(from, to); }, canView && !busy && !Object.values(saving).some(Boolean));
   useEffect(function () { if (canView) { load(from, to); } }, []); // eslint-disable-line
 
   if (!canView) {

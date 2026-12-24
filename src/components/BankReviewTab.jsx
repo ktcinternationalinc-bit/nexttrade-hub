@@ -23,6 +23,7 @@ import { singleLineWords } from '../lib/category-clear-words'; // v55.83-XU (Cod
 import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
 import { CategorySelect, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
+import { statementMatchDate, statementPairHints } from '../lib/bank-ingest';
 
 function invoiceTotal(inv) {
   // PINNED v55.83-AA: this app stores the invoice total in total_amount
@@ -127,9 +128,9 @@ export default function BankReviewTab(props) {
   function pulseB() { return catHubB.pulse().then(function (j) { if (j && j.ok && seenB.current === null) { seenB.current = j.at || ''; } return j; }); }
   function onPulseB(at) {
     var since = seenB.current; seenB.current = at;
-    if (!since) { return; }
+    if (!since || !mayClassify || getActiveWaveBusiness() !== US_WAVE_BUSINESS_ID) { load(true); return; }
     catHubB.changed(since).then(function (j) {
-      if (!j || !j.ok) { return; }
+      if (!j || !j.ok) { load(true); return; }
       if (j.too_many) { load(); return; }
       var fresh = {}; (j.lines || []).forEach(function (l) { fresh[l.id] = l; });
       if (!Object.keys(fresh).length) { return; }
@@ -137,7 +138,6 @@ export default function BankReviewTab(props) {
       setSel(function (cur) { return cur && fresh[cur.id] ? Object.assign({}, cur, fresh[cur.id]) : cur; });
     });
   }
-  useCategoryPulse(pulseB, onPulseB, canViewBank(isSuperAdmin, modulePerms) && mayClassify);
   var deepLinkRef = useRef(false);               // v55.83-IN — one-shot guard for the Bank-tab deep-link
   var [busy, setBusy] = useState(false);
 
@@ -167,8 +167,11 @@ export default function BankReviewTab(props) {
   var [catPulling, setCatPulling] = useState(false); // v55.83-KF — inline "Pull Wave categories now"
   var [catPullMsg, setCatPullMsg] = useState(null);
 
-  async function load() {
-    setLoading(true);
+  useCategoryPulse(pulseB, onPulseB, canViewBank(isSuperAdmin, modulePerms) && !busy && !splitMode && !loading);
+  var loadSequence = useRef(0);
+  async function load(background) {
+    var sequence = ++loadSequence.current;
+    if (background !== true) setLoading(true);
     // v55.83-IT (Codex FAIL — data consistency) — scope by the active silo at the QUERY before the
     // 1000 limit, exactly like BankTab. Previously a global limit(1000) could fill up with other
     // silos' newer rows and leave the active silo a stale subset (KTC 6338 "stopping at June 11").
@@ -221,6 +224,7 @@ export default function BankReviewTab(props) {
       fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id, customer_id, business_id, wave_business_id', 'id', true),
       fetchAllRows('customer_credits', 'id, source_transaction_id, amount, status, accounting_customer_id', 'id', true),
     ]).then(function (res) {
+      if (sequence !== loadSequence.current) return;
       var reg = (res[4] && res[4].data) || []; var t = scopeIfRegistered((res[0] && res[0].data) || [], getActiveWaveBusiness(), reg, true);
       // v55.83-IC (Codex FAIL) — only ACTIVE matches drive the Matched badge / detail panel /
       // unmatch button. Voided payment_matches stay in the DB for audit but must NOT make a
@@ -312,7 +316,7 @@ export default function BankReviewTab(props) {
       } catch (eAuto) {}
       setAcctCustomers(scopeIfRegistered((res[2] && res[2].data) || [], getActiveWaveBusiness(), reg, true));
       setAcctInvoices(scopeIfRegistered((res[3] && res[3].data) || [], getActiveWaveBusiness(), reg, true));
-      setSel(function (cur) { if (!cur) { return cur; } var fr = null; t.forEach(function (x) { if (x.id === cur.id) { fr = x; } }); return fr || cur; });
+      setSel(function (cur) { return cur && t.find(function (x) { return x.id === cur.id; }) || null; });
       // v55.83-IN — deep-link from the Bank tab "Match in Bank Review" button: auto-open the txn.
       var deepId = props.deepLink && props.deepLink.txnId;
       if (deepId && !deepLinkRef.current) {
@@ -330,7 +334,7 @@ export default function BankReviewTab(props) {
         }
       }
     }).catch(function (e) { console.error('[bankreview] load', e); toast.error('Failed to load bank transactions'); })
-      .finally(function () { setLoading(false); });
+      .finally(function () { if (sequence === loadSequence.current) setLoading(false); });
   }
   useEffect(function () { if (canViewBank(isSuperAdmin, modulePerms)) load(); else setLoading(false); }, []);
 
@@ -353,6 +357,7 @@ export default function BankReviewTab(props) {
   // same account a new id, so two "··6338" used to appear. Key by mask so duplicates collapse into one
   // entry, and selecting it shows that real account's transactions across BOTH ids (current + historical).
   function maskKeyOf(accountId, mapOverride) { var a = (mapOverride || plaidAccts)[accountId]; return (a && a.mask) ? ('mask:' + a.mask) : ('acct:' + accountId); }
+  var pairHints = useMemo(function () { return statementPairHints(txns, plaidAccts); }, [txns, plaidAccts]);
   var accounts = useMemo(function () {
     var s = {}; var order = [];
     txns.forEach(function (t) { if (!t.account_id) { return; } var k = maskKeyOf(t.account_id); if (!s[k]) { s[k] = acctLabel(t); order.push(k); } });
@@ -1180,27 +1185,31 @@ export default function BankReviewTab(props) {
         <div className="border border-slate-700 rounded overflow-hidden">
           <div className="bg-slate-800/70 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: '90px 70px 1fr 110px 120px 110px' }}>
             <div className="px-2 py-1.5">Date</div><div className="px-2 py-1.5">Dir</div><div className="px-2 py-1.5">Description</div>
-            <div className="px-2 py-1.5 text-right">Amount</div><div className="px-2 py-1.5">Category (Wave/Hub)</div><div className="px-2 py-1.5">Status / Wave</div>
+            <div className="px-2 py-1.5 text-right">Amount</div><div className="px-2 py-1.5">Hub category</div><div className="px-2 py-1.5">Status / Wave</div>
           </div>
           <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
             {filtered.length === 0 ? <div className="p-4 text-slate-400 italic text-sm">No transactions match these filters.</div> :
               filtered.map(function (t) {
                 var matched = matchesByTxn[t.id] && matchesByTxn[t.id].length > 0;
                 var inferredDup = duplicateReview.hidden[t.id] && (t.review_status || 'unreviewed') !== 'duplicate';
+                var statementDay = statementMatchDate(t);
+                var sourceNote = t.channel === 'statement_import' ? 'Statement import'
+                  : statementDay && statementDay !== (t.posted_date || t.date) ? 'Bank feed · Eastern date ' + statementDay : '';
                 return (
                   <div key={t.id} onClick={function () { openTxn(t); }}
                        className={'grid items-center border-t border-slate-800 cursor-pointer hover:bg-slate-800/50 ' + (sel && sel.id === t.id ? 'bg-slate-800/70 ' : '') + (t.review_status === 'approved' ? 'opacity-80' : '')}
                        style={{ gridTemplateColumns: '90px 70px 1fr 110px 120px 110px' }}>
-                    <div className="px-2 py-1.5 text-[11px] font-mono text-slate-300">{(t.posted_date || t.date || '').toString().substring(0, 10) || <span className="text-orange-300">pending</span>}</div>
+                    <div className="px-2 py-1.5 text-[11px] font-mono text-slate-300">{(t.posted_date || t.date || '').toString().substring(0, 10) || <span className="text-orange-300">pending</span>}
+                      {sourceNote && <div className="font-sans text-[10px] text-sky-200">{sourceNote}</div>}
+                      {seeAmounts && pairHints.has(t.id) && <div className="font-sans text-[10px] text-amber-200">Possible copy of {pairHints.get(t.id)}</div>}
+                    </div>
                     <div className="px-2 py-1.5 text-[11px] font-bold">{t.direction === 'in' ? <span className="text-emerald-300">IN</span> : <span className="text-rose-300">OUT</span>}</div>
                     <div className="px-2 py-2 text-xs text-slate-100 whitespace-normal break-words leading-snug" title={t.name || ''}>{t.name}{t.pending === true ? <span className="ml-1 text-[10px] font-bold rounded px-1" title="A pending line never counts in any total, match or rule. It is replaced automatically when the final line arrives." style={{ background: isStalePending(t) ? '#92400e' : '#334155', color: '#f8fafc' }}>{pendingLabel(t)}</span> : null}{t.unsupported_account ? <span className="ml-1 text-[10px] bg-amber-500/20 text-amber-200 border border-amber-500/40 rounded px-1">⚠ credit/loan</span> : null}{!t.posted_date ? <span className="ml-1 text-[10px] bg-orange-500/20 text-orange-200 rounded px-1">pending</span> : null}{matched ? <span className="ml-1 text-[10px] bg-indigo-500/20 text-indigo-200 rounded px-1">matched</span> : null}{inferredDup ? <span className="ml-1 text-[10px] bg-rose-500/20 text-rose-100 border border-rose-500/40 rounded px-1">inferred duplicate</span> : null}</div>
                     <div className="px-2 py-1.5 text-right text-xs font-mono font-bold text-slate-100">{seeAmounts ? fmt(t.amount_abs || Math.abs(Number(t.amount))) : maskAmount(null, false)}</div>
                     <div className="px-2 py-1.5 text-[11px] text-slate-300">{
-                      /* v55.83-LF mirror — show the WAVE category + where it came from (Wave vs Hub), falling
-                         back to the Hub classification. This is the "categorized transactions from Wave" view. */
-                      t.wave_account_name
-                        ? <span className="inline-flex items-center gap-1"><span className="truncate">{t.wave_account_name}</span>{(t.category_source === 'wave_csv' || t.category_source === 'wave_import') ? <span className="text-[9px] bg-sky-500/20 text-sky-200 border border-sky-500/40 rounded px-1">⇐ Wave</span> : <span className="text-[9px] bg-slate-600/40 text-slate-300 rounded px-1">Hub</span>}</span>
-                        : (t.classification ? labelize(t.classification) : <span className="text-slate-500 italic">—</span>)
+                      t.wave_business_id === US_WAVE_BUSINESS_ID
+                        ? (t.classification ? ktcCatLabel(t.classification) : <span className="text-slate-500 italic">Uncategorized</span>)
+                        : (t.company_category ? labelize(t.company_category) : t.classification ? labelize(t.classification) : <span className="text-slate-500 italic">Uncategorized</span>)
                     }</div>
                     <div className="px-2 py-1.5">
                       <span className={'text-[10px] px-1.5 py-0.5 rounded font-bold ' + (t.review_status === 'approved' ? 'bg-blue-700 text-white' : t.review_status === 'reviewed' ? 'bg-emerald-700 text-white' : t.review_status === 'ignored' || t.review_status === 'duplicate' ? 'bg-slate-600 text-white' : t.review_status === 'needs_clarification' ? 'bg-amber-600 text-white' : 'bg-slate-700 text-slate-200')}>{labelize(t.review_status || 'unreviewed')}</span>

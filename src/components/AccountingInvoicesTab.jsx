@@ -1,6 +1,7 @@
 // v55.83-AC — Accounting invoices + proformas (app-owned, accounting_customer_id only).
 // Approval: draft -> internal_review -> approved (Owner/Admin/Accounting Manager).
 // Proformas never touch balances until converted. Printable PDF via browser print.
+import { useAccountingRefresh } from './CategoryPicker';
 import { useState, useEffect, useRef } from 'react';
 // v55.83-AIA — the last phone-alert link this browser tab already acted on. Kept outside the screen so that coming back to
 // Invoices, or changing a filter, never opens the same draft a second time.
@@ -269,6 +270,7 @@ export default function AccountingInvoicesTab(props) {
     }).catch(function (e) { console.error('[acctinv] load', e); toast.error('Failed to load'); })
       .finally(function () { setLoading(false); });
   }
+  useAccountingRefresh(function () { load(); loadLinkMap(); }, mayView && !busy && !loading && !editing && !viewing);
   useEffect(function () { if (mayView) { load(); loadLinkMap(); } else setLoading(false); }, []);
 
   function custName(id) { var c = customers.find(function (x) { return x.id === id; }); return c ? (c.company_name || c.contact_name || id) : '—'; }

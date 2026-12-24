@@ -4,6 +4,7 @@
 // business — these are 2 separate businesses."
 // Every recorded invoice appears here with independent confirmation and payment
 // status. Only unposted Preload invoices live in Drafts. US = USD, Egypt = EGP.
+import { useAccountingRefresh } from './CategoryPicker';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { bankSessionHeaders } from '../lib/bank-visibility-client'; // v55.83-QM — match deposits from here too
@@ -79,6 +80,7 @@ export default function BusinessBooksTab(props) {
       setRaw({ inv: (r[0] && r[0].data) || [], custs: (r[1] && r[1].data) || [], pays: (r[2] && r[2].data) || [] });
     }).catch(function () { setRaw({ inv: [], custs: [], pays: [] }); }).finally(function () { setLoading(false); });
   }
+  useAccountingRefresh(load, mayView && !loading);
   useEffect(function () { load(); }, []); // eslint-disable-line
 
   if (!mayView) { return <div className="bg-white rounded-xl border border-slate-200 p-4 text-xs text-slate-600 font-bold">Restricted — needs "P3 · Invoicing & Collections" (with P1 · Accounting Access) in Settings → 🏦 Banking & Accounting Access.</div>; }

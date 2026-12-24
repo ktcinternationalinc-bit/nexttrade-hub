@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useAccountingRefresh } from './CategoryPicker';
 import { hubFetch } from '../lib/hub-fetch';
 import MonthlyStatementOriginal from './MonthlyStatementOriginal';
 import { archiveStatementPdf, PDF_INTAKE_HELP, readIssuedStatementFile } from '../lib/monthly-issued-statement';
@@ -86,6 +87,8 @@ function AccountStatement({ account, company, month, refreshList }) {
   const [older, setOlder] = useState([]);
   const [olderBefore, setOlderBefore] = useState(undefined);
   const fileInput = useRef(null);
+  useAccountingRefresh(() => setReload(n => n + 1),
+    !!detail && !busy && !pending && !line && !ledgerId && !reason && !exceptionReason);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -340,6 +343,7 @@ export default function MonthlyBankStatements({ companies }) {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
+  useAccountingRefresh(() => setVersion(n => n + 1), !!summary);
   useEffect(() => {
     if (!month || month < FIRST_STATEMENT_MONTH || month > current || !company) return undefined;
     const controller = new AbortController();

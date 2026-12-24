@@ -177,6 +177,12 @@ export default function AccountingPortal() {
     });
   useCategoryPulse(() => accountantCall({ action: 'category_pulse', company: company }), refresh.changed, autoRead);
 
+  const [statementVersion, setStatementVersion] = useState(0);
+  useCategoryPulse(() => accountantCall({ action: 'category_pulse', company }), () => {
+    forgetAnswers();
+    setStatementVersion(v => v + 1);
+  }, ready && section === 'statements');
+
   // the portal's other reads (Home, the lines behind an amount, payroll files), with the company and basis on screen
   function ask(rep, extra, p, noCache) {
     var dates = p || period; if (!dates) { return Promise.resolve({ ok: false, error: 'Choose a valid period.' }); }
@@ -273,7 +279,7 @@ export default function AccountingPortal() {
                 <span style={{ color: C.dim, fontSize: 12 }}>Updates automatically while this tab is visible.</span>
               </div>}
               {section === 'home' && mayOpen && <PortalHome company={company} period={period} yearPeriod={yearPeriod(company, year)} basis={basis} ask={ask} onOpen={go} canOpen={canOpen} mayOpen={mayOpen} theme={THEME} refreshVersion={refreshVersion} />}
-              {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal /></div>}
+              {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal refreshVersion={statementVersion} /></div>}
               {section === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
               {section === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
               {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} onChanged={forgetAnswers} onCategorize={mayOpen ? function () { go('income_expenses'); } : null}

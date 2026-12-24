@@ -1,4 +1,5 @@
 'use client';
+import { useAccountingRefresh } from './CategoryPicker';
 import { useState, useEffect, useCallback } from 'react';
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
 import BankLinkCleanup from './BankLinkCleanup'; // v55.83-ABM — which duplicate bank link holds what; move the kept lines, then remove it
@@ -408,6 +409,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
   // v55.83-GI — re-runs when bizRegistry loads, so the first scope isn't computed against an empty
   // registry (which would briefly show all silos' transactions).
+  useAccountingRefresh(loadData, registryLoaded && !loading && !syncing);
   useEffect(() => { if(registryLoaded) loadData(); }, [loadData,registryLoaded]);
 
   // v55.83-KG (Max — "where is the toggle to go from one silo to the next") — keep the page-level silo

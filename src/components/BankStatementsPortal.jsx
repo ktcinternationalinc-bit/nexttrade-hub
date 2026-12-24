@@ -365,7 +365,7 @@ function Notice(props) {
   </div>;
 }
 
-export default function BankStatementsPortal() {
+export default function BankStatementsPortal({ refreshVersion = 0 } = {}) {
   var [grid, setGrid] = useState(null);
   var [err, setErr] = useState('');
   var [busy, setBusy] = useState('');
@@ -394,6 +394,12 @@ export default function BankStatementsPortal() {
     return api({ action: 'grid' }).then(function (j) { setBusy(''); if (j && j.ok) { setGrid(j); } else { setGrid(null); setErr((j && j.error) || 'Could not load.'); } });
   }
   useEffect(function () { loadGrid(); }, []);
+  var shownVersion = useRef(refreshVersion);
+  useEffect(function () {
+    if (shownVersion.current === refreshVersion || busy || upload || multi || accepting || addAcct || bulkRunning.current) return;
+    shownVersion.current = refreshVersion;
+    loadGrid();
+  }, [refreshVersion, busy, upload, multi, accepting, addAcct, bulkRun]);
 
   var canUpload = !!(grid && grid.companies.some(function (c) { return c.rights.upload; }));
   // v55.83-AHD — statements already uploaded for 2025 archive months whose closing and dates agree: accept them all, oldest first
@@ -476,7 +482,7 @@ export default function BankStatementsPortal() {
         onOpen={openMonth}
         onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
       <div ref={statementRef} style={{ scrollMarginTop: 70 }}>
-      {openId && <StatementPanel key={openId} id={openId} acceptable={acceptable} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
+      {openId && <StatementPanel refreshVersion={refreshVersion} key={openId} id={openId} acceptable={acceptable} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
         onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
       </div>
     </div>
@@ -1071,6 +1077,16 @@ function StatementPanel(props) {
     });
   }
   useEffect(function () { load(); setCmp(null); setCmpMsg(''); setFixMsg(''); setNeighbourReads({}); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Defer a second user's correction while there are unsaved ticks or edits.
+  var seenVersion = useRef(props.refreshVersion);
+  useEffect(function () {
+    if (seenVersion.current === props.refreshVersion || !d || working || cmpBusy || fixBusy || editLine ||
+        opening || closing || Object.keys(add).length || Object.keys(rem).length || startingMonth.current) return;
+    seenVersion.current = props.refreshVersion;
+    comparedFor.current = null;
+    setCmp(null); setCmpMsg(''); setNeighbourReads({});
+    load();
+  }, [props.refreshVersion, d, working, cmpBusy, fixBusy, editLine, opening, closing, add, rem]);
   // v55.83-AHG — the comparison runs by itself once for each statement opened (when this person may open the PDF and one is saved)
   useEffect(function () {
     if (!d || !d.statement || d.statement.id !== props.id || comparedFor.current === props.id) { return; }

@@ -5,6 +5,7 @@
 // (Unsent/SAVED COUNTS; only true Draft + void/cancelled/archived/deleted are
 // excluded). Currencies are kept strictly separate (no cross-currency sums).
 // Credits/deductions tables do not exist yet -> shown as 0 with an honest note.
+import { useAccountingRefresh } from './CategoryPicker';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import RestrictedNotice from './RestrictedNotice';
 import CustomerInOut from './CustomerInOut'; // v55.83-AIT — In & out
@@ -99,6 +100,7 @@ function CustomerStatement(props) {
       setLoading(false);
     }).catch(function (e) { setErr('Could not load accounting data.'); setLoading(false); });
   }, []);
+  useAccountingRefresh(load, allowed && !loading);
   useEffect(function () { if (allowed) load(); else setLoading(false); }, [load, allowed]);
 
   // payments indexed by invoice id (non-void)

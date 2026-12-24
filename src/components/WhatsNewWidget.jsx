@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJJ', date: '2026-12-24', label: 'Hub transactions and reports follow accounting corrections', items: [
+    'KTC and RTM transaction lists and the tax portal check for changes to payment matches, statement records and duplicate decisions, including corrections made after reconciliation.',
+    'Bank Review shows the current Hub category and distinguishes statement imports from PNC feed dates. Changes to a payment refresh the matching information too.',
+    'An earlier sign-off stays in the audit history. If the underlying amounts change, check the statement again before relying on the balance.',
+  ] },
   { version: 'v55.83-AJI', date: '2026-12-24', label: 'Wake Nadia button removed from every page', items: [
     'The purple Wake Nadia button at the bottom right of every screen is gone. It is no longer needed.',
     'In Treasury, the Wake Nadia and Sleep Nadia buttons beside Export are gone too: they only brought that same button up.',

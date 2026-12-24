@@ -123,21 +123,27 @@ export function useCategoryPulse(ask, onChange, enabled) {
   var askRef = useRef(ask); askRef.current = ask;
   useEffect(function () {
     if (enabled === false) { return undefined; }
-    var stop = false;
+    var stop = false, reading = false;
     function tick() {
-      if (stop || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) { return; }
-      Promise.resolve(askRef.current()).then(function (j) {
+      if (reading || stop || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) { return; }
+      reading = true;
+      Promise.resolve().then(function () { return askRef.current(); }).then(function (j) {
         if (stop || !j || !j.ok) { return; }
         var at = j.at || '';
         if (last.current === null) { last.current = at; return; }
         if (at && at !== last.current) { last.current = at; if (cb.current) { cb.current(at); } }
-      }).catch(function () { /* the next tick asks again */ });
+      }).catch(function () { /* the next tick asks again */ }).finally(function () { reading = false; });
     }
     tick();
     var t = setInterval(tick, CATEGORY_PULSE_MS);
     function vis() { if (typeof document !== 'undefined' && document.visibilityState === 'visible') { tick(); } }
     if (typeof document !== 'undefined') { document.addEventListener('visibilitychange', vis); }
-    return function () { stop = true; clearInterval(t); if (typeof document !== 'undefined') { document.removeEventListener('visibilitychange', vis); } };
+    if (typeof window !== 'undefined') { window.addEventListener('focus', tick); window.addEventListener('nt-acct-returned', tick); }
+    return function () {
+      stop = true; clearInterval(t);
+      if (typeof document !== 'undefined') { document.removeEventListener('visibilitychange', vis); }
+      if (typeof window !== 'undefined') { window.removeEventListener('focus', tick); window.removeEventListener('nt-acct-returned', tick); }
+    };
   }, [enabled]);
   // a change made on THIS screen moves the starting point (the screen already reloaded)
   return function seen(at) { if (at) { last.current = at; } };
@@ -148,13 +154,26 @@ function postJson(url, body) {
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ').' }; }); })
     .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
 }
+// The Hub endpoint returns just the latest timestamp. Keep the tax portal on
+// its own authenticated endpoint and never cache rows across screens.
+var checkingHub = null;
+function hubPulse() {
+  if (!checkingHub) {
+    checkingHub = postJson('/api/accounting/categories', { action: 'pulse' })
+      .finally(function () { checkingHub = null; });
+  }
+  return checkingHub;
+}
+export function useAccountingRefresh(refresh, enabled) {
+  useCategoryPulse(hubPulse, refresh, !!enabled);
+}
 // the Hub's side: categories route (list, pulse, history, undo, ties, decisions)
 export function hubCategoryApi(company) {
   function call(action, extra) { return postJson('/api/accounting/categories', Object.assign({ action: action, company: company }, extra || {})); }
   return {
     call: call,
     list: function () { return call('list'); },
-    pulse: function () { return call('pulse'); },
+    pulse: hubPulse,
     changed: function (since) { return call('changed', { since: since }); },
     history: function (id) { return call('history', { id: id }); },
     undo: function (changeId) { return call('undo', { change_id: changeId }); }
