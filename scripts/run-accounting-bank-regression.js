@@ -12,6 +12,8 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-ktc-portal-canonical-bank.cjs', label: 'new', why: 'KTC Tax Portal keeps statement dates, categories and access limits when matching saved history.' },
+  { f: 'test-ktc-reconcile.cjs', label: 'new', why: 'Match saved bank entries once, including PNC checking accounts and card payments.' },
   // Run the offline PostgreSQL checks separately with node __tests__/test-shipping-migrations.cjs.
   { f: 'test-v55-83-aht-invoice-who-pays.js', label: 'new', why: 'v55.83-AIU. US invoice payer choices, estimates and Preload confirmation.' },
   { f: 'test-v55-83-ahu-bill-estimate-warnings.js', label: 'new', why: 'v55.83-AIU. Compare shipping estimates with bills, payments and credits, and retain reviewed differences.' },

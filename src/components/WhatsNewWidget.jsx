@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIZ', date: '2026-12-24', label: 'KTC statement dates and categories in the Tax Portal', items: [
+    'The Tax Portal uses the saved KTC transaction when a bank import and a statement cover the same payment. Open that line to see the saved category and posting date, even when a correction changes the month or year.',
+    'Cash reports match seven more PNC account names to their saved history. This keeps the same bank fee from counting twice and keeps matched internal transfers out of income and expenses.',
+    'Entries found only in the saved books stay available. The original statements and bank records are preserved.',
+  ] },
   { version: 'v55.83-AIU', date: '2026-12-23', label: 'Who pays for trucking and freight', items: [
     'On a US invoice, choose who pays for trucking and who pays for freight. You can enter a separate estimate for each.',
     'In Work Feed, compare the estimate with the bill and the verified payment. Vendor credits appear separately. A missing bill or payment is marked for review.',
