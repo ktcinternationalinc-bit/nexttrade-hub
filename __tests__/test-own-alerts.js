@@ -28,6 +28,7 @@ let NOW=et('2026-12-23','15:00'); Date.now=()=>NOW;   // a Wednesday
 const etToday=()=>new Date(NOW-5*HOUR).toISOString().slice(0,10);
 
 // ── a pretend database: it answers like the real one, and it keeps what the SQL script keeps (add and read only, one line per version)
+const DAILY_OFF=require('../src/lib/alert-rules').ALERT_ROWS.filter(function (r) { return r.daily; }).map(function (r) { return { id: 0, kind: r.kind, is_on: false, people: null, next_people: [], on_since: null, next_since: null, replaces: 0, changed_by: null, changed_at: null }; });
 const VIEWS={hub_own_alerts_now:['hub_own_alerts','alert','version'],hub_alert_rules_now:['hub_alert_rules','kind','id']};
 function database(t) {
   Object.defineProperty(t,'work_order_looks_32',{get:()=>db.look===false ? [] : [{seen_at:iso(db.look??NOW-60000)}]});
@@ -50,6 +51,8 @@ function database(t) {
         return {data:null,error:null};
       }
       let rows=t[real];
+      // v55.83-AJG: the four daily ticket lists are ON from the start and have a test of their own; here the owner switched them off
+      if(name==='hub_alert_rules_now') rows=rows.concat(DAILY_OFF);
       if(VIEWS[name]) { const [,k,v]=VIEWS[name]; rows=rows.filter(r=>!rows.some(x=>x[k]===r[k] && Number(x[v])>Number(r[v]))); }
       rows=rows.filter(r=>tests.every(f=>f(r)));
       for(const [k,up] of [...sorts].reverse()) rows=[...rows].sort((a,b)=>(a[k]>b[k] ? 1 : a[k]<b[k] ? -1 : 0)*(up ? 1 : -1));

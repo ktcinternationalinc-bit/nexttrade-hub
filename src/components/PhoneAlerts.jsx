@@ -14,6 +14,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
   alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue } from '../lib/phone-alerts';
+import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
+import { listLink } from '../lib/ticket-reminders';
 import { useChats, putMessageBoxesOff } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
@@ -128,6 +130,7 @@ export function keepAddressTap() {
     var m2 = m ? null : String(window.location.search || '').match(/[?&](tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); // v55.83-AIH: + a conversation
     if (!m && !m2 && /[?&]bills=check(?:&|$)/i.test(String(window.location.search || ''))) { m2 = ['', 'bills', 'check']; } // v55.83-AIJ: the bills that wait to be checked
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](order)=([1-9][0-9]{0,9})(?:&|$)/i) || String(window.location.search || '').match(/[?&](work)=(today)(?:&|$)/i); } // an order, or My tasks (task alerts)
+    if (!m && !m2) { var tl = listLink('/' + String(window.location.search || '')); if (tl) { m2 = ['', 'tickets', tl.list + (tl.of ? '&of=' + tl.of : '')]; } } // v55.83-AJG: a ticket list
     if (!m && !m2) { return ''; }
     var url = m ? '/?ask=' + m[1] : '/?' + m2[1].toLowerCase() + '=' + m2[2].toLowerCase();
     window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));
@@ -550,7 +553,9 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater }
   );
 }
 // The box itself, fed from the page's one store. The page draws it once, beside the team message box.
-export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
+// ticketLists (v55.83-AJG) = { call, seen, busy, onOpen(where, row), onAll(where) }: how a daily ticket list is read and opened on this
+// page; busy = the person is in one of the lists, or on a ticket opened from it.
+export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
   var [, setTick] = useState(0);
   var [armed, setArmed] = useState(false);
   var [mounted, setMounted] = useState(false);
@@ -564,6 +569,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
   var now = Date.now();
   var chats = useChats().ready;
   var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again, chats: chats }) : [];
+  if (ticketLists && ticketLists.busy) { due = due.filter(function (x) { return !listLink(x.url); }); } // v55.83-AJG: one ticket list at a time; the next one comes when this one is put away
   var a = due[0] || null;
   var aId = a ? a.id : null;
   var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
@@ -594,9 +600,13 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
     if (a.url && onOpenLink) { onOpenLink(a.url); }
   };
   var later = function () { if (armed) { remindMyAlertLater(a.id); } };
+  var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
+  var seen = function () { alertsBox.done[a.id] = true; if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
-      <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} />
+      {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
+        onOpen={function (row) { if (armed) { seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
+        : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} />}
     </div>
   );
   if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(card, document.body); }

@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJG', date: '2026-12-24', label: 'Tickets: four reminders every morning at 8', items: [
+    'At 8 AM Eastern a box opens on any screen, or when you sign in: your tickets due tomorrow, your tickets due today, and all your overdue tickets with how many days late each one is. If your phone alerts are on, the phone rings too.',
+    'The overdue list comes every day except Sunday, until the tickets are closed or get a new due date. Press OPEN TICKET beside a ticket to open the whole ticket: answer it, close it or give it a new date. Remind me in 30 minutes brings the box back; Close for today puts it away until the next morning.',
+    'If you opened a ticket and somebody else closed it, you get a list the next morning: who closed it and what they wrote. OPEN TICKET shows the whole ticket with every message.',
+    'After you look at a ticket, Back brings you to the list again, with the ones you looked at marked. You can open both lists any time: Home, then Also here, then My overdue tickets or My tickets that others closed.',
+    'Alerts & messages has a row for each of the four, to switch it off or to add people. An added name gets the list of the whole team.',
+    'The older alert "A ticket goes past its due date" no longer rings for the person who has the ticket while the daily overdue list is on.',
+    'كل يوم الساعة 8 الصبح: التذاكر اللي ميعادها بكرة، واللي ميعادها النهارده، وكل التذاكر المتأخرة. ولو انت فتحت تذكرة وحد تاني قفلها، هتشوف مين قفلها وكتب إيه.',
+  ] },
   { version: 'v55.83-AJF', date: '2026-12-24', label: 'Messages: a box for every message, the side opens and blinks', items: [
     'When somebody writes to you in Messages, a box opens on any screen with who wrote, the time and the first words. Several messages make several boxes, one behind the other. Press a box behind to bring it to the front.',
     'Open and reply opens the conversation, ready to type. Acknowledge tells the sender you got it; the message stays new in your Messages until you open it. Remind me in 30 minutes puts the box away until then.',

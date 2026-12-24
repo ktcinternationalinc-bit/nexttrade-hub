@@ -2,7 +2,7 @@
 // and the one check that the caller is the owner. Server only. The rules themselves are in alert-rules.js.
 // Nothing here can stop work or an alert: what cannot be read means "as it goes today". Every read is small (one line per alert).
 // SWC-safe: var + string concatenation only.
-import { OWNER_TABLE, RULES_TABLE, RULES_NOW, RULE_COLS, ALERT_ROWS, alertRow, alertIsOn, idList, isPersonId, ruleOf, whoGets, checkChange, nextLine, changeWords } from './alert-rules';
+import { OWNER_TABLE, RULES_TABLE, RULES_NOW, RULE_COLS, ALERT_ROWS, startRule, alertRow, alertIsOn, idList, isPersonId, ruleOf, whoGets, checkChange, nextLine, changeWords } from './alert-rules';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
 
 async function ask(q) { try { var r = await q; return r || { error: { message: 'no answer' } }; } catch (e) { return { error: e || { message: 'error' } }; } }
@@ -138,7 +138,8 @@ export async function rulesView(db) {
     var rule = saved.rules[row.kind] || null;
     var may = mayMap(team, row.needs);
     var chosen = rule && rule.people !== null ? rule.people : null;
-    var next = rule ? rule.next : [];
+    var starts = rule ? null : startRule(row.kind, saved.rules); // v55.83-AJG
+    var next = rule ? rule.next : starts ? starts.next : [];
     (chosen || []).concat(next).forEach(function (id) { if (!team.people.some(function (p) { return p.id === id; })) { gone[id] = (team.all[id] && team.all[id].name) || 'Somebody who left'; } });
     var left = chosen ? chosen.filter(function (id) { return may[id]; }) : null;
     var warn = '';

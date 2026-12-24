@@ -31,7 +31,12 @@ export var ALERT_ROWS = [
   { kind: 'ticket_assigned', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the person it is given to', name: 'A ticket is given to someone', ar: 'تذكرة اتعينت لحد', note: '', short: 'given to someone' },
   { kind: 'ticket_reply', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the people on that ticket', name: 'A reply on a ticket', ar: 'رد على تذكرة', note: '', short: 'a reply' },
   { kind: 'bill_check', mode: 'list', needs: 'bills', starts: false, isNew: true, name: 'A bill waits to be checked', ar: 'فاتورة مورد مستنية المراجعة', note: 'only people who may check bills; new bills together, at most one alert in 2 hours', short: 'bills to check' },
-  { kind: 'ticket_late', mode: 'plus', needs: 'ticket', starts: false, isNew: true, fixed: 'the person who has it', name: 'A ticket goes past its due date', ar: 'تذكرة عدّى ميعادها', note: 'once per due date, in the daytime', short: 'past its due date' },
+  { kind: 'ticket_late', mode: 'plus', needs: 'ticket', starts: false, isNew: true, fixed: 'the person who has it', name: 'A ticket goes past its due date', ar: 'تذكرة عدّى ميعادها', note: 'once per due date, in the daytime; while the daily list of overdue tickets below is ON, the person who has it gets that list instead, and only the added names get this one', short: 'past its due date' },
+  // v55.83-AJG — the four daily ticket lists (ticket-reminders.js). An added name gets the list of the whole team.
+  { kind: 'tickets_soon', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who has the ticket', name: 'Tickets due tomorrow', ar: 'تذاكر ميعادها بكرة', note: 'one list at 8 AM, the day before; an added name gets the list of the whole team', short: 'due tomorrow' },
+  { kind: 'tickets_today', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who has the ticket', name: 'Tickets due today', ar: 'تذاكر ميعادها النهارده', note: 'one list at 8 AM; an added name gets the list of the whole team', short: 'due today' },
+  { kind: 'tickets_late', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, nextOf: 'ticket_late', fixed: 'the person who has the ticket', name: 'All overdue tickets, every day', ar: 'كل التذاكر المتأخرة، كل يوم', note: 'one list at 8 AM, every day but Sunday, until they are closed or get a new date; an added name gets the list of the whole team', short: 'overdue tickets' },
+  { kind: 'tickets_closed', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who opened the ticket', name: 'Tickets somebody else closed yesterday', ar: 'تذاكر حد تاني قفلها امبارح', note: 'one list at 8 AM for the person who opened them; an added name gets the list of the whole team', short: 'closed yesterday' },
   // The tasks of Attendance & Idle Time → Tasks and rules (work-alerts-server.js): the hours and the people are set there, only ON / OFF and more names are set here.
   { kind: 'task_started', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task starts (for example: a load date was typed)', ar: 'مهمة بدأت', note: 'once per task, in the daytime; who is responsible is set in Tasks and rules', short: 'task started' },
   { kind: 'task_due_soon', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task is due in 2 hours', ar: 'مهمة فاضل عليها ساعتين', note: 'once per task, in the daytime', short: 'task due soon' },
@@ -58,6 +63,21 @@ export function ruleOf(row) {
 }
 // Is this alert on? With nothing saved: as it starts (the five of today on, the two new ones off).
 export function alertIsOn(kind, rule) { var r = alertRow(kind); return !!r && (rule ? rule.on === true : r.starts === true); }
+
+// v55.83-AJG — the rule of an alert that is ON from the start and rings by the clock, while nothing is saved for it: ON, nobody added.
+// nextOf: who gets it when nobody opens it is taken over from the alert it replaces, so a name the owner chose there is not lost.
+export function startRule(kind, rules) {
+  var row = alertRow(kind); if (!row || !row.daily || !row.starts) { return null; }
+  var from = row.nextOf && rules && rules[row.nextOf];
+  var next = from && from.on ? from.next.slice() : [];
+  return { id: 0, kind: kind, on: true, people: null, next: next, on_since: null, next_since: next.length ? from.next_since : null, changed_by: null, changed_at: null };
+}
+// the saved rules with those starting rules beside them
+export function withStarts(rules) {
+  var out = Object.assign({}, rules);
+  ALERT_ROWS.forEach(function (r) { if (r.daily && !out[r.kind]) { out[r.kind] = startRule(r.kind, rules); } });
+  return out;
+}
 
 // WHO GETS AN ALERT.
 //   today = the people the Hub picks by itself (what happens on live without this screen)

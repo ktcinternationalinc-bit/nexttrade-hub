@@ -99,6 +99,10 @@ export var WIRE_LINK = new RegExp('^/\\?wire=(' + UUID_TEXT + ')$', 'i'); // <hu
 export var BILLS_LINK = /^\/\?bills=check$/i; // v55.83-AIJ — <hub>/?bills=check opens the bills that wait to be checked
 export var ORDER_LINK = /^\/\?order=[1-9][0-9]{0,9}$/i; // a task alert: <hub>/?order=<number> opens that order in the Order Monitor
 export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <hub>/?work=today opens My tasks
+// v55.83-AJG — the four daily ticket lists (lib/ticket-reminders.js): <hub>/?tickets=late opens that list over any screen; of = the whole
+// team, or the person whose list nobody opened. In the history: TKTS:<list>:<person or team>, one entry, always the newest.
+export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
+export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -412,6 +416,8 @@ export function alertSubject(payload) {
   } else if (kind === 'ticket_assigned' || kind === 'ticket_reply' || kind === 'ticket_late') { // v55.83-AIG — TKT:<ticket id> (AIJ: + past its due date)
     var tk = String(p.url || '').match(TICKET_LINK);
     s = tk ? 'TKT:' + tk[1].toLowerCase() : '';
+  } else if (TICKET_LISTS[kind]) { // v55.83-AJG — TKTS:<list>:<person or team>
+    s = p.id ? 'TKTS:' + String(p.id) : '';
   } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
     var wr = String(p.url || '').match(WIRE_LINK);
     s = wr ? 'WIRE:' + wr[1].toLowerCase() : '';
@@ -432,7 +438,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
