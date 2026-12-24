@@ -71,7 +71,10 @@ begin
       raise exception 'Check the shipping cost. CNF needs a positive estimate and must cover any complete breakdown.';
     end if;
   end if;
+  -- The scoped writer set updated_by. Advance the revision again so the
+  -- deferred history trigger can attribute this second write to that actor.
   update public.pl_invoice_terms set
+    updated_at=clock_timestamp(),
     customer_does_trucking=trucking, customer_does_freight=freight,
     customer_does_trucking_answered=true, customer_does_freight_answered=true,
     trucking_cost_estimate=t, freight_cost_estimate=f
@@ -85,9 +88,11 @@ grant execute on function public.apply_invoice_payers_1(uuid,jsonb) to service_r
 -- Normal saves still use write_preload_invoice_direct_1 and retain an incomplete
 -- header. On confirmation, preserve its version, Warehouse, customer, line,
 -- markup and audit checks. A concurrent exact retry must not replay older costs.
+-- As in the direct writer, the owner acquires the row locks. The service role
+-- keeps SELECT only on drafts and can execute this wrapper only on the server.
 create or replace function public.write_preload_invoice_shipping_1(
   p_order_id bigint,p_revision integer,p_action text,p_actor uuid,p_header jsonb,p_items jsonb)
-returns jsonb language plpgsql security invoker set search_path='' as $$
+returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   prior_status text;
   result jsonb;

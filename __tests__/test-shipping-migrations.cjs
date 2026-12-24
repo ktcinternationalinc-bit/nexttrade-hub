@@ -11,55 +11,81 @@ const { PGlite } = require(require.resolve('@electric-sql/pglite',{paths:lookup}
 const migration = name => fs.readFileSync(path.join(root,'sql',name),'utf8');
 const aht = migration('v55-83-AHT-invoice-who-pays.sql');
 const ahu = migration('v55-83-AHU-bill-estimate-reviews.sql');
+// Install just the existing history table, function and deferred terms trigger
+// on the fixture. Fail closed if an upstream section is renamed or reordered.
+const ahx = migration('v55-83-AHX-release-step1-before-code.sql');
+function section(first,last) {
+  const start=ahx.indexOf(first), end=ahx.indexOf(last,start);
+  assert(start>=0 && end>start,'Missing AHX history section starting at '+first);
+  return ahx.slice(start,end+last.length);
+}
+const historySchema=section('create table if not exists public.preload_invoice_history_1 (',
+  'grant select on public.preload_invoice_history_1 to service_role;');
+const historyFunction=section('create or replace function public.invoice_change_history_1()',
+  'revoke all on function public.invoice_change_history_1() from public,anon,authenticated,service_role;');
+const termsTrigger=section('create constraint trigger invoice_terms_change_history_1 ',
+  'deferrable initially deferred for each row execute function public.invoice_change_history_1();');
+const usBusiness=historyFunction.match(/us constant text:='([^']+)'/)[1];
 const id = '00000000-0000-4000-8000-000000000001';
 const actor = '00000000-0000-4000-8000-000000000002';
 const setup = `
   create role anon;
   create role authenticated;
   create role service_role bypassrls;
-  create table users(id uuid primary key, active boolean);
-  create table accounting_invoices(id uuid primary key, release_number text, edits integer default 0);
+  create schema auth;
+  create function auth.uid() returns uuid language sql as $$ select null::uuid $$;
+  create table users(id uuid primary key, active boolean, name text);
+  create table accounting_invoices(id uuid primary key, release_number text, edits integer default 0,
+    invoice_number text, wave_business_id text default '${usBusiness}', currency text default 'USD', updated_by uuid);
   create table pl_invoice_terms(invoice_id uuid primary key, shipping_terms text, shipping_cost_estimate numeric(14,2),
-    customer_does_trucking boolean not null default false, customer_does_freight boolean not null default false);
+    customer_does_trucking boolean not null default false, customer_does_freight boolean not null default false,
+    updated_by text, updated_at timestamptz default now());
   create table pl_release_part_estimates(release_key text,part text,amount numeric(14,2),primary key(release_key,part));
   create table warehouse_reference_index_24(order_id bigint primary key);
   create table preload_invoice_drafts_27(order_id bigint primary key, status text, invoice_id uuid);
   create table stub_credit_log(note text);
-  grant select,insert,update on all tables in schema public to service_role;
-  insert into users values ('${actor}',true);
+  grant select on users,warehouse_reference_index_24,preload_invoice_drafts_27,pl_release_part_estimates to service_role;
+  grant select,update on accounting_invoices,pl_invoice_terms to service_role;
+  grant select,insert on stub_credit_log to service_role;
+  insert into users values ('${actor}',true,'Test Editor');
   insert into accounting_invoices (id,release_number) values ('${id}','8123-1');
   insert into pl_invoice_terms values ('${id}','EXW',null,true,false);
   insert into warehouse_reference_index_24 values(73);
   insert into preload_invoice_drafts_27 values(73,'draft','${id}');
 
-  create function public.stub_header(i uuid, shipping jsonb) returns void language plpgsql as $$
+  ${historySchema}
+  ${historyFunction}
+  ${termsTrigger}
+  create function public.stub_header(i uuid, shipping jsonb, editor uuid) returns void language plpgsql as $$
   begin
-    update public.accounting_invoices set edits=edits+1 where id=i;
-    update public.pl_invoice_terms set shipping_terms=shipping->>'shipping_terms',
+    update public.accounting_invoices set edits=edits+1,updated_by=editor where id=i;
+    update public.pl_invoice_terms set shipping_terms=shipping->>'shipping_terms',updated_by=editor::text,updated_at=now(),
       shipping_cost_estimate=case when shipping->>'shipping_terms'='EXW' then null
         else (shipping->>'shipping_cost_estimate')::numeric end where invoice_id=i;
   end $$;
   create function public.hub_edit_us_invoice(uuid,uuid,timestamptz,date,date,text,text,text,jsonb,jsonb,jsonb)
   returns void language plpgsql as $$
-  begin perform public.stub_header($1,$11->'shipping'); end $$;
+  begin perform public.stub_header($1,$11->'shipping',$2); end $$;
   create function public.hub_edit_us_invoice_v2(uuid,uuid,timestamptz,date,date,text,text,text,jsonb,jsonb,jsonb,text,numeric)
   returns jsonb language plpgsql as $$
   begin
-    perform public.stub_header($1,$11->'shipping');
+    perform public.stub_header($1,$11->'shipping',$2);
     insert into public.stub_credit_log values($12);
     return jsonb_build_object('credit',$13);
   end $$;
   create function public.write_preload_invoice_direct_1(bigint,integer,text,uuid,jsonb,jsonb)
-  returns jsonb language plpgsql as $$
+  returns jsonb language plpgsql security definer set search_path='' as $$
   declare d public.preload_invoice_drafts_27%rowtype;
   begin
     select * into strict d from public.preload_invoice_drafts_27 where order_id=$1;
     if d.status <> 'confirmed' then
       update public.preload_invoice_drafts_27 set status='confirmed' where order_id=$1;
-      perform public.stub_header(d.invoice_id,$5);
+      perform public.stub_header(d.invoice_id,$5,$4);
     end if;
     return jsonb_build_object('status','confirmed','invoice_id',d.invoice_id);
   end $$;
+  revoke all on function public.write_preload_invoice_direct_1(bigint,integer,text,uuid,jsonb,jsonb) from public,anon,authenticated;
+  grant execute on function public.write_preload_invoice_direct_1(bigint,integer,text,uuid,jsonb,jsonb) to service_role;
 `;
 
 async function main() {
@@ -100,9 +126,14 @@ async function main() {
     assert.equal(legacy.freight_cost_estimate,null);
     assert.equal(legacy.edits,0);
     assert.equal((await one("select relrowsecurity as rls from pg_class where oid='public.bill_estimate_reviews'::regclass")).rls,true);
-    const procedures=await query(`select oid, proname from pg_proc where pronamespace='public'::regnamespace and
+    const procedures=await query(`select oid, proname, prosecdef, array_to_string(proconfig,',') as config
+      from pg_proc where pronamespace='public'::regnamespace and
       proname in ('apply_invoice_payers_1','write_preload_invoice_shipping_1','hub_edit_us_invoice_shipping_1')`);
     assert.equal(procedures.length,3);
+    for(const p of procedures) {
+      assert.equal(p.prosecdef,p.proname==='write_preload_invoice_shipping_1',p.proname+' privilege mode');
+      assert.equal(p.config,'search_path=""',p.proname+' must lock search_path');
+    }
     for (const role of ['anon','authenticated','service_role']) {
       for (const p of procedures) assert.equal((await one("select has_function_privilege($1,$2::oid,'EXECUTE') can",[role,p.oid])).can,role==='service_role');
       await db.exec('set role '+role);
@@ -114,7 +145,13 @@ async function main() {
         await db.exec('reset role');
       }
     }
-    console.log('PASS migration syntax, preservation of previous answers, RLS and execution grants');
+    assert.deepEqual(await one(`select has_table_privilege('preload_invoice_drafts_27','SELECT') as readable,
+      has_table_privilege('preload_invoice_drafts_27','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') as other,
+      has_any_column_privilege('preload_invoice_drafts_27','INSERT,UPDATE,REFERENCES') as col`),
+      {readable:true,other:false,col:false});
+    await rejected(query('select status from preload_invoice_drafts_27 where order_id=73 for update'),'42501');
+    await rejected(query("update preload_invoice_drafts_27 set status='confirmed' where order_id=73"),'42501');
+    console.log('PASS legacy values, RLS, locked function permissions and read-only service access to drafts');
 
     await edit(cnf);
     assert.equal((await view()).trucking_cost_estimate,'20.00');
@@ -125,7 +162,21 @@ async function main() {
     assert((await view()).customer_does_trucking);
     await edit(exw);
     assert.equal((await view()).shipping_cost_estimate,null);
+    // Same actor, unchanged header and aggregate, only the freight payer changes.
+    // Separate the transaction's now() from clock_timestamp() on millisecond clocks.
+    await db.exec('begin');
+    const priorHistory=await one('select max(id) as id from preload_invoice_history_1');
+    await new Promise(resolve=>setTimeout(resolve,5));
     await edit({...exw,customer_does_freight:false,freight_cost_estimate:88});
+    assert((await one('select updated_at > now() as advanced from pl_invoice_terms')).advanced,
+      'The payer write must advance the timestamp after the scoped writer');
+    await db.exec('commit');
+    assert.deepEqual(await query(`select actor_id,actor_name,details->>'actor_source' as source,
+      details->'before' as prior,details->'after' as changed from preload_invoice_history_1
+      where invoice_id=$1 and id>$2 and action='invoice_terms_update'`,[id,priorHistory.id]),
+      [{actor_id:actor,actor_name:'Test Editor',source:'service_record',
+        prior:{customer_does_freight:true},changed:{customer_does_freight:false}}]);
+    console.log('PASS deferred invoice history attributes the payer change to the scoped editor');
     assert.equal((await view()).shipping_cost_estimate,null);
     assert.equal((await view()).freight_cost_estimate,'88.00');
     await unchanged(()=>edit(cnf,false,false),/shipping terms changed/);
@@ -147,18 +198,20 @@ async function main() {
     assert.deepEqual(await view(),updated,'retry overwrote a later edit');
     console.log('PASS per-part choices, EXW and CNF, regular, credit and Preload rollback, confirmed retry');
 
-    await db.exec(`update accounting_invoices set release_number='8123-1 AND 8123-2';
+    await db.exec(`reset role;
+      update accounting_invoices set release_number='8123-1 AND 8123-2';
       insert into pl_release_part_estimates values ('81231','trucking',50),('81231','freight',40),
-      ('81231','other',3),('81231','bond',1000),('81232','trucking',20)`);
+      ('81231','other',3),('81231','bond',1000),('81232','trucking',20);
+      set role service_role`);
     await edit(cnf);
     await unchanged(()=>edit({...cnf,shipping_cost_estimate:113}),/Check the shipping cost/);
-    await db.exec("insert into pl_release_part_estimates values ('81232','freight',7)");
+    await db.exec("reset role; insert into pl_release_part_estimates values ('81232','freight',7); set role service_role");
     await unchanged(()=>edit({...cnf,shipping_cost_estimate:119.99}),/Check the shipping cost/);
     await edit({...cnf,shipping_cost_estimate:120});
     await edit({...cnf,shipping_cost_estimate:121});
     assert.equal((await view()).shipping_cost_estimate,'121.00');
     assert.equal((await view()).freight_cost_estimate,'80.00');
-    await db.exec("update pl_release_part_estimates set amount=0 where release_key='81232' and part='freight'");
+    await db.exec("reset role; update pl_release_part_estimates set amount=0 where release_key='81232' and part='freight'; set role service_role");
     await edit({...cnf,shipping_cost_estimate:113});
     console.log('PASS incomplete vs complete release breakdowns, zero, other costs, bond exclusion, higher markup basis');
 
