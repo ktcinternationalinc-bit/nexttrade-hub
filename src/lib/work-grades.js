@@ -49,15 +49,12 @@ export function combine(scores,shares=weights) {
   return { coverage, overall:coverage>0
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
 }
-// The grade with the manager's score in it. The score moves Quality, which stays between 0 and 100, by as much as the whole grade has to move:
-// the same for everybody, also when only some parts are measured, and less only when Quality reaches 0 or 100.
-// Without a Quality grade there is nothing to move there, so the grade itself moves.
+// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is a quarter
+// of the grade and stops at 0 and 100, so most of a strong score would be lost there. The grade itself stays between 0 and 100.
 export function scoredGrade(scores,quality) {
-  const shares=quality ? qualityWeights : weights, plain=combine(scores,shares), kept=n=>Math.min(100,Math.max(0,n));
-  if(!quality?.adjustment || plain.overall==null) return {...plain,scores};
-  if(scores.quality==null) return {...plain,scores,beforeRating:plain.overall,overall:rounded(kept(plain.overall+quality.adjustment))};
-  const moved={...scores,quality:kept(scores.quality+quality.adjustment*plain.coverage/qualityWeights.quality)};
-  return {...combine(moved,shares),scores:moved,beforeRating:plain.overall};
+  const plain=combine(scores,quality ? qualityWeights : weights);
+  if(!quality?.adjustment || plain.overall==null) return plain;
+  return {...plain,beforeRating:plain.overall,overall:rounded(Math.min(100,Math.max(0,plain.overall+quality.adjustment)))};
 }
 function median(list) {
   if (!list.length) return null;
@@ -370,7 +367,7 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
     sample.quality=quality;
   }
   const result=scoredGrade(scores,quality);
-  return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,
+  return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
     ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
     complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) || sample.efficiency.current || sample.efficiency.limited ||
       (scores.productivity!=null && (!complete || sample.productivity.current || sample.productivity.estimated || sample.productivity.limited))};

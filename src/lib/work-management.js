@@ -23,8 +23,7 @@ export function addManagement(rows,management) {
   for(const [key,weight] of Object.entries(measures)) {
     let sum=0, count=0;
     for(const member of members.values()) {
-      // The owner's daily score stays with the person who got it: the manager's part uses Quality without it.
-      const grade=key==='quality' && member.beforeRating!=null && member.sample?.quality ? member.sample.quality.score : member.scores?.[key];
+      const grade=member.scores?.[key];
       if(!Number.isFinite(grade)) continue;
       // A measured zero counts. Overtime bonuses cannot offset another
       // person's missed attendance beyond the full 100 points.

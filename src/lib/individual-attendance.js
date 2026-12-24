@@ -30,7 +30,7 @@ export function dailyLines(person,work,today) {
       delete scores.timely;
       scores.quality=quality.score;
     }
-    const {coverage,overall,scores:final}=scoredGrade(scores,quality);
+    const {coverage,overall}=scoredGrade(scores,quality);
     const shares=activityShares(r?.active,r?.idle);
     const line={
       'Date ET':date,Status:status,'First login ET':t?.overnight?'Already signed in':first!=null?clock.format(first):null,
@@ -47,7 +47,7 @@ export function dailyLines(person,work,today) {
       Productivity:rounded(scores.productivity),Efficiency:rounded(scores.efficiency),
       'Team comparison':rounded(w?.metrics.efficiency.parts.team),'Target comparison':rounded(w?.metrics.efficiency.parts.target),
       'History comparison':rounded(w?.metrics.efficiency.parts.personal),
-      Timeliness:rounded(scores.timely),'On time':quality?null:counts(sample.timely),'Quality & accuracy':rounded(final.quality),
+      Timeliness:rounded(scores.timely),'On time':quality?null:counts(sample.timely),'Quality & accuracy':rounded(scores.quality),
       'Passed checks':quality?null:counts(sample.quality),'Work calculation':detail
     };
     return {day,line};

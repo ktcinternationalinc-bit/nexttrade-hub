@@ -32,7 +32,7 @@ assert.ok(!manager.includes('Rate the day') && !manager.includes('Tasks and rule
 
 const report=workReport(people[0],people[0],[],'2026-12-23','2026-12-26','2026-12-29',true,[],{quality:facts});
 const card=renderToStaticMarkup(React.createElement(Quality,{p:report}));
-for(const text of ['Order 1009-41','Orange boxes after shipping','70%','Still open','no update for 4 workdays','Invoice &lt;7&gt;','counts as 10','Left the truck waiting','1 of 10','Manager’s score','Quality moves from ']) assert.ok(card.includes(text),text);
+for(const text of ['Order 1009-41','Orange boxes after shipping','70%','Still open','no update for 4 workdays','Invoice &lt;7&gt;','counts as 10','Left the truck waiting','1 of 10','Manager’s score','The whole grade moves from ']) assert.ok(card.includes(text),text);
 const names=new Map(people.map(p=>[p.id,p.name]));
 const list=renderToStaticMarkup(React.createElement(TaskList,{tasks,members:people,names,onSaved(){}}));
 for(const rule of Object.values(defaults)) assert.ok(list.includes(rule.name),rule.name);
@@ -42,14 +42,18 @@ const seen=tasks.map(t=>t.task==='orange'?{...t,rule:{...t.rule,on:true}}:t);
 assert.ok(renderToStaticMarkup(React.createElement(TaskList,{tasks:seen,members:people,names,hidden:3,onSaved(){}})).includes('cannot see the orange boxes of 3 shipped orders'));
 assert.equal(allowed({starts:'weekly',when:2}),'Every Tuesday');
 const rateDay=renderToStaticMarkup(React.createElement(DayRating,{people:{a:facts},members:people,today:'2026-12-24',onSaved(){}})), pressed=rateDay.match(/<button[^>]*aria-pressed="true"[^>]*>/g);
-assert.ok(rateDay.includes('Left the truck waiting') && rateDay.includes('Takes up to 20 points off the grade of this day. For a six-day week that is up to 3.3.')); assert.equal(rateDay.match(/aria-label="\d+ of 10"/g).length,22,'0 to 10 for two people');
+assert.ok(rateDay.includes('Left the truck waiting') && rateDay.includes('Takes up to 100 points off the whole grade of this day, up to 16.7 for a six-day week and up to 3.8 for a month.')); assert.equal(rateDay.match(/aria-label="\d+ of 10"/g).length,22,'0 to 10 for two people');
+for(const [points,said] of [[-25,'Takes up to 100 points off the whole grade of this day, up to 20.8 for a six-day week and up to 4.8 for a month.'],[10,'Adds up to 50 points to the whole grade of this day, up to 8.3 for a six-day week and up to 1.9 for a month.']])
+  assert.ok(renderToStaticMarkup(React.createElement(DayRating,{people:{a:{...facts,ratings:[{...facts.ratings[0],points}]}},members:people,today:'2026-12-24',onSaved(){}})).includes(said),said);
 assert.equal(pressed.length,1); assert.ok(pressed[0].includes('"1 of 10"')); assert.ok(rateDay.includes('No score yet. That counts as 5.'),'nobody has a score until the owner gives one');
-assert.ok(report.scores.quality<report.sample.quality.score && report.beforeRating>report.overall); assert.ok(card.includes(Math.round(report.scores.quality*10)/10+' out of 100'),'the grade screen shows Quality with the score in it');
+assert.ok(report.scores.quality===report.sample.quality.score && report.beforeRating>report.overall); assert.ok(card.includes(Math.round(report.sample.quality.score*10)/10+' out of 100'),'Quality is the work itself');
 assert.ok(renderToStaticMarkup(React.createElement(Reopened,{events:data().quality.events,names,onSaved(){}})).includes('Waiting for your answer'));
 
 const day=(date)=>({date,score:{points:80},row:null,excused:null});
 const lines=dailyLines({days:[day('2026-12-24'),day('2026-12-12')]},{...report,days:[{date:'2026-12-24',counts:{},ratings:{},checks:{},metrics:{productivity:{},efficiency:{parts:{}}}},
   {date:'2026-12-12',counts:{},ratings:{},checks:{timely_pass:3,timely_fail:1},metrics:{productivity:{},efficiency:{parts:{}}}}]},'2026-12-29').map(l=>l.line);
+// a 1 of 10 takes 100 points off its own day, in the daily list too
+assert.equal(lines[0]['Personal grade'],0); assert.ok(lines[1]['Personal grade']>50);
 assert.equal(lines[0].Timeliness,null); assert.ok(lines[0]['Quality & accuracy']>0); assert.equal(lines[0]['Coverage %'],60);
 assert.equal(lines[1].Timeliness,75); assert.equal(lines[1]['Quality & accuracy'],null); assert.equal(lines[1]['Coverage %'],45);
 assert.ok(individualCsv('Ada',lines.map(line=>({line}))).startsWith('\uFEFF"Team member"'));

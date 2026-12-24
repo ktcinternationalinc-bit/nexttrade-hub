@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { labels, rounded } from '../lib/work-grades';
-import { qualityStart, scoreOf, pointsOf, isSunday } from '../lib/work-quality';
+import { qualityStart, scoreOf, pointsOf, gradeMove, isSunday } from '../lib/work-quality';
 import ReportCards from './ReportCards';
 import { starts, dones, lists, flags, flagNames, flagApplies, timed, startsFor, kindsFor, maxPeople } from '../lib/work-tasks';
 
@@ -176,7 +176,7 @@ function RateRow({member,day,saved,onSaved}) {
   const [score,setScore]=useState(before);
   const [note,setNote]=useState(saved?.note??'');
   const [state,setState]=useState('');
-  const changed=score!==before || note.trim()!==(saved?.note??''), points=pointsOf(score??5);
+  const changed=score!==before || note.trim()!==(saved?.note??''), points=pointsOf(score??5), move=Math.abs(gradeMove(points));
   useEffect(()=>{ if(saved) { setScore(scoreOf(saved.points)); setNote(saved.note); } },[saved?.version]);
   async function save() {
     setState('saving');
@@ -195,7 +195,7 @@ function RateRow({member,day,saved,onSaved}) {
       <button type="button" disabled={!changed || state==='saving'} style={changed?primary:{...button,opacity:.6,cursor:'default'}} onClick={save}>{state==='saving'?'Saving…':'Save'}</button>
     </div>
     <div style={muted}>{score==null ? 'No score yet. That counts as 5.' : score===5 ? '5 changes nothing.' :
-      (score<5 ? 'Takes up to '+(-points)+' points off' : 'Adds up to '+points+' points to')+' the grade of this day. For a six-day week that is up to '+rounded(Math.abs(points)/6)+'.'}</div>
+      (score<5 ? 'Takes' : 'Adds')+' up to '+Math.min(100,move)+' points '+(score<5 ? 'off' : 'to')+' the whole grade of this day, up to '+rounded(move/6)+' for a six-day week and up to '+rounded(move/26)+' for a month.'}</div>
     {state==='saved' && !changed && <div role="status" style={fine}>Saved</div>}
     {state && !['saved','saving'].includes(state) && <div role="alert" style={bad}>{state}</div>}
     {saved?.was?.length>0 && <div style={muted}>Before · {saved.was.map(w=>scoreOf(w.points)+' of 10'+(w.note?' “'+w.note+'”':'')).join(' · ')}</div>}
@@ -208,7 +208,7 @@ export function DayRating({people,members,today,onSaved}) {
     <div style={row}><b style={{fontSize:16}}>Rate the day</b>
       <input type="date" aria-label="Day to rate" min={qualityStart} max={today} value={day} style={field} onChange={e=>setDay(e.target.value)}/>
       {valid && isSunday(day) && <span style={muted}>This is a Sunday. A score still counts.</span>}</div>
-    <p style={{...muted,margin:'6px 0'}}>Give a score from 0 to 10 for the day. 5, or no score, changes nothing. Lower takes points off that day’s Quality, higher adds points. Quality stays between 0 and 100. Every change is kept.</p>
+    <p style={{...muted,margin:'6px 0'}}>Give a score from 0 to 10 for the day. 5, or no score, changes nothing. Lower takes points off the whole grade, higher adds points. The grade stays between 0 and 100. Every change is kept.</p>
     {valid ? members.map(m=><RateRow key={m.id+day} member={m} day={day} saved={people[m.id]?.ratings.find(r=>r.date===day)} onSaved={onSaved}/>) :
       <p style={{color:'#fcd34d'}}>Choose a day from {date(qualityStart)} to today.</p>}
   </section>;

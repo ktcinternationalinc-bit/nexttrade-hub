@@ -52,7 +52,7 @@ function NotCounted({line,name,excuse}) {
 
 // excuse = the owner can take a line off. Without it (an employee, a manager) the list is only for reading.
 export default function QualityGrade({p,excuse}) {
-  const q=p.sample.quality, final=p.scores?.quality??q?.score;   // final = with the manager's score in it
+  const q=p.sample.quality;
   const [all,setAll]=useState(false);
   if(!q?.parts) return null;
   const words={
@@ -62,7 +62,7 @@ export default function QualityGrade({p,excuse}) {
   };
   const late=q.examples.filter(e=>e.score<100).sort((a,b)=>a.score-b.score || a.label.localeCompare(b.label)), shown=all?late:late.slice(0,8);
   return <section aria-label={'Quality breakdown for '+p.name} style={{background:'#101f33',padding:14,color:'#e2edf9',fontSize:13,lineHeight:1.6,whiteSpace:'normal',textAlign:'left'}}>
-    <b style={{fontSize:16}}>{p.name} · Quality {final==null?'has nothing to check yet':rounded(final)+' out of 100'}</b>
+    <b style={{fontSize:16}}>{p.name} · Quality {q.score==null?'has nothing to check yet':rounded(q.score)+' out of 100'}</b>
     <span style={muted}> · {p.weights.quality}% of the work grade · Counted from {date(qualityStart)}</span>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,190px),1fr))',gap:10,margin:'10px 0'}}>
       {Object.entries(qualityParts).map(([key,w])=><div key={key} style={{background:'#192d44',borderRadius:6,padding:12}}>
@@ -83,7 +83,7 @@ export default function QualityGrade({p,excuse}) {
       <tbody>{q.ticketList.map(t=><tr key={t.ticket}><td style={left}>{t.ticket}</td><td style={left}>{ticketWords(t)}</td><td style={cell}>{t.days}</td><td style={cell}><Score n={t.average}/></td>{excuse && <td style={cell}>{t.average<85 && <NotCounted line={'ticket|'+t.ticket} name={t.ticket} excuse={excuse}/>}</td>}</tr>)}</tbody></table></div></div>}
     {q.bad.length>0 && <div style={{marginTop:14}}><b>Mistakes</b>{q.bad.map((b,i)=><div key={b.key||i} style={{color:'#ffb1a8',display:'flex',flexWrap:'wrap',alignItems:'center',gap:10,padding:'3px 0'}}><span>{date(b.date)} · {reasons[b.kind]} · {b.label} · counts as {mistakeCost[b.kind]??5}</span>{excuse && b.key && <NotCounted line={'mistake|'+b.key} name={b.label} excuse={excuse}/>}</div>)}</div>}
     {q.ratings.length>0 && <div style={{marginTop:14}}><b>Manager’s score</b>{q.ratings.map(r=><div key={r.date}>{date(r.date)} · <b style={{color:r.points>0?'#8ce8c5':'#ffaaa9'}}>{scoreOf(r.points)} of 10</b>{r.note?' · '+r.note:''}</div>)}
-      {p.beforeRating!=null && <div style={muted}>{q.score==null?'':'Quality moves from '+rounded(q.score)+' to '+rounded(final)+'. '}The {p.management?'personal':'whole'} grade moves from {p.beforeRating} to {p.management?.personal??p.overall} in this period.</div>}</div>}
+      {p.beforeRating!=null && <div style={muted}>The {p.management?'personal':'whole'} grade moves from {p.beforeRating} to {p.management?.personal??p.overall} in this period.</div>}</div>}
   </section>;
 }
 
@@ -93,6 +93,6 @@ export function QualityRules() {
     <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
     <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out, and so is a day when nobody who answers for the work was there. The first time counts: a later correction does not make on-time work late. A ticket that asks for a shipping rate or a booking needs a line in Shipping within 48 hours, beside its own update. For work the Hub cannot see, the person presses Done and a second person confirms it. The owner can take a line off with a reason. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
     <p><b>Mistakes</b> Good work is a validated bill, an approved invoice, a closed ticket or a passed check. One mistake costs as much as {mistakeCost.bill_reopened} good pieces of work. A reopened invoice costs {mistakeCost.invoice_reopened}, only when it was our mistake, and only for the person who made it. At least {minimumChecks} pieces are needed.</p>
-    <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 5 points off that day’s grade and each step above adds up to 5, spread over the workdays of a longer period. It works through Quality, which stays between 0 and 100, so a step can move less at the limits. Without a Quality grade in the period, the score moves the grade itself. A manager’s team part does not use these scores.</p>
+    <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 25 points off that day’s whole grade and each step above adds up to 25, spread over the workdays of a longer period. It is counted after the four parts, so none of them changes. The grade stays between 0 and 100, so a step can move less there. A manager’s team part does not use these scores.</p>
   </>;
 }

@@ -115,17 +115,16 @@ const advice={
 // showRating = the owner allows the person to see the manager's score of each day. If not, the card shows the grade without it, so the numbers add up.
 export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   // The parts and the lost points are always the work itself. The manager's score is one sentence of its own.
-  const q=p.sample.quality, scores=q ? {...p.scores,quality:q.score} : p.scores;
-  const shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(scores[k]));
+  const q=p.sample.quality, shares=p.weights??weights, keys=Object.keys(shares).filter(k=>Number.isFinite(p.scores[k]));
   const ownBase=p.management?.personal??p.overall, own=!showRating && p.beforeRating!=null ? p.beforeRating : ownBase;
   const team=p.management?.score!=null ? p.management.score : null;
   const mixed=n=>n==null ? null : rounded(team==null ? n : (80*n+20*team)/100), final=mixed(own);
   const total=keys.reduce((sum,k)=>sum+shares[k],0);
   const parts=keys.map(k=>{
     const weight=100*shares[k]/total;
-    return {key:k,name:names[k]&&k!=='quality' ? names[k] : 'Quality',score:rounded(scores[k]),weight:rounded(weight),earned:rounded(weight*scores[k]/100)};
+    return {key:k,name:names[k]&&k!=='quality' ? names[k] : 'Quality',score:rounded(p.scores[k]),weight:rounded(weight),earned:rounded(weight*p.scores[k]/100)};
   });
-  const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-scores[k])/100) : 0; };
+  const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-p.scores[k])/100) : 0; };
   const lowered=[], add=(area,note,cost,examples)=>{ if(cost>=.05) lowered.push({area,note,cost,examples}); };
   add('Attendance','Showing up, 9 AM to 5 PM, 8 hours, and little idle time',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
   add('Productivity','Days with less finished work than usual, or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
