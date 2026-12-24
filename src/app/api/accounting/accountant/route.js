@@ -302,6 +302,9 @@ export async function POST(req) {
         lines = waveRows.concat(lines.filter(function (l) { return !wm.pairedHub[l.id] || retained[l.id]; }).map(function (l) {
           var tie = retained[l.id];
           if (tie) {
+            l.tax_kind = tie.tax_kind;
+            l.tax_account = tie.tax_account;
+            l.tax_accounts = tie.tax_accounts;
             // Keep customer allocations and unclassified transfer descriptions.
             if (tie.tax_follow) { l.tax_follow = tie.tax_follow; }
             if (!l.category_key && tie.tax_transfer) { l.tax_transfer = true; l.tax_transfer_account = tie.tax_transfer_account; }

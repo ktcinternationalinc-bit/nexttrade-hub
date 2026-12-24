@@ -73,6 +73,9 @@ function read(from,to,feed=[bank,alias],history=[archive('2026-10-01')],options=
   const transfer=await read('2026-09-01','2026-10-31',[{...bank,classification:null},alias],[transaction,clearing]);
   assert.deepEqual(transfer.map(r=>[r.id,r.tax_transfer,r.tax_transfer_account]),[['statement',true,'Transfer Clearing']]);
   const part={...clearing,account_group:'Expense',account_type:'Expense',account_name:'Fixture A'};
+  const tied=await read('2026-09-01','2026-10-31',undefined,[transaction,part]);
+  assert.deepEqual(tied.map(r=>[r.id,r.source,r.category_key,r.tax_kind,r.tax_account]),
+    [['statement','feed','vendor_payment','one','Fixture A']]);
   const split=await read('2026-09-01','2026-10-31',undefined,[transaction,part,{...part,source_row:3,account_name:'Fixture B'}]);
   assert.deepEqual(split.map(r=>[r.source,r.hub_id,r.tax_kind,r.date]),[['wave','statement','split','2026-09-30']]);
   const reviewed=await read('2026-09-01','2026-10-31',[bank,{...alias,category_verified:true}],[]);

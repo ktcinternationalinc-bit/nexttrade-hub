@@ -349,6 +349,10 @@ export default function PortalTransactions(props) {
         setDetail(function (cur) { return cur && cur.line && cur.line.id === row.id ? Object.assign({}, cur, { line: upd(cur.line) }) : cur; });
         setSaved(j.unchanged ? 'This line already had ' + j.category + '. Nothing was changed.'
           : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed' + ((j.learned || []).some(function (x) { return x.state === 'created' || x.state === 'updated'; }) ? '; the pick taught a rule (see Rules).' : '; no rule was learned.') + billNote(j.ktc_bill) + (j.wave && j.wave.moved ? ' KTC’s tax record moved with it.' : ''));
+        if (!j.unchanged && row.tax_account && !(j.wave && j.wave.moved)) {
+          setSaved(function (msg) { return msg + ' KTC’s saved tax record still shows ' + row.tax_account + '. Check Income & expenses before relying on this change.'; });
+        }
+        if (row.tax_kind && j.wave && j.wave.moved) { quietReload(); }
         // v55.83-AHL — a transfer between own accounts asks which account the money went to or came from
         if (!j.unchanged && mayTransfers && (company === 'ktc' ? j.category_key === 'transfer' : (j.category_key === 'own_transfer' || j.category_key === 'card_payment'))) { setSidePick(row); }
         if (dr === detReq.current) { loadDetail(row.id, true); } // the same line is still open: read its fresh history
@@ -400,7 +404,7 @@ export default function PortalTransactions(props) {
       ['Check number', ln ? ln.check_number : null],
       ['Notes', ln ? ln.notes : null],
       ['From', company === 'ktc' ? (SOURCE_LABEL[row.source] || null) : null],
-      ['Tax record account', row.source === 'wave' ? (taxText(row) || null) : null],
+      ['Tax record account', taxText(row) || null],
       ['Category', row.category || (row.tax_transfer ? TRANSFER_TEXT + ' (tax record)' : NOT_CAT)],
       ['Picked by', sourceWords(row.category_by)],
       ['At the bank', row.pending ? 'Pending' : 'Posted'],
@@ -608,7 +612,7 @@ export default function PortalTransactions(props) {
       {res.wave && <div style={Object.assign({}, S.dim, { marginBottom: 2 })}>{'The list includes all selected dates you can access. Earlier entries come from the Wave ledger and later entries from the Hub. ' + plural(res.wave.wave_lines, 'Wave line', 'Wave lines') + ', ' + plural(res.wave.tied, 'matched to a Hub bank line', 'matched to Hub bank lines') + '. “Not in the tax record” means the Hub line has no matching Wave entry.'}</div>}
       <CategoryChangeBar change={lastChange} onUndo={canChange ? undoChange : null} onClose={function () { setLastChange(null); }} />
       {canChange && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={pickList} busy={bulkBusy} onApply={applyBulk} onClear={function () { setChecked({}); }}
-        note={res.wave && !res.wave.sync_on && selIds.some(function (k) { var r = rowById[k]; return r && r.source === 'wave'; }) ? 'Tax-record lines: only the Hub line changes here while the Hub ↔ tax record link is off — change one line at a time to move the tax record too.' : null} />}
+        note={res.wave && !res.wave.sync_on && selIds.some(function (k) { var r = rowById[k]; return r && (r.source === 'wave' || r.tax_kind); }) ? 'Bulk edits change the Hub category. The saved tax record stays unchanged while its link is off. Check Income & expenses after editing.' : null} />}
       {canChange && <div style={Object.assign({}, S.dim, { margin: '4px 0 6px' })}>Click a line to see it in full and to change its category. Or tick lines and apply one category to all of them. No rule is learned here.</div>}
       {!canChange && <div style={Object.assign({}, S.dim, { margin: '4px 0 6px' })}>Click a line to see it in full.</div>}
       {selRow && detailView(selRow)}
