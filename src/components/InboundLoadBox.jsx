@@ -35,7 +35,7 @@ export default function InboundLoadBox(p) {
       rows.push(['Warehouse receipt', '⚠ Receipt ' + loads[0].receipt_id + ' — not ready: ' + (loads[0].draft ? 'still a draft in the warehouse' : loads[0].complete === false ? 'not read completely by the Hub' : loads[0].rows === 0 ? 'nothing scanned in yet' : 'not finished'), '#92400e']);
     } else if (!ib.unavailable && refs.length) {
       var nf = flags.filter(function (f) { return f.code === 'shipment_inbound_load_not_found'; })[0];
-      if (nf && nf.missing === 'warehouse_has_none') { rows.push(['Warehouse receipt', '✕ The warehouse had no receipt for this number when last asked', '#991b1b']); }
+      if (nf && nf.missing === 'warehouse_has_none') { rows.push(['Warehouse receipt', '✕ The warehouse had no receipt with exactly this number when last asked', '#991b1b']); }
       else { rows.push(['Warehouse receipt', '⚠ Not read by the Hub yet — press the button to ask the warehouse', '#92400e']); }
     }
     rows.push(['Bond charged on the bill', ib.bonded_on_bill === true ? 'Yes' : ib.bonded_on_bill === false ? 'No' : 'No lines yet', bondOff ? '#991b1b' : '#0f172a']);
@@ -47,9 +47,10 @@ export default function InboundLoadBox(p) {
   return <div data-testid="inbound-load-box" className="mt-1 rounded-lg p-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#0f172a', fontSize: 12 }}>
     <div className="flex flex-wrap items-center gap-2">
       <strong style={{ color: '#0f172a', fontSize: 13 }}>Warehouse load (inbound trucking)</strong>
-      {p.canRun && p.onReference && <input value={p.reference || ''} onChange={function (e) { p.onReference(e.target.value); }} placeholder="Load number (from the bill)" aria-label="Load number" style={{ width: 190, padding: '3px 6px', border: '1px solid #94a3b8', borderRadius: 6, background: '#ffffff', color: '#0f172a', fontSize: 12 }} />}
+      {p.canRun && p.onReference && <input className="nt-light" value={p.reference || ''} onChange={function (e) { p.onReference(e.target.value); }} placeholder="Load number (from the bill)" aria-label="Load number" style={{ width: 190, padding: '3px 6px', border: '1px solid #94a3b8', borderRadius: 6, background: '#ffffff', color: '#0f172a', fontSize: 12 }} />}
       {p.canRun && <button type="button" disabled={!!p.busy} onClick={function () { p.onCheck(true); }} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8' }}>{ib ? '↻ Find the load again & compare' : '🔎 Find the load in the warehouse & compare'}</button>}
     </div>
+    {ib && ib.marked_outbound && <div style={{ marginTop: 6, color: '#92400e', fontSize: 12, fontWeight: 700 }}>This bill is marked Outbound, but the warehouse received this load. Pick Inbound in step 2.</div>}
     {ib && ib.assumed && <div style={{ marginTop: 6, color: '#92400e', fontSize: 12, fontWeight: 700 }}>Checked as an inbound truck: this vendor has usual inbound-load amounts under Price rules. Pick Trucking and Inbound in step 2.</div>}
     {!ib && <div style={{ marginTop: 6, color: '#475569', fontSize: 12 }}>Not checked yet.{p.canRun ? ' Press the button: the Hub asks the warehouse for the load number on the bill and compares the bill with what was received.' : ''}</div>}
     {ib && ib.not_set_up && <div style={{ marginTop: 6, color: '#92400e', fontSize: 12, fontWeight: 700 }}>The warehouse receipts are not set up in the Hub, so this bill was not compared with the warehouse.</div>}

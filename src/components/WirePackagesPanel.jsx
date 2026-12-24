@@ -179,6 +179,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   var sWc = useState('loading'); var wcState = sWc[0]; var setWcState = sWc[1]; // weights: loading | ok | na (not in the check / not switched on) | failed
   // v55.83-AJH — "Who paid the extra?" is asked here too: this window validates the same bill with the same server rules
   var s13 = useState({}); var xa = s13[0]; var setXa = s13[1];
+  var sSg = useState(''); var dirSuggest = sSg[0]; var setDirSuggest = sSg[1]; // Max 24 Dec — an inbound trucker's bill: Inbound is suggested, a person clicks it
   var agreedNow = agreedBody(ar); var agreedTotal = agreedNow ? Number(String(agreedNow.amount).replace(/[$,]/g, '')) : 0;
   var xtra = billExtra({ bill_type: btype, shipment_direction: dir, total_amount: agreedTotal > 0 ? agreedTotal : p.total, price_check: pc && pc.check });
   var xq = useExtraContext(post, open ? p.billId : null, !!xtra);
@@ -208,6 +209,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     runCheck().then(function (j) {
       if (!(j && j.ok)) { return; }
       if (!dir && j.default_direction) { setDir(j.default_direction); setSavedTxt('Pre-picked ' + j.default_direction + ' (this vendor’s bills are always ' + j.default_direction + ') — click the other to change'); } // RW
+      setDirSuggest(j.suggested_direction || '');
       var dr = j.validation_draft || {};
       if (dr.checks) { setCk({ matches_records: dr.checks.matches_records === true, goods_received: dr.checks.goods_received === true, charges_accurate: dr.checks.charges_accurate === true }); }
       if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); } if (dr.price_notes && typeof dr.price_notes === 'object') { setPn(dr.price_notes); } if (dr.issue_decisions && typeof dr.issue_decisions === 'object') { setDec(dr.issue_decisions); }
@@ -309,7 +311,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     </div>
     <div className="flex gap-1 my-1">
       {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = dir === o[0]; return <button key={o[0]} onClick={function () { setDir(o[0]); setErr(''); keep({ fields: { shipment_direction: o[0] } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
-      <span className="text-[10px] self-center" style={{ color: '#78350f' }}>(required)</span>
+      <span className="text-[10px] self-center" style={{ color: '#78350f' }}>{!dir && dirSuggest === 'inbound' ? '(required) Suggested: Inbound. Click it to confirm, or pick another.' : '(required)'}</span>
     </div>
     <VStepHead n={3} title="Your three checks" hint="tick each one only if you did it" done={!!all3} />
     {box('matches_records', 'Matches our records (PO / shipment / order)')}{box('goods_received', 'Goods or services were received')}{box('charges_accurate', 'Charges are accurate and legitimate')}

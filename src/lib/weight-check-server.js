@@ -83,8 +83,8 @@ export function billAllowed(b, floor) {
 var BILL_COLS = 'id, vendor_name, bill_number, bill_date, other_reference, release_number, warehouse_reference, bill_type, shipment_direction, record_status, wave_business_id, attachment_path, validation_status';
 
 // ---------------------------------------------------------------- the warehouse copy
-async function startRun(db, trigger, userId, source) {
-  var r = await db.from('wc_fetch_runs').insert({ trigger: trigger, triggered_by: userId || null, source: source || 'unknown' }).select('id').single();
+async function startRun(db, trigger, userId, source, asked) {
+  var r = await db.from('wc_fetch_runs').insert(Object.assign({ trigger: trigger, triggered_by: userId || null, source: source || 'unknown' }, asked ? { counts: { asked: asked } } : {})).select('id').single();
   if (r.error) { throw new Error(r.error.message); }
   return r.data.id;
 }
@@ -127,15 +127,17 @@ export async function storeAnswer(db, runId, ans) {
 }
 
 // Recheck: look up the receipts linked to these bills (by id — authoritative) and every bill reference (by reference).
-// Returns { ok, run_id, error, counts }. A failure keeps the earlier copy untouched.
-export async function recheckWarehouse(db, env, userId, trigger, bills, linkRows, fetchImpl) {
+// Returns { ok, run_id, error, counts, searches }. A failure keeps the earlier copy untouched.
+// asked (optional, inbound-bill-check only): the load numbers, kept on the run from its start, so a second look-up sees they are already asked
+export async function recheckWarehouse(db, env, userId, trigger, bills, linkRows, fetchImpl, asked) {
   var ids = {}; (linkRows || []).forEach(function (l) { ids[String(l.receipt_id)] = true; });
   var refs = {}; (bills || []).forEach(function (b) { billReferences(b).forEach(function (r) { refs[r.norm] = true; }); obsoleteRefs(b).forEach(function (r) { refs[r.norm] = true; }); }); // v55.83-AEN: + every long number of the reference (obsolete system)
   var idList = Object.keys(ids); var refList = Object.keys(refs);
   var probe = await fetchReceipts(env, { refs: [] }, fetchImpl); // checks the address / token set-up only (no request)
   var source = probe.source || 'unknown';
-  var runId = await startRun(db, trigger, userId, source);
+  var runId = await startRun(db, trigger, userId, source, asked);
   var counts = { asked_ids: idList.length, asked_refs: refList.length, stored_new_versions: 0, unchanged: 0, incomplete: 0, removed: 0, receipts: 0, obsolete_receipts: 0, obsolete_stored: 0, obsolete_not_sent: 0 };
+  if (asked) { counts.asked = asked; }
   var lookups = null; var generated = null; var site = null; var complete = true; var errors = [];
   var searches = [];
   try {
@@ -163,8 +165,9 @@ export async function recheckWarehouse(db, env, userId, trigger, bills, linkRows
       } else if (p.refs && p.refs.length) { counts.obsolete_not_sent++; }
     }
     var L_sc = chunks(searches, 200); for (var i_sc = 0; i_sc < L_sc.length; i_sc++) { var sc = L_sc[i_sc]; var si = await db.from('wc_ref_searches').insert(sc); if (si.error) { throw new Error(si.error.message); } }
+    if (asked) { counts.answered = asked.filter(function (n) { return searches.some(function (s) { return s.source === source && s.ref_norm === n; }); }); } // the numbers whose whole answer came back
     await finishRun(db, runId, { ok: true, complete: complete, site: site, feed_generated_at: generated, counts: counts, lookups: lookups });
-    return { ok: true, run_id: runId, complete: complete, counts: counts, source: source };
+    return { ok: true, run_id: runId, complete: complete, counts: counts, source: source, searches: searches };
   } catch (e) {
     errors.push((e && e.message) || 'unexpected error');
     await finishRun(db, runId, { ok: false, complete: false, error: errors.join(' · ').substring(0, 1000), counts: counts, site: site });

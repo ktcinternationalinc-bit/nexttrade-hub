@@ -4,6 +4,7 @@
 // Pure parsing/validation so the launch test exercises the real rules:
 // the model PROPOSES, this file DISCIPLINES — a field that can't be verified
 // comes back null and the human fills it; nothing is ever invented.
+import { directionForRelease, usualDirection } from './inbound-load-entry';
 
 export var BILL_EXTRACT_PROMPT = [
   'You are reading ONE supplier bill / vendor invoice for data entry.',
@@ -82,19 +83,17 @@ export function isOperationalBill(b) { return !!b && b.shipment_direction === 'o
 export function isPayrollAutoValidated(b) { return !!b && b.validation_status === 'validated' && !b.validated_by && /^Auto-validated: payroll \(rule\)/.test(String(b.validation_notes || '')); }
 export function isServiceOnlyBill(b) { return !!b && (b.shipment_direction === 'operational' || b.bill_type === 'other_services'); }
 // a release number on the bill = an OUTBOUND bill; no release = left blank for the validator (never guessed inbound)
-export function autoDirection(releaseNumber) {
-  var r = String(releaseNumber || '').trim();
-  return r.length >= 2 ? 'outbound' : null;
-}
+// (Max 24 Dec 2026: a warehouse load number is not a release, so it never makes a bill outbound by itself — inbound-load-entry.js)
+export function autoDirection(releaseNumber) { return directionForRelease(releaseNumber); }
 // what an import puts on the new bill row (+ where each value came from, shown to the validator)
 export function importSort(draft, vendorHistoryType, vendorDefaultDirection) {
   var d = draft || {};
   var out = { release_number: d.release_number || null, other_reference: d.other_reference || null, bill_type: null, bill_type_source: null, shipment_direction: null, direction_source: null };
   if (d.bill_type && BILL_TYPE_LABEL[d.bill_type]) { out.bill_type = d.bill_type; out.bill_type_source = 'read_from_bill'; }
   else if (vendorHistoryType && BILL_TYPE_LABEL[vendorHistoryType]) { out.bill_type = vendorHistoryType; out.bill_type_source = 'vendor_history'; }
-  var dir = autoDirection(out.release_number);
+  var dir = autoDirection(out.release_number); var usual = usualDirection(vendorDefaultDirection, out.release_number);
   if (dir) { out.shipment_direction = dir; out.direction_source = 'release_number'; }
-  else if (vendorDefaultDirection === 'inbound' || vendorDefaultDirection === 'outbound' || vendorDefaultDirection === 'operational') { out.shipment_direction = vendorDefaultDirection; out.direction_source = 'vendor_default'; } // RW — e.g. NexPac → inbound
+  else if (usual === 'inbound' || usual === 'outbound' || usual === 'operational') { out.shipment_direction = usual; out.direction_source = 'vendor_default'; } // RW — e.g. NexPac → inbound
   return out;
 }
 

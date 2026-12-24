@@ -1,7 +1,8 @@
 // v55.83-RQ — server side of bill lines, the commission split and the price check (rules in ./bill-lines.js).
 import { shapeLine, splitBill, priceCheck, commissionRuleFor } from './bill-lines';
 import { checkShippingBill, isShippingBill } from './shipping-bill-check';
-import { isInboundRateRule, checkInboundTruckingBill, inboundCheckScope, typeDiffersFlag, checkMonthlyFreightBill } from './inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
+import { isInboundRateRule, checkInboundLoad, inboundCheckScope, typeDiffersFlag, checkMonthlyFreightBill, billLoadReferences, goesOut, loadIsNumber } from './inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
+import { mayNameSaleRelease } from './inbound-load-entry';
 
 export async function loadCommissionRules(db) {
   try { var r = await db.from('bill_commission_rules').select('*'); return r.error ? [] : (r.data || []).filter(function (x) { return x.active !== false; }); } catch (e) { return []; }
@@ -46,6 +47,8 @@ function flagSig(flags) {
   return (flags || []).map(function (f) { return [f.code, f.line_no || 0, f.rule_id || '', Math.round((Number(f.expected) || 0) * 100000), Math.round((Number(f.actual) || 0) * 100000)].join(':'); }).sort().join('|');
 }
 
+// opts.askWarehouse (Max 24 Dec 2026): a person who manages bills is saving or opening this bill, so a load the Hub does not hold yet is
+// asked from the warehouse right then (inbound-bill-check checkInboundLoad). Never for a viewer, a batch or the validation itself.
 export async function runPriceCheck(db, billId, pre, opts) {
   var o = opts || {};
   var b = await db.from('vendor_bills').select('*').eq('id', billId).maybeSingle();
@@ -59,9 +62,23 @@ export async function runPriceCheck(db, billId, pre, opts) {
   // never line by line: it is left out here (no such rule = nothing changes)
   var pc = priceCheck(b.data, L.lines, rules.filter(function (r) { return !isInboundRateRule(r); }), cr);
   const reviewBill = { ...b.data, ...(o.shippingFields || {}) };
+  // Max 24 Dec 2026: the load number typed in the validation panel counts on every later check, not only on the one the button ran. A
+  // number sent with this check wins; else the typed one, also over an older number stored on the bill (a bill opened again).
+  var typedRef = b.data.validation_draft && typeof b.data.validation_draft === 'object' ? String(b.data.validation_draft.warehouse_reference || '').trim() : '';
+  var refSent = !!o.shippingFields && o.shippingFields.warehouse_reference != null;
+  const loadBill = typedRef && !refSent ? { ...reviewBill, warehouse_reference: typedRef } : reviewBill;
+  var inScope = inboundCheckScope(reviewBill, rules);
+  var noSaleRelease = ![reviewBill.release_number, reviewBill.other_reference, reviewBill.warehouse_reference, loadBill.warehouse_reference].some(mayNameSaleRelease);
+  async function checkAsInbound() {
+    return checkInboundLoad(db, inScope === 'inbound' ? loadBill : { ...loadBill, bill_type: 'trucking', shipment_direction: 'inbound' }, L.lines, rules, o.env || process.env,
+      { cache: pre && pre.inboundCache, ask: o.askWarehouse === true && b.data.validation_status !== 'validated' && b.data.record_status === 'active', actorId: o.actorId, fetchImpl: o.fetchImpl });
+  }
   let shipment = { flags: [], releases: [] };
   try {
     shipment = await checkShippingBill(db, reviewBill, L.lines);
+    // an inbound trucker's bill whose direction is not picked yet, with no sale release on it (in any spelling), no Warehouse order and no
+    // estimate: its number is a load, not a release, so of the outbound issues only "already billed" is kept
+    if (inScope === 'assumed' && noSaleRelease && !goesOut(shipment)) shipment = { flags: shipment.flags.filter(function (f) { return f.code === 'shipment_duplicate_bill'; }), releases: [] };
   } catch (error) {
     if (o.requireShipping) return { error: 'Shipping costs and the Warehouse order could not be checked. Try again before validating.' };
     shipment.flags = [{ code: 'shipment_check_unavailable', text: 'The Warehouse order and shipping estimate could not be checked. Run the shipping check again.', blocking: true }];
@@ -72,17 +89,16 @@ export async function runPriceCheck(db, billId, pre, opts) {
   // ('assumed'); that vendor's bill marked another type → an issue ('type_differs'); the NexPac monthly freight bill → its lines are
   // looked up on the other trucking bills ('monthly'). Anything else: no change.
   var inbound = null; var monthly = null;
-  var inScope = inboundCheckScope(reviewBill, rules);
   if (inScope === 'inbound' || inScope === 'assumed') {
-    var asInbound = inScope === 'assumed' ? { ...reviewBill, bill_type: 'trucking', shipment_direction: 'inbound' } : reviewBill;
     try {
-      inbound = await checkInboundTruckingBill(db, asInbound, L.lines, rules, o.env || process.env, pre && pre.inboundCache);
+      inbound = await checkAsInbound();
     } catch (eIn) {
       if (o.requireShipping) return { error: 'The warehouse receipts could not be read, so this inbound trucking bill could not be checked. Try again before validating.' };
       inbound = { unavailable: true, flags: [{ code: 'shipment_inbound_check_unavailable', text: 'The warehouse receipts could not be read, so the load, the bond and the amount of this inbound bill were not checked. Run the check again.', blocking: true }], notes: [], loads: [], comparisons: [], references: [] };
     }
     if (inScope === 'assumed') {
       inbound.assumed = true;
+      inbound.load_only = noSaleRelease && !goesOut(shipment); // nothing on the bill points to a truck going out: the screens then leave out “No Warehouse order found”
       inbound.notes = [{ code: 'INBOUND_ASSUMED', text: 'Type and direction are not picked yet. Checked as an inbound truck, because Price rules have the usual inbound-load amounts for ' + (reviewBill.vendor_name || 'this vendor') + '.' }].concat(inbound.notes || []);
     }
     // QA 20 Dec — one cause, one issue: line price issues that add up to exactly the difference from the usual amount already say it
@@ -96,7 +112,23 @@ export async function runPriceCheck(db, billId, pre, opts) {
     }
     shipment.flags = shipment.flags.concat(inbound.flags);
   } else if (inScope === 'type_differs') {
-    shipment.flags.push(typeDiffersFlag(reviewBill));
+    // Max 24 Dec 2026: marked Outbound with no sale release on it (in any spelling), no Warehouse order matched and no estimate found for
+    // it (either one proves a truck going OUT), and the warehouse RECEIVED the load it names (a finished receipt with something scanned in,
+    // never a draft) → one issue that says so, plus the inbound comparison; the outbound order issues are about goods going out, so only
+    // "already billed" is kept of them. An extra service billed apart (Other services: waiting time, storage) is never read this way.
+    // The load is not in the warehouse (or could not be read) → the outbound check stays exactly as it was.
+    var cameIn = null;
+    if (reviewBill.shipment_direction === 'outbound' && [null, 'trucking', 'shipping'].indexOf(reviewBill.bill_type || null) >= 0 && noSaleRelease && !goesOut(shipment) && billLoadReferences(loadBill).length) {
+      try { cameIn = await checkAsInbound(); } catch (eCi) { cameIn = null; }
+    }
+    // a number in Release # must itself be the received load: a receipt found by another number on the bill does not answer what the release is
+    var relNo = String(reviewBill.release_number || '').trim();
+    var received = ((cameIn && cameIn.loads) || []).filter(function (l) { return l.ready && (!relNo || loadIsNumber(l, relNo)); });
+    if (received.length) {
+      inbound = cameIn; inbound.marked_outbound = true;
+      shipment.flags = [typeDiffersFlag(reviewBill, received)].concat(inbound.flags, shipment.flags.filter(function (f) { return f.code === 'shipment_duplicate_bill' || f.code === 'shipment_check_unavailable'; }));
+      shipment.comparisons = []; shipment.orders = [];
+    } else { shipment.flags.push(typeDiffersFlag(reviewBill)); }
   } else if (inScope === 'monthly') {
     try { monthly = await checkMonthlyFreightBill(db, reviewBill, L.lines); } catch (eMo) { monthly = { monthly: true, flags: [], notes: [{ code: 'INBOUND_MONTHLY_UNAVAILABLE', text: 'The freight lines could not be compared with the trucking bills (billed twice). Run the check again.' }] }; }
     if (monthly) { shipment.flags = shipment.flags.concat(monthly.flags || []); }
@@ -116,7 +148,7 @@ export async function runPriceCheck(db, billId, pre, opts) {
   if (inbound) {
     stored.inbound = { build: inbound.build || null, references: inbound.references || [], load: inbound.load || null, loads: inbound.loads || [], bonded_on_bill: inbound.bonded_on_bill == null ? null : inbound.bonded_on_bill,
       comparisons: inbound.comparisons || [], notes: inbound.notes || [], checked: inbound.checked || 0, unavailable: inbound.unavailable === true,
-      vendor_bills: inbound.vendor_bills || [], not_set_up: inbound.not_set_up === true, assumed: inbound.assumed === true };
+      vendor_bills: inbound.vendor_bills || [], not_set_up: inbound.not_set_up === true, assumed: inbound.assumed === true, load_only: inbound.load_only === true, marked_outbound: inbound.marked_outbound === true };
   }
   if (monthly) { stored.inbound_monthly = { build: monthly.build || null, notes: monthly.notes || [], hits: monthly.hits || 0 }; pc.notes = pc.notes.concat(monthly.notes || []); }
   if (manualIssue) stored.shipping_issue = manualIssue;

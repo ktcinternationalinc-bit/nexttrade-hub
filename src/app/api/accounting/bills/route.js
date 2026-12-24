@@ -34,11 +34,12 @@ import { loadBillCredits } from '../../../../lib/vendor-credits-server'; // v55.
 import { forecastBuckets, tagRows, BUCKETS } from '../../../../lib/aging';
 import { readBillFromBase64, insertImportedBill, vendorBillType, findExactSameBill, exactDupMessage } from '../../../../lib/bill-extract-server';
 import { exactSameWords } from '../../../../lib/bill-dup-scan'; // v55.83-UQ
-import { importSort, BILL_TYPE_LABEL, BILL_DIRECTIONS } from '../../../../lib/bill-extract';
+import { importSort, autoDirection, BILL_TYPE_LABEL, BILL_DIRECTIONS } from '../../../../lib/bill-extract';
+import { usualDirection } from '../../../../lib/inbound-load-entry'; // Max 24 Dec
 import { autoValidatePayroll } from '../../../../lib/payroll-auto-validate-server'; // v55.83-AAD
 import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink-server'; // Max 5 Dec — link loads to freight lines by itself
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
-import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads, inboundCheckScope } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
+import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads, inboundCheckScope, suggestInbound, readLoadFromWarehouse } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
 import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
@@ -381,7 +382,7 @@ export async function POST(req) {
           if (!sl.ok) { return { warning: 'The bill was saved, but its lines were not: ' + sl.error + (sl.sql_missing ? ' — run sql/v55-83-RQ-bill-lines-price-rules.sql.' : '') }; }
           await audit(db, userId, 'bill_lines_saved', 'vendor_bill', billId, { lines: sl.lines.length, commission_vendor: sl.commission_rule ? sl.commission_rule.vendor_match : null });
         }
-        var pc = await runPriceCheck(db, billId);
+        var pc = await runPriceCheck(db, billId, null, { actorId: userId, askWarehouse: true }); // Max 24 Dec: an inbound load is found on saving
         return { check: pc && pc.check ? pc.check : null, checkSaved: !!(pc?.ok && !pc.unsaved) };
       } catch (eLS) { return { warning: 'The bill was saved; the lines / price check could not run (' + ((eLS && eLS.message) || 'error') + ').' }; }
     }
@@ -535,7 +536,8 @@ export async function POST(req) {
           rows.forEach(function (b) { if (needsFile(b)) { b.created_by = cbBy[b.id] || null; } });
         } catch (eCB) { enrichWarn.push('who entered the bills with no file could not be loaded'); }
       }
-      try { var ddCR = await loadCommissionRules(db); rows.forEach(function (b) { var dd = defaultDirectionFor(ddCR, b.vendor_name); if (dd) { b.default_direction = dd; } }); } catch (eDD) { /* RW */ }
+      try { var ddCR = await loadCommissionRules(db); rows.forEach(function (b) { var dd = usualDirection(defaultDirectionFor(ddCR, b.vendor_name), b.release_number); if (dd) { b.default_direction = dd; } }); } catch (eDD) { /* RW */ }
+      try { var sgPR = await loadPriceRules(db); rows.forEach(function (b) { var sg = !b.default_direction && suggestInbound(sgPR, b); if (sg) { b.suggested_direction = sg; } }); } catch (eSG) { /* a suggestion only */ } // Max 24 Dec: an inbound trucker's bill
       // v55.83-RZ — each bill's wire step: OPEN (on a wire being signed) → READY (both signatures) → SENT → PAID once the bank line is matched
       try {
         var wlRows = await fetchAll(function () { return db.from('wire_package_lines').select('*').eq('is_open', true); }); // v55.83-SB (bug review 7) — paged
@@ -731,8 +733,14 @@ export async function POST(req) {
         fields.bill_type = btB || null;
         if (Object.prototype.hasOwnProperty.call(bl, 'bill_type_source')) { fields.bill_type_source = btB ? (bl.bill_type_source === 'read_from_bill' || bl.bill_type_source === 'vendor_history' ? bl.bill_type_source : 'manual') : null; }
       }
-      if (fields.release_number && !String(bl.shipment_direction || '').trim() && !bl.id) { bl.shipment_direction = 'outbound'; fields.direction_source = 'release_number'; }
-      else if (!String(bl.shipment_direction || '').trim() && !bl.id) { var ddN = defaultDirectionFor(await loadCommissionRules(db), vendor); if (ddN) { bl.shipment_direction = ddN; bl.direction_source = 'vendor_default'; } } // RW — e.g. NexPac → inbound
+      // Max 24 Dec 2026: a warehouse load number in "Release #" is not a sale release, so it never makes the bill Outbound by itself. A
+      // browser tab opened before this version still sends that guess: it is dropped (a bill on file keeps the direction it has).
+      if (String(bl.shipment_direction || '').toLowerCase() === 'outbound' && bl.direction_source === 'release_number' && fields.release_number && !autoDirection(fields.release_number)) {
+        bl = Object.assign({}, bl); delete bl.direction_source;
+        if (bl.id) { delete bl.shipment_direction; } else { bl.shipment_direction = ''; }
+      }
+      if (autoDirection(fields.release_number) && !String(bl.shipment_direction || '').trim() && !bl.id) { bl.shipment_direction = 'outbound'; fields.direction_source = 'release_number'; }
+      else if (!String(bl.shipment_direction || '').trim() && !bl.id) { var ddN = usualDirection(defaultDirectionFor(await loadCommissionRules(db), vendor), fields.release_number); if (ddN) { bl.shipment_direction = ddN; bl.direction_source = 'vendor_default'; } } // RW — e.g. NexPac → inbound
       if (Object.prototype.hasOwnProperty.call(bl, 'shipment_direction')) {
         var dirB = String(bl.shipment_direction || '').toLowerCase();
         if (dirB && BILL_DIRECTIONS.indexOf(dirB) < 0) { return NextResponse.json({ error: 'Pick what the bill is for: inbound, outbound or operational.' }, { status: 400 }); }
@@ -1386,7 +1394,11 @@ export async function POST(req) {
         await audit(db, userId, 'bill_validation_progress_saved', 'vendor_bill', body.id, { bill_type: { from: vb2.data.bill_type || null, to: vType } }); // review #15
       }
       const shipmentValidation = vDir === 'outbound' && (vType === 'shipping' || vType === 'trucking');
-      const shippingFields = { bill_type: vType, shipment_direction: vDir, warehouse_reference: String(body.warehouse_reference || vb2.data.warehouse_reference || '').trim().slice(0, 120) };
+      // Max 24 Dec 2026: an inbound truck validated from the wire window (which sends no load number) keeps the number typed in Bills: it is
+      // checked with it and it is stored on the bill, so a second bill for the same load is seen as billed twice. Outbound: as before.
+      var vRefTyped = Object.prototype.hasOwnProperty.call(body, 'warehouse_reference') ? body.warehouse_reference : (isInboundTruckingBill({ ...vb2.data, bill_type: vType, shipment_direction: vDir }) && vb2.data.validation_draft && vb2.data.validation_draft.warehouse_reference);
+      vRefTyped = String(vRefTyped || '').trim().substring(0, 120);
+      const shippingFields = { bill_type: vType, shipment_direction: vDir, warehouse_reference: String(vRefTyped || vb2.data.warehouse_reference || '').trim().slice(0, 120) };
       // inbound trucking (Max 20 Dec): the warehouse check must run before validating, the same as the outbound check
       const inboundValidation = isInboundTruckingBill({ ...vb2.data, ...shippingFields });
       var vPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields, requireShipping: shipmentValidation || inboundValidation });
@@ -1433,7 +1445,7 @@ export async function POST(req) {
       if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution.substring(0, 4000); vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
       if (vDir !== vb2.data.shipment_direction) { vPatch.shipment_direction = vDir; vPatch.direction_source = 'validator'; }
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
-      if (String(body.warehouse_reference || '').trim()) { vPatch.warehouse_reference = String(body.warehouse_reference).trim().substring(0, 120); }
+      if (vRefTyped) { vPatch.warehouse_reference = vRefTyped; }
       if (String(body.attachment_path || '').trim()) { vPatch.validation_attachment_path = String(body.attachment_path).trim().substring(0, 300); }
       // v55.83-AJH (Max 24 Dec: "was this overcharge given to the customer, or did we eat this charge?") — a bill above its estimate is
       // validated only with that answer, given on the extra the person had on the screen (extra_cents). The answer is saved first: a bill is
@@ -1636,7 +1648,7 @@ export async function POST(req) {
         validation_status: 'pending',
         attachment_path: gUpErr ? null : gPath,
         created_by: userId,
-      }, gProv), gD); // v55.83-RP — type / release / direction sorted on import; WX — where the category came from
+      }, gProv), gD, { askWarehouse: true, actorId: userId }); // v55.83-RP — type / release / direction sorted on import; WX — where the category came from
       if (gIns.error) { return NextResponse.json({ ok: true, skipped: true, file: gName, reason: gIns.error.message }); }
       try { await db.from('vendor_bill_events').insert({ bill_id: gIns.data.id, kind: 'file_ingested', actor_id: userId, details: { file: gName, reader_flags: gRead.problems, duplicate_warning: gWarn, attachment_stored: !gUpErr, pages: gRead.pages || null, pages_need_review: gRead.needs_review === true, sorted: gIns.sorted || null, price_check: gIns.price_check || null, price_flags: gIns.price_flags || [] } }); } catch (eGE) {}
       await audit(db, userId, 'bill_imported_from_file', 'vendor_bill', gIns.data.id, { file: gName, duplicate_warning: gWarn }); // v55.83-QI
@@ -1650,7 +1662,7 @@ export async function POST(req) {
       // RV — refresh the check first (an older check has no organized columns; rules may have changed since)
       var blMgr = await assertPermission(db, userId, 'bills.manage', req);
       var blFresh = null;
-      try { blFresh = await runPriceCheck(db, body.id, null, { actorId: userId, readOnly: !(blMgr && blMgr.ok === true) }); } catch (eBP) { blFresh = null; } // review #14 — a viewer only reads
+      try { blFresh = await runPriceCheck(db, body.id, null, { actorId: userId, readOnly: !(blMgr && blMgr.ok === true), askWarehouse: !!(blMgr && blMgr.ok === true) }); } catch (eBP) { blFresh = null; } // review #14 — a viewer only reads
       var blB = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
       if (blB.error || !blB.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       var blL = await loadLines(db, body.id);
@@ -1658,7 +1670,7 @@ export async function POST(req) {
       var blCR = commissionRuleFor(await loadCommissionRules(db), blB.data.vendor_name);
       var blCheck = blFresh && blFresh.ok && blFresh.unsaved && (blB.data.validation_status !== 'validated' || !blB.data.price_check) ? blFresh.check : (blB.data.price_check || null); // RY — a bill validated before price checks existed shows today's check (not saved)
       return NextResponse.json({ ok: true, can_manage: !!(blMgr && blMgr.ok === true), lines: blL.lines, commission_rule: blCR, price_check: blCheck, price_check_status: blCheck ? blCheck.status : (blB.data.price_check_status || null),
-        price_resolved_note: blB.data.price_resolved_note || null, locked: blB.data.validation_status === 'validated', attachment_path: blB.data.attachment_path || null, validation_draft: blB.data.validation_draft || null, default_direction: defaultDirectionFor(await loadCommissionRules(db), blB.data.vendor_name) });
+        price_resolved_note: blB.data.price_resolved_note || null, locked: blB.data.validation_status === 'validated', attachment_path: blB.data.attachment_path || null, validation_draft: blB.data.validation_draft || null, default_direction: usualDirection(defaultDirectionFor(await loadCommissionRules(db), blB.data.vendor_name), blB.data.release_number), suggested_direction: suggestInbound(await loadPriceRules(db), blB.data) });
     }
     // v55.83-RU (Max, Nov 9 21:48: "please save entries when we validate even if we have not yet fully validated. such as just
     // entering the type or the direction") — the type and direction are saved on the bill at once (audited); the ticks and
@@ -1682,7 +1694,8 @@ export async function POST(req) {
         vpPatch.validation_draft = { checks: { matches_records: ckD.matches_records === true, goods_received: ckD.goods_received === true, charges_accurate: ckD.charges_accurate === true },
           notes: String(vpDr.notes || '').substring(0, 1000), price_resolution: String(vpDr.price_resolution || '').substring(0, 4000),
           price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]).substring(0, 1000); }); } return o; })(vpDr.price_notes), // v55.83-AEF
-          warehouse_reference: String(vpDr.warehouse_reference || '').substring(0, 120),
+          // Max 24 Dec 2026: the wire's “Validate now” window has no box for this number and sends none: the one typed in Bills is kept
+          warehouse_reference: String((Object.prototype.hasOwnProperty.call(vpDr, 'warehouse_reference') ? vpDr : vpB.data.validation_draft || {}).warehouse_reference || '').substring(0, 120),
           extra_answer: vpDr.extra_answer && typeof vpDr.extra_answer === 'object' ? { answer: String(vpDr.extra_answer.answer || '').substring(0, 10), amount: String(vpDr.extra_answer.amount || '').substring(0, 20), invoice_number: String(vpDr.extra_answer.invoice_number || '').substring(0, 40), note: String(vpDr.extra_answer.note || '').substring(0, 500) } : null, // v55.83-AJH
           by: userId, by_name: null, at: new Date().toISOString() };
         try { var vpU = await db.from('users').select('name').eq('id', userId).maybeSingle(); vpPatch.validation_draft.by_name = (vpU && vpU.data && vpU.data.name) || null; } catch (eVU) { /* name is a nicety */ }
@@ -1702,7 +1715,7 @@ export async function POST(req) {
       let progressPriceCheck;
       if (Object.keys(vpChanged).length) {
         await audit(db, userId, 'bill_validation_progress_saved', 'vendor_bill', body.id, vpChanged);
-        if (vpChanged.bill_type || vpChanged.shipment_direction) progressPriceCheck = await runPriceCheck(db, body.id);
+        if (vpChanged.bill_type || vpChanged.shipment_direction) progressPriceCheck = await runPriceCheck(db, body.id, null, { actorId: userId, askWarehouse: true });
       }
       return NextResponse.json({ ok: true, saved: Object.keys(vpChanged).concat(vpPatch.validation_draft ? ['draft'] : []), warning: vpWarn || undefined, price_check: progressPriceCheck?.check, resolution_cleared: progressPriceCheck?.resolution_cleared });
     }
@@ -1714,7 +1727,7 @@ export async function POST(req) {
       if (slW && slW.status === 'sent') { return NextResponse.json({ error: 'This bill is on wire ' + slW.label + ', which was already SENT — its lines cannot change now.' }, { status: 409 }); }
       var slR = await saveBillLines(db, slB.data, Array.isArray(body.lines) ? body.lines : [], 'manual', userId);
       if (!slR.ok) { return NextResponse.json({ error: slR.error + (slR.sql_missing ? ' — run sql/v55-83-RQ-bill-lines-price-rules.sql.' : '') }, { status: slR.status || 500 }); }
-      var slPC = await runPriceCheck(db, body.id, null, { actorId: userId });
+      var slPC = await runPriceCheck(db, body.id, null, { actorId: userId, askWarehouse: true });
       const priceCleared = body.work_feed?.task === 'bill_flags' && slB.data.price_check_status === 'flagged' &&
         !slB.data.price_resolved_at && slPC?.ok && !slPC.unsaved && slPC.check?.status === 'ok';
       await audit(db, userId, 'bill_lines_saved', 'vendor_bill', body.id, { lines: slR.lines.length, commission_vendor: slR.commission_rule ? slR.commission_rule.vendor_match : null },
@@ -1724,7 +1737,7 @@ export async function POST(req) {
     if (action === 'price_check') {
       const shippingIssue = String(body.shipping_issue || '').trim().slice(0, 500);
       if (body.shipping_issue != null && shippingIssue.length < 10) return NextResponse.json({ error: 'Describe the shipping issue in at least 10 characters.' }, { status: 400 });
-      const opts = { actorId: userId, shippingIssue };
+      const opts = { actorId: userId, shippingIssue, askWarehouse: true };
       if (body.warehouse_reference != null) opts.shippingFields = { warehouse_reference: String(body.warehouse_reference).trim().slice(0, 120) };
       var pcX = await runPriceCheck(db, body.id, null, opts);
       if (!pcX.ok) { return NextResponse.json({ error: pcX.error + (pcX.sql_missing ? ' — run sql/v55-83-RQ-bill-lines-price-rules.sql.' : '') }, { status: 400 }); }
@@ -1762,7 +1775,7 @@ export async function POST(req) {
       var icStored = inboundCheckScope(icB.data, await loadPriceRules(db));
       var icSaved = (icStored === 'inbound' || icStored === 'assumed') && icB.data.validation_status !== 'validated';
       var icShip = icStored === 'assumed' ? (icFields.warehouse_reference != null ? { warehouse_reference: icFields.warehouse_reference } : {}) : icFields;
-      var icPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields: icShip, readOnly: !icSaved });
+      var icPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields: icShip, readOnly: !icSaved, askWarehouse: true }); // never a second question: what the button just asked counts for the rest rule (readLoadFromWarehouse), also when nobody answered
       if (!icPC.ok) { return NextResponse.json({ error: icPC.error || 'The check could not run.', look_up: icLook }, { status: 400 }); }
       return NextResponse.json({ ok: true, price_check: icPC.check, inbound: (icPC.check && icPC.check.inbound) || null, look_up: icLook, saved: !icPC.unsaved, resolution_cleared: icPC.resolution_cleared === true });
     }
@@ -1896,14 +1909,24 @@ export async function POST(req) {
       var mRec = null;
       // code review 20 Dec: receipt details only for people who validate bills (Bills: Manage) or see the Warehouse check
       var mRecOk = await assertPermission(db, userId, 'bills.manage', req);
+      var mCanAsk = !!(mRecOk && mRecOk.ok === true); var mAsked = null;
       if (!mRecOk || mRecOk.ok !== true) { mRecOk = await assertPermission(db, userId, 'bills.weight_check.view', req); }
       if (mRecOk && mRecOk.ok === true) {
-        try { mRec = await findInboundReceipts(db, process.env, refQ); } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
+        try {
+          mRec = await findInboundReceipts(db, process.env, refQ);
+          // Max 24 Dec 2026: the Hub holds only the receipts somebody asked for, so "not in the Hub" is not "not in the warehouse". For a
+          // bill that is not outbound, the warehouse is asked for this one number right then (once a minute per number at most).
+          var mDir = String(body.direction || '').toLowerCase();
+          if (mCanAsk && mDir !== 'outbound' && mDir !== 'operational' && !mRec.error && !mRec.receipts.some(function (r) { return r.ready; })) {
+            mAsked = await readLoadFromWarehouse(db, process.env, { other_reference: refQ }, { actorId: userId, againMs: 60000 });
+            if (mAsked.read) { mRec = await findInboundReceipts(db, process.env, refQ); }
+          }
+        } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
       }
       return NextResponse.json({ ok: true,
         warehouse_orders: (mOrders.data || []),
         shipments: (mShip.error ? [] : (mShip.data || [])),
-        receipts: (mRec && mRec.receipts) || [], receipts_searched: (mRec && mRec.searched) || null, receipts_copy_updated: (mRec && mRec.copy_updated) || null, receipts_error: (mRec && mRec.error) || null,
+        receipts: (mRec && mRec.receipts) || [], receipts_searched: (mRec && mRec.searched) || null, receipts_copy_updated: (mRec && mRec.copy_updated) || null, receipts_error: (mRec && mRec.error) || null, receipts_asked: mAsked,
         found: ((mOrders.data || []).length + (mShip.error ? 0 : (mShip.data || []).length) + ((mRec && mRec.receipts) || []).length) > 0 });
     }
 

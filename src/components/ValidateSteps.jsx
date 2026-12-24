@@ -36,6 +36,8 @@ export function VStepHead(p) {
 
 // What the Hub compared: the Warehouse order it found and each estimate against the billed amount, as one small table.
 export function ShipmentCompareTable(p) {
+  // Max 24 Dec 2026: an inbound load has no Warehouse order, so it is not told that none was found
+  if (p.check && p.check.inbound && (p.check.inbound.load_only || p.check.inbound.marked_outbound)) { return null; }
   var pc = p.check || {};
   var orders = pc.shipment_orders || []; var rows = pc.shipment_comparisons || [];
   var m = pc.shipment_match || {};

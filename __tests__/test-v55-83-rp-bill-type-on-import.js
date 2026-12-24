@@ -64,7 +64,7 @@ console.log('RP — bill type + direction on import; both required to validate')
   var hist = await XS.vendorBillType(db, 'atlantic ocean lines');
   var none = await XS.vendorBillType(db, 'Mixed Co');
   check('2a: type unreadable → this vendor\'s VALIDATED bills decide it only if they all agree; otherwise blank', hist === 'shipping' && none === null, { hist: hist, none: none });
-  var s1 = X.importSort({ bill_type: 'supplier', release_number: 'R-1' }, 'shipping');
+  var s1 = X.importSort({ bill_type: 'supplier', release_number: '1002-1' }, 'shipping'); // Max 24 Dec 2026: only a sale release (100x-…) picks Outbound; it was 'R-1'
   var s2 = X.importSort({ bill_type: null, release_number: null }, 'shipping');
   var s3 = X.importSort({ bill_type: null, release_number: null }, null);
   check('2b: read from the bill wins; vendor history is the fallback; each value says where it came from; nothing known = blank',
@@ -86,12 +86,12 @@ console.log('RP — bill type + direction on import; both required to validate')
   check('3c: 📷 Import (read, then a person checks the form) gets the same sorting back', ex.ok && ex.sorted && ex.sorted.bill_type === 'bonded_brokerage' && ex.sorted.bill_type_source === 'read_from_bill' && ex.sorted.shipment_direction === null, ex);
   // the other import doors use the same insert
   check('3d: email inbound + email scanner + bulk import all insert through the same sorter', ['src/app/api/accounting/bills/inbound/route.js', 'src/app/api/accounting/bills/email-scan/route.js'].every(function (f) { var t = R(f); return t.indexOf('await insertImportedBill(db, {') > 0 && t.indexOf("}, d); // v55.83-RP") > 0; }) &&
-    R('src/app/api/accounting/bills/route.js').indexOf('var gIns = await insertImportedBill(db, Object.assign({') > 0 && R('src/app/api/accounting/bills/route.js').indexOf('}, gProv), gD); // v55.83-RP') > 0); // superseded (v55.83-WX): the row also carries where its category came from
+    R('src/app/api/accounting/bills/route.js').indexOf('var gIns = await insertImportedBill(db, Object.assign({') > 0 && R('src/app/api/accounting/bills/route.js').indexOf('}, gProv), gD, { askWarehouse: true, actorId: userId }); // v55.83-RP') > 0); // superseded (v55.83-WX): the row also carries where its category came from
   // SQL not run yet → the bill is still created
   var tries = [];
   var fakeDb = { from: function () { return { select: function () { return this; }, ilike: function () { return this; }, eq: function () { return this; }, limit: function () { return Promise.resolve({ data: [] }); },
     insert: function (row) { tries.push(row); return { select: function () { return { maybeSingle: function () { return Promise.resolve(('bill_type' in row) ? { error: { message: 'column "bill_type" does not exist' } } : { data: { id: 'new' }, error: null }); } }; } }; } }; } };
-  var fb = await XS.insertImportedBill(fakeDb, { vendor_name: 'Z' }, { vendor_name: 'Z', release_number: 'R-9', bill_type: 'supplier' });
+  var fb = await XS.insertImportedBill(fakeDb, { vendor_name: 'Z' }, { vendor_name: 'Z', release_number: '1002-9', bill_type: 'supplier' });
   check('3e: before the RP SQL is run, an import still creates the bill (without the new columns) — never lost', fb.data && fb.data.id === 'new' && fb.sql_missing === true && tries.length === 2 && tries[1].shipment_direction === 'outbound', { fb: fb, n: tries.length });
   // ── 4. typed by hand: a release # = outbound
   var sb = await call(bills, 'u1', { action: 'save_bill', bill: { vendor_name: 'Hand Typed', bill_number: 'H-1', bill_date: '2026-11-01', total_amount: 10, release_number: '1003-321' } });
@@ -119,7 +119,7 @@ console.log('RP — bill type + direction on import; both required to validate')
   check('6b: 📷 Import fills type / release / reference / direction and says plainly what it found or left blank',
     BT.indexOf("bill_type: (j.sorted && j.sorted.bill_type) || ''") > 0 && BT.indexOf('Type: could not tell from the bill — left blank, it is picked at validation.') > 0 && BT.indexOf('Direction: no release # on the bill — left blank, it is marked at validation.') > 0);
   check('6c: the bill form has the type; typing a release # ticks Outbound when nothing is ticked; the list shows the type (or "type?")',
-    BT.indexOf('<option value="">type of bill…</option>') > 0 && BT.indexOf("{ shipment_direction: 'outbound', direction_source: 'release_number' }") > 0 && BT.indexOf('>type?</span>') > 0);
+    BT.indexOf('<option value="">type of bill…</option>') > 0 && BT.indexOf('directionWhileTyping(editing, rv)') > 0 /* superseded (Max 24 Dec 2026): a sale release still ticks Outbound, a warehouse load number does not — see test-inbound-load-found.js */ && X.autoDirection('1003-900') === 'outbound' && X.autoDirection('70100001') === null && BT.indexOf('>type?</span>') > 0);
   check('6d: validating from the wire screen asks the type too; the wire and the quick view show it',
     U.indexOf("shipment_direction: dir, bill_type: btype, price_resolution: res") > 0 /* superseded (RV, review #3) */ && U.indexOf("'pick the TYPE of bill'") > 0 && R('src/components/WireQuickView.jsx').indexOf("BILL_TYPE_LABEL[b.bill_type] || '—'") > 0);
   // ── 7. SQL

@@ -51,6 +51,7 @@ import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQue
 import { ExtraAnswersList } from './ExtraChargesReport';
 import cardStyles from './BillCard.module.css';
 import { billExtra, afterCheck, centsText, needsFile, vendorKey } from '../lib/bill-extra';
+import { directionWhileTyping, nothingFoundWords } from '../lib/inbound-load-entry'; // Max 24 Dec — a warehouse load number never picks Outbound by itself
 import { billShipmentDirection } from '../lib/bill-shipment-details';
 
 const SHIPMENT_COLUMN_COUNT = 3;
@@ -445,7 +446,7 @@ export default function BillsTab(props) {
           if (!j.draft.category && j.suggested_category_conflict) { notes2.push('🏷 No category pre-filled: ' + j.suggested_category_conflict + ' — pick it by hand.'); } // v55.83-WX
           var srt = j.sorted || {};
           notes2.push(srt.bill_type ? 'Type: ' + BILL_TYPE_LABEL[srt.bill_type] + ' (' + SRC_WORDS[srt.bill_type_source] + ').' : 'Type: could not tell from the bill — left blank, it is picked at validation.');
-          notes2.push(srt.shipment_direction ? 'Direction: Outbound ➡ (release ' + srt.release_number + ' is on the bill).' : 'Direction: no release # on the bill — left blank, it is marked at validation.');
+          notes2.push(srt.shipment_direction && srt.direction_source === 'vendor_default' ? 'Direction: ' + BILL_DIRECTION_LABEL[srt.shipment_direction] + ' (the usual one for this vendor).' : srt.shipment_direction ? 'Direction: Outbound ➡ (release ' + srt.release_number + ' is on the bill).' : srt.release_number ? 'Direction: ' + srt.release_number + ' is not a sale release (100x-…) — left blank, it is marked at validation.' : 'Direction: no release # on the bill — left blank, it is marked at validation.');
           setImportNotes(notes2);
           setEditing({
             vendor_name: j.draft.vendor_name || '', bill_number: j.draft.bill_number || '',
@@ -705,7 +706,7 @@ export default function BillsTab(props) {
     return <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: c[0], color: c[1] }}>{st}</span>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
-  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, extra_answer: (dr.extra_answer && typeof dr.extra_answer === 'object') ? dr.extra_answer : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
+  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, extra_answer: (dr.extra_answer && typeof dr.extra_answer === 'object') ? dr.extra_answer : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, dirSuggest: b.shipment_direction ? '' : (b.suggested_direction || ''), btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
   // v55.83-AET (Max 8 Dec: "this is what I should look at initially when I open it") — on open, the bill's stored check is read
   // (bill_lines, read only); only when a shipping-type bill has never been compared with the Warehouse order does it run that compare
   // once (the same as pressing the button). The issues and the Warehouse order are then the first thing in the panel.
@@ -717,7 +718,7 @@ export default function BillsTab(props) {
       var pc = j && j.ok ? j.price_check : null;
       var compared = !!(pc && ((pc.shipment_orders || []).length || (pc.shipment_comparisons || []).length));
       if (pc && pc.status) { applyValidationPriceCheck(b.id, { price_check: pc }); }
-      if (compared || !shipType || !canManage || b.validation_status === 'validated') { return null; }
+      if (compared || !shipType || !canManage || b.validation_status === 'validated' || (pc && pc.inbound)) { return null; } // an inbound truck was just compared with the warehouse
       var wref = (b.validation_draft && b.validation_draft.warehouse_reference) || undefined;
       return api({ action: 'price_check', id: b.id, warehouse_reference: wref }).then(function (r) { if (r && r.ok && r.price_check) { applyValidationPriceCheck(b.id, r); } });
     }).catch(function () { /* the panel still works; the compare button is there */ }).finally(function () { mark(false); });
@@ -767,7 +768,7 @@ export default function BillsTab(props) {
     }
   }
   // Inbound trucking (Max 20 Dec): find the load in the warehouse (asks the warehouse for the bill's load number first) and compare
-  async function checkValidationInbound(lookUp) {
+  async function checkValidationInbound(lookUp, quiet) { // quiet = a found load is already said by the caller
     const billId = validating.bill.id;
     const reference = String(validating.warehouse_reference || '').trim();
     setBusy(true);
@@ -779,8 +780,8 @@ export default function BillsTab(props) {
       if (result.saved) { applyValidationPriceCheck(billId, result); }
       else { setValidating(current => current?.bill.id === billId ? { ...current, err: '', flags: (result.price_check?.flags || []).length ? result.price_check.flags : null, bill: { ...current.bill, price_check: result.price_check } } : current); }
       const look = result.look_up;
-      if (look && look.ok === false) toast.error('The warehouse could not be asked (' + (look.error || 'error') + ') — the check used the Hub’s copy of the warehouse receipts.');
-      else if (result.inbound?.load) toast.success('Load found in the warehouse: receipt ' + result.inbound.load.receipt_id + (result.inbound.load.received ? ', received ' + result.inbound.load.received : '') + '.');
+      if (look && look.ok === false && !result.inbound?.load) toast.error('The warehouse could not be asked (' + (look.error || 'error') + ') — the check used the Hub’s copy of the warehouse receipts.');
+      else if (result.inbound?.load) { if (!quiet) toast.success('Load found in the warehouse: receipt ' + result.inbound.load.receipt_id + (result.inbound.load.received ? ', received ' + result.inbound.load.received : '') + '.'); }
       else {
         const first = (result.price_check?.flags || []).find(f => /^shipment_inbound_(no_reference|load_not_found|not_received|load_several|check_unavailable)$/.test(f.code || ''));
         toast.error(first ? issuePlainTitle(first) + ' — see the issue below.' : (result.inbound?.not_set_up ? 'The warehouse receipts are not set up in the Hub.' : 'No single finished warehouse receipt was found — see the issues below.'));
@@ -1168,7 +1169,7 @@ export default function BillsTab(props) {
               style={onD ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{d0[1]}</button>;
           })}
         </span>
-        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, (!editing.shipment_direction && rv.trim().length >= 2) ? { shipment_direction: 'outbound', direction_source: 'release_number' } : {})); }} />
+        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>
@@ -1317,7 +1318,7 @@ export default function BillsTab(props) {
       })()}
       <div style={{ fontSize: 11, color: '#475569', margin: '0 0 4px' }}>Everything you enter is saved as you go. Confirm a check only if you really did it — your name and the time are kept on the audit trail.</div>
       <VStepHead n={1} title="Look at what the Hub found" hint="the Warehouse order, the estimates, and each issue — answer every issue right under it" done={!validating.checking && (!vIssueOpen || vIssueMissing.length === 0)} />
-      {validating.checking && <div data-testid="validate-checking" style={{ fontSize: 12, color: '#475569', margin: '4px 0' }}>Checking this bill against the Warehouse order…</div>}
+      {validating.checking && <div data-testid="validate-checking" style={{ fontSize: 12, color: '#475569', margin: '4px 0' }}>{validating.dir === 'inbound' ? 'Looking for the load in the warehouse…' : 'Checking this bill against the Warehouse order…'}</div>}
       {!vIssueOpen && !validating.checking && !(validating.bill.price_check && ((validating.bill.price_check.shipment_orders || []).length || (validating.bill.price_check.shipment_comparisons || []).length)) && <div style={{ fontSize: 12, color: '#065f46', fontWeight: 700, margin: '4px 0' }}>✓ The Hub found no issue on this bill.</div>}
       {((['shipping', 'trucking', 'other_services', 'bonded_brokerage'].includes(validating.btype) && !['inbound', 'operational'].includes(validating.dir)) || (validating.bill.price_check?.shipment_orders || []).length > 0 || (validating.bill.price_check?.shipment_comparisons || []).length > 0) && <div className="mt-1 rounded-lg p-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#0f172a', fontSize: 12 }}>
         <div className="flex flex-wrap items-center gap-2">
@@ -1381,8 +1382,9 @@ export default function BillsTab(props) {
       {/* v55.83-RO (Max 20:54: "we need to know whether a bill is for inbound or outbound and it should be marked during validation") */}
       <div className="flex gap-2 items-center mb-2 flex-wrap">
         <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', minWidth: 96 }}>This bill is for:</span>
-        {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = validating.dir === o[0]; return <button key={o[0]} onClick={function () { setV({ dir: o[0] }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (validating.dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
+        {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = validating.dir === o[0]; var sg = !validating.dir && validating.dirSuggest === o[0]; return <button key={o[0]} onClick={function () { setV({ dir: o[0] }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#1d4ed8' : sg ? '#dbeafe' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: sg ? '2px dashed #1d4ed8' : '1px solid ' + (on ? '#1d4ed8' : (validating.dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
         <span style={{ fontSize: 11, color: '#64748b' }}>{'(required' + (validating.dirDefault ? ' — pre-picked: ' + validating.bill.vendor_name + ' bills are always ' + validating.dir + ' — click the other one to change it' : (validating.bill.shipment_direction && SRC_WORDS[validating.bill.direction_source] ? ' — pre-picked: ' + SRC_WORDS[validating.bill.direction_source] : '')) + ' — inbound needs a reference #, outbound a release # before it is wired)'}</span>
+        {!validating.dir && validating.dirSuggest && <div style={{ flexBasis: '100%' }}><div data-testid="direction-suggested" style={{ maxWidth: 'min(640px, 80vw)', overflowWrap: 'anywhere', fontSize: 12, fontWeight: 800, color: '#1e3a8a' }}>{'Suggested: ' + (validating.dirSuggest === 'inbound' ? 'Inbound' : validating.dirSuggest) + '. Click it to confirm, or pick another.'}</div></div>}
       </div>
       <VStepHead n={3} title="Your three checks" hint="tick each one only if you did it" done={!!((validating.checks || {}).matches_records && (validating.checks || {}).goods_received && (validating.checks || {}).charges_accurate)} />
       <div style={{ marginBottom: 6 }}>
@@ -1393,23 +1395,30 @@ export default function BillsTab(props) {
       </div>
       <div className="flex gap-2 items-center mt-2 flex-wrap">
         <input className={inp} style={{ width: 170 }} placeholder="Warehouse ref (optional)" value={validating.warehouse_reference || ''} onChange={function (e) { setV({ warehouse_reference: e.target.value }); }} />
-        <button onClick={function () {
+        <button disabled={busy} onClick={function () {
           var refv = String(validating.warehouse_reference || '').trim();
           if (refv.length < 2) { toast.error('Type a reference first.'); return; }
-          api({ action: 'match_reference', reference: refv }).then(function (j) {
+          var forBill = validating.bill.id;
+          var showMatch = function (m) { setValidating(function (v0) { return v0 && v0.bill.id === forBill ? Object.assign({}, v0, { system_match: m }) : v0; }); };
+          showMatch({ reference: refv, asking: true }); setBusy(true);
+          api({ action: 'match_reference', reference: refv, direction: validating.dir || undefined }).finally(function () { setBusy(false); }).then(function (j) {
             if (j && j.ok) {
               var hits = (j.warehouse_orders || []).map(function (o) { return 'order ' + o.release_number + ' (' + (o.customer_name || '?') + ', ' + (o.order_date || '?') + ')'; })
                 .concat((j.shipments || []).map(function (sh) { return 'shipment ' + sh.shipment_ref + ' (' + (sh.supplier_name || '?') + (sh.received_date ? ', received ' + sh.received_date : ', ' + (sh.status || '')) + ')'; }));
               // Max 20 Dec — an inbound load: the warehouse receipt (supplier, date received, bonded, what was scanned in); first for an inbound bill
               var recHits = (j.receipts || []).map(function (r) { return 'warehouse receipt ' + r.receipt_id + ' (' + [r.reference, r.supplier, r.received ? 'received ' + r.received : '', r.bonded === true ? 'bonded' : r.bonded === false ? 'not bonded' : '', r.rows ? r.rows + ' lines scanned in' : r.items ? r.items + ' items' : '', r.ready ? '' : 'not finished'].filter(Boolean).join(', ') + ')'; });
               hits = validating.dir === 'inbound' ? recHits.concat(hits) : validating.dir === 'outbound' ? hits : hits.concat(recHits); // an outbound bill: orders and shipments only (code review 20 Dec)
-              setValidating(Object.assign({}, validating, { system_match: { reference: refv, found: hits.length > 0, hits: hits.slice(0, 5), copy_updated: j.receipts_copy_updated || null } }));
-              if (hits.length) { toast.success('System match: ' + hits[0] + (hits.length > 1 ? ' (+' + (hits.length - 1) + ' more)' : '')); } else { toast.error('No warehouse record matches "' + refv + '".'); }
-            } else { toast.error((j && j.error) || 'Lookup failed.'); }
-          });
-        }} className="px-2 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>
-        {validating.system_match && <span className="text-[11px] font-bold" style={{ color: validating.system_match.found ? '#065f46' : '#7f1d1d' }}>
-          {validating.system_match.found ? '✓ ' + validating.system_match.hits[0] : '✕ no system match' + (validating.dir === 'inbound' ? ' — not in the Hub’s copy of the warehouse receipts' + (validating.system_match.copy_updated ? ' (last updated ' + String(validating.system_match.copy_updated).substring(0, 10) + ')' : '') + (validating.btype === 'trucking' ? '; press “Find the load in the warehouse” in step 1 to ask the warehouse' : '') : '')}</span>}
+              var none = hits.length ? '' : nothingFoundWords(refv, j, validating.dir);
+              showMatch({ reference: refv, found: hits.length > 0, hits: hits.slice(0, 5), none: none });
+              if (hits.length) { toast.success('System match: ' + hits[0] + (hits.length > 1 ? ' (+' + (hits.length - 1) + ' more)' : '')); } else { toast.error(none); }
+              // an inbound truck: the box in step 1 and the issues follow what was just found (Max 24 Dec)
+              if (recHits.length && (validating.dir || validating.dirSuggest) === 'inbound' && validating.btype === 'trucking' && !isNexpac(validating.bill.vendor_name)) { checkValidationInbound(false, true); }
+            } else { showMatch(null); toast.error((j && j.error) || 'Lookup failed.'); }
+          }).catch(function () { showMatch(null); toast.error('Lookup failed.'); });
+        }} className="px-2 py-1 rounded-lg text-[11px] font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>
+        {/* on its own line and never wider than the screen: it used to be cut off at the edge (Max 24 Dec) */}
+        {validating.system_match && <div style={{ flexBasis: '100%' }}><div data-testid="warehouse-ref-answer" className="text-[12px] font-bold" style={{ maxWidth: 'min(640px, 80vw)', whiteSpace: 'normal', overflowWrap: 'anywhere', color: validating.system_match.asking ? '#475569' : validating.system_match.found ? '#065f46' : '#7f1d1d' }}>
+          {validating.system_match.asking ? 'Asking the warehouse…' : validating.system_match.found ? '✓ ' + validating.system_match.hits[0] : '✕ ' + validating.system_match.none}</div></div>}
       </div>
       <VStepHead n={4} title="Mark validated" hint="when steps 1–3 are done" done={false} />
       {agreedLabel(validating.bill) && <div className="mt-2 text-[12px] font-bold" style={{ color: '#115e59' }}>💲 {agreedLabel(validating.bill)}{validating.bill.agreed_reduction_contact ? ' — ' + validating.bill.agreed_reduction_contact : ''}</div>}
@@ -1535,7 +1544,7 @@ export default function BillsTab(props) {
               style={onD ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{d0[1]}</button>;
           })}
         </span>
-        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, (!editing.shipment_direction && rv.trim().length >= 2) ? { shipment_direction: 'outbound', direction_source: 'release_number' } : {})); }} />
+        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>

@@ -11,6 +11,8 @@
 // (isNexpac: that bill validates as before; its lines are only used for "billed twice"). The check READS what the Hub holds — the
 // stored warehouse receipts (wc_receipt_versions, wc_links, wc_ref_searches), the price rules and the other bills — and writes nothing.
 // lookUpInboundLoads (a person's click) asks the warehouse for the bill's load numbers through the Warehouse check's own look-up.
+// Max 24 Dec 2026 (two reports: loads that WERE in the warehouse came back as "not found", because the Hub only holds the receipts
+// somebody asked for): when the Hub does not hold the load, checkInboundLoad asks the warehouse for it by itself and compares again.
 //
 // Rules (each reuses an existing Hub rule):
 //  • The load number of the bill: the Warehouse ref typed while validating, the bill's reference, or its header number — never a
@@ -36,6 +38,7 @@ import { descriptionNamesReference } from './inbound-bill-work-feed-server';
 import { receiptsFeedConfig } from './weight-check-feed-server';
 import { latestVersions, recheckWarehouse } from './weight-check-server';
 import { fetchAllRows } from './profitability-load-server';
+import { saleReleaseOf, mayNameSaleRelease } from './inbound-load-entry';
 
 export var INBOUND_CHECK_BUILD = 'inbound-bill-check-v1';
 export var INBOUND_MIN_REFERENCE = 6;
@@ -60,12 +63,6 @@ function quoted(s) { return '“' + String(s).substring(0, 160) + '”'; }
 // only to see whether a load is billed twice)
 export function isInboundTruckingBill(bill) {
   return !!bill && bill.bill_type === 'trucking' && bill.shipment_direction === 'inbound' && !isNexpac(bill.vendor_name);
-}
-
-// "REF 1002-123", "Release 1001-456" → the sale release behind the label, else ''
-function saleReleaseOf(raw) {
-  var bare = text(raw).replace(/^(no\.?|number|ref\.?|reference|release|rel\.?|#)\s*[:#.]?\s*/i, '');
-  return /^100\d\s*-\s*\d/.test(bare) ? bare : '';
 }
 
 // the bill's load numbers, in the order a person would trust them: typed in validation, the bill reference, the header number
@@ -130,6 +127,11 @@ export function receiptSummary(r) {
     draft: TRUE_V.indexOf(r.is_draf) >= 0, complete: r.read_complete === true, ready: receiptReady(r),
   };
 }
+// true = this receipt is the load that the number names (the same rule as the Check warehouse button)
+export function loadIsNumber(load, raw) {
+  var own = text(load && load.reference); var n = text(raw);
+  return !!own && !!n && (descriptionNamesReference(own, n, INBOUND_MIN_REFERENCE) || descriptionNamesReference(n, own, INBOUND_MIN_REFERENCE));
+}
 function receiptWords(s) {
   return 'receipt ' + s.receipt_id + (s.reference ? ' (' + s.reference + ')' : '') + (s.supplier ? ', ' + s.supplier : '') + (s.received ? ', received ' + s.received : '') +
     (s.bonded === true ? ', bonded' : s.bonded === false ? ', not bonded' : '') +
@@ -168,6 +170,21 @@ export function inboundRates(rules, bill) {
   return best;
 }
 export function hasInboundRates(rules, bill) { var r = inboundRates(rules, bill); return !!(r.bonded || r.not_bonded); }
+// the direction the validation panel SUGGESTS for a bill with none: Inbound for a trucker with usual inbound-load amounts, unless one of
+// the bill's numbers may be a sale release (any spelling), the last check matched a Warehouse order or an estimate, or the bill is marked
+// another type. A suggestion only: nothing is picked or saved until a person clicks it.
+export function suggestInbound(rules, bill) {
+  if (!bill || bill.shipment_direction || (bill.bill_type && bill.bill_type !== 'trucking') || isNexpac(bill.vendor_name)) { return null; }
+  if ([bill.release_number, bill.other_reference, bill.warehouse_reference, (bill.validation_draft || {}).warehouse_reference].some(mayNameSaleRelease) || goesOut(bill.price_check)) { return null; }
+  return hasInboundRates(rules, bill) ? 'inbound' : null;
+}
+// a check that proves a truck going OUT: a Warehouse order was matched (also one that only the container or the invoice number points to),
+// or an estimate was found for it. c = a stored check or a fresh one
+export function goesOut(c) {
+  var x = c || {};
+  return [x.orders, x.shipment_orders, x.comparisons, x.shipment_comparisons].some(function (l) { return Array.isArray(l) && l.length > 0; }) || !!(x.estimate || x.shipment_estimate) ||
+    (Array.isArray(x.flags) && x.flags.some(function (f) { return f && f.code === 'shipment_order_conflict'; }));
+}
 
 // Which check a bill gets (QA 20 Dec: bills outside the check were skipped silently):
 //  'inbound'      trucking + inbound (not the NexPac monthly bill) — the warehouse check
@@ -186,9 +203,15 @@ export function inboundCheckScope(bill, rules) {
   return 'type_differs';
 }
 var TYPE_WORDS = { trucking: 'Trucking', shipping: 'Shipping', bonded_brokerage: 'Bonded / brokerage', supplier: 'Supplier', other_services: 'Other services' };
-export function typeDiffersFlag(bill) {
+// received = the warehouse receipts (receiptSummary) that name the load number of a bill marked Outbound: then the warehouse itself says
+// the goods came IN, and the issue says that instead of asking about a Warehouse order (Max 24 Dec 2026)
+export function typeDiffersFlag(bill, received) {
   var t = bill.bill_type || null; var d = bill.shipment_direction || null;
   var marked = [t ? (TYPE_WORDS[t] || t) : null, d ? d.charAt(0).toUpperCase() + d.slice(1) : null].filter(Boolean).join(' · ');
+  if (received && received.length) {
+    return flag('type_differs', 'This bill is marked ' + marked + ', but its load came IN to the warehouse: ' + received.map(receiptWords).join('; ') + '. Pick ' + (t === 'trucking' ? '' : 'Trucking and ') + 'Inbound in step 2. If the truck really took goods out to a customer, say why and put the sale release (100x-…) on the bill.',
+      { rule_id: (t || 'none') + ':' + (d || 'none') + ':' + received.map(function (r) { return r.receipt_id; }).join(',') });
+  }
   return flag('type_differs', 'Price rules have the usual inbound-load amounts for ' + (text(bill.vendor_name) || 'this vendor') + ', so its bills are inbound trucking, but this bill is marked ' + (marked || 'differently') + '. If it is an inbound truck, pick Trucking and Inbound in step 2 so the warehouse check runs; if not, say why.',
     { rule_id: (t || 'none') + ':' + (d || 'none') });
 }
@@ -260,7 +283,7 @@ export function compareInboundBill(bill, lines, ctx) {
       .sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); })[0];
     var none = !!asked && Number(asked.found) === 0;
     flags.push(flag('load_not_found', none
-      ? 'The warehouse had no receipt for load ' + refWords + ' when the Hub last asked (' + text(asked.at).substring(0, 10) + '). Check the number on the bill and on the warehouse Scan In screen; if the number was wrong, type the right one in “Load number” (step 1) and press the button again.'
+      ? 'The warehouse had no receipt with exactly this number (' + refWords + ') when the Hub last asked (' + text(asked.at).substring(0, 10) + '). Check the number on the bill and on the warehouse Scan In screen; if the number was wrong, type the right one in “Load number” (step 1) and press the button again.'
       : 'The Hub has not read load ' + refWords + ' from the warehouse yet' + (c.copyUpdated ? ' (its copy of the warehouse receipts was last updated ' + text(c.copyUpdated).substring(0, 10) + ')' : '') + '. Press “Find the load in the warehouse & compare” in the warehouse load box (step 1) to ask the warehouse. If it is still not found, look it up on the warehouse Scan In screen and say what you found: received or not, bonded or not.',
       { rule_id: refs.map(function (r) { return r.norm; }).join(',') + ':' + (none ? 'warehouse_has_none' : 'not_read_yet'), missing: none ? 'warehouse_has_none' : 'not_read_yet' }));
   } else if (!ready.length) {
@@ -488,15 +511,97 @@ export async function findInboundReceipts(db, env, reference) {
 
 // ── a person's click: ask the warehouse for this bill's load numbers (the Warehouse check's own look-up — recheckWarehouse stores
 // what comes back in the Hub's copy and records the search). Reads the warehouse only; changes nothing there.
-export async function lookUpInboundLoads(db, env, userId, bill, fetchImpl) {
+export async function lookUpInboundLoads(db, env, userId, bill, fetchImpl, trigger) {
   var refs = billLoadReferences(bill);
   if (!refs.length) { return { ok: false, asked: [], error: 'The bill names no load number to look up. Type it in “Warehouse ref” first.' }; }
   var cfg = receiptsFeedConfig(env || process.env);
   if (!cfg || !cfg.source) { return { ok: false, asked: refs.map(function (r) { return r.raw; }), error: 'The warehouse receipts are not set up in the Hub.' }; }
-  var links = await fetchAllRows(function () { return db.from('wc_links').select('bill_id, receipt_id, source, state, at').eq('source', cfg.source).eq('bill_id', bill.id).eq('state', 'confirmed').order('id'); });
+  var links = bill.id ? await fetchAllRows(function () { return db.from('wc_links').select('bill_id, receipt_id, source, state, at').eq('source', cfg.source).eq('bill_id', bill.id).eq('state', 'confirmed').order('id'); }) : [];
   var asks = refs.map(function (r) { return { id: bill.id, vendor_name: bill.vendor_name, bill_number: bill.bill_number, other_reference: r.raw }; });
-  var rr = await recheckWarehouse(db, env || process.env, userId, 'recheck', asks, links, fetchImpl);
-  return { ok: rr.ok === true, asked: refs.map(function (r) { return r.raw; }), error: rr.ok ? null : (rr.error || 'The warehouse could not be read.'), run_id: rr.run_id || null, counts: rr.counts || null };
+  var rr = await recheckWarehouse(db, env || process.env, userId, trigger || 'recheck', asks, links, fetchImpl, refs.map(function (r) { return r.norm; }));
+  // complete = the whole answer came back for every one of these numbers (only then a search is recorded)
+  var whole = refs.every(function (r) { return (rr.searches || []).some(function (s) { return s.source === cfg.source && s.ref_norm === r.norm; }); });
+  return { ok: rr.ok === true, complete: rr.ok === true && whole, asked: refs.map(function (r) { return r.raw; }), error: rr.ok ? null : (rr.error || 'The warehouse could not be read.'), run_id: rr.run_id || null, counts: rr.counts || null };
+}
+
+// ── the Hub asks by itself (Max 24 Dec 2026) ────────────────────────────────────────────────────────────────────────────────────
+// The same narrow look-up as the button (this bill's own load numbers, read only), so nobody has to press anything for a load that IS in
+// the warehouse. Kept light on the warehouse: a number asked in the last 10 minutes is not asked again (also when its answer was not
+// complete, or is still on its way: every such look-up writes down its numbers when it starts), nothing is asked for 2 minutes after the
+// warehouse did not answer, and it waits 8 seconds at most. It never throws: the check then uses what the Hub holds.
+export var AUTO_ASK_AGAIN_MS = 10 * 60000;
+export var AUTO_ASK_PAUSE_MS = 2 * 60000;
+export var AUTO_ASK_WAIT_MS = 8000;
+// the whole answer (its body too) must arrive within the time, not only its first line
+export function fetchWithin(ms, fetchImpl) {
+  return async function (url, init) {
+    var ctl = new AbortController(); var timer = setTimeout(function () { ctl.abort(); }, ms);
+    var late = new Promise(function (ok, no) { ctl.signal.addEventListener('abort', function () { no(new Error('no answer in time')); }); });
+    late.catch(function () { /* only read through the races below */ });
+    try {
+      var res = await Promise.race([(fetchImpl || fetch)(url, Object.assign({}, init, { signal: ctl.signal })), late]);
+      var body = res.ok ? await Promise.race([res.json(), late]) : null;
+      return { ok: res.ok, status: res.status, json: async function () { return body; } };
+    } finally { clearTimeout(timer); }
+  };
+}
+var askingNow = {}; // look-ups running on this server: the same number asked twice at the same moment shares one question
+// → { read: true, at, complete } the warehouse answered just now · { read: false, why: 'no_number' | 'not_set_up' | 'asked_recently' | 'asking_now' | 'no_answer', at, complete }
+export async function readLoadFromWarehouse(db, env, bill, opts) {
+  var o = opts || {};
+  try {
+    var e = env || process.env; var cfg = receiptsFeedConfig(e);
+    if (!cfg || !cfg.source) { return { read: false, why: 'not_set_up' }; }
+    var refs = billLoadReferences(bill).filter(function (r) { return r.norm.length >= INBOUND_MIN_REFERENCE && /\d/.test(r.norm); });
+    if (!refs.length) { return { read: false, why: 'no_number' }; }
+    var plain = refs.map(function (r) { return r.norm; }).filter(function (n) { return /^[A-Z0-9]+$/.test(n); });
+    var again = o.againMs == null ? AUTO_ASK_AGAIN_MS : o.againMs; var now = Date.now();
+    var isoAgo = function (ms) { return new Date(now - ms).toISOString(); }; var within = function (at, ms) { return Date.parse(at) >= now - ms; };
+    var searches = plain.length ? await db.from('wc_ref_searches').select('ref_norm, at').eq('source', cfg.source).in('ref_norm', plain).gte('at', isoAgo(again)).order('at', { ascending: false }) : null;
+    var done = (searches && !searches.error && searches.data) || [];
+    var runs = await db.from('wc_fetch_runs').select('id, started_at, finished_at, ok, counts').gte('started_at', isoAgo(Math.max(again, AUTO_ASK_PAUSE_MS))).order('started_at', { ascending: false }).limit(500);
+    var rows = ((runs && !runs.error && runs.data) || []).filter(function (x) { return x.counts && Array.isArray(x.counts.asked); }); // a bill's own look-ups, by itself or by the button
+    var state = function (n) { // what is already known of this number: { why, at, complete } or null = not asked lately
+      var s = done.filter(function (x) { return x.ref_norm === n; })[0];
+      if (s) { return { why: 'asked_recently', at: s.at, complete: true }; }
+      var r = rows.filter(function (x) { return x.ok !== false && within(x.started_at, again) && x.counts.asked.indexOf(n) >= 0; })[0];
+      return r ? { why: r.finished_at || !within(r.started_at, 60000) ? 'asked_recently' : 'asking_now', at: r.started_at, complete: (r.counts.answered || []).indexOf(n) >= 0 } : null;
+    };
+    var left = refs.filter(function (r) { return !state(r.norm); });
+    if (!left.length) {
+      var all = refs.map(function (r) { return state(r.norm); }); var open = all.filter(function (x) { return !x.complete; });
+      return Object.assign({ read: false }, open.filter(function (x) { return x.why === 'asking_now'; })[0] || open[0] || all[0]);
+    }
+    var bad = rows.filter(function (x) { return x.ok === false && within(x.started_at, AUTO_ASK_PAUSE_MS); })[0];
+    if (bad) { return { read: false, why: 'no_answer', at: bad.started_at }; }
+    var key = cfg.source + ' ' + left.map(function (r) { return r.norm; }).sort().join(' ');
+    if (!askingNow[key]) {
+      askingNow[key] = lookUpInboundLoads(db, e, o.actorId || null, { id: bill.id || null, vendor_name: bill.vendor_name, bill_number: bill.bill_number, warehouse_reference: left[0].raw, other_reference: left[1] && left[1].raw, release_number: left[2] && left[2].raw }, fetchWithin(o.waitMs || AUTO_ASK_WAIT_MS, o.fetchImpl), 'bill_open')
+        .finally(function () { delete askingNow[key]; });
+    }
+    var got = await askingNow[key];
+    return got.ok ? { read: true, at: new Date().toISOString(), complete: got.complete === true } : { read: false, why: 'no_answer', at: new Date().toISOString() };
+  } catch (eAsk) { return { read: false, why: 'no_answer', at: new Date().toISOString() }; }
+}
+// the Hub does not hold a finished receipt for the bill's load number
+export function loadNotHeld(check) {
+  return !!check && !check.not_set_up && (check.flags || []).some(function (f) { return f && (f.code === INBOUND_FLAG_PREFIX + 'load_not_found' || f.code === INBOUND_FLAG_PREFIX + 'not_received'); });
+}
+// the check; and when the Hub does not hold the load yet, the warehouse is asked once and the bill is compared again.
+// opts: { ask, actorId, cache, fetchImpl } — ask = a person who manages bills is saving or opening this one bill (never a batch or a viewer)
+export async function checkInboundLoad(db, bill, lines, rules, env, opts) {
+  var o = opts || {};
+  var first = await checkInboundTruckingBill(db, bill, lines, rules, env, o.cache);
+  if (o.ask !== true || !loadNotHeld(first)) { return first; }
+  var asked = await readLoadFromWarehouse(db, env, bill, { actorId: o.actorId, fetchImpl: o.fetchImpl });
+  if (asked.read) {
+    if (o.cache) { delete o.cache.keyRows; }
+    first = await checkInboundTruckingBill(db, bill, lines, rules, env, o.cache);
+    if (!asked.complete && loadNotHeld(first)) { first.notes.push({ code: 'INBOUND_WAREHOUSE_NOT_COMPLETE', text: 'The answer of the warehouse was not complete just now, so it is not known whether the load is there. Press the button in a minute to try again.' }); }
+    return first;
+  }
+  if (asked.why === 'no_answer') { first.notes.push({ code: 'INBOUND_WAREHOUSE_NO_ANSWER', text: 'The warehouse did not answer just now, so the bill was compared with what the Hub had already read. Press the button in a minute to try again.' }); }
+  return first;
 }
 
 // ── server: read what the Hub holds, then compare. Throws when the receipts cannot be read (the caller says "check unavailable"). ──

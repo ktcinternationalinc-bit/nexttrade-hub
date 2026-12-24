@@ -14,16 +14,10 @@ function ok(name, cond) {
 }
 console.log('PC — bill import');
 
-// ── 1. FUNCTIONAL: the real parser (eval the actual module)
-var src = R('src/lib/bill-extract.js');
-var names = [];
-var cjs = src
-  .replace(/export var ([a-zA-Z0-9_]+)/g, function (m, n) { names.push(n); return 'var ' + n; })
-  .replace(/export function ([a-zA-Z0-9_]+)/g, function (m, n) { names.push(n); return 'function ' + n; });
-cjs += '\n;module.exports = {' + names.map(function (n) { return n + ': ' + n; }).join(',') + '};';
-/* eslint-disable no-new-func */
-var mod = { exports: {} };
-new Function('module', 'exports', cjs)(mod, mod.exports);
+// ── 1. FUNCTIONAL: the real parser (the actual module, loaded the way every other test loads it; since 24 Dec 2026 it imports the
+//    small sale-release / load-number rule from inbound-load-entry.js)
+require('sucrase/register');
+var mod = { exports: require('../src/lib/bill-extract.js') };
 var parse = mod.exports.parseBillExtraction;
 
 var good = parse('```json\n{"vendor_name":" ACME Freight LLC ","bill_number":"INV-882","bill_date":"2026-11-02","due_date":"2026-12-02","total_amount":"1,234.56","currency":"USD","category":"Freight","notes":"ocean freight"}\n```');

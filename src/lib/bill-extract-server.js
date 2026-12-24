@@ -45,7 +45,9 @@ export async function findExactSameBill(db, row) {
 // v55.83-RP — every import door (📷 Import, bulk file import, email inbound, email scanner) inserts through here:
 // type + release + reference + direction ride on the new bill; if the RP SQL is not run yet the bill is still created
 // without the new columns (and the RL ones), never lost.
-export async function insertImportedBill(db, row, draft) {
+// opts.askWarehouse (Max 24 Dec 2026) = a signed-in person imports this file: an inbound truck's load is asked from the warehouse right then.
+// Never from the two e-mail doors: nobody is waiting there, and their time is short. The load is then asked when the bill is opened.
+export async function insertImportedBill(db, row, draft, opts) {
   // v55.83-UQ — the exact same bill already on file → not inserted; every caller reports it as skipped with this reason
   var same = null;
   try { same = await findExactSameBill(db, row); } catch (eS) { return { data: null, error: { code: 'HUB_DUP_CHECK_FAILED', message: (eS && eS.message) || 'Could not check for the same bill — nothing was added.' } }; }
@@ -75,7 +77,7 @@ export async function insertImportedBill(db, row, draft) {
           } else { last.lines_saved = 0; }
           // v55.83-RU (Max 21:49: "the price check should always check based on the rules when importing") — EVERY import,
           // lines read or not (a whole-bill rule still applies); what is off travels back word for word
-          var pc = await runPriceCheck(db, last.data.id);
+          var pc = await runPriceCheck(db, last.data.id, null, { askWarehouse: !!opts && opts.askWarehouse === true, actorId: opts && opts.actorId });
           last.price_check = pc && pc.check ? pc.check.status : null;
           last.price_flags = pc && pc.check ? pc.check.flags.map(function (f) { return f.text; }) : [];
         } catch (eL) { last.lines_saved = last.lines_saved || 0; }
