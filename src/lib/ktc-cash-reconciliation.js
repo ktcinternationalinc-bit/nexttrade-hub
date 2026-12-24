@@ -41,8 +41,8 @@ function sameCompanyWires(lines) {
   return paired;
 }
 
-export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, protectedIds = new Set()) {
-  const protectedBank = new Set();
+export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, protectedIds = new Set(), isBankPayroll) {
+  const protectedBank = new Set(), protectedArchive = new Set();
   const removed = new Set(), skip = new Set(), buckets = new Map();
   const pairs = new Map(), reserved = new Set();
   const copies = pncStatementCopies(lines, id => mask({account_id:id}, accounts));
@@ -73,10 +73,12 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, 
     if (wires.has(b) || b.transfer_group_id || ['transfer','intercompany_transfer'].includes(b.classification)) skip.add(b);
     if (b.bank_source === 'American Express' || !m || (b.iso_currency && b.iso_currency !== 'USD')) continue;
     const options = buckets.get([m, minor(b)].join('/')) || [];
+    const payroll = options.length && isBankPayroll?.(b);
     for (const a of options) {
       const diff = Math.abs(stamp(a) - stamp(b));
       if (diff > 4 || !Number.isFinite(diff)) continue;
       if (protectedIds.has(txn(a))) protectedBank.add(b);
+      if (payroll) protectedArchive.add(txn(a));
       if (!pairs.has(diff)) pairs.set(diff, []);
       pairs.get(diff).push([a,b]);
     }
@@ -109,7 +111,7 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, 
     }
   }
   return {
-    archive: archive.filter(a => !removed.has(txn(a))),
+    archive: archive.filter(a => !removed.has(txn(a))).map(a => protectedArchive.has(txn(a)) ? { ...a, bankPayroll:true } : a),
     bank: lines.filter(b => !skip.has(b)).map(b => protectedBank.has(b) ? { ...b, waveRestricted:true } : b),
     matched: matched.size, wires: wires.size / 2
   };

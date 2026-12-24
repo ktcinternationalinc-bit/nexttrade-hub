@@ -2,7 +2,7 @@ import { KTC_WAVE_LAST_DAY } from './tax-pack-reports';
 import { bankAccounts, bankLines, waveLines } from './tax-pack-server';
 import { waveLinesFollow } from './hub-follow-server';
 import { combineKtcSources } from './ktc-cash-reconciliation';
-import { archiveCash, bankCash, cashSummary, hasWaveSettlements, waveDocumentIndex } from './ktc-cash';
+import { archiveCash, bankCash, bankPayrollCheck, cashSummary, hasWaveSettlements, waveDocumentIndex } from './ktc-cash';
 
 export const directCash = (company, basis, segment) =>
   company === 'ktc' && basis === 'cash' && segment.to >= '2025-01-01';
@@ -120,7 +120,8 @@ async function load(db, who, s) {
     }
   }
   // The feed holds approved choices. A read must never promote a suggestion to a saved category.
-  const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll, KTC_WAVE_LAST_DAY, protectedIds);
+  const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll,
+    KTC_WAVE_LAST_DAY, protectedIds, who.payroll ? null : bankPayrollCheck(accounts, categories.data));
   return { documents, held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
     archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
     categories: categories.data, hidden: eligible.filter(l => inRange(l,s)).length - visible.length };
@@ -156,7 +157,10 @@ export async function cashSegment(db, who, s, out, range) {
   const summary = cashSummary(rows, s.source);
   const t = a.totals;
   const net = t.collected - t.reversed;
-  const note = s.source === 'wave_ktc' && (t.invoiced || net)
+  // Unpaid invoices and excluded card payments can carry payroll even
+  // without a corresponding cash row. Omit monetary evidence in that case.
+  const showAmounts = who.payroll || (!a.sensitiveEvidence && !rows.some(r => r.payroll));
+  const note = showAmounts && s.source === 'wave_ktc' && (t.invoiced || net)
     ? 'Invoices issued ' + money(t.invoiced) + '. Payments received ' + money(t.collected) +
       ' less returns and reversals ' + money(t.reversed) + ' = ' + money(net) +
       ' net received on invoices. Cash less invoiced is ' + money(net - t.invoiced) + ' for comparison only.'
@@ -165,6 +169,6 @@ export async function cashSegment(db, who, s, out, range) {
   s.label = label;
   s.status = rows.length ? 'available' : 'empty';
   s.evidence = label + '. ' + b.copies + ' repeated Amex entries excluded. ' +
-    (t.payments ? money(t.payments) + ' in Amex payments excluded from expenses. ' : '') + note;
+    (showAmounts && t.payments ? money(t.payments) + ' in Amex payments excluded from expenses. ' : '') + note;
   return { rows, archive, summary, note };
 }

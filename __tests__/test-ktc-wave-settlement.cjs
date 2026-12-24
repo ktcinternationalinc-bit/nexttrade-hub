@@ -6,7 +6,7 @@ process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'test';
 global.fetch = async () => { throw Error('Offline'); };
 require('sucrase/register');
-const { archiveCash, cashDetails, cashSummary, RECEIPTS } = require('../src/lib/ktc-cash');
+const { archiveCash, bankCash, cashDetails, cashSummary, RECEIPTS } = require('../src/lib/ktc-cash');
 const { combineKtcSources } = require('../src/lib/ktc-cash-reconciliation');
 const { mergePnl } = require('../src/lib/tax-pack-reports');
 const { mergeIncomeExpenses } = require('../src/lib/portal-income-expenses');
@@ -125,4 +125,68 @@ test('actual KTC cash route checks before summaries, monthly views, detail, down
   assert.equal((await report('profit_loss')).status,403);
   who.payroll=true;assert.equal((await report('profit_loss')).body.data.net_minor,-6789);
   failLookup=true;assert.equal((await report('profit_loss')).status,503);
+});
+test('payroll named only on the vendor or customer protects a generic settlement',async()=>{
+  who.payroll=false; failLookup=false; bank=[];
+  for(const [type,doc,value] of [[AP,{...bill,vendor:'Payroll Services'},6789],
+    [AR,{...invoice,customer:'Payroll Services'},-6789]]) {
+    ledger=[...issued('doc',type,doc,[[type===AP?'Expense':'Income','General',value]]),
+      ...payment('paid',type,doc,value)];
+    for(const key of ['profit_loss','ie_categories','pnl_months','drill','ie_lines']) {
+      const res=await report(key,{account:'General'});
+      assert.equal(res.status,403);
+      assert.doesNotMatch(JSON.stringify(res.body),/6789|67\.89|Payroll Services/);
+    }
+  }
+});
+test('generic bank labels cannot override payroll descriptions, merchants or category keys',async()=>{
+  ledger=[]; who.payroll=false; failLookup=false;
+  const base={id:'abc',account_id:'q',date:from,posted_date:from,bank_source:'PNC',direction:'out',amount_abs:67.89,
+    wave_business_id:US_WAVE_BUSINESS_ID,category_verified:true,classification:'general',iso_currency:'USD',pending:false};
+  for(const detail of [{name:'PAYROLL EXPENSE'},{merchant_name:'Wages Provider'},{classification:'staff_payroll_tax'}]){
+    bank=[{...base,...detail}];
+    assert.equal((await report('profit_loss')).status,403);
+    for(const key of ['drill','ie_lines']) {
+      const res=await report(key,{account:detail.classification?'Uncategorized Expense':'General'});
+      assert.ok([200,403].includes(res.status));
+      assert.doesNotMatch(JSON.stringify(res.body),/6789|67\.89|PAYROLL EXPENSE|Wages Provider/);
+    }
+  }
+  const split=bankCash([{...base,parts:[{category:'general',minor:6788},{category:'payroll_tax',minor:1}]}],
+    {labels:{q:'Test'},cards:{},payroll:{}},[{key:'general',label:'General',kind:'expense'}]);
+  assert.equal(split.rows.length,2); assert.ok(split.rows.every(r=>r.payroll));
+  assert.equal(cashDetails({...split,archive:[]},'wave_ktc',()=>true,who).rows.length,0);
+  who.payroll=true;
+  assert.equal((await report('profit_loss')).body.data.net_minor,-6789);
+});
+test('a retained Wave journal inherits payroll from the bank copy it replaces',async()=>{
+  who.payroll=false; failLookup=false;
+  ledger=[...issued('doc',AP,bill,[['Expense','General',6789]]),...paid];
+  bank=[{id:'abc',account_id:'q',date:from,posted_date:from,bank_source:'PNC',direction:'out',amount_abs:67.89,
+    wave_business_id:US_WAVE_BUSINESS_ID,category_verified:false,name:'PAYROLL',classification:'general',iso_currency:'USD',pending:false}];
+  for(const key of ['profit_loss','ie_categories','pnl_months','drill','ie_lines']) {
+    const res=await report(key,{account:'General'});
+    assert.equal(res.status,403);
+    assert.doesNotMatch(JSON.stringify(res.body),/6789|67\.89|Vendor A/);
+  }
+  assert.ok(ledger.every(l=>!l.bankPayroll));
+  who.payroll=true;
+  assert.equal((await report('profit_loss')).body.data.net_minor,-6789);
+});
+test('source notes withhold amounts on noncash payroll and excluded payroll card payments',async()=>{
+  bank=[]; failLookup=false;
+  ledger=[...issued('doc',AR,{...invoice,customer:'Payroll Services'},[['Income','General',-6789]])
+    .map(l=>({...l,posted_date:from})),
+    line('excluded','Expense','General',3456,{description:'AMERICAN EXPRESS ACH PMT',vendor:'Payroll Services'})];
+  for(const key of ['profit_loss','drill','ie_lines']) {
+    who.payroll=false;
+    const restricted=await report(key,{account:'General'});
+    assert.equal(restricted.status,200);
+    assert.doesNotMatch(JSON.stringify(restricted.body),/6789|67\.89|3456|34\.56|Payroll Services/);
+    who.payroll=true;
+    const allowed=await report(key,{account:'General'});
+    assert.equal(allowed.status,200);
+    assert.match(JSON.stringify(allowed.body),/67\.89/);
+    assert.match(JSON.stringify(allowed.body),/34\.56/);
+  }
 });

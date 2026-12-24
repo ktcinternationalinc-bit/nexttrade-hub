@@ -17,8 +17,11 @@ const dc = l => Number(l.debit_minor || 0) - Number(l.credit_minor || 0);
 
 const isMoney = l => ['Cash and Bank', 'Credit Card', 'Money in Transit'].includes(l.account_type) ||
   /\bWave Payments\b/i.test(l.other_accounts || '');
-const isPayroll = l => ['Payroll Expense','Due For Payroll'].includes(l.account_type) ||
-  [l.account_name,l.other_accounts,l.description,l.line_description,l.memo].some(v => PAYROLL_RE.test(v || ''));
+// KTC category keys can use underscores. A generic saved category must not
+// undo the payroll signal on a counterparty, a split, or the bank reference.
+const payrollText = value => !!value && PAYROLL_RE.test(String(value).replace(/_/g, ' '));
+const isPayroll = l => l.bankPayroll === true || ['Payroll Expense','Due For Payroll'].includes(l.account_type) ||
+  [l.account_name,l.other_accounts,l.description,l.line_description,l.memo,l.vendor,l.customer].some(payrollText);
 const clean = v => String(v ?? '').trim().toLowerCase();
 function documentKey(l) {
   if (l.hub_follow || (l.account_type !== AP && l.account_type !== AR)) return null;
@@ -106,10 +109,14 @@ function settlement(l, documents, sensitive) {
 // Leave direct sales, their refunds, fees and the accountant's other P&L entries intact.
 export function archiveCash(lines, documents = waveDocumentIndex(lines)) {
   const journals = new Map(), sensitive = new Set();
+  let sensitiveEvidence = false;
   for (const l of lines) {
     const id = txn(l);
+    if (isPayroll(l)) {
+      sensitiveEvidence = true;
+      if (id) sensitive.add(id);
+    }
     if (!id) continue;
-    if (isPayroll(l)) sensitive.add(id);
     if (!journals.has(id)) journals.set(id, new Set());
     journals.get(id).add(l.account_type);
   }
@@ -155,7 +162,8 @@ export function archiveCash(lines, documents = waveDocumentIndex(lines)) {
       payroll, restricted,
       uncategorized: /^Uncategorized/i.test(l.account_type || '') });
   }
-  return { rows, totals };
+  // Unpaid invoices and card payments can appear only in the source notes.
+  return { rows, totals, sensitiveEvidence };
 }
 
 function amexKey(r) {
@@ -187,9 +195,27 @@ export function cardCopies(lines, labels) {
   return {lines:kept,copies:posted.length-kept.length};
 }
 
-export function bankCash(lines, accounts, categories) {
+function categoryLookup(categories) {
   const byKey = new Map(categories.map(c => [c.key, c]));
   for (const c of categories) if (c.label && !byKey.has(c.label)) byKey.set(c.label, c);
+  return byKey;
+}
+
+// Every split repeats the same description and merchant. If one part is
+// protected, releasing a sibling can disclose payroll or the parent sum.
+export function bankPayrollCheck(accounts, categories, byKey = categoryLookup(categories)) {
+  function sensitiveCategory(key) {
+    const c = byKey.get(key);
+    return c?.is_payroll === true || [key,c?.label,c?.key].some(payrollText);
+  }
+  return r => !!accounts.payroll?.[r.account_id] ||
+    [r.name,r.merchant_name,r.hub_category,r.company_category].some(payrollText) ||
+    sensitiveCategory(r.classification) || !!r.parts?.some(p => sensitiveCategory(p.category));
+}
+
+export function bankCash(lines, accounts, categories) {
+  const byKey = categoryLookup(categories);
+  const isBankPayroll = bankPayrollCheck(accounts, categories, byKey);
   const unique = cardCopies(lines, accounts.labels);
   const rows = [];
   let excluded = 0;
@@ -205,6 +231,7 @@ export function bankCash(lines, accounts, categories) {
         (!card && !incoming && (payment.test(r.name || '') || chasePayment.test(r.name || '')))) { excluded++; continue; }
     const parts = r.parts || [{ category: r.classification, minor: cents(r) }];
     if (parts.reduce((s, x) => s + x.minor, 0) !== cents(r)) throw Error('Unbalanced split');
+    const payroll = isBankPayroll(r);
     for (const p of parts) {
       const c = byKey.get(p.category);
       if (c && (c.kind === 'transfer' || c.kind === 'not_pnl')) { excluded++; continue; }
@@ -213,7 +240,7 @@ export function bankCash(lines, accounts, categories) {
       const unknown = !kind || !c.label || /^uncategori[sz]ed/i.test(c.label);
       const account = unknown ? (group === 'income' ? 'Uncategorized Income' : 'Uncategorized Expense') : c.label;
       rows.push({ account, group, uncategorized: unknown, bank: amex && /\d{4}$/.test(r.card_owner || '') ? 'Amex ••' + r.card_owner.slice(-4) : accounts.labels[r.account_id] || 'Bank',
-        payroll: !!accounts.payroll[r.account_id] || PAYROLL_RE.test(account), restricted: !!r.waveRestricted,
+        payroll, restricted: !!r.waveRestricted,
         line: { posted_date: day(r), description: r.name || r.merchant_name, vendor: r.merchant_name,
           credit_minor: incoming ? p.minor : 0, debit_minor: incoming ? 0 : p.minor } });
     }
