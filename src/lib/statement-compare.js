@@ -423,8 +423,16 @@ export function diagnose(c, ctx) {
         return it;
       }
       // 2. the Hub has it the other way round
-      var flip = c.rows.filter(function (q) { return q.type === 'extra' && q.hub[0] && q.hub[0].amount === -p.amount && gapDays(q.hub[0].date, p.date) <= MATCH_DAYS; })[0];
-      if (flip) {
+      var flips = c.rows.filter(function (q) { return q.type === 'extra' && q.hub[0] && q.hub[0].amount === -p.amount && gapDays(q.hub[0].date, p.date) <= MATCH_DAYS; });
+      if (flips.length) {
+        var flip = flips[0];
+        if (flips.length !== 1 || c.rows.filter(function (q) {
+          return q.type === 'missing' && q.pdf[0]?.amount === p.amount && gapDays(q.pdf[0].date, flip.hub[0].date) <= MATCH_DAYS;
+        }).length !== 1) {
+          it.why = 'More than one unmatched entry could explain this difference. A separate credit or refund may be legitimate.';
+          it.suggest = { action: 'none', label: 'Compare the dates, descriptions and direction. Choose the exact entry yourself if it needs correction.' };
+          return it;
+        }
         it.why = 'The Hub has the same ' + amt(p.amount) + ' the other way round (' + hubWords(flip.hub[0]) + '): booked as ' + lineKind(-p.amount, card) + ' instead of ' + lineKind(p.amount, card) + '.';
         it.editTarget = flip.hub[0];
         it.directionCheck = true;

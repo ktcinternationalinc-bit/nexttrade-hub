@@ -68,6 +68,18 @@ test('specific edits require bank evidence and an unchanged editable target',()=
     assert.equal(ui.statementOffer(x,{...d,lines:[{...bank,id:'other'}]},cm,map,false),null);
   }
 });
+test('never select the first of several possible opposite-direction corrections',()=>{
+  const refunds=[{...bank,amount:1200},{...bank,id:'second',amount:1200}];
+  for (const [lines,hub] of [[[fee],refunds],[[fee,fee],refunds.slice(0,1)]]) {
+    const c=ui.statementComparison(d,{...pdf,lines,closing:pdf.opening-1200*lines.length},{source:'feed',hub}).c;
+    const missing=diagnose(c,{source:'feed',canAdd:true}).filter(x=>x.kind==='missing');
+    assert.equal(missing.length,lines.length);
+    for(const x of missing){
+      assert.equal(x.editTarget,undefined);assert.equal(x.directionCheck,undefined);
+      assert.equal(x.suggest.action,'none');assert.match(x.why,/More than one/);
+    }
+  }
+});
 test('bank side wins when it matches. Preserve the $412 Wave discrepancy separately',()=>{
   const v=ui.statementComparison(d,pdf,ledger);
   assert.equal(v.c.status,'agrees');

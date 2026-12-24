@@ -1619,6 +1619,8 @@ export function statementOffer(x, d, cm, editable, card) {
   }
   if (x.kind === 'extra' && x.keepForReview) {
     var keep = x.keepForReview;
+    if (cm.c.rows.flatMap(r => r.hub).filter(l => l.amount === keep.amount).length !== 2 ||
+        pdf.lines.filter(l => l.amount === keep.amount).length !== 1) return null;
     if (!d.lines.some(l => l.id === keep.id && l.date === keep.date && l.amount === keep.amount &&
       !l.pending && !l.duplicate && !l.payroll_hidden && l.in_period) || !line.in_period) return null;
     body.mode = 'remove';
@@ -1626,6 +1628,9 @@ export function statementOffer(x, d, cm, editable, card) {
     return { preview: 'Remove only the possible duplicate ' + describe(h) + '. Keep ' + describe(keep) + '.', body };
   }
   if (!['date_off','outside','amount_off'].includes(x.kind) && !x.directionCheck) return null;
+  if (['date_off','outside'].includes(x.kind) && (
+      cm.c.rows.flatMap(r => r.hub).filter(l => l.amount === line.amount).length !== 1 ||
+      pdf.lines.filter(l => l.amount === line.amount).length !== 1)) return null;
   var p = x.row.pdf.length === 1 && x.row.pdf[0];
   if (!p || !Number.isSafeInteger(p.amount) || !p.amount || p.date < st.period_from || p.date > st.period_to ||
       (p.date === line.date && p.amount === line.amount) ||
