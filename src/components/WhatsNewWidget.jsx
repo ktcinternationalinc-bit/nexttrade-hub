@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKD', date: '2026-12-25', label: 'Work grades: Quality counts more, and no answer costs points', items: [
+    'The shares of the work grade changed. Attendance and activity is now 35%, Productivity stays 30% and Quality is now 35%. This counts for every period that ends on or after December 14, 2026.',
+    'No answer costs points. The clock starts when something is sent, whether you opened it or not.',
+    'A team message counts until you press Acknowledge, also when no phone alert went out. Within 15 work minutes earns full points and after 8 work hours it is 0. The first work hour never lowers a grade while a message waits.',
+    'You do not have to write back. Opening or acknowledging is enough.',
+    'A message that the sender took off the screen no longer counts against anybody who had not acknowledged it.',
+    'تقييم الشغل: الحضور والنشاط بقى 35%، الإنتاجية 30%، والجودة 35%. ده من 14 ديسمبر.',
+    'عدم الرد بقى بيخصم نقط. الوقت بيبدأ من ساعة ما الرسالة اتبعتت، سواء فتحتها أو لأ. لازم تدوس Acknowledge على رسالة الفريق.',
+    { superAdminOnly: true, text: 'A question about a draft invoice (Ask Max) counts for the super admins only, because nobody else can answer it: for each of them until one answers, then only for the one who did. If the question is closed without an answer, the clock stops there and the wait stays in the grade. Before this build an unanswered question cost nothing. work-quality.js qualityWeights 35/30/35; work-responses.js reads the questions and team messages themselves instead of the phone alerts. No SQL and no stored data is changed. The own shares of a manager’s team part (40/35/25) stay as they were.' },
+  ] },
   { version: 'v55.83-AKC', date: '2026-12-25', label: 'Alerts: the box first, then only that order and how to finish it', items: [
     'Tap an alert on your phone and its box opens first: what it is about and what to do. “Open it” then takes you there.',
     'An order opened from an alert stands alone on the screen. On top you read the point of the alert, what is still missing now, and the steps to finish it, each with a button. The part it is about has a gold frame in the order below.',

@@ -5,8 +5,8 @@ import { shift } from './supervisor-time';
 
 export const qualityStart='2026-12-14';
 export const startWords=new Date(qualityStart+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});
-// The owner's shares of 24 December 2026, for every period from the start date: Efficiency left, because Productivity covers it.
-export const qualityWeights={attendance:40,productivity:30,quality:30};
+// The owner's shares of 25 December 2026, for every period from the start date. Efficiency left on 24 December, because Productivity covers it.
+export const qualityWeights={attendance:35,productivity:30,quality:35};
 export const qualityParts={tickets:35,duties:35,mistakes:30};
 export const responseShares={alerts:10,messages:5};
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};

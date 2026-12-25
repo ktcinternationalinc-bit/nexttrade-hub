@@ -267,12 +267,12 @@ test('the Quality grade of a period',()=>{
 test('one good or bad ticket does not decide a grade, ten do',()=>{
   near(q.withOkay([100]),92.5); near(q.withOkay(Array(10).fill(100)),98.6); near(q.withOkay([0]),42.5); near(q.withOkay(Array(10).fill(0)),7.7);
 });
-test('the whole grade: 40, 30, 30 from December 14, the old parts before',()=>{
+test('the whole grade: 35, 30, 35 from December 14, the old parts before',()=>{
   const person={id:A,start:'2026-12-01',score:{points:80}}, member={id:A,name:'Ada',days:[]};
   const facts={...blank,tickets:[['2026-12-23',60]]};
   const now=workReport(member,person,[],'2026-12-21','2026-12-26','2026-12-30',true,[],{quality:facts});
-  assert.deepEqual(now.weights,{attendance:40,productivity:30,quality:30});
-  assert.equal(now.coverage,70); near(now.overall,(80*40+60*30)/70); assert.equal(Object.values(now.weights).reduce((a,b)=>a+b),100); assert.ok(!('efficiency' in now.scores)); assert.ok(!('timely' in now.scores));
+  assert.deepEqual(now.weights,{attendance:35,productivity:30,quality:35});
+  assert.equal(now.coverage,70); near(now.overall,(80*35+60*35)/70); assert.equal(Object.values(now.weights).reduce((a,b)=>a+b),100); assert.ok(!('efficiency' in now.scores)); assert.ok(!('timely' in now.scores));
   const old=workReport(member,person,[],'2026-12-07','2026-12-12','2026-12-30',true,[],{quality:facts});
   assert.equal(old.weights,undefined); assert.equal(old.coverage,35); assert.equal(old.overall,80);
   assert.deepEqual(weights,{attendance:35,productivity:30,quality:5,timely:10});
@@ -297,17 +297,17 @@ test('the manager score 0 to 10 moves the whole grade by the same amount for eve
   const move=(scores,adjustment)=>scoredGrade(scores,{adjustment}), full={attendance:80,productivity:60,quality:60};
   assert.deepEqual([0,3,5,7,10].map(s=>q.gradeMove(q.pointsOf(s))),[-125,-50,0,50,125]);
   const low=move(full,-100/6), only=move({quality:60},-100/6);
-  assert.deepEqual(low,{coverage:100,overall:51.3,beforeRating:68}); assert.deepEqual(only,{coverage:30,overall:43.3,beforeRating:60},'somebody with only a Quality grade loses the same');
-  assert.equal(move({...full,quality:5},-100/6).overall,34.8,'a low Quality grade does not swallow the score'); assert.equal(move({...full,quality:98},100/6).overall,96.1,'nor does a high one');
+  assert.deepEqual(low,{coverage:100,overall:50.3,beforeRating:67}); assert.deepEqual(only,{coverage:35,overall:43.3,beforeRating:60},'somebody with only a Quality grade loses the same');
+  assert.equal(move({...full,quality:5},-100/6).overall,31.1,'a low Quality grade does not swallow the score'); assert.equal(move({...full,quality:98},100/6).overall,97,'nor does a high one');
   assert.equal(move(full,-125).overall,0,'the grade never goes under 0'); assert.equal(move(full,125).overall,100,'nor over 100');
   const none=move({attendance:80,quality:null},-10); assert.equal(none.overall,70); assert.equal(move({},-10).overall,null);
-  for(const same of [scoredGrade(full,{adjustment:0}),scoredGrade(full,{})]) { assert.equal(same.overall,68); assert.ok(!('beforeRating' in same)); }
+  for(const same of [scoredGrade(full,{adjustment:0}),scoredGrade(full,{})]) { assert.equal(same.overall,67); assert.ok(!('beforeRating' in same)); }
   assert.equal(scoredGrade({attendance:80,timely:0},null).overall,62.2,'earlier periods stay as they were');
   // a week: two scores on two of six workdays, and a 5 counts for nothing
   const facts={...blank,tickets:[['2027-01-05',60]],ratings:[['2027-01-04',-20],['2027-01-05',10],['2027-01-06',0]].map(([date,points])=>({date,points,note:''}))};
   const week=workReport({id:A,name:'Ada',days:[]},{id:A,start:'2026-12-01',score:{points:80}},[],'2027-01-04','2027-01-09','2027-01-30',true,[],{quality:facts});
   near(week.sample.quality.adjustment,-50/6); assert.equal(week.sample.quality.score,60); assert.equal(week.scores.quality,60); assert.equal(week.sample.quality.ratings.length,2);
-  near(week.beforeRating-week.overall,50/6,'the whole grade'); near((60*30+80*40)/70,week.beforeRating);
+  near(week.beforeRating-week.overall,50/6,'the whole grade'); near((60*35+80*35)/70,week.beforeRating);
 });
 test('a score is spread over the days this person is expected, whatever the weekly day off is',()=>{
   const facts={...blank,tickets:[['2027-01-05',60]],ratings:[{date:'2027-01-04',points:-20,note:''}]}, monday='2027-01-04';
@@ -315,7 +315,7 @@ test('a score is spread over the days this person is expected, whatever the week
     return {...workReport(m,{...person,score:{points:80}},[],from,to,'2027-01-30',true,[],{quality:facts}),expected:person.days.filter(d=>!d.off).length}; };
   const sunday=week({off:{},vacation:{}}), friday=week({off:{[monday]:'2027-01-08'},vacation:{}}), away=week({off:{},vacation:{'2027-01-06':true}}), old=week(null);
   assert.deepEqual([sunday,friday,away,old].map(w=>w.expected),[6,6,5,6]);
-  for(const w of [sunday,friday,old]) { near(w.sample.quality.adjustment,-100/6); assert.equal(w.beforeRating,71.4); assert.equal(w.overall,54.7); }
+  for(const w of [sunday,friday,old]) { near(w.sample.quality.adjustment,-100/6); assert.equal(w.beforeRating,70); assert.equal(w.overall,53.3); }
   near(away.sample.quality.adjustment,-100/5,'five expected days with a vacation day');
   // before the calendar started a Sunday was never expected, also for somebody who has a calendar now
   assert.equal(dayOff({calendar:{off:{},vacation:{}}},'2026-07-05'),true); assert.equal(dayOff({calendar:{off:{[monday]:'2027-01-08'},vacation:{}}},'2027-01-10'),false); assert.equal(dayOff({calendar:{off:{[monday]:'2027-01-08'},vacation:{}}},'2027-01-08'),true);

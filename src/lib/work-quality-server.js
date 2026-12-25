@@ -134,23 +134,22 @@ async function ticketFacts(db,works,today) {
   return {days,good,bad,asked};
 }
 
-// Only ids, times and delivery markers. No text, alert payloads, contact lists or money amounts enter the grade.
+// Only ids, times and read marks. No text, alert payloads, contact lists or money amounts enter the grade.
 async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
-  const [events,lines]=await Promise.all([
+  const [events,lines,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
-      .select('id,subject,kind,person_id,at,what:data->>what,ring:data->>ring,rang:data->>rang,line:data->>line,from_line:data->>from')
-      .in('kind',['rang','reached','tapped','opened','chat_opened','chat_acked']).gte('at',since).order('id')),
-    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at').gte('at',since).order('id'))
+      .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from').in('kind',['chat_opened','chat_acked']).gte('at',since).order('id')),
+    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at').gte('at',since).order('id')),
+    readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
+    readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),
+    readAll(()=>db.from('users').select('id,role,active,created_at').eq('active',true).order('id'))
   ]);
-  const ids=prefix=>new Set(events.filter(r=>r.kind==='rang' && r.subject?.startsWith(prefix)).map(r=>r.subject.slice(prefix.length))
-    .filter(id=>prefix==='ASK:' ? /^[1-9]\d*$/.test(id) : uuid.test(id)));
-  const [members,asks,acks]=await Promise.all([
+  const [members,acks]=await Promise.all([
     readIn(new Set(lines.map(l=>l.chat_id)),part=>db.from('hub_chat_members').select('chat_id,person_id,read_at,read_line_id').in('chat_id',part).order('chat_id').order('person_id')),
-    readIn(ids('ASK:'),part=>db.from('preload_invoice_asks_1').select('order_id,asked_at,answered_by,answered_at,closed_at').in('order_id',part).order('asked_at',{ascending:false}).order('id')),
-    readIn(ids('MSG:'),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))
+    readIn(new Set(messages.map(m=>m.id)),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))
   ]);
-  return {events,lines,members,asks,acks};
+  return {events,lines,members,asks,messages,acks,users};
 }
 // The open tickets only, for the list of today and the alerts.
 async function askedNow(db) {
@@ -550,8 +549,6 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
   const items=taskItems(tasks,facts,rows,now);
   if(records) {
-    // Include open tasks still inside their allowed time. They have no score yet.
-    const open=records.events.some(e=>e.kind==='rang' && e.subject?.startsWith('TASK:')) ? openItems(tasks,facts,rows,now) : [];
     const responses=responseFacts(records,{now,works,counts});
     for(const [person,list] of responses) if(out[person]) out[person].responses=list;
   } else for(const person of Object.values(out)) person.responseFailed=true;

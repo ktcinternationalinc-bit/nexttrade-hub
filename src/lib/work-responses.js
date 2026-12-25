@@ -1,6 +1,7 @@
 // Grade only dated evidence. The client receives minutes and generic labels, never message content or counterparties.
 import { qualityStart, dayStart, etDay } from './work-quality';
 import { shift } from './supervisor-time';
+import { teamMessageRecipients } from './phone-alerts';
 
 export function responseScore(minutes,pending=false) {
   if(pending && minutes<=60) return null;
@@ -37,13 +38,13 @@ function grouped(list,key) {
   return map;
 }
 
-export function responseFacts({events,lines,members,asks=[],acks=[]},{now,works,counts}) {
+export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],users=[]},{now,works,counts}) {
   const out=new Map(), marks=grouped(events,e=>e.person_id+'/'+e.subject);
-  const add=(person,part,line,label,start,done)=>{
+  const add=(person,part,line,label,start,done,closed=null)=>{
     if(!counts(line)) return;
-    for(const day of responseDays(person,start,done,now,works)) {
+    for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works)) {
       if(!out.has(person)) out.set(person,[]);
-      out.get(person).push({line,part,label,...day});
+      out.get(person).push({line,part,label,...day,...(closed==null ? {} : {pending:false})});
     }
   };
   const chats=grouped(lines,l=>l.chat_id);
@@ -72,34 +73,23 @@ export function responseFacts({events,lines,members,asks=[],acks=[]},{now,works,
     }
   }
 
-  for(const group of marks.values()) {
-    let through=-Infinity;
-    for(const e of group) {
-      if(e.kind!=='rang' || !e.subject || at(e)<=through) continue;
-      const person=e.person_id, id=e.subject.split(':')[1], what=e.what;
-      const opened=group.find(m=>m.kind==='opened' && Number(m.rang)===Number(e.id));
-      const receipt=group.find(m=>m.ring && m.ring===e.ring && ['reached','tapped'].includes(m.kind));
-      // The push service accepting a send does not prove the recipient got it.
-      const start=Math.min(receipt ? at(receipt) : Infinity,opened ? at(opened) : Infinity);
-      if(!Number.isFinite(start) || start>now) continue;
-      let label,done=null;
-      // Tasks and tickets already have deadlines in Responsibilities and Tickets.
-      // A wire notification cannot establish a signer's identity or deadline.
-      if(what==='preload_ask') {
-        // An unanswered draft may be visible to several people. Only a recorded
-        // answer identifies the responder. Never charge the other recipients.
-        const ask=asks.find(a=>String(a.order_id)===id && Date.parse(a.asked_at)<=at(e));
-        if(!ask?.answered_at || ask.answered_by!==person || Date.parse(ask.answered_at)>now) continue;
-        done=Date.parse(ask.answered_at);
-        label='Draft question answered';
-      } else if(what==='team_message') {
-        const ack=acks.find(a=>a.announcement_id===id && a.user_id===person);
-        if(ack) done=Date.parse(ack.acked_at);
-        label='Team message acknowledged';
-      } else continue; // tests, copies, list reminders and informational notices have no assigned action
-      if(done!=null && !(done>=start)) continue;
-      through=done??Infinity;
-      add(person,what==='team_message'?'messages':'alerts','alert|'+e.id,label,start,done);
+  // The clock starts when it was sent, opened or not: no answer must never cost less than a late one (the owner's rule of 25 December 2026).
+  // A draft question can only be answered by an owner. It runs for each of them until one answers, and then only for the one who did.
+  // Closed without an answer: the clock stops there and never earns credit.
+  const owners=users.filter(u=>u.role==='super_admin').map(u=>u.id);
+  for(const a of asks) {
+    const answered=a.answered_at ? Date.parse(a.answered_at) : null, closed=answered==null && a.closed_at ? Date.parse(a.closed_at) : null;
+    for(const person of answered==null ? owners.filter(id=>id!==a.asked_by) : [a.answered_by])
+      add(person,'alerts','ask|'+a.id+'|'+person,closed==null ? 'Draft question answered' : 'Draft question closed without an answer',Date.parse(a.asked_at),answered,closed);
+  }
+  // A message the owner took off the screen can no longer be acknowledged. Those who had acknowledged it keep their result.
+  for(const m of messages) {
+    const acked=new Map();
+    for(const k of acks) if(k.announcement_id===m.id) acked.set(k.user_id,Math.min(acked.get(k.user_id)??Infinity,Date.parse(k.acked_at)));
+    for(const person of teamMessageRecipients({...m,active:true},users)) {
+      if(m.active===false && !acked.has(person)) continue;
+      const joined=Date.parse(users.find(u=>u.id===person)?.created_at);
+      add(person,'messages','team|'+m.id+'|'+person,'Team message acknowledged',Math.max(Date.parse(m.created_at),joined||0),acked.get(person)??null);
     }
   }
   return out;

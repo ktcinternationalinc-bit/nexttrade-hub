@@ -17,7 +17,7 @@ const ticket=(late,silent,closed)=>{
   const score=ticketScore({late,silent,updated:!silent});
   return [mon,withOkay([score]),[{ticket:'T',score,late,silent,closed}]];
 };
-assert.equal(qualityWeights.quality,30);
+assert.deepEqual(qualityWeights,{attendance:35,productivity:30,quality:35});
 const early=grade({tickets:[ticket(0,0,true)]});
 const slow=grade({tickets:[ticket(1,0,true)]});
 const neglected=grade({tickets:[ticket(1,3,false)]});
@@ -70,18 +70,45 @@ const repeat={...ring,id:7,at:et(mon,'09:20')}, other={...ring,person_id:BEN,id:
 const eventRows=[mark,ring,received(ring),repeat,received(repeat),other,received(other)];
 const run=(events=eventRows,extra={},env={})=>responseFacts({lines,members,events,...extra},{...ctx,...env});
 const wire={...ring,id:60,what:'wire_sign_1',subject:'WIRE:w'};
-const draft={...ring,what:'preload_ask',subject:'ASK:17',id:101};
-const ask={order_id:17,asked_at:et(mon,'08:30')};
-const response=run([...eventRows,draft,received(draft)],{asks:[{...ask,answered_by:ADA,answered_at:et(mon,'10:30')}]}).get(ADA);
+// Everybody in this file who can get a message or a question. Ada and Cam are owners here.
+const users=[{id:ADA,role:'super_admin',active:true,created_at:et('2026-01-05','09:00')},{id:CAM,role:'super_admin',active:true,created_at:et('2026-01-05','09:00')},
+  {id:BEN,role:'team',active:true,created_at:et('2026-01-05','09:00')}];
+const ask={id:17,asked_by:BEN,asked_at:et(mon,'08:30')};
+const response=run(undefined,{users,asks:[{...ask,answered_by:ADA,answered_at:et(mon,'10:30')}]}).get(ADA);
 for(const what of ['wire_sign_1','wire_sign_2']){
   const e={...wire,what};
   for(const record of [{id:'w'},{id:'w',signoff1_by:ADA,signoff1_at:et(tue,'10:30'),planned_send_date:'2026-12-28'}]){
     assert.equal(run([e,received(e)],{lines:[],signatures:[record]}).size,0,'wire alert does not grade every recipient or override the send date');
   }
 }
-for(const row of [ask,{...ask,answered_by:BEN,answered_at:et(mon,'10:30')}]){
-  assert.equal(run([draft,received(draft)],{lines:[],asks:[row]}).size,0,'no draft penalty for a bystander');
+// No answer costs at least as much as a late one, whether an alert was opened or not. An owner's question runs for each owner except the one who asked.
+const asked=(row,env)=>run([],{lines:[],users,asks:[{...ask,...row}]},env);
+const silent=asked({}), last1=r=>r.at(-1);
+assert.deepEqual([...silent.keys()].sort(),[ADA,CAM].sort(),'nobody but an owner can answer, so nobody else is timed');
+for(const who of [ADA,CAM]) assert.deepEqual([last1(silent.get(who)).score,last1(silent.get(who)).pending],[0,true]);
+for(const hour of ['09:10','12:00','16:30']){
+  const late=asked({answered_by:ADA,answered_at:et(mon,hour)});
+  assert.deepEqual([...late.keys()],[ADA],'an answer frees the other owner');
+  assert.ok(last1(late.get(ADA)).score>last1(silent.get(ADA)).score,'answering at '+hour+' is better than silence');
 }
+assert.deepEqual([...asked({asked_by:CAM}).keys()],[ADA],'nobody waits for an answer of their own');
+const shut=asked({closed_at:et(mon,'13:00')}).get(ADA);
+assert.deepEqual(shut.map(r=>[r.date,r.minutes,r.pending]),[[mon,240,false]],'closed without an answer: the clock stops and the wait stays');
+assert.ok(shut[0].score<85 && shut[0].label==='Draft question closed without an answer');
+assert.equal(asked({closed_at:et(mon,'09:20')}).size,0,'closed within the hour: no loss and no credit');
+assert.equal(asked({},{now:ms(mon,'09:50')}).size,0,'nothing is lost in the first work hour');
+// A team message, with no alert and no open at all.
+const note={id:'m1',posted_by:CAM,target_user:null,active:true,created_at:et(mon,'08:00')};
+const told=(row={},acks=[],people=users)=>run([],{lines:[],users:people,messages:[{...note,...row}],acks:acks.map(([user_id,h])=>({announcement_id:'m1',user_id,acked_at:et(mon,h)}))});
+assert.deepEqual([...told().keys()].sort(),[ADA,BEN].sort(),'everybody except the sender');
+assert.deepEqual([last1(told().get(BEN)).score,last1(told().get(BEN)).pending,last1(told().get(BEN)).part],[0,true,'messages']);
+assert.deepEqual([...told({target_user:BEN}).keys()],[BEN]);
+assert.deepEqual(told({target_user:BEN},[[BEN,'11:00'],[BEN,'09:10']]).get(BEN).map(r=>[r.minutes,r.score]),[[10,100]],'the first acknowledgement counts');
+assert.ok(last1(told({},[[BEN,'16:30']]).get(BEN)).score>last1(told().get(BEN)).score);
+assert.deepEqual([...told({active:false},[[BEN,'12:00']]).keys()],[BEN],'taken off the screen: only a real acknowledgement stays');
+const newcomer=users.map(u=>u.id===BEN?{...u,created_at:et(tue,'09:30')}:u);
+assert.ok(!told({},[],newcomer).get(BEN)?.some(r=>r.date===mon),'a newcomer does not answer for a day before joining');
+assert.deepEqual([...run([],{lines:[],users,messages:[note]},{counts:l=>l!=='team|m1|'+BEN}).keys()],[ADA],'taking a line off frees that person only');
 // Opening a batch ends that turn even if the recipient never writes back.
 const nextBatch=[...lines.slice(0,2),line(3,BEN,'10:00'),line(4,BEN,'10:02')];
 const nextOpen={...mark,id:500,from_line:'2',line:'4',at:et(mon,'10:30')};
@@ -151,13 +178,19 @@ assert.deepEqual([records.receipts.length,records.instruments.length],[1,1]);
 (async()=>{
   const t=world();
   Object.assign(t.work_difficulty_versions[0].owners,{egypt_bank_match:CAM,egypt_check:CAM});
-  Object.assign(t,{egypt_bank_transactions:[credit],checks:[check],hub_chat_lines:lines,hub_chat_members:members,hub_loop_events:[mark]});
+  Object.assign(t,{egypt_bank_transactions:[credit],checks:[check],hub_chat_lines:lines,hub_chat_members:members,hub_loop_events:[mark],
+    preload_invoice_asks_1:[{...ask,answered_at:null,closed_at:null,note:'PRIVATE'}],announcements:[{...note,target_user:CAM,posted_by:ADA,body:'PRIVATE'}],announcement_acks:[]});
   const all=await qualityFacts(database(t),people,rows,now);
   const egypt=p=>p.items.filter(i=>i.task.startsWith('egypt_'));
   assert.equal(egypt(all.people[CAM]).length,2);
   assert.ok(egypt(all.people[CAM]).every(i=>i.days.at(-1)[1]<100));
   assert.ok(egypt(all.people[ADA]).length===0 && egypt(all.people[BEN]).length===0);
   assert.deepEqual(all.people[ADA].responses.map(r=>r.label),['Message opened or acknowledged']);
+  assert.deepEqual([...new Set(all.people[CAM].responses.map(r=>r.label+(r.pending?' · waiting':'')))],['Team message acknowledged · waiting'],'read from the messages themselves, with no alert');
+  assert.ok(Object.values(all.people).flatMap(p=>p.responses||[]).every(r=>!r.label.startsWith('Draft')),'no employee is timed for a question only an owner can answer');
+  const owner=t.users.find(u=>u.role==='super_admin').id;
+  const withOwner=await qualityFacts(database(t),[...people,{...people[0],id:owner}],rows,now);
+  assert.ok(withOwner.people[owner].responses.some(r=>r.part==='alerts' && r.pending && r.score===0),'an owner is');
   assert.ok(!JSON.stringify(all).includes('PRIVATE'));
   const open=await openWork(database(t),people,rows,now);
   assert.equal(open.open.filter(i=>i.task.startsWith('egypt_') && i.late).length,2);

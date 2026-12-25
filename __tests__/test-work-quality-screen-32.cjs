@@ -20,8 +20,8 @@ const data=x=>({scope:['a','b'],rows:[],incomplete:[],benchmarks:[],history:[],h
 const show=(from,to,x)=>renderToStaticMarkup(React.createElement(Panel,{data:data(x),report:people,members:people,from,to,today:'2026-12-29'}));
 
 const fresh=show('2026-12-23','2026-12-26');
-assert.deepEqual([...fresh.matchAll(/<th[^>]*>(Attendance and activity|Productivity|Quality)<div[^>]*>(\d+%)<\/div>/g)].map(m=>m[1]+' '+m[2]),['Attendance and activity 40%','Productivity 30%','Quality 30%']);
-for(const text of ['Quality<div','Quality · 30%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Manager’s score −']) assert.ok(fresh.includes(text),text);
+assert.deepEqual([...fresh.matchAll(/<th[^>]*>(Attendance and activity|Productivity|Quality)<div[^>]*>(\d+%)<\/div>/g)].map(m=>m[1]+' '+m[2]),['Attendance and activity 35%','Productivity 30%','Quality 35%']);
+for(const text of ['Quality<div','Quality · 35%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Manager’s score −']) assert.ok(fresh.includes(text),text);
 assert.ok(!/>Timeliness<div|>Quality &amp; Accuracy<div/.test(fresh)); assert.ok(!fresh.includes('waiting?') && !fresh.includes('Left the truck waiting'));
 const old=show('2026-12-07','2026-12-12');
 for(const html of [fresh,old]) assert.ok(!/efficiency/i.test(html),'Efficiency is on no screen');
