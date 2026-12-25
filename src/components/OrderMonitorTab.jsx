@@ -732,7 +732,7 @@ function OrderReport(p) {
           </div>
           {p.onOpenBill && costs[0] !== r.id && Array.isArray(r.bills) && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
             {!r.bills.length ? <span style={{ color: SUB }}>No bill linked by release number. Check the container and booking in Bills.</span> : r.bills.map(function (b) {
-              return <div key={b.id}><button type="button" className="underline font-semibold" onClick={function () { p.onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor }); }}>
+              return <div key={b.id}><button type="button" className="underline font-semibold" onClick={function () { p.onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor, from: 'order ' + (r.release_number || r.id) }); }}>
                 {(b.bill_type === 'shipping' ? 'Forwarder' : b.bill_type === 'trucking' ? 'Trucker' : 'Other') + ' · ' + (b.vendor || '') + ' ' + (b.number || '')}
               </button>{' · $' + fmt(b.total) + ' · Recorded payments $' + fmt(b.paid)}</div>;
             })}{r.bills.length > 0 && <span style={{ color: SUB }}>To confirm payment, match each bill to its share of the wire and the posted bank transaction.</span>}</div>}

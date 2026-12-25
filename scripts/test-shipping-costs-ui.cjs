@@ -36,7 +36,7 @@ function bundle(entries) {
   }
   entries.forEach(visit);
   return { raw: raw.join('\n'), names: [...modules.keys()], script: 'const definitions={' + [...modules].map(([name, body]) => JSON.stringify(name) + ':function(module,exports){' + body + '\n}').join(',') + '};\n' + `
-    const cache={}; function load(name){if(name==='react')return React;
+    const cache={}; function load(name){if(name==='react')return React;if(name==='react-dom')return ReactDOM;
       if(name==='fixture-auth')return {supabase:{auth:{getSession:async()=>({data:{session:{access_token:'local-fixture-only'}}})}}};
       if(name==='fixture-refresh')return {useAccountingRefresh:()=>{}};
       if(cache[name])return cache[name].exports;if(!definitions[name])throw Error('Missing browser module '+name);
@@ -132,7 +132,8 @@ async function main() {
         await costs().getByText(/The typed number is only a note/).first().waitFor();
         await costs().getByRole('button', { name: /Open bill OX-501/ }).click();
         // its release number is typed on the bill itself, so the bill opens and not its checking window
-        assert.deepEqual(await opened(), { id: 'b-OX-501-1000', bill_number: 'OX-501', title: 'Oceanex Logistics Inc.' });
+        const sent = await opened(); assert.match(sent.note, /^Press Edit, type 1002-9101, 1002-9102 at “Release #” and press Save\./); // the step goes along: Bills says it above the bill (AKE)
+        assert.deepEqual({ ...sent, note: '' }, { id: 'b-OX-501-1000', bill_number: 'OX-501', title: 'Oceanex Logistics Inc.', from: 'order 1002-9102', note: '' });
         await costs().getByText('Press Edit, type 1002-9101, 1002-9102 at “Release #” and press Save.', { exact: false }).waitFor();
         assert.equal(await page.getByText('Bills on this release').count(), 0); // the older list never stands beside the new one
       });
@@ -184,7 +185,7 @@ async function main() {
       await fresh(); const ox = t.state.data.vendor_bills.find(b => b.bill_number === 'OX-504'); ox.attachment_path = null; await page.reload(); await box().waitFor();
       await openGroup('charged'); await group('charged').getByRole('button', { name: '1 more' }).click(); await see('Shipping of 1002-9105').click(); await inView(); await costs().getByText('The file of the bill is missing.', { exact: false }).waitFor();
       await costs().getByText('At “Bill file” press “＋ Attach the bill”', { exact: false }).waitFor(); await shot('no-file');
-      await costs().getByRole('button', { name: /Open bill OX-504/ }).click(); assert.deepEqual(await opened(), { id: ox.id, bill_number: 'OX-504', title: ox.vendor_name });
+      await costs().getByRole('button', { name: /Open bill OX-504/ }).click(); assert.deepEqual(await opened(), { id: ox.id, bill_number: 'OX-504', title: ox.vendor_name, from: 'order 1002-9105', note: 'At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.' });
       await page.getByRole('button', { name: 'Leave it as it is' }).first().click(); await page.getByLabel('Why it stays as it is').fill('Agreed by phone'); await page.getByRole('button', { name: 'Save', exact: true }).click();
       await costs().getByText('Left as it is:', { exact: false }).waitFor(); assert.equal(await costs().getByRole('button', { name: /Open bill OX-504/ }).count(), 1); await shot('no-file-left');
     });

@@ -8,6 +8,7 @@ import { searchBills, sortBills, groupByVendor, groupBillsByStatus, BILL_SORTS }
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
 import { billServiceDate, notesWithServiceDate, shipmentEvidenceText } from '../lib/bill-shipment-evidence';
+import { oneBillLine, noBillsAccess } from '../lib/one-bill'; // Max 25 Dec — a click on a bill anywhere shows that one bill
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL, isServiceOnlyBill, isPayrollAutoValidated } from '../lib/bill-extract'; // ZY + directions
@@ -260,22 +261,26 @@ export default function BillsTab(props) {
       if (j && j.ok) { setData(j); setLoadErr(''); } else { setLoadErr((j && j.error) || 'Could not load bills.'); toast.error((j && j.error) || 'Could not load bills.'); }
     }).finally(function () { setBusy(false); });
   }
-  // v55.83-XL (Max, Nov 23) — arriving from "Open this bill" in Waiting for me: show that exact bill (filters cleared, row scrolled to,
-  // View bill open) and, when it still needs validating and this person may validate, open its validation checks. Only what is SHOWN changes.
+  // v55.83-XL (Max, Nov 23) + AKE (Max 25 Dec: "it just takes me to the generic billing page..instead of the exact bill") — a bill pressed anywhere
+  // in the Hub: ONLY that bill is on the screen, open, with its buttons; nothing of the list around it until "Show all bills". When it still needs
+  // validating and this person may validate, its checks are open too. Only what is SHOWN changes. Filters, search and groups play no part in it.
   var xlDone = useRef(0);
-  var sXl = useState(null); var fromWaiting = sXl[0]; var setFromWaiting = sXl[1]; // { title, validating, missing } | null
+  var sXl = useState(props.openBillTarget && props.openBillTarget.id ? props.openBillTarget : null); var oneBill = sXl[0]; var setOneBill = sXl[1]; // { id, bill_number, title, note } | null = the whole list
+  var oneRow = oneBill ? ((data && data.bills) || []).filter(function (x) { return x.id === oneBill.id; })[0] || null : null;
   var xlN = props.openBillTarget ? props.openBillTarget.n : 0;
+  // another bill, or "Bills" chosen in the menu (the whole list). A jump from here to Wires and back keeps the bill.
+  useEffect(function () { if (xlN) { setOneBill(props.openBillTarget); } else if (props.active !== false) { setOneBill(null); } }, [xlN]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () {
-    var t = props.openBillTarget; if (!t || !t.id) { if (fromWaiting) { setFromWaiting(null); } return; }
-    if (!data || xlDone.current === t.n) { return; }
+    var t = props.openBillTarget;
+    if (!t || !oneRow || oneRow.id !== t.id || xlDone.current === t.n) { return; }
     xlDone.current = t.n;
-    var b = (data.bills || []).filter(function (x) { return x.id === t.id; })[0];
-    if (!b) { setFromWaiting({ title: t.title || 'that bill', missing: true }); return; }
-    showBillInList(b);
+    var b = oneRow;
+    closePanels(); setExpanded(b.id);
     var needsV = (t.section === 'bill_validate' || t.section === 'bill_flags') && canManage && b.record_status === 'active' && b.validation_status !== 'validated';
     if (needsV) { openValidationFor(b); }
-    setFromWaiting({ title: (b.vendor_name || '') + ' · bill ' + (b.bill_number || '—'), validating: needsV });
-  }, [xlN, data]); // eslint-disable-line react-hooks/exhaustive-deps
+    showRow(b.id);
+  }, [xlN, oneRow]); // eslint-disable-line react-hooks/exhaustive-deps
+  function showRow(id) { setTimeout(function () { var el = document.getElementById('bill-row-' + id); if (el) { el.scrollIntoView({ block: 'nearest' }); } }, 150); } // moves the page only when the bill is outside the window
   useEffect(function () { if (canView) { load(); loadCats(); api({ action: 'paid_through_parties' }).then(function (jp) { if (jp && jp.ok && (jp.parties || []).length) { setParties(jp.parties); } }).catch(function () {}); } }, []); // eslint-disable-line
   var wasActive = useRef(props.active);
   useEffect(function () {
@@ -501,6 +506,7 @@ export default function BillsTab(props) {
 
   if (!canView) {
     return <div className="nt-paper rounded-xl border border-slate-200 p-4 text-sm" style={{ background: '#ffffff', color: '#334155' }}>
+      {oneBill && <p className="font-bold mb-1" style={{ color: '#991b1b' }}>{noBillsAccess(oneBill)}</p>}
       Bills need the <b>Bills: View</b> permission — ask an admin to grant it in Settings → 🏦 Banking & Accounting Access.</div>;
   }
 
@@ -654,6 +660,7 @@ export default function BillsTab(props) {
     });
   }
   function renderBillList(billRow) {
+    if (oneBill) { return oneRow ? [billRow(oneRow)] : []; }
     if (!hasNt) {
       if (byStatus) { return renderStatusGroups(shown, 'ktc', billRow); }
       if (listView === 'all') { return shown.map(billRow); }
@@ -754,7 +761,7 @@ export default function BillsTab(props) {
   // v55.83-WT — "Show it in the Bills list" from the statement check: every filter cleared, that bill number searched, the bill
   // opened (View bill), and the row scrolled to. Only what is SHOWN changes — the bill itself is not touched.
   function showBillInList(f) {
-    closePanels(); setFilter('all'); setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setListView('all');
+    closePanels(); setFilter('all'); setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setOneBill(null); setListView('all');
     setBillQ(String(f.bill_number || '')); setExpanded(f.id);
     setTimeout(function () { try { var el = document.getElementById('bill-row-' + f.id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } } catch (eS) { /* nothing to scroll to */ } }, 150);
   }
@@ -869,6 +876,8 @@ export default function BillsTab(props) {
         if (fileLost) { toast.error('⚠ The bill was saved, but its FILE DID NOT UPLOAD. Open the bill and use “＋ Attach the bill”.'); }
         setDupBlock(null);
         setEditing(null); setImportFile(null); setImportNotes([]); setPricePreview(null); load();
+        if (oneBill && !d.id && j.id) { setOneBill({ id: j.id, bill_number: d.bill_number, title: d.vendor_name }); setExpanded(j.id); } // a copy made from the one bill on the screen: now that copy
+        if (oneBill) { showRow(d.id || j.id); } // saved: its line with Validate is back in the window
       } else if (j && j.duplicate) {
         setDupBlock({ sig: dupSig(d), reasons: j.duplicate_reasons || [] });
         toast.error('NOT SAVED — this looks like a duplicate. Read the purple box next to Save.');
@@ -936,6 +945,7 @@ export default function BillsTab(props) {
   const openTool = tools.filter(function (tool) { return tool[0] === panel; })[0];
   const extraWaiting = data && data.extras_ready ? waitingForAnswer(bills) : [];
   // the boxes above the list: what each one is and, in a few words, what is in it now. A yellow edge = somebody still has to answer.
+  const oneLine = oneBill ? oneBillLine(oneBill, { bill: oneRow, read: !!data, failed: !!loadErr, from: props.openedFromLabel }) : null;
   const boxes = [
     { key: 'tools', label: 'Tools', line: openTool ? openTool[1] + ' is open' : 'Reports, checks, rules' },
     canManage && { key: 'mailbox', label: 'Mailbox', line: reading ? 'Reading…' : 'Scan for new bills' },
@@ -958,10 +968,12 @@ export default function BillsTab(props) {
     {loadErr && <div className="rounded-lg px-3 py-2 mb-2 text-[13px] font-extrabold flex gap-2 items-center flex-wrap" style={{ background: '#fef2f2', color: '#991b1b', border: '2px solid #fca5a5' }}>
       <span>{'⛔ The bills did not load: ' + loadErr}</span>
       <button onClick={load} className="px-2 py-1 rounded text-[12px] font-extrabold" style={{ background: '#991b1b', color: '#ffffff' }}>Try again</button></div>}
-    {fromWaiting && props.openBillTarget && <div id="nt-from-waiting" className="rounded-xl px-3 py-2 mb-2 flex items-center gap-2 flex-wrap" style={{ background: '#eff6ff', color: '#0f172a', border: '2px solid #1d4ed8' }}>
-      {props.onBackFromBill && <button onClick={props.onBackFromBill} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff', border: '1px solid #1d4ed8' }}>{'← Back to ' + (props.backFromBillLabel || 'the Waiting list')}</button>}
-      <span className="text-[12px] font-bold" style={{ color: '#0f172a' }}>{fromWaiting.missing ? 'Opened from ' + (props.openedFromLabel || '🔔 Waiting for me') + ', but ' + fromWaiting.title + ' is no longer in the Bills list (it may have been voided or changed). Go back and press ↻ Refresh.' : 'Opened from ' + (props.openedFromLabel || '🔔 Waiting for me') + ': ' + fromWaiting.title + (fromWaiting.validating ? ' — its validation checks are open below.' : ' — it is shown below.')}</span>
+    {oneBill && <div id="nt-one-bill" className={tableStyles.oneBill} data-tone={oneLine.tone}>
+      <span role="status">{oneLine.text}</span>
+      <button type="button" className={tableStyles.control} onClick={function () { setOneBill(null); }}>Show all bills</button>
+      {oneBill.note && oneRow && oneRow.record_status === 'active' && <p className={tableStyles.oneNote}><b>What to do here:</b>{' ' + oneBill.note}</p>}
     </div>}
+    {!oneBill && <>
     <header className={tableStyles.header}>
       <div className={tableStyles.heading}>
         <h2>Bills</h2>
@@ -1038,11 +1050,12 @@ export default function BillsTab(props) {
       {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={resetFilters} className={tableStyles.textButton}>Reset filters</button>}
     </div>}
     </>}
-    <div className={tableStyles.boxes} role="group" aria-label="More on this screen">
+    </>}
+    {(!oneBill || box) && <div className={tableStyles.boxes} role="group" aria-label="More on this screen">
       {boxes.map(function (x) { var on = box === x.key;
         return <button type="button" key={x.key} aria-expanded={on} aria-controls={'nt-bills-box-' + x.key} data-box={x.key} data-ask={x.ask ? 'true' : undefined} onClick={function () { setBox(on ? '' : x.key); }}>
           <b>{x.label}</b><span>{x.line}</span><i aria-hidden="true">{on ? '▲' : '▼'}</i></button>; })}
-    </div>
+    </div>}
     <div className={tableStyles.drawer + ' ' + tableStyles.tools} id="nt-bills-box-tools" hidden={box !== 'tools'} role="group" aria-label="Bill tools">
       {tools.map(function ([key, label]) {
         return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
@@ -1234,7 +1247,7 @@ export default function BillsTab(props) {
 
 
     <div id="nt-bills-results" style={{ scrollMarginTop: 72 }} />
-    {panel !== 'weightcheck' && <div className={tableStyles.listLine}>
+    {panel !== 'weightcheck' && !oneBill && <div className={tableStyles.listLine}>
       {searching ? <span role="status" data-testid="bill-search-result" className={tableStyles.resultCount} data-none={shown.length ? undefined : 'true'}>
         {shown.length ? <><b>{shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' found for “' + String(billQ).trim() + '”'}</b>{', looking in every tab' + (shippingReviewBills.length ? ' (' + shippingReviewBills.length + ' of them also in Shipping to review)' : '')}</>
           : <><b>{'No bill matches “' + String(billQ).trim() + '” in any tab.'}</b>{' Check the number' + (filtersOn ? ', or press Reset filters to clear the other filters.' : '.')}</>}
@@ -1250,7 +1263,7 @@ export default function BillsTab(props) {
         <button type="button" className={tableStyles.textButton} aria-pressed={fullList} onClick={toggleFullList} title={fullList ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{fullList ? 'Fit list to screen' : 'Show full list'}</button>
       </span>
     </div>}
-    {panel !== 'weightcheck' && <BillsTableViewport full={fullList} onToggleFull={toggleFullList}>
+    {panel !== 'weightcheck' && (!oneBill || oneRow) && <BillsTableViewport full={fullList || !!oneBill} onToggleFull={oneBill ? null : toggleFullList}>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
         <colgroup><col /><col className={tableStyles.colBill} /><col className={tableStyles.colDate} /><col className={tableStyles.colRef} /><col className={tableStyles.colAmount} /><col className={tableStyles.colPaid} /><col className={tableStyles.colOpen} /><col className={tableStyles.colStatus} /><col className={tableStyles.colGo} /></colgroup>
         <thead><tr>
@@ -1676,7 +1689,7 @@ export default function BillsTab(props) {
               </td></tr>}
             </React.Fragment>;
           })}
-          {shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '” in any tab. Check the number, or press Reset to clear the other filters.' : 'No bills here yet.')}</td></tr>}
+          {!oneBill && shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '” in any tab. Check the number, or press Reset to clear the other filters.' : 'No bills here yet.')}</td></tr>}
         </tbody>
       </table>
     </BillsTableViewport>}

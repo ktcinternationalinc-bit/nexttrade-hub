@@ -49,6 +49,7 @@ import AuditTrailTab from './AuditTrailTab'; // v55.83-QI
 import WiresTab from './WiresTab'; // v55.83-RG
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { OPEN_PARTY_FUNDS_EVENT } from '../lib/partner-fee'; // v55.83-ZP
+import { noBillsAccess } from '../lib/one-bill';
 
 export default function AccountingTab(props) {
   var financialAccess = useBankVisibility();
@@ -74,7 +75,7 @@ export default function AccountingTab(props) {
   function goFrom(k, opts) {
     if (!k || k === sub) { return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
-    setBack({ sub: sub, y: y0, label: (opts && opts.backLabel) || '', note: (opts && opts.note) || '', vendorBalances: opts?.vendorBalances });
+    setBack({ sub: sub, y: y0, label: (opts && opts.backLabel) || '', note: (opts && opts.note) || '', vendorBalances: opts?.vendorBalances, bill: opts?.bill === true });
     setVendorBalancesReturn(null);
     setSub(k);
     try { window.scrollTo(0, 0); } catch (e1) {}
@@ -105,10 +106,11 @@ export default function AccountingTab(props) {
   // v55.83-AGB (Codex 10 Dec) — a <hub>/?bill=<id> link from outside the Hub (the warehouse Close section) opens that bill too, with no Back
   // button (there is nothing in the Hub to go back to). Bills still decides what this person may see.
   var linkBill = !back && !props.onReturn && !!billTarget && billTarget.fromLink === true;
-  var profitabilityBill = !!back && back.sub === 'profitability_cash_flow';
-  var rtmBill = !!back && back.sub === 'rtm_wires';
-  var wireVendorBill = !!back && back.sub === 'wires';
-  function openBillFrom(t, vendorBalances) { if (!t || !t.id) { return; } setBillTarget(Object.assign({}, t, { n: Date.now() })); goFrom('bills', { vendorBalances }); }
+  // v55.83-AKE (Max 25 Dec: "when i click on the bill it just takes me to the generic billing page..instead of the exact bill") — ONE rule for
+  // every screen: the jump itself says that it was made to open a bill. There was a list of screens here, and Orders and the new Profitability
+  // were not on it. t.from = the name for the Back button and the line in Bills; t.note = what to do on the bill (Bills says it above that bill).
+  var jumpBill = !!back && back.bill === true;
+  function openBillFrom(t, vendorBalances) { if (!t || !t.id) { return; } setBillTarget(Object.assign({}, t, { n: Date.now() })); goFrom('bills', { vendorBalances, bill: true, backLabel: t.from }); }
   // v55.83-XX (Max, 23 Nov: Nextrade bills "will be available for only Nextrade payments wires") — 🟦 Nextrade bills → Pay ▸ → "From a KTC
   // transfer to NextTrade" asks (window event hub-open-nextrade-wire) for Wires → ＋ New wire to NextTrade with that bill ticked. goFrom keeps
   // the SO Back button. Nothing is written by opening it; the transfer is picked by the person.
@@ -275,10 +277,12 @@ export default function AccountingTab(props) {
   var canLedgerly = financialAccess.canViewFullDashboard === true || financialAccess.canViewBankBalances === true;
   if (!hasAnyAccounting) {
     return <div className="p-6"><div className="rounded-xl p-4 text-sm" style={{ background: '#ffffff', border: '1px solid #e2e8f0', color: '#334155', maxWidth: 560 }}>
+      {billTarget && <p className="font-bold mb-1" style={{ color: '#991b1b' }}>{noBillsAccess(billTarget)}</p>}
       <b>Accounting is locked for your account.</b> Ask an admin for <b>P1a · ClickBooks (KTC Hub) Access</b> and/or <b>P1b · Wave Hub Access</b> in Settings → 🏦 Banking & Accounting Access — every other accounting permission takes effect only with one of them.</div></div>;
   }
   // v55.83-RF — never render a screen of a hub this user has no switch for (deep links, card jumps)
   if (sub === 'pnl' && !canOpenPnl && canOpenProfitability) { sub = 'profitability'; }
+  var billRefused = sub === 'bills' && !hubAllows('bills') && !!billTarget; // never another screen without a word
   if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability_merged' && !isSuper) || (sub === 'invoices_merged' && !isSuper) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
     sub = acctV.ktc ? 'books_home' : 'dashboard';
   }
@@ -316,6 +320,7 @@ export default function AccountingTab(props) {
         {!(back && back.sub !== sub) && props.onReturn && props.returnNote && <span className="text-[12px] font-bold px-2 py-1 rounded" style={{ background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b' }}>{'What to do here: ' + props.returnNote}</span>}
         <span className="text-[11px]" style={{ color: '#cbd5e1' }}>Your filters and place are kept.</span>
       </div>}
+      {billRefused && <p role="status" className="mx-3 mt-3 px-3 py-2 text-[13px] font-bold" style={{ background: '#ffffff', color: '#991b1b', border: '1px solid #991b1b' }}>{noBillsAccess(billTarget)}</p>}
       {alive('dashboard') && <div style={shown('dashboard')}><AccountingDashboard key={'acct-dash|' + waveKey} {...props} onOpenBankReview={function () { goFrom('review'); }} onGoInvoices={function () { goFrom('invoices'); }} /></div>}
       {alive('books_home') && <div className="p-3" style={shown('books_home')}><BooksHomeTab {...props} onGo={goFrom} /></div>}
       {alive('waiting') && <div className="p-3" style={shown('waiting')}><WaitingTab {...props} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
@@ -323,7 +328,7 @@ export default function AccountingTab(props) {
       {sub === 'journals' && <div className="p-3"><JournalEntriesTab /></div>}
       {alive('nextrade') && <div className="p-3" style={shown('nextrade')}><CompanyBooksTab key="nextrade" company="nextrade" active={sub === 'nextrade'} userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
-      {(sub === 'bills' || (sub === 'wires' && wirePreset && back?.sub === 'bills')) && <div className="p-1 sm:p-2" style={shown('bills')}><BillsTab {...props} active={sub === 'bills'} warehousePreset={wcPreset && { ...wcPreset, onBack: goBack }} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || linkBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : linkBill ? 'a link from the warehouse' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
+      {(sub === 'bills' || (sub === 'wires' && wirePreset && back?.sub === 'bills')) && <div className="p-1 sm:p-2" style={shown('bills')}><BillsTab {...props} active={sub === 'bills'} warehousePreset={wcPreset && { ...wcPreset, onBack: goBack }} openBillTarget={jumpBill || linkBill || feedBill ? billTarget : null} openedFromLabel={jumpBill ? back.label || labelOfSub(tabs, back.sub) : linkBill ? 'a link from the warehouse' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
       {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} onBackToBills={wirePreset && back?.sub === 'bills' ? goBack : null} openWire={!back && (props.onReturn || wireOpen?.fromWarehouseCheck) ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
       {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenWires={() => goFrom('wires')} /></div>}
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
@@ -348,7 +353,7 @@ export default function AccountingTab(props) {
       {alive('orders') && <div className="p-3" style={shown('orders')}><OrderMonitorTab {...props} onGo={goFrom} onOpenBill={hubAllows('bills') && (bossA || (mp['pnl.view_revenue'] !== false && (mp['bills.view'] === true || mp['bills.manage'] === true))) ? openBillFrom : null} /></div>}
       {sub === 'arrival_reminders' && <div className="p-3"><ArrivalRemindersTab {...props} /></div>}
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
-      {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} costGroupTarget={costGroupTarget} /></div>}
+      {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} onOpenBill={openBillFrom} costGroupTarget={costGroupTarget} /></div>}
       {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {alive('profitability_merged') && isSuper && <div className="p-3" style={shown('profitability_merged')}><ProfitabilityMergedTab {...props} active={sub === 'profitability_merged'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'invoices_merged' && isSuper && <InvoicesMergedTab key={'acct-im|' + waveKey} {...props} onGo={goFrom} />}

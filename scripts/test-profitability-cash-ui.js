@@ -106,12 +106,12 @@ function verifyAccountingBillBridge() {
   const functions = ['goFrom', 'goBack', 'openBillFrom'].map(name => code(nodes.find(node => node.type === 'FunctionDeclaration' && node.id.name === name))).join('\n');
   const component = name => nodes.find(node => node.type === 'JSXOpeningElement' && node.name.name === name);
   const expression = (element, name) => code(element.attributes.find(attr => attr.type === 'JSXAttribute' && attr.name.name === name)?.value?.expression);
-  const fields = ['openBillTarget', 'onBackFromBill', 'openedFromLabel', 'backFromBillLabel'];
+  const fields = ['openBillTarget', 'openedFromLabel']; // AKE (25 Dec): the one Back button is the bar above Bills
   const billProps = `{${fields.map(name => `${name}:(${expression(component('BillsTab'), name)})`).join(',')}}`;
   const vm = require('vm');
   const scrolls = [];
   const state = {
-    sub: 'profitability_cash_flow', back: null, billTarget: null, props: {},
+    sub: 'profitability_cash_flow', back: null, billTarget: null, props: {}, tabs: [], labelOfSub: (tabs, k) => ({ profitability_cash_flow: 'Profitability & Cash Flow', waiting: 'Waiting for me' })[k],
     window: { scrollY: 321, scrollTo: (x, y) => scrolls.push([x, y]), dispatchEvent() {} },
     CustomEvent: function(type, options) { this.type = type; this.detail = options?.detail; },
     setTimeout: fn => fn(),
@@ -130,27 +130,25 @@ function verifyAccountingBillBridge() {
   assert.equal(state.back.sub, 'profitability_cash_flow');
   assert.equal(state.billTarget.id, target.id);
   assert.equal(typeof state.billTarget.n, 'number');
-  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + declaration('rtmBill') + declaration('wireVendorBill') + `(${billProps})`, context);
+  const destination = () => vm.runInContext(declaration('feedBill') + declaration('linkBill') + declaration('jumpBill') + `(${billProps})`, context);
   const props = destination();
   assert.equal(props.openBillTarget, state.billTarget);
-  assert.equal(props.onBackFromBill, state.goBack);
   assert.equal(props.openedFromLabel, 'Profitability & Cash Flow');
-  assert.equal(props.backFromBillLabel, 'Profitability & Cash Flow');
-  props.onBackFromBill();
+  state.goBack();
   assert.equal(state.sub, 'profitability_cash_flow');
   assert.equal(state.back, null);
   assert.equal(state.billTarget, null);
   assert.deepEqual(scrolls.at(-1), [0, 321]);
   state.billTarget = target;
-  state.back = { sub: 'waiting' };
+  state.back = { sub: 'waiting', bill: true };
   assert.equal(destination().openBillTarget, target);
   state.back = null;
   assert.equal(destination().openBillTarget, null);
   state.props.onReturn = () => {};
   assert.equal(destination().openBillTarget, target);
-  assert.equal(destination().onBackFromBill, state.props.onReturn);
+  assert.equal(destination().openedFromLabel, 'your work feed');
   console.log('AccountingTab bill bridge: target, labels, Back restoration, Waiting/work-feed compatibility passed');
-  return { functions, declarations: ['feedBill', 'profitabilityBill', 'rtmBill', 'wireVendorBill'].map(declaration).join('\n'), billProps };
+  return { functions, declarations: ['feedBill', 'linkBill', 'jumpBill'].map(declaration).join('\n'), billProps };
 }
 function verifyMergedReviewInterface() {
   const React = req('react'), { renderToStaticMarkup } = req('react-dom/server');
@@ -362,7 +360,7 @@ function rtmReport(options) {
     const [billTarget,setBillTarget]=React.useState(null);
     const [,setCostGroupTarget]=React.useState(null);
     const [,setVendorBalancesReturn]=React.useState(null);
-    const props={};
+    const props={},tabs=[],labelOfSub=()=>'Profitability & Cash Flow';
     ${billBridge.functions}
     ${billBridge.declarations}
     const billProps=${billBridge.billProps};
@@ -378,7 +376,7 @@ function rtmReport(options) {
         React.createElement('h2',null,'Bill '+billProps.openBillTarget.bill_number),
         React.createElement('p',{'data-bill-id':billProps.openBillTarget.id},billProps.openBillTarget.title),
         React.createElement('p',null,'Opened from '+billProps.openedFromLabel),
-        React.createElement('button',{type:'button',className:'sourceButton',onClick:billProps.onBackFromBill},'Back to '+billProps.backFromBillLabel)));
+        React.createElement('button',{type:'button',className:'sourceButton',onClick:()=>goBack()},'Back to '+billProps.openedFromLabel)));
   }ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));`;
   const assets = { '/react.js': fs.readFileSync(path.join(path.dirname(req.resolve('react/package.json')), 'umd/react.development.js')), '/react-dom.js': fs.readFileSync(path.join(path.dirname(req.resolve('react-dom/package.json')), 'umd/react-dom.development.js')), '/lucide.js': fs.readFileSync(path.join(path.dirname(req.resolve('lucide-react/package.json')), 'dist/umd/lucide-react.js')), '/app.js': script, '/style.css': globalCss + '\n' + css + '\n' + ladderCss + '\nbody{margin:0;font-family:Arial,sans-serif}.fixture-header{height:48px;padding:12px 24px;color:#dde4e5;font-size:14px}.fixture-main{margin:0 24px 24px}@media(max-width:600px){.fixture-header{padding:12px}.fixture-main{margin:0 8px 8px}}' };
   const server = http.createServer((request, response) => {

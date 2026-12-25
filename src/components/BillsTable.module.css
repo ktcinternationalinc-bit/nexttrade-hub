@@ -147,6 +147,26 @@ section.screen:global(.nt-paper) { border: 1px solid var(--bills-ink) !important
 
 .screen button:disabled { cursor: default; opacity: .55; }
 
+/* ── One bill, opened from another screen: this line stands in the place of everything above the list ── */
+.oneBill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  margin-bottom: .7rem;
+  padding-bottom: .7rem;
+  border-bottom: 2px solid var(--bills-ink);
+  font-size: .9rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--bills-ink);
+}
+.oneBill > span { min-width: 0; overflow-wrap: anywhere; }
+.oneBill[data-tone='bad'] > span { color: var(--bills-red); }
+.oneNote { flex-basis: 100%; padding: .5rem .7rem; border-left: 5px solid var(--bills-gold); background: var(--bills-surface); font-size: .85rem; font-weight: 500; overflow-wrap: anywhere; }
+.oneNote b { font-weight: 800; }
+
 /* ── Above the list: the status tabs, one line to search, then the row of boxes ── */
 .statusBar { justify-content: space-between; padding: .75rem 0 .5rem; }
 .searchBar { gap: .4rem; }

@@ -74,7 +74,7 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   check('24: nothing in it is typed wrong, so nothing is to be fixed in the warehouse', both.todo.every(function (t) { return t.kind !== 'fix_warehouse'; }), both.todo);
   var mis = lineOf(j, '1002-9107', 'trucking');
   same('25: a dropped decimal point is named with the right number', [mis.sentence, mis.todo.map(function (t) { return t.label + ' | ' + t.how; })], ['Checked. The warehouse says $18,500.00, the bill says $1,850.00. The bill counts, not the typed number.',
-    ['Open bill RO-13 | Say there who paid the extra $50.00.']]);
+    ['Open bill RO-13 | Say on the bill who paid the extra $50.00.']]);
   var box = lineOf(j, '1002-9108', 'freight');
   check('26: the trucking bill typed in the shipping box is recognised', box.sentence === 'No bill in the Hub yet. $1,650.00 is the trucking bill, typed in the shipping box. The typed number is only a note. The checked bill replaces it.' && box.typedWrong === true, box);
   check('27: then the box shows no difference: 150 more would be a difference with the wrong bill', W.differenceTag(box) === null, W.differenceTag(box));
@@ -113,14 +113,14 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   Object.assign(billOf('OX-502'), { validation_status: 'validated', shipment_direction: 'outbound', shipment_releases: [{ key: '10029103', raw: '1002-9103' }] }); rowOf(9103).freight_final = 3700; j = await list();
   same('42c: a bill that Bills links to the same order: the question is asked there', lineOf(j, '1002-9103', 'freight').todo.map(function (t) { return t.kind + ' ' + t.bill.number; }), ['who_paid OX-502']);
   fresh(); Object.assign(billOf('OX-505'), { validation_status: 'validated', shipment_direction: 'outbound', total_amount: 2700, shipment_releases: [{ key: '10029111', raw: '1002-9111' }] }); j = await list(); both = lineOf(j, '1002-9111', 'trucking');
-  same('42j: one bill for both parts, 109 above the two together: Bills measures it the same way, so the question is asked there', [both.expectedCents, both.extraCents, both.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [259100, 10900, ['who_paid | Say there who paid the extra $109.00.']]);
+  same('42j: one bill for both parts, 109 above the two together: Bills measures it the same way, so the question is asked there', [both.expectedCents, both.extraCents, both.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [259100, 10900, ['who_paid | Say on the bill who paid the extra $109.00.']]);
   state.data.bill_extra_answers.push({ id: 'e2', bill_id: billOf('OX-505').id, bill_cents: 270000, estimate_cents: 259100, estimate_source: 'warehouse', extra_cents: 10900, answer: 'ktc', charged_cents: null, invoice_id: null, invoice_number: null, note: 'Waiting time', answered_by: 'manager', answered_by_name: 'Reviewer', answered_at: '2026-08-12T10:00:00Z' });
   rowOf(9111).freight_final = 2700; rowOf(9111).trucking_final = null; j = await list();
   check('42k: and the answer given there takes the line off the list', !lineOf(j, '1002-9111', 'trucking'), lineOf(j, '1002-9111', 'trucking'));
 
   console.log('What is still missing on a bill');
   fresh(); billOf('RO-11').attachment_path = ' '; j = await list(); var nofile = lineOf(j, '1002-9101', 'trucking');
-  same('42e: a checked bill without its file: said in the line, and where to add it, in the same step as the question', [/ The file of the bill is missing\.$/.test(nofile.sentence), nofile.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [true, ['who_paid | Say there who paid the extra $300.00. At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.']]);
+  same('42e: a checked bill without its file: said in the line, and where to add it, in the same step as the question', [/ The file of the bill is missing\.$/.test(nofile.sentence), nofile.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [true, ['who_paid | Say on the bill who paid the extra $300.00. At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.']]);
   billOf('OX-504').attachment_path = null; p = await page(9105);
   same('42f: less than expected is no question, but the file still is a step, and it opens the bill itself', [p.lanes[0].todo.map(function (t) { return [t.kind, t.card, t.bill.number, t.how]; })], [[['complete_bill', true, 'OX-504', 'At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.']]]);
   billOf('OX-503').attachment_path = null; rowOf(9104).freight_estimate = 2150; p = await page(9104);

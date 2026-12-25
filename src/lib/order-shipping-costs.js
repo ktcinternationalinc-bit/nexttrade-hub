@@ -296,7 +296,7 @@ export function costLine(row, part, ctx, opts) {
   var asked2 = !unchecked.length && extra && !answer && askThere;
   if (o.canOpenBills && !g.hidden) {
     (unchecked.length ? unchecked : asked2 ? g.bills : []).forEach(function (b) {
-      if (!unchecked.length) { billStep('who_paid', b, ['Say there who paid the extra ' + moneyText(extra) + '.', typeNumber(b), attach(b)]); return; }
+      if (!unchecked.length) { billStep('who_paid', b, ['Say on the bill who paid the extra ' + moneyText(extra) + '.', typeNumber(b), attach(b)]); return; }
       var amounts = several ? moneyText(b.cents) + ' on this one.' : difference ? moneyText(billed) + ' billed, ' + moneyText(expected) + ' expected.' : '';
       // without the number the bill cannot be checked; typing it marks the bill as outbound
       if (typeNumber(b)) { billStep('open_bill', b, [typeNumber(b), 'Then press Validate' + (amounts ? ': ' + amounts : '.'), attach(b)]); return; }

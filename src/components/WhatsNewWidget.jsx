@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKE', date: '2026-12-25', label: 'Bills: a click on a bill opens that bill', items: [
+    '“Open bill” now opens that exact bill, from every screen. From an order and from Profitability it used to open the general Bills page.',
+    'Only that bill is on the screen, open, with Edit and Validate at the top. When you come from an order, the line above the bill says what to do on it. “Show all bills” brings the full list, and “← Back to order …” takes you back to the order.',
+    'If a bill was deleted, is void, or you do not have access to it, the screen says so with the bill number.',
+    'Profitability: the pop-up of a bill has “Open this bill” in place of “Go to Bills”.',
+    'لما تدوس على فاتورة مورد من أي شاشة، هتفتح الفاتورة دي بالظبط لوحدها، ومعاها Edit و Validate. قبل كده من الأوردر كانت بتفتح صفحة الفواتير العامة.',
+    '“Show all bills” بترجع القايمة كلها، و“Back to order” بترجعك للأوردر. لو الفاتورة اتمسحت أو ملغية أو مالكش صلاحية تشوفها، الشاشة هتقولك كده برقم الفاتورة.',
+    { superAdminOnly: true, text: 'Cause: Accounting handed the bill to Bills only when the click came from a fixed list of screens; Orders and both Profitability screens were not on it. AccountingTab.jsx: the jump itself now says that it opens a bill. New lib/one-bill.js (the line above the bill). No SQL. No change to amounts, rights or saving.' },
+  ] },
   { version: 'v55.83-AKD', date: '2026-12-25', label: 'Work grades: Quality counts more, and no answer costs points', items: [
     'The shares of the work grade changed. Attendance and activity is now 35%, Productivity stays 30% and Quality is now 35%. This counts for every period that ends on or after December 14, 2026.',
     'No answer costs points. The clock starts when something is sent, whether you opened it or not.',

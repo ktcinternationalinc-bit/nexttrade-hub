@@ -45,7 +45,8 @@ function Leave({ lane, userId, onSaved }) {
   </div>;
 }
 
-function Lane({ lane, first, asked, canLeave, userId, onOpenBill, onSaved }) {
+// openBill(bill, note, section): that bill in Bills, with the way back to this order and what to do on it
+function Lane({ lane, first, asked, canLeave, userId, openBill, onSaved }) {
   const openable = lane.items.length > 0 && canLeave && lane.items.every(i => i.reviewable);
   // the step buttons open the same bills; the ones a person has nothing to do on stand on the line
   const steps = lane.left ? lane.todo.filter(t => t.kind === 'complete_bill') : lane.items.length || lane.todo.some(t => t.bill) ? lane.todo : [];
@@ -58,7 +59,7 @@ function Lane({ lane, first, asked, canLeave, userId, onOpenBill, onSaved }) {
         <span className="block text-[13px]" style={{ color: SUB }}>{lane.company || 'No company on the order'}</span>
       </span>
       <Figures line={lane} notes />
-      <span className="col-span-3 xl:col-span-1 grid gap-1">{onOpenBill && others.map(b => <button key={b.id} type="button" onClick={() => onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor })}
+      <span className="col-span-3 xl:col-span-1 grid gap-1">{openBill && others.map(b => <button key={b.id} type="button" onClick={() => openBill(b)}
         className={BUTTON} style={PLAIN}>Open bill <span className="whitespace-nowrap">{b.number} →</span></button>)}</span>
     </div>
     <p className="px-3 mt-1.5 text-sm" style={{ color: INK }}>{lane.sentence}{lane.extraIs ? ' On the bill the extra ' + moneyText(lane.extraCents) + ' is “' + lane.extraIs + '”.' : ''}</p>
@@ -69,7 +70,7 @@ function Lane({ lane, first, asked, canLeave, userId, onOpenBill, onSaved }) {
         const label = (steps.length > 1 ? (i + 1) + ' · ' : '') + step.label;
         const look = i === 0 ? FULL : PLAIN;
         return <React.Fragment key={i}>
-          {step.bill && onOpenBill ? <button type="button" onClick={() => onOpenBill({ id: step.bill.id, bill_number: step.bill.number, title: step.bill.vendor, ...(step.card ? {} : { section: 'bill_validate' }) })} className={BUTTON} style={look}>{label}</button>
+          {step.bill && openBill ? <button type="button" onClick={() => openBill(step.bill, step.how, step.card ? undefined : 'bill_validate')} className={BUTTON} style={look}>{label}</button>
             : step.link ? <a href={step.link} target="_blank" rel="noreferrer" className={BUTTON} style={look}>{label} ↗</a>
               : <strong className="block text-sm md:text-right" style={{ color: YELLOW }}>{label}</strong>}
           <span className="text-sm" style={{ color: SUB, overflowWrap: 'anywhere' }}>{step.how}</span>
@@ -113,17 +114,18 @@ export default function OrderBillsAndCosts({ order, source, stamp, userId, focus
     return <p role="status" className="text-sm font-bold" style={{ color: '#b42318' }}>The bills and costs of this order could not be read. <button type="button" className="underline" onClick={() => setTurn(t => t + 1)}>Try again</button></p>;
   }
   const lanes = state.lanes;
+  const openBill = onOpenBill && ((b, note, section) => onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor, from: 'order ' + (order.release_number || order.id), ...(note ? { note } : {}), ...(section ? { section } : {}) }));
   return <section ref={box} id="nt-order-costs" aria-label="Bills and costs" data-testid="order-costs" style={{ background: BOX, color: INK, border: '2px solid ' + YELLOW, scrollMarginTop: 8 }}>
     <h3 className="px-3 py-2 text-base font-extrabold" style={{ background: YELLOW, color: '#000000' }}>Bills and costs</h3>
     {saved && <p role="status" className="px-3 pt-2 text-sm font-bold" style={{ color: YELLOW }}>{saved}</p>}
     {lanes.length > 0 ? <><div className="pt-1"><FigureHead /></div>
-      {lanes.map((lane, i) => <Lane key={lane.part + (lane.items[0]?.fingerprint || '')} lane={lane} first={i === 0} asked={wanted && lanes.length > 1 && lane.parts.includes(focus.part)} canLeave={state.can_leave && state.ready} userId={userId} onOpenBill={onOpenBill}
+      {lanes.map((lane, i) => <Lane key={lane.part + (lane.items[0]?.fingerprint || '')} lane={lane} first={i === 0} asked={wanted && lanes.length > 1 && lane.parts.includes(focus.part)} canLeave={state.can_leave && state.ready} userId={userId} openBill={openBill}
         onSaved={done => { setSaved('Saved. ' + done.name + ' is off the list in My work.'); setTurn(t => t + 1); }} />)}</>
       : <p className="px-3 py-3 text-sm" style={{ color: SUB }}>No shipping or trucking cost is known for this order yet.</p>}
-    {onOpenBill && state.others.length > 0 && <div className="px-3 py-3" style={{ borderTop: '1px solid ' + RULE }}>
+    {openBill && state.others.length > 0 && <div className="px-3 py-3" style={{ borderTop: '1px solid ' + RULE }}>
       <div className="text-sm font-extrabold" style={{ color: YELLOW }}>Other bills</div>
       <div className="mt-1.5 grid gap-1.5">{state.others.map(b => <div key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <button type="button" className="font-extrabold underline underline-offset-2" style={{ color: YELLOW }} onClick={() => onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor })}>{b.number}</button>
+        <button type="button" className="font-extrabold underline underline-offset-2" style={{ color: YELLOW }} onClick={() => openBill(b)}>{b.number}</button>
         <span>{b.vendor}</span><span style={{ color: SUB }}>{b.kind}</span><span className="tabular-nums font-semibold">{moneyText(b.cents)}</span><span className="tabular-nums" style={{ color: SUB }}>recorded payments {moneyText(b.paidCents)}</span>{!b.checked && <span style={{ color: SUB }}>not checked yet</span>}
       </div>)}</div>
     </div>}

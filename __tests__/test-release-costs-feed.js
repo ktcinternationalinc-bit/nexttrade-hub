@@ -342,7 +342,7 @@ var REL = '1002-9148';
   var origLoad = Module._load;
   Module._load = function (request, parent) {
     if (parent && /AccountingTab\.jsx$/.test(String(parent.filename || '')) && /^\.\/[A-Za-z]/.test(request)) {
-      if (request === './BillsTab') { return { __esModule: true, default: function BillsStandIn(p) { seen.push({ target: p.openBillTarget || null, label: p.openedFromLabel, back: p.onBackFromBill || null }); return null; } }; }
+      if (request === './BillsTab') { return { __esModule: true, default: function BillsStandIn(p) { seen.push({ target: p.openBillTarget || null, label: p.openedFromLabel, page: null }); return null; } }; }
       return { __esModule: true, default: function StandIn() { return null; }, fetchHistory: function () { return Promise.resolve({}); } };
     }
     return origLoad.apply(this, arguments);
@@ -352,17 +352,18 @@ var REL = '1002-9148';
   function renderAcc(extra) {
     seen = [];
     var props = Object.assign({ toast: {}, user: { id: 'u1' }, userProfile: { id: 'u1', role: 'super_admin' }, isSuperAdmin: true, modulePerms: {}, onReload: function () {}, onReturn: null, returnLabel: '', returnNote: '' }, extra);
-    try { RDS.renderToStaticMarkup(React.createElement(ACC, props)); } catch (eR) { return { error: String(eR && eR.message) }; }
-    return seen[seen.length - 1] || null;
+    var html; try { html = RDS.renderToStaticMarkup(React.createElement(ACC, props)); } catch (eR) { return { error: String(eR && eR.message) }; }
+    // AKE (25 Dec): the one Back button is the bar above Bills, no longer a second one inside it
+    return seen.length ? Object.assign(seen[seen.length - 1], { page: html, backs: (html.match(/← Back to/g) || []).length }) : null;
   }
   var viaLink = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-ff1', bill_number: '', title: '', section: '', fromLink: true } } });
   check('27b: a link from the warehouse: Accounting hands Bills that exact bill, says where it came from, and shows no Back button',
-    !!viaLink && !viaLink.error && viaLink.target && viaLink.target.id === 'b-ff1' && viaLink.label === 'a link from the warehouse' && viaLink.back === null, viaLink);
+    !!viaLink && !viaLink.error && viaLink.target && viaLink.target.id === 'b-ff1' && viaLink.label === 'a link from the warehouse' && viaLink.backs === 0, viaLink);
   var noFlag = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-ff1', bill_number: '', title: '', section: '' } } });
   check('27c: the same bill without the link mark and without a work-feed Back still opens nothing by itself (old behaviour kept)', !!noFlag && !noFlag.error && noFlag.target === null, noFlag);
   var back0 = function () {};
   var viaFeed = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-tr1', bill_number: '', title: '', section: '' } }, onReturn: back0, returnLabel: 'your work feed' });
-  check('27d: from the work feed it still opens the bill with its Back to the feed (unchanged)', !!viaFeed && !viaFeed.error && viaFeed.target && viaFeed.target.id === 'b-tr1' && viaFeed.label === '📋 My work feed' && viaFeed.back === back0, viaFeed);
+  check('27d: from the work feed it still opens the bill with its Back to the feed (unchanged)', !!viaFeed && !viaFeed.error && viaFeed.target && viaFeed.target.id === 'b-tr1' && viaFeed.label === 'your work feed' && viaFeed.backs === 1 && viaFeed.page.indexOf('← Back to your work feed</button>') > 0, viaFeed);
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
