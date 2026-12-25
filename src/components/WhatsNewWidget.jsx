@@ -32,6 +32,22 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKA', date: '2026-12-25', label: 'Shipping costs to check: one clear line per bill', items: [
+    'My work, the yellow box with shipping costs: each line now shows four things: what we expected, what was typed in the warehouse, what the company billed, and the difference. The lines stand in groups, and each group says what to do.',
+    'Click a line and the order opens at its new part “Bills and costs”. All the shipping and trucking bills of that order are there, and each one opens with one press.',
+    'Two orders on one bill are one line. A bill that came in with an account statement is found by its booking or container number and compared with its full amount.',
+    'If the difference is fine, press “Leave it as it is”, write why, and the line goes away. The reason stays on the order.',
+    'في شغلي، المربع الأصفر بتاع تكاليف الشحن: كل سطر بيقول المتوقع والمكتوب في المخزن والفاتورة والفرق. اضغط على السطر والأوردر يفتح عند كل فواتيره، وكل فاتورة تفتح بضغطة واحدة.',
+    { superAdminOnly: true, text: 'New: lib/order-shipping-costs.js (rule), order-shipping-costs-server.js (reads), shipping-cost-words.js, OrderBillsAndCosts.jsx, ShippingCostParts.jsx; route api/work-feed/bill-estimate has a new action “order”. Leaving a line as it is stays with the managers and the owner. No SQL, no bill or payment is changed.' },
+  ] },
+  { version: 'v55.83-AJZ', date: '2026-12-25', label: 'Quality grade: closing tickets on time, and opening your messages', items: [
+    'Tickets: half of the ticket score is the daily work, and half is closing on time. On time is 100. One workday late is 50, then 10 less for each day. A ticket somebody closed and that had to be opened again counts as a mistake.',
+    'Messages: opening or acknowledging a direct message within the hour counts. You do not have to reply. Group chats do not count. The grade uses only the times, never the words.',
+    'Deposits: the answer (Yes with the amount, or Not needed) is due before the loading day begins. Egypt accounting: match an incoming bank credit within 24 hours, and update a check by the end of its due date.',
+    'The owner finds all the rules in one place: Admin → Logins, “Tasks and rules”, then “All quality rules”. A task or a ticket is graded once, by its own deadline. An alert about it never takes points a second time.',
+    'درجة الجودة: نص درجة التذاكر على الشغل اليومي ونصها على القفل في الميعاد. الرسايل: المهم تفتحها خلال ساعة، مش لازم ترد. الدرجة بتبص على الوقت بس، مش على الكلام.',
+    { superAdminOnly: true, text: 'lib/work-responses.js, work-quality.js, work-quality-server.js, work-tasks.js. Inside Quality: alerts 10%, messages 5%, the rest in the ratio 35 / 35 / 30. These shares are proposals and can be changed. No SQL.' },
+  ] },
   { version: 'v55.83-AJY', date: '2026-12-25', label: 'Closed orders: waiting for the final bill, or final', items: [
     'An order can be closed in the warehouse before the trucker or the forwarder has sent the bill. The Hub is now ready to show both steps: “Closed – waiting for final bill” and “Closed – final”. The words appear as soon as the warehouse sends them. Older closed orders stay as they were.',
     'The final step needs the real bill: validated in the Hub, not disputed, with its document, for this one order and from the vendor named on the order. A typed amount is not a bill.',
