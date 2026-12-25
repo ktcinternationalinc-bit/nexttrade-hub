@@ -19,11 +19,11 @@ export function qualityWords(q) {
   if(q?.waiting) return 'Not signed in yet today';
   if(q?.score==null) return 'Nothing to check yet';
   if(q.base==null && q.missed) return 'No login';
-  return Object.keys(qualityParts).filter(k=>q.parts[k]!=null).map(k=>partNames[k]+' '+rounded(q.parts[k])).join(' · ')+(q.missed ? ' · No login −'+rounded(q.base-q.score) : '');
+  return Object.keys(q.parts).filter(k=>q.parts[k]!=null).map(k=>partNames[k]+' '+rounded(q.parts[k])).join(' · ')+(q.missed ? ' · No login −'+rounded(q.base-q.score) : '');
 }
 function lateWords(item) {
   if(item.due==null) return item.score===100 ? 'Done' : 'Missed';
-  if(item.done!=null && item.done<=item.due) return 'On time';
+  if(item.score===100) return 'On time';
   return item.done==null ? 'Still open' : clock.format(item.done);
 }
 function ticketWords(t) {
@@ -58,6 +58,8 @@ export default function QualityGrade({p,excuse}) {
   const [all,setAll]=useState(false);
   if(!q?.parts) return null;
   const words={
+    alerts:plural(q.responses?.filter(r=>r.part==='alerts').length||0,'assigned alert'),
+    messages:plural(q.responses?.filter(r=>r.part==='messages').length||0,'message action'),
     tickets:q.ticketDays?plural(q.ticketList.length,'ticket')+' over '+plural(q.ticketDays,'workday'):'No open tickets',
     duties:q.lines.length?plural(q.lines.reduce((n,l)=>n+l.items,0),'item')+' in '+plural(q.lines.length,'task'):'No task came due',
     mistakes:q.parts.mistakes==null?'Needs '+minimumChecks+' finished pieces of work. '+(q.good+q.bad.length)+' so far.':q.good+' good · '+plural(q.bad.length,'mistake')
@@ -67,11 +69,19 @@ export default function QualityGrade({p,excuse}) {
     <b style={{fontSize:16}}>{p.name} · Quality {q.waiting?'counts after the first login of today':q.score==null?'has nothing to check yet':rounded(q.score)+' out of 100'}</b>
     <span style={muted}> · {p.weights.quality}% of the work grade · Counted from {date(qualityStart)}</span>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,190px),1fr))',gap:10,margin:'10px 0'}}>
-      {Object.entries(qualityParts).map(([key,w])=><div key={key} style={{background:'#192d44',borderRadius:6,padding:12}}>
-        <b>{partNames[key]} · {w}%</b><div style={{fontSize:20,fontWeight:750,color:q.parts[key]==null?'#c2d2e6':tone(q.parts[key])}}>{q.parts[key]==null?'Left out':rounded(q.parts[key])}</div>
+      {Object.entries(q.shares||qualityParts).map(([key,w])=><div key={key} style={{background:'#192d44',borderRadius:6,padding:12}}>
+        <b>{partNames[key]}{q.parts[key]!=null && q.score!=null ? ' · '+rounded(100*w/q.weight)+'%' : ''}</b><div style={{fontSize:20,fontWeight:750,color:q.parts[key]==null?'#c2d2e6':tone(q.parts[key])}}>{q.parts[key]==null?'Left out':rounded(q.parts[key])}</div>
         <div style={muted}>{words[key]}</div></div>)}
     </div>
     {q.missed>0 && <div style={{color:'#ffb1a8',marginBottom:10}}><b>No login on {q.missed} of {plural(q.scheduled,'workday')}.</b> Each one takes a full day off Quality{q.base==null?'.':': '+rounded(q.base)+' becomes '+rounded(q.score)+'.'}</div>}
+    {q.daily!=null && <p>Daily ticket work <Score n={q.daily}/> · Closure deadlines <Score n={q.deadline}/> {q.deadline==null?'(no deadline result yet)':'· each counts for half of Tickets'}</p>}
+    {q.responseFailed && <p role="alert" style={{color:'#ffda7d'}}>Alert and message records unavailable. Both were left out.</p>}
+    {!!q.responses?.length && <details open><summary style={{cursor:'pointer',fontWeight:700}}>Alert and message response times</summary>
+      <div style={{overflow:'auto',maxHeight:260}}><table style={table} aria-label="Response times"><thead style={{background:'#192d44'}}><tr>
+        {['Day','Activity','Work minutes','Score',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>
+        <tbody>{q.responses.map(r=><tr key={r.line}><td style={left}>{date(r.date)}</td><td style={left}>{r.label}{r.pending?' · waiting':''}</td>
+          <td style={cell}>{r.minutes}</td><td style={cell}><Score n={r.score}/></td>
+          {excuse && <td style={cell}>{r.score<100 && <NotCounted line={r.line} name={r.label+' · '+date(r.date)} excuse={excuse}/>}</td>}</tr>)}</tbody></table></div></details>}
     {q.lines.length>0 && <div style={{overflowX:'auto'}}><table style={table} aria-label="Responsibilities"><thead style={{background:'#192d44'}}><tr>
       {['Responsibility','Items','On time','Team score','Own share','Own score'].map((h,i)=><th key={h} style={i?cell:left}>{h}</th>)}</tr></thead>
       <tbody>{q.lines.map(l=><tr key={l.task}><td style={left}>{l.name}</td><td style={cell}>{l.items}</td><td style={cell}>{l.onTime}</td><td style={cell}><Score n={l.team}/></td>
@@ -82,8 +92,9 @@ export default function QualityGrade({p,excuse}) {
         <td style={left}>{e.due==null?'That day':clock.format(dueShown(e.due))}</td><td style={left}>{lateWords(e)}</td><td style={cell}><Score n={e.score}/></td>{excuse && <td style={left}><NotCounted key={e.line} line={e.line} name={e.name+': '+e.label} excuse={excuse}/></td>}</tr>)}</tbody></table></div>
       {late.length>8 && <button type="button" style={{color:'#bae1ff',background:'transparent',fontWeight:700,padding:'6px 0',cursor:'pointer'}} onClick={()=>setAll(!all)}>{all?'Show fewer':'Show all '+late.length}</button>}</div>}
     {q.ticketList.length>0 && <div style={{marginTop:14}}><b>Tickets</b><div style={{overflow:'auto',maxHeight:290}}><table style={table} aria-label="Tickets"><thead style={{background:'#192d44'}}><tr>
-      {['Ticket','Where it stands','Days counted','Average',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>
-      <tbody>{q.ticketList.map(t=><tr key={t.ticket}><td style={left}>{t.ticket}</td><td style={left}>{ticketWords(t)}</td><td style={cell}>{t.days}</td><td style={cell}><Score n={t.average}/></td>{excuse && <td style={cell}>{t.average<85 && <NotCounted line={'ticket|'+t.ticket} name={t.ticket} excuse={excuse}/>}</td>}</tr>)}</tbody></table></div></div>}
+      {['Ticket','Where it stands','Days counted','Daily average','Deadline',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>
+      <tbody>{q.ticketList.map(t=><tr key={t.ticket}><td style={left}>{t.ticket}</td><td style={left}>{ticketWords(t)}</td><td style={cell}>{t.days}</td><td style={cell}><Score n={t.average}/></td>
+        <td style={cell}><Score n={t.deadline}/></td>{excuse && <td style={cell}>{(t.average<85 || (t.deadline??100)<100) && <NotCounted line={'ticket|'+t.ticket} name={t.ticket} excuse={excuse}/>}</td>}</tr>)}</tbody></table></div></div>}
     {q.bad.length>0 && <div style={{marginTop:14}}><b>Mistakes</b>{q.bad.map((b,i)=><div key={b.key||i} style={{color:'#ffb1a8',display:'flex',flexWrap:'wrap',alignItems:'center',gap:10,padding:'3px 0'}}><span>{date(b.date)} · {reasons[b.kind]} · {b.label} · counts as {mistakeCost[b.kind]??5}</span>{excuse && b.key && <NotCounted line={'mistake|'+b.key} name={b.label} excuse={excuse}/>}</div>)}</div>}
     {q.ratings.length>0 && <div style={{marginTop:14}}><b>Manager’s score</b>{q.ratings.map(r=><div key={r.date}>{date(r.date)} · <b style={{color:r.points>0?'#8ce8c5':'#ffaaa9'}}>{scoreOf(r.points)} of 10</b>{r.note?' · '+r.note:''}</div>)}
       {p.beforeRating!=null && <div style={muted}>The {p.management?'personal':'whole'} grade moves from {p.beforeRating} to {p.management?.personal??p.overall} in this period.</div>}</div>}
@@ -92,10 +103,15 @@ export default function QualityGrade({p,excuse}) {
 
 export function QualityRules() {
   return <>
-    <p><b>Quality · {qualityWeights.quality}%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. A workday without a login takes one full day off Quality. Periods that end before that date keep the earlier grades.</p>
-    <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. A late ticket with no update for more than two workdays gets 0. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. The built-in ticket is left out on a day when every ticket is late and not updated. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
+    <p><b>Quality · {qualityWeights.quality}%</b> From {startWords}, assigned alert updates take 10% of Quality and messages take 5% when there is evidence. The rest is divided in the ratio of 35 for Tickets, 35 for Responsibilities and 30 for Mistakes. Missing parts drop out. At least one of those three needs a result. Each workday without a login removes one full day of Quality. Earlier periods keep their original rules.</p>
+    <p><b>Tickets</b> A real comment or a change of status, priority, title or description earns 100 for the owner that workday. The first day of an assignment and closure count as updates. Within two workdays of an update the score is 85. Each further silent day costs 25. Every workday past due costs 20. Overdue and silent for more than two workdays together score zero. Each day starts with one extra result of 85 unless all tickets are late and untouched. On Hold and Blocked still count.</p>
+    <p><b>Closure deadlines</b> Half the ticket score comes from daily work and half from closures and outstanding overdue tickets. Closing on time earns 100. One workday late earns 50, then 10 less each day down to zero. An overdue ticket missing its update scores zero. Until there is a deadline result only daily work counts. Without a due date, Critical gets 1 workday, High 3, Medium 5 and Low 10. Moving a missed date does not erase the delay.</p>
+    <p><b>Responses</b> The clock runs 9 AM to 5 PM Eastern on workdays. Within 15 minutes earns 100, falling to 85 at one hour and zero at eight hours. Unanswered items start losing points after one work hour. Each category starts with one result of 85. For alerts, timing begins at confirmed receipt or opening. Only the person who answers a draft question is timed. Wire alerts do not affect grades. Tasks and tickets use their own deadlines and are scored once. Repeat rings and late reminders add no extra penalty.</p>
+    <p><b>Messages</b> Opening or acknowledging a direct message counts. You do not have to reply. Closing a chat leaves unread messages on the list. Consecutive messages from the same sender count once. Group chats are excluded. A team announcement counts on acknowledgment. Message text stays private.</p>
+    <p><b>Deposit answer</b> Enter Yes with an amount or Not needed by 11:59 PM Eastern the day before loading. No is allowed while waiting for payment. Shipping without the deposit is a miss. The loading hour does not change this deadline.</p>
+    <p><b>Egypt accounting</b> The default allows 24 hours to match incoming bank credits after they arrive in the Hub. Record a check’s status by the end of its due date. Hidden, deleted and owner deposits, cancelled or replaced checks, and checks already overdue when entered are excluded. Sales and treasury reviews count only after the owner sets a schedule and turns them on.</p>
     <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out, and so is a day when nobody who answers for the work was there. The first time counts: a later correction does not make on-time work late. A ticket that asks for a shipping rate or a booking needs a line in Shipping within 48 hours, beside its own update. For work the Hub cannot see, the person presses Done and a second person confirms it. The owner can take a line off with a reason. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
-    <p><b>Mistakes</b> Good work is a validated bill, an approved invoice, a closed ticket or a passed check. One mistake costs as much as {mistakeCost.bill_reopened} good pieces of work. A reopened invoice costs {mistakeCost.invoice_reopened}, only when it was our mistake, and only for the person who made it. At least {minimumChecks} pieces are needed.</p>
+    <p><b>Mistakes</b> A validated bill, approved invoice, ticket closed on time or passed check counts as good work. Reopening a ticket counts against its previous owner. Each mistake weighs as much as {mistakeCost.bill_reopened} good results. A reopened invoice costs {mistakeCost.invoice_reopened} only for its maker and only for our mistake. Before {minimumChecks} results, only ticket reopens count, balanced against four good results.</p>
     <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 25 points off that day’s whole grade and each step above adds up to 25, spread over the workdays of a longer period. It is counted after Attendance and activity, Productivity and Quality, so none of them changes. The grade stays between 0 and 100, so a step can move less there. A manager’s team part does not use these scores.</p>
   </>;
 }

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { labels, rounded } from '../lib/work-grades';
 import { qualityStart, scoreOf, pointsOf, gradeMove, isSunday } from '../lib/work-quality';
 import ReportCards from './ReportCards';
+import { QualityRules } from './QualityGrade';
 import { starts, dones, lists, flags, flagNames, flagApplies, timed, startsFor, kindsFor, maxPeople } from '../lib/work-tasks';
 
 export const row={display:'flex',alignItems:'center',flexWrap:'wrap',gap:10};
@@ -30,6 +31,8 @@ export async function saveWork(body) {
 }
 
 export function allowed(rule) {
+  if(rule.done==='deposit_answer') return 'Before the loading day (Eastern)';
+  if(rule.starts==='egypt_due') return 'By the end of the due date';
   if(rule.starts==='workday') return 'Every workday';
   if(rule.starts==='weekly') return 'Every '+weekdays[rule.when];
   if(rule.starts==='monthly') return 'Day '+rule.when+' of each month';
@@ -95,11 +98,11 @@ function Editor({task,members,names,today,onSave,onClose}) {
       <select value={draft.checker||''} style={field} onChange={e=>set({checker:e.target.value||undefined})}><option value="">Only you</option>
         {members.filter(m=>!people.some(p=>p.id===m.id)).map(m=><option key={m.id} value={m.id}>{m.name}, or you</option>)}</select></label>}
     {timed(draft.starts) && <div style={{...row,alignItems:'flex-end',gap:16}}>
-      {number('hours',draft.starts==='loading'?'Hours after the loading hour':'Hours allowed')}
+      {draft.done==='deposit_answer' ? <b>Due by 11:59 PM Eastern the day before loading</b> : draft.starts==='egypt_due' ? <b>By the end of the due date</b> : number('hours',draft.starts==='loading'?'Hours after the loading hour':'Hours allowed')}
       {number('rate','Points off per late hour')}
       {number('rateAfter','Points off per hour after 24')}
     </div>}
-    {timed(draft.starts) && <div style={{display:'grid',gap:6}}>{flags.filter(f=>flagApplies(f,draft.starts)).map(f=><label key={f} style={{display:'flex',alignItems:'center',gap:8}}>
+    {timed(draft.starts) && <div style={{display:'grid',gap:6}}>{flags.filter(f=>flagApplies(f,draft.starts) && !(draft.done==='deposit_answer' && f==='dayEnd')).map(f=><label key={f} style={{display:'flex',alignItems:'center',gap:8}}>
       <input type="checkbox" checked={!!draft[f]} onChange={e=>set({[f]:e.target.checked})}/>{flagNames[f]}</label>)}</div>}
     <div style={{display:'grid',gap:8}}>
       <b>Who is responsible</b>
@@ -147,7 +150,11 @@ export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
     <div style={row}><b style={{fontSize:16}}>Tasks and rules</b>
       <button type="button" style={primary} onClick={()=>{setOpen(open==='new'?null:'new');setSaved('');}}>+ Add a task</button>
       <span role="status" style={fine}>{saved}</span></div>
-    <p style={{...muted,margin:'6px 0 10px'}}>These tasks are the Responsibilities part of the Quality grade. Select a task to change its hours, people or percentages.</p>
+    <p style={{...muted,margin:'6px 0 10px'}}>Add activities to Responsibilities or select one to change its people, deadlines and penalties. For work outside the Hub, choose a calendar schedule and a second person to confirm completion.</p>
+    <details style={{background:'#192d44',padding:12,borderRadius:6,fontSize:13,lineHeight:1.6}}>
+      <summary style={{color:'#bae1ff',fontWeight:700,cursor:'pointer'}}>All quality rules · tickets, deadlines, accounting, alerts and messages</summary>
+      <QualityRules/>
+    </details>
     {hidden>0 && tasks.some(t=>t.rule.on && t.rule.done==='orange') && <p style={{color:'#fcd34d',margin:'0 0 10px'}}>The Hub cannot see the orange boxes of {plural(hidden,'shipped order')}. Those orders are not graded on this task.</p>}
     {open==='new' && editor(null)}
     {Object.entries(lists).map(([list,title])=>{

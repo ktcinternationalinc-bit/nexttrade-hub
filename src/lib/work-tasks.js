@@ -9,7 +9,7 @@ const shared=['crm_update','crm_followup','customer_created','calendar_entry','m
 // Work the Hub can only count when the Warehouse answers.
 export const warehouseKind=k=>/^(order_(status|updated|created)|scan_|obsolete_|audit_)/.test(k);
 export const kindsFor=list=>Object.keys(labels).filter(k=>list==='egypt' ? k.startsWith('egypt_') || shared.includes(k) : !k.startsWith('egypt_'));
-export const startsFor=list=>Object.keys(starts).filter(k=>list!=='egypt' || starts[k].group==='Calendar');
+export const startsFor=list=>Object.keys(starts).filter(k=>starts[k].group==='Calendar' || (list==='egypt')===k.startsWith('egypt_'));
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const maxPeople=8;
@@ -17,12 +17,14 @@ export const maxPeople=8;
 // When the clock can start, and what the Hub can see as "done" for each of them.
 export const starts={
   load_date:{name:'Someone types a load date',group:'Orders',done:['left_pending','in_process']},
-  loading:{name:'The loading hour of an order',group:'Orders',done:['deposit_answer','shipped']},
+  loading:{name:'An order has a loading date',group:'Orders',done:['deposit_answer','shipped']},
   shipped:{name:'An order ships',group:'Orders',done:['orange','invoice_docs','invoice','docs']},
   money_in:{name:'Customer money shows in the Hub',group:'Money',done:['matched']},
   bill_in:{name:'A vendor bill is entered',group:'Money',done:['bill_validated']},
   wire_planned:{name:'A wire is planned',group:'Money',done:['wire_approved']},
   rate_ticket:{name:'A ticket asks for a shipping rate or a booking',group:'Tickets',done:['rate_saved']},
+  egypt_credit:{name:'A credit arrives in Egypt banking',group:'Egypt accounting',done:['egypt_matched']},
+  egypt_due:{name:'An Egypt check reaches its due date',group:'Egypt accounting',done:['egypt_status']},
   workday:{name:'Every workday',group:'Calendar',done:['work','pressed']},
   weekly:{name:'One day every week',group:'Calendar',done:['work','pressed']},
   monthly:{name:'One day every month',group:'Calendar',done:['work','pressed']}
@@ -30,13 +32,15 @@ export const starts={
 export const dones={
   left_pending:'The order is no longer Pending, or the load date is taken out',
   in_process:'The order is Shipping In Process',
-  deposit_answer:'The deposit box says Yes with the amount, or Not needed',
+  deposit_answer:'Before the loading day, the deposit box says Yes with the amount, or Not needed',
   shipped:'The order is marked Shipped',
   orange:'Every orange box of the order is filled',
   invoice_docs:'The invoice exists and "Customer Email and all paperwork completed" says Yes',
   invoice:'The invoice exists',
   docs:'"Customer Email and all paperwork completed" says Yes',
   matched:'The payment is matched to its invoice or order',
+  egypt_matched:'The credit is matched to an invoice or treasury entry',
+  egypt_status:'The check is marked deposited, collected, cleared or bounced',
   bill_validated:'The bill is validated',
   wire_approved:'The final approval is given by the planned send date',
   rate_saved:'A rate, quote or booking for that place, or with the ticket number in it, is saved in Shipping',
@@ -44,7 +48,7 @@ export const dones={
   pressed:'The person presses Done, and a second person confirms it'
 };
 // Only these clocks run in hours. The others are done or not done on their day.
-export const timed=start=>['load_date','loading','shipped','money_in','bill_in','rate_ticket'].includes(start);
+export const timed=start=>['load_date','loading','shipped','money_in','bill_in','rate_ticket','egypt_credit','egypt_due'].includes(start);
 
 // Which right (alert-rules-server.js canGet) opens the record of a piece of work.
 const doors={order:'orders',tkt:'ticket',bills:'bills',wire:'sign'};
@@ -56,6 +60,12 @@ export const defaults={
   in_process:{name:'Load date typed: Shipping In Process',starts:'load_date',done:'in_process',hours:12,night:true,beforeLoading:true,waitsDeposit:true,from:['owner','order_status']},
   deposit_answer:{name:'Deposit answer in the order',starts:'loading',done:'deposit_answer',hours:0,from:['owner','bank_match']},
   deposit_in:{name:'Deposit arrived: enter it',starts:'money_in',done:'matched',hours:24,beforeLoading:true,from:['owner','bank_match']},
+  egypt_receipt:{list:'egypt',name:'Egypt · Match incoming bank credits',starts:'egypt_credit',done:'egypt_matched',hours:24,from:['owner','egypt_bank_match']},
+  egypt_instrument:{list:'egypt',name:'Egypt · Update checks by the due date',starts:'egypt_due',done:'egypt_status',hours:0,from:['owner','egypt_check']},
+  // A posting date does not establish when a sale or cash entry was expected.
+  // Leave reviews off until the owner chooses a schedule and who confirms.
+  egypt_sales_review:{list:'egypt',name:'Egypt · Review sales entries',starts:'workday',done:'pressed',on:false,from:['owner','egypt_sale']},
+  egypt_treasury_review:{list:'egypt',name:'Egypt · Review treasury entries',starts:'workday',done:'pressed',on:false,from:['owner','egypt_treasury']},
   ship_day:{name:'Marked Shipped on the loading day',starts:'loading',done:'shipped',hours:0,dayEnd:true,from:['duty','ship_day']},
   orange:{name:'Orange boxes after shipping',starts:'shipped',done:'orange',hours:24,from:null},
   invoice_docs:{name:'Invoice and client documents',starts:'shipped',done:'invoice_docs',hours:48,from:['duty','client_docs']},
@@ -92,14 +102,16 @@ export function checkRule(raw,active) {
   if(typeof raw.on!=='boolean') return {error:'Choose On or Off.'};
   const number=(value,low,high,step)=>typeof value==='number' && value>=low && value<=high && Number.isInteger(value/step);
   const list=raw.list==='egypt' ? 'egypt' : 'us';
-  if(!startsFor(list).includes(raw.starts)) return {error:'Orders, money, bills and wires are on the US list.'};
+  if(!startsFor(list).includes(raw.starts)) return {error:'Choose an activity from the same country as the task.'};
   const rule={name,list,starts:raw.starts,done:raw.done,on:raw.on};
   if(timed(raw.starts)) {
     if(!number(raw.hours,0,720,0.5)) return {error:'Hours allowed must be between 0 and 720.'};
-    if(raw.hours===0 && raw.starts!=='loading') return {error:'Give at least half an hour.'};
+    if(raw.hours===0 && !['loading','egypt_due'].includes(raw.starts)) return {error:'Give at least half an hour.'};
     if(!number(raw.rate,0,100,0.5) || !number(raw.rateAfter,0,100,0.5)) return {error:'Points for each late hour must be between 0 and 100.'};
     Object.assign(rule,{hours:raw.hours,rate:raw.rate,rateAfter:raw.rateAfter});
     for(const flag of flags) if(raw[flag]===true && flagApplies(flag,raw.starts)) rule[flag]=true;
+    if(rule.done==='deposit_answer') { rule.hours=0; delete rule.dayEnd; }
+    if(rule.starts==='egypt_due') rule.hours=0;
   }
   if(raw.starts==='weekly') {
     if(!number(raw.when,1,6,1)) return {error:'Choose a day from Monday to Saturday.'};
@@ -141,7 +153,7 @@ export function startingRules(owners={},duties={}) {
   const out={};
   for(const [task,{from,...rule}] of Object.entries(defaults)) {
     const id=from ? (from[0]==='duty' ? duties : owners)[from[1]] : null;
-    out[task]=base({...rule,people:id ? [{id,share:100}] : [],on:!!id});
+    out[task]=base({...rule,people:id ? [{id,share:100}] : [],on:!!id && rule.on!==false});
   }
   return out;
 }
