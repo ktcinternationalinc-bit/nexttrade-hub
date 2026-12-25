@@ -710,7 +710,7 @@ export async function POST(req) {
       var fPayR = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, wave_payment_id, sync_status, voided').eq('bank_transaction_id', fbid);
       if (fPayR && fPayR.error) { return NextResponse.json({ ok: false, error: fPayR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var fRows = (fPayR && fPayR.data) || []; var fk;
-      var waveTodo = []; var fInvIds = {};
+      var waveTodo = []; var fInvIds = {}; var fTouched = {}; // fTouched = every invoice this deposit ever paid: a second press refreshes them again
       var invNumMap = {};
       try {
         var fInvList = [];
@@ -722,6 +722,7 @@ export async function POST(req) {
       } catch (eN3) {}
       for (fk = 0; fk < fRows.length; fk++) {
         var fp = fRows[fk];
+        if (fp.accounting_invoice_id) { fTouched[fp.accounting_invoice_id] = true; }
         if (isPaymentVoid(fp)) { continue; }
         if (fp.accounting_invoice_id) { fInvIds[fp.accounting_invoice_id] = true; }
         if (fp.wave_payment_id || fp.sync_status === 'synced' || fp.sync_status === 'manual_done') {
@@ -731,18 +732,25 @@ export async function POST(req) {
       var fVoid = await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'needs_wave_reversal' }).eq('bank_transaction_id', fbid);
       if (fVoid && fVoid.error) { return NextResponse.json({ ok: false, error: 'Could not reverse the payment, nothing was changed: ' + fVoid.error.message, api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
       var fMatch = await db.from('payment_matches').update({ voided: true }).eq('bank_transaction_id', fbid);
-      try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'open'); } catch (eC4) {}
-      try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'applied_by_payment'); } catch (eC4b) {} // 4 Dec — a credit put on another invoice from this deposit: its payment was just voided above, so the applied row goes too
-      try { await db.from('bank_transaction_splits').delete().eq('bank_transaction_id', fbid); } catch (eS4) {}
-      try { await db.from('unapplied_deposits').update({ status: 'void' }).eq('bank_transaction_id', fbid).eq('status', 'open'); } catch (eU4) {}
-      var fik = Object.keys(fInvIds); var fw;
-      for (fw = 0; fw < fik.length; fw++) { await recompute(db, fik[fw]); }
+      // every write is checked: Supabase answers a refused write with an error, it does not throw. What was not saved is named to the person.
+      var fLeft = []; var fWhy = null;
+      async function fStep(name, run) { var r = null; try { r = await run(); } catch (eStep) { r = { error: eStep }; } if (r && r.error) { fLeft.push(name); fWhy = fWhy || (r.error.message || String(r.error)); } }
+      if (fMatch && fMatch.error) { fLeft.push('the match record'); fWhy = fMatch.error.message; }
+      await fStep('the open customer credit', function () { return db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'open'); });
+      await fStep('the credit put on another invoice', function () { return db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'applied_by_payment'); }); // 4 Dec — a credit put on another invoice from this deposit: its payment was just voided above, so the applied row goes too
+      await fStep('the split', function () { return db.from('bank_transaction_splits').delete().eq('bank_transaction_id', fbid); });
+      await fStep('the parked deposit', function () { return db.from('unapplied_deposits').update({ status: 'void' }).eq('bank_transaction_id', fbid).eq('status', 'open'); });
+      // the paid and open figures of every invoice, tried twice; one that still fails is named and does not stop the rest
+      var fik = Object.keys(fInvIds); var fAll = Object.keys(fTouched); var fw;
+      for (fw = 0; fw < fAll.length; fw++) {
+        var fDone = false; var fTry; var fErr = null;
+        for (fTry = 0; fTry < 2 && !fDone; fTry++) { try { await recompute(db, fAll[fw]); fDone = true; } catch (eRec) { fErr = eRec; } }
+        if (!fDone) { fLeft.push('the paid amount of invoice ' + (invNumMap[fAll[fw]] || fAll[fw])); fWhy = fWhy || ((fErr && fErr.message) || String(fErr)); }
+      }
       var fLine = await db.from('bank_transactions').update({ linked_type: null, linked_id: null, matched_invoice_id: null, review_status: 'unreviewed', reviewed_by: null, reviewed_at: null, updated_by: by }).eq('id', fbid);
       // v55.83-AJN — the payment is reversed by now, so this is always recorded (open screens read again); a part that was not saved is named
-      var fLeft = []; var fWhy = null;
-      if (fMatch && fMatch.error) { fLeft.push('the match record'); fWhy = fMatch.error.message; }
       if (fLine && fLine.error) { fLeft.push('the bank line'); fWhy = fWhy || fLine.error.message; }
-      var fWarn = fLeft.length ? 'The payment is reversed, but ' + fLeft.join(' and ') + ' could not be saved: ' + fWhy + '. This deposit may still look matched.' : null;
+      var fWarn = fLeft.length ? 'The payment is reversed, but ' + fLeft.join(' and ') + ' could not be saved: ' + fWhy + '. This deposit may still look matched: then press Unmatch anyway again, nothing is reversed twice.' : null;
       await audit(db, by, 'match_reversed', 'bank_transaction', fbid, Object.assign({ invoices: fik.length, pushed_to_wave: waveTodo.length }, fLeft.length ? { not_saved: fLeft } : {}));
       return NextResponse.json({ ok: true, warning: fWarn, unmatched_invoices: fik.length, wave_reversal_needed: waveTodo, note: waveTodo.length ? 'Now delete these payment(s) inside Wave — the Hub has already reversed them here.' : 'Nothing was pushed to Wave — fully reversed here.', api_build_marker: API_BUILD_MARKER });
     }

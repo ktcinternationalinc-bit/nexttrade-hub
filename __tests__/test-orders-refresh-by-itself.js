@@ -418,6 +418,15 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   DB.fail = {}; lines = DB.t.hub_audit_log.length;
   bad = await bank(FORCE);
   check('42: once it goes through, there is one line and no warning', bad.ok === true && !bad.warning && DB.t.hub_audit_log.length === lines + 1 && !last().details.not_saved, [bad, last()]);
+  // 25 Dec 2026 — every refused write is named, and a second press finishes the job without reversing anything twice
+  await bank(MATCH); await later(10);
+  DB.t.customer_credits = [{ id: "k1", source_transaction_id: "b1", amount: 5, status: "open" }]; DB.t.bank_transaction_splits = [{ id: "s1", bank_transaction_id: "b1", split_amount: 5 }]; DB.t.unapplied_deposits = [{ id: "d1", bank_transaction_id: "b1", amount: 5, status: "open" }];
+  DB.fail = { customer_credits: { update: "no credit" }, bank_transaction_splits: { "delete": "no split" }, unapplied_deposits: { update: "no parked" }, accounting_invoices: { update: "no invoice" } };
+  bad = await bank(FORCE); var left = (last().details.not_saved || []).join("|");
+  check("42b: a refused credit, split, parked deposit and invoice are each named, never a plain success", bad.ok === true && /the open customer credit/.test(left) && /the split/.test(left) && /the parked deposit/.test(left) && /the paid amount of invoice/.test(left) && /could not be saved/.test(bad.warning) && alive() === 0, [bad, left]);
+  var stale = DB.t.accounting_invoices.filter(function (i) { return Number(i.amount_paid) > 0; }).length;
+  DB.fail = {}; bad = await bank(FORCE);
+  check("42c: the second press sets the invoice, the credit, the split and the parked deposit right; nothing is reversed twice", stale >= 1 && bad.ok === true && !bad.warning && bad.unmatched_invoices === 0 && bad.wave_reversal_needed.length === 0 && alive() === 0 && DB.t.accounting_invoices.every(function (i) { return !(Number(i.amount_paid) > 0); }) && DB.t.customer_credits[0].status === "void" && DB.t.bank_transaction_splits.length === 0 && DB.t.unapplied_deposits[0].status === "void", [stale, bad, DB.t.accounting_invoices, DB.t.customer_credits, DB.t.bank_transaction_splits]);
   ui.close();
 
   // the two buttons that ask for it: the REAL functions of the two screens, with a stand-in for the answer
