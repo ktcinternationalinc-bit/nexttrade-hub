@@ -6,6 +6,7 @@ import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
+import { responseFacts } from './work-responses';
 
 const ordersSince='2026-12-01';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -122,12 +123,34 @@ async function ticketFacts(db,works,today) {
     if(asksForRate(t.title)) asked.push(askedLine(t,list));
     for(const d of ticketDays({made:etDay(Date.parse(t.created_at)),priority:t.priority,states:list,updates:updates.get(t.id)||new Set(),works,today})) {
       days.push({...d,ticket:number});
-      if(d.closed) good.push([d.person,d.date]);
+      if(d.closed && !d.late) good.push([d.person,d.date,number]);
     }
-    for(let i=1;i<list.length;i++) if(list[i-1].phase==='closed' && list[i].phase==='open' && list[i].day>=qualityStart && list[i-1].owner)
-      bad.push([list[i-1].owner,{date:list[i].day,kind:'ticket_reopened',label:'Ticket '+number,key:number+' '+list[i].day}]);
+    for(let i=1;i<list.length;i++) if(list[i-1].phase==='closed' && (list[i].phase==='open' || (list[i].phase==='excluded' && list[i].owner)) && list[i].day>=qualityStart) {
+      // A simultaneous reassignment at close must not transfer the mistake to the new owner.
+      const previous=list[i-2]?.owner??list[i-1].owner;
+      if(previous) bad.push([previous,{date:list[i].day,kind:'ticket_reopened',label:'Ticket '+number,key:number+' '+list[i].day}]);
+    }
   }
   return {days,good,bad,asked};
+}
+
+// Only ids, times and delivery markers. No text, alert payloads, contact lists or money amounts enter the grade.
+async function readResponses(db) {
+  const since=new Date(dayStart(qualityStart)).toISOString();
+  const [events,lines]=await Promise.all([
+    readAll(()=>db.from('hub_loop_events')
+      .select('id,subject,kind,person_id,at,what:data->>what,ring:data->>ring,rang:data->>rang,line:data->>line,from_line:data->>from')
+      .in('kind',['rang','reached','tapped','opened','chat_opened','chat_acked']).gte('at',since).order('id')),
+    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at').gte('at',since).order('id'))
+  ]);
+  const ids=prefix=>new Set(events.filter(r=>r.kind==='rang' && r.subject?.startsWith(prefix)).map(r=>r.subject.slice(prefix.length))
+    .filter(id=>prefix==='ASK:' ? /^[1-9]\d*$/.test(id) : uuid.test(id)));
+  const [members,asks,acks]=await Promise.all([
+    readIn(new Set(lines.map(l=>l.chat_id)),part=>db.from('hub_chat_members').select('chat_id,person_id,read_at,read_line_id').in('chat_id',part).order('chat_id').order('person_id')),
+    readIn(ids('ASK:'),part=>db.from('preload_invoice_asks_1').select('order_id,asked_at,answered_by,answered_at,closed_at').in('order_id',part).order('asked_at',{ascending:false}).order('id')),
+    readIn(ids('MSG:'),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))
+  ]);
+  return {events,lines,members,asks,acks};
 }
 // The open tickets only, for the list of today and the alerts.
 async function askedNow(db) {
@@ -351,6 +374,45 @@ async function mistakeFacts(db) {
   return {good,bad,events};
 }
 
+// Start the matching clock when the Hub actually received the row. An import's bank date
+// and a later edit of an old check are not evidence of a late response.
+async function egyptFacts(db,uses) {
+  const since=new Date(dayStart(qualityStart)).toISOString();
+  const [credits,checks,log]=await Promise.all([
+    uses('egypt_credit') ? once('Egypt credits',()=>readAll(()=>db.from('egypt_bank_transactions')
+      .select('id,created_at,amount,hidden,deleted_at,is_owner_deposit,matched_at,matched_invoice_id,matched_treasury_id')
+      .gte('created_at',since).order('id'))) : [],
+    uses('egypt_due') ? once('Egypt checks',()=>readAll(()=>db.from('checks')
+      .select('id,created_at,due_date,check_date,status,replaced_by_id').order('id'))) : [],
+    uses('egypt_due') ? once('Egypt check changes',()=>readAll(()=>db.from('audit_log')
+      .select('id,record_id,created_at,status:new_values->>status,previous:old_values->>status')
+      .eq('table_name','checks').eq('action','update').gte('created_at',since).order('created_at').order('id'))) : []
+  ]);
+  return egyptItems(credits,checks,log);
+}
+
+export function egyptItems(credits,checks,log) {
+  const receipts=[],instruments=[],first=new Map();
+  const reported=new Set(['deposited','collected','cleared','bounced']);
+  for(const change of log) if(reported.has(change.status) && change.previous!==change.status && !first.has(change.record_id))
+    first.set(change.record_id,time(change.created_at));
+  for(const c of credits) {
+    const arrived=time(c.created_at), linked=c.matched_invoice_id || c.matched_treasury_id;
+    if(c.hidden || c.deleted_at || c.is_owner_deposit || !(Number(c.amount)>0) || !(arrived>=dayStart(qualityStart))) continue;
+    const done=time(c.matched_at);
+    if(linked ? !(done>=arrived) : c.matched_at!=null) continue;
+    receipts.push({ref:'e'+c.id,label:'Egypt credit received '+etDay(arrived)+' · '+String(c.id).slice(-6),arrived,done});
+  }
+  for(const c of checks) {
+    const day=c.due_date||c.check_date?.slice(0,10), start=time(c.created_at);
+    if(!day || day<qualityStart || start==null || start>=dayEnd(day) || c.replaced_by_id) continue;
+    const done=first.get(c.id);
+    if(c.status==='pending' ? done!=null : !reported.has(c.status) || !(done>=start)) continue;
+    instruments.push({ref:'c'+c.id,label:'Egypt check due '+day+' · '+c.id.slice(-6),start,due:dayEnd(day),done:done??null});
+  }
+  return {receipts,instruments};
+}
+
 // ── tasks on a calendar ──
 export function dueDays(rule,today) {
   const out=[];
@@ -376,12 +438,14 @@ export function ruleItems(task,rule,facts,rows,now) {
   const today=etDay(now), out=[], none={start:null,due:null,done:null};
   const here=facts.works ? date=>rule.people.some(p=>facts.works(p.id,date,rule.sunday)) : ()=>true;
   const add=(ref,label,item,scores,more)=>out.push({line:lineKey(task.task,ref),label,start:item.start,due:item.due,done:item.done,scores,...more});
-  const timedOut=item=>({...item,due:dueWith(item.due,here,rule.sunday)});
+  const timedOut=item=>item.beforeDay ? item : {...item,due:dueWith(item.due,here,rule.sunday)};
   const clock=(ref,label,item,url)=>add(ref,label,item,resultDays({...rule,...item,now,here}),item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {});
   if(['load_date','loading','shipped'].includes(rule.starts)) {
     for(const order of facts.orders) for(const item of orderItems(order,rule,now)) clock('o'+order.id,order.label,timedOut(item),'/?order='+order.id);
-  } else if(['money_in','bill_in','rate_ticket'].includes(rule.starts)) {
-    for(const r of {money_in:facts.money,bill_in:facts.bills,rate_ticket:facts.rates}[rule.starts]||[]) {
+  } else if(rule.starts==='egypt_due') {
+    for(const r of facts.instruments||[]) if(r.start<=now) clock(r.ref,r.label,timedOut(r));
+  } else if(['money_in','bill_in','rate_ticket','egypt_credit'].includes(rule.starts)) {
+    for(const r of {money_in:facts.money,bill_in:facts.bills,rate_ticket:facts.rates,egypt_credit:facts.receipts}[rule.starts]||[]) {
       if(r.arrived==null) continue;
       for(const item of arrivalItems(r,rule).map(timedOut)) {
         if(item.done==null && r.closed!=null) { if(r.closed<=item.due) continue; item.done=r.closed; }
@@ -461,8 +525,8 @@ export async function openWork(db,people,rows,now=Date.now()) {
   const [{orders,releaseOf},bills,rates,wires,excused,done]=await Promise.all([
     orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('rate_ticket') ? askedNow(db).then(list=>rateFacts(db,list)) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db)
   ]);
-  const money=uses('money_in') ? await moneyFacts(db,orders,releaseOf) : [];
-  const works=worksOf(people), facts={orders,money,bills,rates,wires,works,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const [money,egypt]=await Promise.all([uses('money_in') ? moneyFacts(db,orders,releaseOf) : [],egyptFacts(db,uses)]);
+  const works=worksOf(people), facts={...egypt,orders,money,bills,rates,wires,works,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
   return {tasks,open:openList(tasks,facts,rows,now,works,countsOf(excused)),waiting:waitingFor(tasks,done)};
 }
 
@@ -479,10 +543,18 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   const [tickets,mistakes,ratings,{orders,releaseOf},bills,wires,excused,done,settings]=await Promise.all([
     ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
   ]);
-  const [money,rates]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : []]);
-  const facts={orders,money,bills,rates,wires,works,blind,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const [money,rates,records,egypt]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : [],
+    once('work responses',()=>readResponses(db)).catch(()=>null),egyptFacts(db,uses)]);
+  const facts={...egypt,orders,money,bills,rates,wires,works,blind,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
   const counts=countsOf(excused);
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
+  const items=taskItems(tasks,facts,rows,now);
+  if(records) {
+    // Include open tasks still inside their allowed time. They have no score yet.
+    const open=records.events.some(e=>e.kind==='rang' && e.subject?.startsWith('TASK:')) ? openItems(tasks,facts,rows,now) : [];
+    const responses=responseFacts(records,{now,works,counts});
+    for(const [person,list] of responses) if(out[person]) out[person].responses=list;
+  } else for(const person of Object.values(out)) person.responseFailed=true;
 
   const perDay=new Map();
   for(const d of tickets.days) {
@@ -498,7 +570,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   }
   for(const p of Object.values(out)) p.tickets.sort((a,b)=>a[0].localeCompare(b[0]));
 
-  for(const item of taskItems(tasks,facts,rows,now)) {
+  for(const item of items) {
     if(!counts(item.line)) continue;
     const shares=new Map();
     for(const [date,score] of item.scores) {
@@ -512,7 +584,8 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
     for(const [id,days] of shares) out[id]?.items.push({task:item.task,name:item.rule.name,line:item.line,label:item.label,start:item.start,due:item.due,done:item.done,days});
   }
   const count=(id,date,n=1)=>out[id]?.good.push([date,n]);
-  for(const [id,date] of [...tickets.good,...mistakes.good]) count(id,date);
+  for(const [id,date,ticket] of tickets.good) if(counts(lineKey('ticket',ticket))) count(id,date);
+  for(const [id,date] of mistakes.good) count(id,date);
   for(const [id,b] of [...tickets.bad,...mistakes.bad]) if(!b.key || counts(lineKey('mistake',b.key))) out[id]?.bad.push(b);
   for(const r of rows) {
     if(r.date<qualityStart) continue;

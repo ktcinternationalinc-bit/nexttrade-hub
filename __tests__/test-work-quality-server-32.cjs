@@ -233,7 +233,7 @@ if(require.main!==module) return;
     const mine=await workDays(db,{id:BEN,role:'admin'},{},quiet);
     assert.deepEqual(Object.keys(mine.quality.people),[CAM]); assert.ok(!mine.quality.tasks && !mine.quality.events && !mine.quality.people[CAM].ratings[0].was && !/private words/.test(JSON.stringify(mine)));
     const all=await workDays(db,{id:BOSS,role:'super_admin'},{},quiet);
-    assert.equal(all.quality.tasks.length,10); assert.ok(/private words/.test(JSON.stringify(all)));
+    assert.equal(all.quality.tasks.length,14); assert.ok(/private words/.test(JSON.stringify(all)));
     // another super admin sees every grade, but not the rules, the notes or the owner's lists
     const second=await workDays(database({...world(),hub_owner:[{person_id:CAM}]},{rpc:summary}),{id:BOSS,role:'super_admin'},{},quiet);
     assert.ok(!second.quality.tasks && !second.quality.events && !second.quality.excused && !second.quality.settings && !/private words/.test(JSON.stringify(second)));

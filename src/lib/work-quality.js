@@ -8,7 +8,8 @@ export const startWords=new Date(qualityStart+'T12:00:00Z').toLocaleDateString('
 // The owner's shares of 24 December 2026, for every period from the start date: Efficiency left, because Productivity covers it.
 export const qualityWeights={attendance:40,productivity:30,quality:30};
 export const qualityParts={tickets:35,duties:35,mistakes:30};
-export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes'};
+export const responseShares={alerts:10,messages:5};
+export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.
 export const okayScore=85;
 // Workdays allowed for a ticket without a due date.
@@ -98,17 +99,18 @@ export function lateScore(hours,rate=2,rateAfter=4) {
 
 // One result per day. Finished on time earns one full result. Late work earns a lower result each day until it is done.
 // Work finished on a Sunday or a day off, before any hour counted as late, is on time.
-export function resultDays({due,done,now,sunday=false,rate,rateAfter,here=everyDay}) {
+export function resultDays({due,done,now,sunday=false,rate,rateAfter,here=everyDay,beforeDay=false}) {
   if(!Number.isFinite(due)) return [];
   const floor=dayStart(qualityStart);
-  if(done!=null && (done<=due || (due>=floor && done<=now && !hoursBetween(due,done,sunday,here)))) return done>=floor ? [[etDay(done),100]] : [];
+  if(done!=null && (beforeDay ? done<due : done<=due || (due>=floor && done<=now && !hoursBetween(due,done,sunday,here)))) return done>=floor ? [[etDay(done),100]] : [];
+  if(beforeDay && done===due && done>=floor && here(etDay(done))) return [[etDay(done),lateScore(1,rate,rateAfter)]];
   const stop=done!=null && done<=now ? done : now, start=Math.max(due,floor);
   const out=[];
   if(!(stop>start)) return out;
   for(let date=etDay(start);dayStart(date)<stop;date=shift(date,1)) {
     if((!sunday && isSunday(date)) || !here(date)) continue;
     const at=Math.min(stop,dayEnd(date));
-    if(at>start) out.push([date,lateScore(hoursBetween(start,at,sunday,here),rate,rateAfter)]);
+    if(at>start) out.push([date,lateScore(Math.max(beforeDay ? 1 : 0,hoursBetween(start,at,sunday,here)),rate,rateAfter)]);
   }
   return out;
 }
@@ -134,7 +136,11 @@ export const untouched=t=>t.late>0 && t.silent>2;
 export function ticketScore({updated,silent,late}) {
   if(untouched({silent,late})) return 0;
   const base=updated ? 100 : silent<=2 ? 85 : Math.max(0,85-25*(silent-2));
-  return Math.max(0,base-20*late);
+  return late && silent>2 ? 0 : Math.max(0,base-20*late);
+}
+export function deadlineScore(t) {
+  if(!t.late) return t.closed ? 100 : null;
+  return t.silent>2 ? 0 : Math.max(0,60-10*t.late);
 }
 export function workdayAfter(date,count,works=d=>!isSunday(d)) {
   let left=count;
@@ -195,7 +201,9 @@ export function ticketDays({made,priority,states,updates,works,today}) {
       const late=date>a.due ? workdaysBetween(base,date,scheduled) : 0, silent=workdaysBetween(seen,date,scheduled);
       // Today is still open: a missing update only counts once the day has ended.
       const waiting=date===today && !updated;
-      const facts={updated,silent:waiting ? Math.max(0,silent-1) : silent,late:waiting && late>0 ? late-1 : late};
+      // A missed deadline is already known when the next workday starts. Updating it
+      // today must never make its score worse than leaving it alone.
+      const facts={updated,silent:waiting ? Math.max(0,silent-1) : silent,late};
       out.push({person:a.person,date,due:a.due,...facts,closed:a.closed,last:seen,score:ticketScore(facts)});
     }
   }
@@ -257,17 +265,18 @@ function loadClock(order,rule,finished,{moving,hold}) {
     const s=list[i];
     if(!s.value) { start=null; continue; }
     start??=s.from;
-    const loading=loadMoment(s.value);
+    const deposit=rule.done==='deposit_answer';
+    const loading=deposit ? dayStart(s.value.slice(0,10)) : loadMoment(s.value);
     // Done before the Hub wrote down any load date of this order: nobody knows when it was typed, so only the loading hour can be checked.
     if(s.first && rule.starts!=='loading' && finished!=null && finished<=s.from)
       return finished<=loading ? [{start:finished,due:loading,done:finished}] : [];
     const end=order.ended!=null && (s.to==null || order.ended<s.to) ? order.ended : s.to;
     let due, out=null;
     if(rule.starts==='loading') {
-      due=rule.dayEnd ? dayEnd(s.value.slice(0,10)) : rule.restsSunday ? addHours(loading,rule.hours) : loading+rule.hours*HOUR;
+      due=deposit ? loading : rule.dayEnd ? dayEnd(s.value.slice(0,10)) : rule.restsSunday ? addHours(loading,rule.hours) : loading+rule.hours*HOUR;
       // Already past when it was typed. The clock never ends before that: a wrong date put right the same day costs nothing.
       // First look of the Hub: nobody knows what stood there before.
-      if(due<s.from) {
+      if(!deposit && due<s.from) {
         if(s.first && finished!=null && finished>due && finished<=s.from) return items;
         if(finished==null || finished>due) due=rule.dayEnd && !s.first ? dayEnd(etDay(s.from)) : s.from;
       }
@@ -283,7 +292,7 @@ function loadClock(order,rule,finished,{moving,hold}) {
       return items;
     }
     if(end==null) { if(Number.isFinite(due)) items.push({start,due,done:null}); return items; }
-    if(moving && end<=due) { if(removed) start=null; continue; }          // the date was moved in time
+    if(moving && (deposit ? end<due : end<=due)) { if(removed) start=null; continue; }          // the date was moved in time
     if(moving) { items.push({start,due,done:end}); start=null; continue; } // moved too late: the miss stays, a new clock starts
     if(removed) { if(end>due) items.push({start,due,done:end}); start=null; continue; }  // out in time: no miss, no credit
     if(end>due) { items.push({start,due,done:finishedLater(list,i,finished,order)}); return items; }
@@ -320,14 +329,21 @@ export function orderItems(order,rule,now) {
     }
     if(rule.done==='shipped') return [...loadClock(order,rule,known(order.shipped),{moving:true}),...again(order.back?.shipped,{moving:true})];
     if(rule.done==='deposit_answer') {
-      const answer=firstDone(order.deposit,depositDone);
-      const items=loadClock(order,rule,answer?.at??null,{moving:true})
-        .filter(item=>!(answer && !answer.proven && answer.at>item.due));   // already filled when the Hub first looked
-      return [...items,...again(answer?.back,{moving:true})].filter(item=>{
+      // Moving the truck to a different hour on the same date does not open a second clock.
+      const load=(order.load||[]).map(s=>({...s,value:s.value?.slice(0,10)||''}))
+        .filter((s,i,list)=>!i || s.value!==list[i-1].value);
+      const answer=firstDone((order.deposit||[]).filter(d=>d.at<=now),depositDone);
+      const items=loadClock({...order,load},rule,answer?.at??null,{moving:true})
+        .filter(item=>!(answer && !answer.proven && answer.at>=item.due));   // already filled when the Hub first looked
+      // A correction on the load date does not give a second, later deadline.
+      const undone=(answer?.back||[]).flatMap(([from,to])=>loadClock({...order,load:loadSince(load,from)},rule,known(to),{moving:true}))
+        .filter(i=>i.start<i.due && (i.done==null || i.done>=i.due));
+      return [...items,...undone].filter(item=>{
+        if(item.due<dayStart(qualityStart)) return false;
         // "No" is an honest answer while the order waits. It becomes a miss only when the order leaves without the deposit.
-        const then=spans(order.deposit).findLast(s=>s.from<=item.due)?.value, left=known(order.shipped);
+        const then=spans(order.deposit).findLast(s=>s.from<item.due)?.value, left=known(order.shipped);
         return !(then==='no' && (left==null || left>(item.done??Infinity)));
-      });
+      }).map(item=>({...item,beforeDay:true}));
     }
     return [];
   }
@@ -425,20 +441,47 @@ export function qualityPeriod(q,from,to,workdays=0) {
   const good=q.good.filter(([date])=>inside(date,from,to)).reduce((sum,[,n])=>sum+n,0);
   const bad=q.bad.filter(b=>inside(b.date,from,to));
   const cost=bad.reduce((sum,b)=>sum+(mistakeCost[b.kind]??5),0);
+  const reopens=bad.filter(b=>b.kind==='ticket_reopened').length;
+  const daily=average(tickets.map(([,score])=>score));
+  // Count one outcome per closure, plus any overdue ticket still outstanding at period end.
+  const latest=new Map(), outcomes=[];
+  for(const [,,list] of tickets) for(const t of list||[]) {
+    latest.set(t.ticket,t);
+    if(t.closed) outcomes.push(t);
+  }
+  for(const t of latest.values()) if(!t.closed && t.late) outcomes.push(t);
+  const deadline=average(outcomes.map(deadlineScore));
   const parts={
-    tickets:average(tickets.map(([,score])=>score)),
+    tickets:deadline==null ? daily : (daily+deadline)/2,
     duties:shareTotal ? lines.reduce((sum,l)=>sum+l.score*l.share,0)/shareTotal : null,
-    mistakes:good+bad.length>=minimumChecks ? 100*good/(good+cost) : null
+    mistakes:good+bad.length>=minimumChecks ? 100*good/(good+cost) :
+      reopens ? 100*(minimumChecks-1)/(minimumChecks-1+5*reopens) : null
   };
-  const {weight,points}=weighted(parts,qualityParts), byTicket=new Map();
+  const responses=[...new Map((q.responses||[]).filter(r=>inside(r.date,from,to)).map(r=>[r.line,r])).values()];
+  const shares={...qualityParts};
+  const core=weighted(parts,qualityParts).weight;
+  let reserve=0;
+  for(const [key,w] of Object.entries(responseShares)) {
+    const rows=responses.filter(r=>r.part===key);
+    if(!rows.length) continue;
+    parts[key]=withOkay(rows.map(r=>r.score));
+    shares[key]=w;
+    reserve+=w;
+  }
+  if(reserve && core) for(const key of Object.keys(qualityParts)) shares[key]*=(100-reserve)/core;
+  // A message alone must never decide the entire Quality grade.
+  const {weight,points}=weighted(parts,shares), byTicket=new Map();
   for(const [,,list] of tickets) for(const t of list||[]) {
     if(!byTicket.has(t.ticket)) byTicket.set(t.ticket,[]);
     byTicket.get(t.ticket).push(t);
   }
-  const ticketList=[...byTicket.values()].map(list=>({...list.at(-1),days:list.length,average:average(list.map(t=>t.score))}))
+  const ticketList=[...byTicket.values()].map(list=>{
+    const results=list.filter((t,i)=>t.closed || (i===list.length-1 && t.late)).map(deadlineScore);
+    return {...list.at(-1),days:list.length,average:average(list.map(t=>t.score)),deadline:average(results),outcomes:results.length};
+  })
     .sort((a,b)=>a.average-b.average);
   const ratings=(q.ratings||[]).filter(r=>r.points && inside(r.date,from,to));
   const total=ratings.reduce((sum,r)=>sum+r.points,0);
-  return {score:points,weight,parts,lines,examples,good,bad,ticketDays:tickets.length,ticketList,
+  return {score:core ? points : null,weight,parts,shares,responses,responseFailed:q.responseFailed,daily,deadline,lines,examples,good,bad,ticketDays:tickets.length,ticketList,
     ratings,adjustment:ratings.length ? gradeMove(total)/Math.max(ratings.length,workdays) : 0};
 }

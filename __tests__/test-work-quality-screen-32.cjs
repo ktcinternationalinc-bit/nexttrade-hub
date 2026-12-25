@@ -39,7 +39,9 @@ const names=new Map(people.map(p=>[p.id,p.name]));
 const list=renderToStaticMarkup(React.createElement(TaskList,{tasks,members:people,names,onSaved(){}}));
 for(const rule of Object.values(defaults)) assert.ok(list.includes(rule.name),rule.name);
 assert.ok(list.includes('Choose a person') && list.includes('Ada Reed 100%') && list.includes('48 hours after shipping') && list.includes('12 hours, and by the loading hour'));
-assert.ok(!list.includes('cannot see'));
+assert.ok(!list.includes('cannot see the orange boxes'));
+for(const rule of ['All quality rules','Closure deadlines','Before the loading day','Egypt accounting','Egypt tasks','Direct','15 minutes','+ Add a task'])
+  assert.ok(list.toLowerCase().includes(rule.toLowerCase()),rule);
 const seen=tasks.map(t=>t.task==='orange'?{...t,rule:{...t.rule,on:true}}:t);
 assert.ok(renderToStaticMarkup(React.createElement(TaskList,{tasks:seen,members:people,names,hidden:3,onSaved(){}})).includes('cannot see the orange boxes of 3 shipped orders'));
 assert.equal(allowed({starts:'weekly',when:2}),'Every Tuesday');
