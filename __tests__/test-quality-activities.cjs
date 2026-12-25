@@ -103,7 +103,7 @@ const told=(row={},acks=[],people=users)=>run([],{lines:[],users:people,messages
 assert.deepEqual([...told().keys()].sort(),[ADA,BEN].sort(),'everybody except the sender');
 assert.deepEqual([last1(told().get(BEN)).score,last1(told().get(BEN)).pending,last1(told().get(BEN)).part],[0,true,'messages']);
 assert.deepEqual([...told({target_user:BEN}).keys()],[BEN]);
-assert.deepEqual(told({target_user:BEN},[[BEN,'11:00'],[BEN,'09:10']]).get(BEN).map(r=>[r.minutes,r.score]),[[10,100]],'the first acknowledgement counts');
+for(const twice of [[[BEN,'11:00'],[BEN,'09:10']],[[BEN,'09:10'],[BEN,'11:00']]]) assert.deepEqual(told({target_user:BEN},twice).get(BEN).map(r=>[r.minutes,r.score]),[[10,100]],'the first acknowledgement counts');
 assert.ok(last1(told({},[[BEN,'16:30']]).get(BEN)).score>last1(told().get(BEN)).score);
 assert.deepEqual([...told({active:false},[[BEN,'12:00']]).keys()],[BEN],'taken off the screen: only a real acknowledgement stays');
 const newcomer=users.map(u=>u.id===BEN?{...u,created_at:et(tue,'09:30')}:u);
