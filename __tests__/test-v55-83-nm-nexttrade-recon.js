@@ -637,7 +637,7 @@ if (failures.length) {
   function okL(l, c) { if (c) console.log('✓ ' + l); else { f.push(l); console.log('✗ ' + l); } }
   okL('OL1: force_unmatch_wave exists behind payments.match, reverses payments/matches/splits/credits and recomputes every touched invoice',
     /action === 'force_unmatch_wave'/.test(rl) && /force_unmatch_wave' \|\| action === 'save_splits'/.test(rl) &&
-    /sync_status: 'needs_wave_reversal'/.test(rl) && /await recompute\(db, fik\[fw\]\);/.test(rl));
+    /sync_status: 'needs_wave_reversal'/.test(rl) && /fTouched\[fp\.accounting_invoice_id\] = true/.test(rl) && /await recompute\(db, fAll\[fw\]\);/.test(rl)); // every invoice the deposit ever paid, also on a second press
   okL('OL2: it returns the EXACT Wave payments to delete (invoice, amount, wave payment id) and reopens the deposit',
     /wave_reversal_needed: waveTodo/.test(rl) && /review_status: 'unreviewed'/.test(rl) &&
     /Now delete these payment\(s\) inside Wave/.test(rl));
