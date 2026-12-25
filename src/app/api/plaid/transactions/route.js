@@ -17,6 +17,7 @@ import { readOverlap } from '../../../../lib/bank-overlap-server';
 import {routeBankAccounts} from '../../../../lib/bank-account-routing';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
 import { settlementWarning, bankFreshness, explainQuiet, markNewerHolders } from '../../../../lib/bank-sync-health';
+import { saveBankBalances } from '../../../../lib/bank-total-server'; // v55.83-AJR — keep the balance the bank sends with every pull
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
 // v55.83-X — Phase 1 bank ingestion. var + string-concat only (SWC constraint).
@@ -106,6 +107,7 @@ export async function POST(req) {
     var offset = 0;
     var pageGuard = 0;
     var data = null;
+    var balFetchedAt = new Date().toISOString(); // v55.83-AJR — the balances come with the first page asked below
     while (pageGuard < 60) { // 60 pages * 500 = 30k cap (safety)
       pageGuard = pageGuard + 1;
       var plaidRes = await fetch(base + '/transactions/get', {
@@ -214,6 +216,13 @@ export async function POST(req) {
       const accountSave = await supabase.from('plaid_accounts').upsert(paRows, { onConflict: 'plaid_account_id' });
       if (accountSave?.error) return plaidJson({ error: 'Could not confirm the bank account assignment. Review this connection before importing.' }, { status: 409 });
     }
+    // v55.83-AJR (Max, 24 Dec) — the bank sends each account's balance with every pull. Until now only the names were kept, so a saved
+    // balance was as old as the day the bank was linked. Keep it, dated with the bank's own last delivery to this link. Only a balance
+    // newer than the one on file is written, only on this link's own rows, and a problem here never stops the pull. If the bank
+    // delivered again after the balances were asked for, nothing is saved this time: an older balance never gets a newer date.
+    var balSave = null;
+    try { balSave = await saveBankBalances(supabase, conn.id, acctsFromPlaid, bankFresh && bankFresh.last_update ? bankFresh.last_update : null, new Date().toISOString(), balFetchedAt); }
+    catch (eBalSave) { balSave = null; }
 
     // v55.83-AIV — before any line is saved: an account that is private in the Hub stays private on this link too
     if (!bankOnly && acctsFromPlaid && acctsFromPlaid.length) {
@@ -405,6 +414,7 @@ export async function POST(req) {
       refused: refused.length, refused_lines: refused.slice(0, 20), // v55.83-ABL
       new_lines: newLines == null ? null : Math.max(0, Math.min(newLines, synced)), // v55.83-ABL — lines the Hub did not have before this sync
       bank_freshness: bankFresh, // v55.83-ABL — when the bank last gave Plaid fresh data
+      balances_saved: balSave ? balSave.saved : 0, // v55.83-AJR — account balances that were newer than the ones on file
       superseded: superseded.length,
       pending_settled: pendingSettled, // v55.83-TU
       settlement_warning: settlementIssue,

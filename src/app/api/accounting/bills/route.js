@@ -59,6 +59,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { feedActivity } from '../../../../lib/work-feed-activity';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts // v55.83-TO (Codex P1: verified identity for money actions)
+import { bankMoneyForReader } from '../../../../lib/bank-total-server'; // v55.83-AJR — the bank money behind Projected balance, each dollar once
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
 import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices, maskBooksInsight, maskStatsInsight, maskCashflowInsight, maskForecastInsight, MANAGERIAL_INSIGHT } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { revenueScope } from '../../../../lib/revenue-visibility'; // v55.83-XK
@@ -2349,22 +2350,12 @@ export async function POST(req) {
           }
         }
         if (okBal) {
-          var acF = await db.from('plaid_accounts').select('name, mask, current_balance, iso_currency, updated_at').eq('wave_business_id', US_WAVE_BUSINESS_ID);
-          // one row per mask (reconnects leave alias rows) — keep the freshest
-          var byMask = {};
-          (acF.data || []).forEach(function (a4) {
-            if (a4.current_balance === null || a4.current_balance === undefined) { return; }
-            var k4 = a4.mask || a4.name || '?';
-            if (!byMask[k4] || String(a4.updated_at || '') > String(byMask[k4].updated_at || '')) { byMask[k4] = a4; }
-          });
-          var tot = 0; var asOf = ''; var accs = [];
-          Object.keys(byMask).forEach(function (k5) {
-            var a5 = byMask[k5];
-            tot = Math.round((tot + (Number(a5.current_balance) || 0)) * 100) / 100;
-            if (String(a5.updated_at || '') > asOf) { asOf = String(a5.updated_at || ''); }
-            accs.push({ name: a5.name, mask: a5.mask, balance: Math.round((Number(a5.current_balance) || 0) * 100) / 100 });
-          });
-          if (accs.length) { balF = { total: tot, as_of: asOf.substring(0, 10), accounts: accs }; }
+          // v55.83-AJR (Max, 24 Dec) — the bank money is added by ONE rule (lib/bank-total.js): bank accounts, less what is owed on cards.
+          // Investment accounts, the cash side of a brokerage account, an additional card and an account removed from the company stand
+          // apart, and one real account counts once however many bank links hold it. Before, every saved balance was added, so card
+          // debt and investments counted as cash. Private accounts (and, for a reader who may not see payroll lines, an account named
+          // payroll) are taken out inside that one call; if the private check fails it throws, and no balance row is shown.
+          balF = await bankMoneyForReader(db, US_WAVE_BUSINESS_ID, userId, { today: todayET(), privateScope: privateScope, dropPrivate: dropPrivate, hidePayrollNames: !(payZD && payZD.canSeeLines === true) });
         }
       } catch (eBal) { balF = null; }
       var fcPayload = { buckets: buckets, rows: rows,

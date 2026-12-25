@@ -17,6 +17,7 @@ import InvoicePeek from './InvoicePeek'; // v55.83-PS — click a reference → 
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import { acctAccess, canSeeInsight } from '../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { canSeeMargin } from '../lib/margin-visibility';
+import { ProjectedBalanceRow, BankMoneyPanel } from './ProjectedBalance'; // v55.83-AJR — the bank money behind Projected balance
 
 function nd(x) { return (x === null || x === undefined) ? '—' : '$' + (Number(x) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } // v55.83-PO
 function fmt(n) { if (n == null) { return '•••'; } return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } // v55.83-QI — masked totals render as •••
@@ -50,6 +51,7 @@ export default function BooksHomeTab(props) {
   var s15b = useState(null); var cfDrill = s15b[0]; var setCfDrill = s15b[1]; // v55.83-PL {keys:[{key,sign}], title} — the rows behind a period card
   var s16b = useState(null); var ps = s16b[0]; var setPs = s16b[1]; // v55.83-PN — sales with ACTUAL invoices for the period (same engine as the Stats tab)
   var sPk = useState(null); var peekId = sPk[0]; var setPeekId = sPk[1]; // v55.83-PS
+  var sBk = useState(false); var bankOpen = sBk[0]; var setBankOpen = sBk[1]; // v55.83-AJR — the accounts behind Projected balance, open or closed
 
   var PRESETS = [
     ['Jun 1 →', '2026-06-01', ''], // v55.83-PK (Max): "something from june 1st as selection next to month year etc"
@@ -483,16 +485,12 @@ export default function BooksHomeTab(props) {
                   className="w-full rounded px-1 py-1 text-right font-extrabold tabular-nums"
                   style={{ color: pos ? '#065f46' : '#7f1d1d', background: pos ? '#f0fdf4' : '#fff1f2', border: '1px solid ' + (pos ? '#bbf7d0' : '#fecdd3') }}>{(pos ? '+' : '−') + '$' + fmt(Math.abs(fc.buckets[b].running))}</button></td>;
             })}</tr>}
-          {fc.bank_balance && seeInsight && <tr style={{ borderTop: '1px solid #e2e8f0' }}>
-            <td className="py-1 pr-2 font-bold whitespace-nowrap" style={{ color: '#1d4ed8' }}>💰 Projected balance<div className="text-[9px] font-semibold" style={{ color: '#64748b' }}>bank ${fmt(fc.bank_balance.total)} (as of {fc.bank_balance.as_of}) + position</div></td>
-            {(fc.bucket_order || []).map(function (b) {
-              var pb = Math.round((fc.bank_balance.total + fc.buckets[b].running) * 100) / 100;
-              var pos2 = pb >= 0;
-              return <td key={b} className="py-1 px-1 text-right font-extrabold tabular-nums" style={{ color: pos2 ? '#1e3a8a' : '#7f1d1d', background: pos2 ? '#eff6ff' : '#fff1f2' }}>{(pos2 ? '$' : '−$') + fmt(Math.abs(pb))}</td>;
-            })}</tr>}
+          {/* v55.83-AJR — the bank money is bank accounts less cards, with the age of the oldest balance; the accounts open below the table */}
+          {fc.bank_balance && seeInsight && <ProjectedBalanceRow bankBalance={fc.bank_balance} buckets={fc.buckets} bucketOrder={fc.bucket_order || []} today={fc.today} open={bankOpen} onToggle={function () { setBankOpen(!bankOpen); }} />}
         </tbody>
       </table></div>
-      <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Every number here is real invoices/bills by DUE DATE — nothing else. ⚠ side = already late (aged by how long). Green side = on time, by when it comes due. Position = running in − out; where it turns red is where cash runs short. Click any number for the exact invoices/bills behind it.{fc.excluded_old && fc.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + fc.excluded_old.count + ' older invoice(s) (' + (fc.excluded_old.sum == null ? 'amount restricted' : '$' + fmt(fc.excluded_old.sum)) + ') are left out as pre-system history whose payments may simply never have been matched.' : ''}</div>
+      {fc.bank_balance && seeInsight && bankOpen && <BankMoneyPanel bankBalance={fc.bank_balance} today={fc.today} onClose={function () { setBankOpen(false); }} />}
+      <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Every number here is real invoices/bills by DUE DATE — nothing else. ⚠ side = already late (aged by how long). Green side = on time, by when it comes due. Position = running in − out; where it turns red is where cash runs short. Click any number for the exact invoices/bills behind it.{fc.bank_balance && seeInsight && typeof fc.bank_balance.bank === 'number' ? ' Projected balance starts from the bank accounts less what is owed on cards, each at the balance the bank last sent. Investments are not counted.' : ''}{fc.excluded_old && fc.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + fc.excluded_old.count + ' older invoice(s) (' + (fc.excluded_old.sum == null ? 'amount restricted' : '$' + fmt(fc.excluded_old.sum)) + ') are left out as pre-system history whose payments may simply never have been matched.' : ''}</div>
       {fcDrill && (function () {
         var L2 = { 'L90+': '⚠ 90+ days late', 'L61-90': '⚠ 61–90 late', 'L31-60': '⚠ 31–60 late', 'L1-30': '⚠ 1–30 late', 'D0-30': 'Due ≤30 days', 'D31-60': 'Due 31–60', 'D61-90': 'Due 61–90', 'D90+': 'Due 90+' };
         // v55.83-ST — one tested helper picks the rows (TOTAL OVERDUE now opens ALL late invoices, not only 1–30 days)

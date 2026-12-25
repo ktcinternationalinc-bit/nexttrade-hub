@@ -41,11 +41,17 @@ ok('2: both the strip and the Forecast tab SAY what was excluded and why ("payme
 ok('3a (PQ→RE): bank balance only joins the forecast for holders of P2 · Bank & Financial Summary (super admin always), fail-soft otherwise',
   /if \(vis\.fin === true\) \{/.test(br) && /catch \(eBal\) \{ balF = null; \}/.test(br) &&
   /fcPayload\.bank_balance = vis\.fin \? balF : null;/.test(br));
-ok('3b: alias plaid rows deduped per mask (freshest wins) and the as-of date is reported, never hidden',
-  /one row per mask \(reconnects leave alias rows\)/.test(br) && /as_of: asOf\.substring\(0, 10\)/.test(br));
-ok('3c: Projected balance row = real bank total + running position, labeled with the as-of date',
-  /💰 Projected balance/.test(bh) && /bank \$\{fmt\(fc\.bank_balance\.total\)\} \(as of \{fc\.bank_balance\.as_of\}\) \+ position/.test(bh) &&
-  /fc\.bank_balance\.total \+ fc\.buckets\[b\]\.running/.test(bh));
+// v55.83-AJR (Max, 24 Dec) — 3b and 3c keep the SAME two promises (one real account once with the freshest copy winning, and the date is
+// reported, never hidden) on the code that now does them: the adding moved out of the route into lib/bank-total.js, where a card is no
+// longer added as cash and the row also says how old the OLDEST balance is. Proven for real in test-projected-balance-bank-total.js.
+var btl = R('src/lib/bank-total.js');
+ok('3b: alias plaid rows deduped per real account (freshest balance wins) and the as-of date is reported, never hidden',
+  /balF = await bankMoneyForReader\(db, US_WAVE_BUSINESS_ID, userId, \{/.test(br) && /if \(hasSavedBalance\(a\) && isNewer\(a, g\.best\)\) \{ g\.best = a; \}/.test(btl) &&
+  /as_of: newest \|\| null, oldest: oldest \|\| null, oldest_days: oldestDays,/.test(btl));
+var pbr = R('src/components/ProjectedBalance.jsx');
+ok('3c: Projected balance row = real bank total + running position, labeled with the age of the oldest balance (and the as-of date on an answer from before AJR)',
+  /<ProjectedBalanceRow bankBalance=\{fc\.bank_balance\}/.test(bh) && /💰 Projected balance/.test(pbr) && /'oldest balance: ' \+ shortDay\(bb\.oldest, today\)/.test(pbr) &&
+  /bank \$\{fmt\(bb\.total\)\} \(as of \{bb\.as_of\}\) \+ position/.test(pbr) && /Math\.round\(\(bb\.total \+ run\) \* 100\) \/ 100/.test(pbr));
 ok('3d: Position cells are clickable — cumulative drill shows EVERY invoice/bill up to that window, signed, Σ to the cent',
   /setFcDrill\(\{ bucket: b, kind: 'cum' \}\)/.test(bh) &&
   /* v55.83-ST realign — the row picking moved, rule for rule, into src/lib/books-home-view.js agingDrillRows (run against the card numbers in test-v55-83-st-late-cards.js) */ /indexOf\(r\.bucket\) <= cumIdx/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src/lib/books-home-view.js'), 'utf8')) &&
