@@ -140,7 +140,11 @@ function audits(action) { return global.__db.t.hub_audit_log.filter(function (a)
   [['KTC transactions', at], ['Bank review', br], ['Transactions (Nextrade / RTM)', cb], ['Tax portal → Transactions', pt], ['Tax portal → Income & expenses', pie]].forEach(function (s) {
     check(s[0] + ': uses the shared picker and refreshes by itself', /from '\.\.?\/(\.\.\/)?CategoryPicker'|from '\.\/CategoryPicker'|from '\.\.\/CategoryPicker'/.test(s[1]) && /CategorySelect/.test(s[1]) && /useCategoryPulse\(/.test(s[1]));
   });
-  check('Apply to selected on KTC transactions, Nextrade / RTM and the Tax portal', /<CategoryBulkBar count=\{selIds\.length\}/.test(at) && /<CategoryBulkBar count=\{selIds\.length\}/.test(cb) && /<CategoryBulkBar count=\{selIds\.length\}/.test(pt));
+  // The company screen also supplies an explanatory note. Verify the count and save action independently of prop order.
+  [[at,'onApply={applyBulk}'],[cb,'setCategory(selIds, k)'],[pt,'onApply={applyBulk}']].forEach(function (pair, index) {
+    var bar = (pair[0].match(/<CategoryBulkBar\b[^>]*\/>/) || [''])[0];
+    check('Apply to selected uses the selection count and save handler in ' + ['KTC','Nextrade / RTM','Tax portal'][index], bar.includes('count={selIds.length}') && bar.includes(pair[1]));
+  });
   check('Undo bar on KTC transactions, Nextrade / RTM and the Tax portal', /<CategoryChangeBar change=\{lastChange\}/.test(at) && /<CategoryChangeBar change=\{lastChange\}/.test(cb) && /<CategoryChangeBar change=\{lastChange\}/.test(pt));
   check('the picker always shows the line’s current category, offers "new category", and the pulse asks every 30 seconds only while the page is visible',
     /value && !known && <option value=\{value\}>/.test(pk) && /➕ new category…/.test(pk) && /document\.visibilityState === 'hidden'/.test(pk) && H.CATEGORY_PULSE_MS === 30000);
