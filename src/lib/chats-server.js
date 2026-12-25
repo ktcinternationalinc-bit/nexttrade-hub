@@ -47,7 +47,7 @@ export async function hasMore(db) {
 async function chatCols(db) { return (await hasMore(db)) ? CHAT_COLS_MORE : CHAT_COLS; }
 async function lineCols(db) { return (await hasMore(db)) ? CHAT_LINE_COLS_MORE : CHAT_LINE_COLS; }
 // The open conversation of exactly these people, about this team message (whatever its subject is now), or about none and with this subject (or none).
-async function openTwin(db, peopleKeyIs, aboutId, subject) {
+export async function openTwin(db, peopleKeyIs, aboutId, subject) {
   var full = await hasMore(db);
   var q = db.from(CHAT_TABLE).select(full ? CHAT_COLS_MORE : CHAT_COLS).eq('people_key', peopleKeyIs).is('closed_at', null);
   q = aboutId ? q.eq('about_message', aboutId) : q.is('about_message', null);
@@ -126,9 +126,10 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs) {
   if (r.error) { return null; }
   var by = {};
   chats.forEach(function (c) { by[String(c.id)] = c; });
-  return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
+  var own = (r.data || []).filter(function (l) { return l && l.agreement_id; }).length; // v55.83-AKF: an agreement has its own box (it waits for an answer, not for being read)
+  return { waiting: open.length - own, news: news, boxes: (r.data || []).filter(function (l) { return l && !l.agreement_id && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
-    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), subject: String(by[String(l.chat_id)].subject || ''), agreement: l.agreement_id || null };
+    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), subject: String(by[String(l.chat_id)].subject || '') };
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -331,7 +332,7 @@ async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
     out.people = to.length;
     if (!to.length) { return out; }
     var name = team.name[String(me).toLowerCase()] || '';
-    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id }), env, { actorId: me });
+    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id, asks: !!(f && f.asks) }), env, { actorId: me });
     out.ready = !!r.ready; out.devices = r.devices || 0; out.delivered = r.delivered || 0;
     if (!r.ready || r.noted !== true) { return out; } // nothing was written down: the next line tries again
     var took = {}; var tried = {};
@@ -357,6 +358,18 @@ function ringCapped(db, me, chat, members, line, env, nowMs, f, waitMs) {
   var t = null;
   var cap = new Promise(function (resolve) { t = setTimeout(function () { resolve({ people: 0, devices: 0, delivered: 0, ready: false, slow: true }); }, Number(waitMs) > 0 ? Number(waitMs) : CHAT_RING_WAIT_MS); });
   return Promise.race([ringForLine(db, me, chat, members, line, env, nowMs, f), cap]).then(function (v) { clearTimeout(t); return v; }, function () { clearTimeout(t); return { people: 0, devices: 0, delivered: 0, ready: false }; });
+}
+
+// Everybody a new line is for. v55.83-AKF: when it asks for an agreement (f.asked = who must agree), their phones say so, and ring also when an
+// older message still waits for them; the others in the conversation get the ordinary alert.
+async function ringAll(db, me, chat, members, line, env, nowMs, f) {
+  if (!Array.isArray(f.asked)) { return ringCapped(db, me, chat, members, line, env, nowMs, f, f.waitMs); }
+  var isAsked = function (m) { return !!m && f.asked.some(function (p) { return String(p).toLowerCase() === String(m.person_id || '').toLowerCase(); }); };
+  var both = await Promise.all([
+    ringCapped(db, me, chat, members.filter(isAsked).map(function (m) { return lineNo(m.rang_line_id) >= lineNo(line.id) ? m : Object.assign({}, m, { rang_line_id: 0 }); }), line, env, nowMs, Object.assign({}, f, { asks: true }), f.waitMs),
+    ringCapped(db, me, chat, members.filter(function (m) { return !isAsked(m); }), line, env, nowMs, f, f.waitMs),
+  ]);
+  return both[0];
 }
 
 // The conversation's newest line (never moved back): the lists show a conversation by it. Tried twice. Answers false when it could not
@@ -435,6 +448,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   }
   var row = { chat_id: chat.id, person_id: me, kind: 'text', body: body };
   if (key) { row.send_key = key; }
+  if (f && f.agreement) { row.agreement_id = f.agreement; } // v55.83-AKF: this line asks for an agreement (agreements-server)
   var w = await ask(db.from(CHAT_LINES).insert(row).select(CHAT_LINE_COLS));
   line = !w.error && (w.data || [])[0];
   if (!line && key && twice(w.error)) {
@@ -458,7 +472,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
     reopened = true;
     await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'reopened', body: '' }));
   }
-  var rang = await ringCapped(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }), f && f.waitMs);
+  var rang = await ringAll(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }));
   if (done[1] !== true) { return { ok: false, why: 'unlisted', reopened: reopened }; } // saved and rung, but the lists do not know it yet: the same send again notes it
   return { ok: true, line: line, reopened: reopened, rang: rang, chat: chat.id, again: again };
 }

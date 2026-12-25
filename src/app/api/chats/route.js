@@ -16,6 +16,12 @@
 //   POST { action: 'around', id, line | before | after }  -> { ok, chat, lines, older, newer }  the conversation around a message that was found (nothing counts as read)
 //   POST { action: 'team', id }                           -> { ok, message }                    one team message that was found, in full
 //   POST { action: 'subject', id, subject }               -> { ok, subject }                    give a conversation I am in a subject, or change it
+//   POST { action: 'agreements', before }                 -> { ok, list, more }                 the agreements I am named in, the newest first
+//   POST { action: 'agreement', id }                      -> { ok, agreement }                  one of them in full
+//   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, key } -> { ok, id, number, chat }  write one down and ask the others
+//   POST { action: 'agree_answer', id, answer, note }     -> { ok, state, already }             my own answer: 'agreed' or 'not_agreed', once
+//   POST { action: 'agree_back', id }                     -> { ok, already }                    take back one that I wrote
+// list then also says asks: the agreements that wait for my answer (null = could not be read this time).
 // start also takes subject.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
@@ -25,6 +31,7 @@
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore } from '../../../lib/chats-server';
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
+import { myAgreements, agreementsForMe, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack } from '../../../lib/agreements-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -50,6 +57,20 @@ var WHY = {
   bad: ['That request is not complete.', 400],
   more_off: ['This part of Messages is not switched on in the Hub yet.', 503],
   no_subject: ['Type the subject first.', 400],
+  agree_not_yours: ['That agreement is not one of yours.', 404],
+  agree_words: ['Type the exact words you agree on.', 400],
+  agree_long: ['The words are too long: at most 4,000 letters. Nothing was saved.', 400],
+  agree_note: ['The reason is too long: at most 1,000 letters. Nothing was saved.', 400],
+  agree_nobody: ['Pick at least one person who must agree.', 400],
+  agree_people: ['Somebody you picked is not in this conversation.', 400],
+  agree_all: ['Everybody of the older agreement has to be asked again.', 400],
+  agree_waits: ['The older agreement still waits for answers. It has to be answered or taken back first.', 409],
+  agree_replaced: ['That agreement was already replaced by a newer one. Write the new version from the newest one.', 409],
+  agree_line: ['The agreement could not be finished right now. Press the button again: it is never saved twice.', 503],
+  agree_gone: ['This agreement was taken back, so it needs no answer any more. Nothing was saved.', 409],
+  agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
+  agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
+  agree_done: ['Everybody agreed already, so it cannot be taken back. Write a new version instead.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   own: ['This is your own message.', 400],
@@ -78,9 +99,10 @@ export async function POST(req) {
   var me = who.userId;
 
   if (action === 'list') {
-    var l = await myChats(db, me, body.fates === true, Date.now());
+    var both = await Promise.all([myChats(db, me, body.fates === true, Date.now()), agreementsForMe(db, me)]);
+    var l = both[0];
     if (!l.ok) { return refused({ why: 'read' }); }
-    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, now: Date.now() });
+    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], now: Date.now() });
   }
   if (action === 'ack') {
     var ak = await ackLine(db, me, body.id, body.line);
@@ -136,6 +158,26 @@ export async function POST(req) {
     var tm = await teamMessage(db, me, body.id);
     if (!tm.ok) { return refused(tm, { not_yours: 'not_yours_message' }); }
     return answer(tm);
+  }
+  if (action === 'agreements') {
+    var al = await myAgreements(db, me, body.before);
+    return al.ok ? answer(al) : refused(al);
+  }
+  if (action === 'agreement') {
+    var ao = await oneAgreement(db, me, body.id);
+    return ao.ok ? answer(ao) : refused(ao, { not_yours: 'agree_not_yours' });
+  }
+  if (action === 'agree_make') {
+    var am = await makeAgreement(db, me, body, process.env, Date.now());
+    return am.ok ? answer(am) : refused(am);
+  }
+  if (action === 'agree_answer') {
+    var aa = await answerAgreement(db, me, body.id, body.answer, body.note, process.env);
+    return aa.ok ? answer(aa) : refused(aa, { not_yours: 'agree_not_yours' });
+  }
+  if (action === 'agree_back') {
+    var ab = await takeAgreementBack(db, me, body.id);
+    return ab.ok ? answer(ab) : refused(ab, { not_yours: 'agree_not_yours' });
   }
   if (action === 'subject') {
     var sj = await nameChat(db, me, body.id, body.subject);

@@ -1,0 +1,115 @@
+// v55.83-AKF — agreements in Messages: the rules, with no browser and no database in them (shared by the screen and the server).
+// Max 25 Dec 2026: "This is what we use for agreements, all that stuff"; to the plan and its pictures: "3: all of it".
+// An agreement has exact words. Whoever writes it agrees to it by writing it; each person asked answers once: I agree, or I do not agree.
+// The words and the answers are never changed and never deleted (the database refuses it). Changing something = a new version.
+// SWC-safe: var + string concatenation only.
+
+export var AGREE_TABLE = 'hub_agreements';
+export var AGREE_ANSWERS = 'hub_agreement_answers';
+export var AGREE_SUBJECT_MAX = 120;
+export var AGREE_WORDS_MAX = 4000;
+export var AGREE_BELONGS_MAX = 80;
+export var AGREE_NOTE_MAX = 1000;
+export var AGREE_PAGE = 100;       // agreements in one answer; "Show more" brings the older ones
+export var AGREE_ASKED = 5;        // at most this many that wait for me come with the list, the oldest first
+
+function low(v) { return String(v === undefined || v === null ? '' : v).toLowerCase(); }
+function has(list, id) { return (list || []).some(function (x) { return low(x) === low(id); }); }
+
+// The words as typed, with their line ends; only what cannot be seen is taken out. Never cut: too long is refused (tooLong).
+export function cleanWords(text) {
+  if (typeof text !== 'string') { return ''; }
+  return text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+}
+export function tooLong(text, max) { return Array.from(String(text || '')).length > max; }
+
+// The line in the conversation, and in the small lines under it: "Agreement 14: Container price, January to March"
+export function agreementLine(number, subject) { return 'Agreement ' + String(number) + ': ' + String(subject || ''); }
+
+// Where an agreement stands. people = everybody named in it; answers = [{ person_id, answer }]; newer = the number of a new version of it
+// that everybody agreed to, or nothing. Answers { state, by, waiting }: waiting | agreed | not_agreed | withdrawn | replaced;
+// by = who did not agree; waiting = who has not answered (only while it waits).
+export function agreementState(people, answers, newer) {
+  var list = answers || [];
+  if (list.some(function (a) { return a && a.answer === 'withdrawn'; })) { return { state: 'withdrawn', by: null, waiting: [] }; }
+  var no = list.filter(function (a) { return a && a.answer === 'not_agreed'; })[0];
+  if (no) { return { state: 'not_agreed', by: low(no.person_id), waiting: [] }; }
+  var left = (people || []).filter(function (p) { return !list.some(function (a) { return a && a.answer === 'agreed' && low(a.person_id) === low(p); }); }).map(low);
+  if (left.length) { return { state: 'waiting', by: null, waiting: left }; }
+  return { state: newer ? 'replaced' : 'agreed', by: null, waiting: [] };
+}
+
+// The name of a person in an agreement: the one of that day, also when they left since.
+export function nameIn(row, id, nameOf) {
+  var names = (row && row.names) || {}; var v = low(id);
+  var k = Object.keys(names).filter(function (x) { return low(x) === v; })[0];
+  return (k && String(names[k] || '').trim()) || (nameOf && nameOf(v)) || 'Someone';
+}
+// "Dana, Lee, you": the writer first, me last
+export function peopleIn(row, me, nameOf) {
+  var by = low(row && row.by); var mine = low(me);
+  var ids = ((row && row.people) || []).map(low).sort(function (a, b) { return (a === mine ? 1 : 0) - (b === mine ? 1 : 0) || (b === by ? 1 : 0) - (a === by ? 1 : 0); });
+  var words = ids.map(function (id) { return id === mine ? 'you' : nameIn(row, id, nameOf); }).join(', ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// The block beside an agreement: { label, tone }.
+export function stateWords(row, me, nameOf) {
+  var s = (row && row.state) || '';
+  if (s === 'agreed') { return { label: 'Agreed', tone: 'green' }; }
+  if (s === 'not_agreed') { return { label: 'Not agreed', tone: 'red' }; }
+  if (s === 'withdrawn') { return { label: 'Taken back', tone: 'grey' }; }
+  if (s === 'replaced') { return { label: 'Replaced by ' + row.newer, tone: 'grey' }; }
+  if (has(row && row.waiting, me)) { return { label: 'Waiting for you', tone: 'red' }; }
+  var w = (row && row.waiting) || [];
+  return { label: w.length === 1 ? 'Waiting for ' + nameIn(row, w[0], nameOf) : 'Waiting for ' + w.length + ' people', tone: 'amber' };
+}
+export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
+export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
+
+// Each person in an agreement and what they did: [{ id, name, what, tone, at, note }], the writer first. left = who cannot sign in any more.
+export function answerRows(row, me, nameOf) {
+  var by = low(row.by); var over = row.state === 'withdrawn' || row.state === 'not_agreed';
+  return (row.people || []).map(low).sort(function (a, b) { return (b === by ? 1 : 0) - (a === by ? 1 : 0); }).map(function (id) {
+    var a = (row.answers || []).filter(function (x) { return low(x.person_id) === id && x.answer !== 'withdrawn'; })[0] || null;
+    var out = { id: id, name: nameIn(row, id, nameOf), me: id === low(me), at: a ? a.at : null, note: a ? String(a.note || '') : '' };
+    if (a && a.answer === 'agreed') { out.what = id === by ? 'Wrote it, agreed' : 'Agreed'; out.label = 'Agreed'; out.tone = 'green'; }
+    else if (a) { out.what = 'Did not agree'; out.label = 'Not agreed'; out.tone = 'red'; }
+    else if (has(row.left, id)) { out.what = 'Left, cannot answer any more'; out.label = 'Left'; out.tone = 'grey'; }
+    else { out.what = over ? 'Did not answer' : 'No answer yet'; out.label = over ? 'No answer' : 'Waiting'; out.tone = over ? 'grey' : 'amber'; }
+    return out;
+  });
+}
+
+// "Dec 22, 2026, 10:20 AM", New York time, as everywhere in the Hub
+export function agreementTime(at) {
+  var t = Date.parse(String(at || '')); if (!isFinite(t)) { return ''; }
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(t)).replace(/[\u202f\u00a0]/g, ' ');
+}
+export function agreementDay(at, nowMs) {
+  var t = Date.parse(String(at || '')); if (!isFinite(t)) { return ''; }
+  var year = function (ms) { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(new Date(ms)); };
+  return new Intl.DateTimeFormat('en-US', year(t) === year(Number(nowMs) || Date.now()) ? { timeZone: 'America/New_York', month: 'short', day: 'numeric' } : { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(t));
+}
+
+var PAPER_STATE = { agreed: ['AGREED', '#0a7a3f'], waiting: ['WAITING', '#9a5b00'], not_agreed: ['NOT AGREED', '#b3261e'], withdrawn: ['TAKEN BACK', '#444444'], replaced: ['REPLACED', '#444444'] };
+export function paperState(row) { var p = PAPER_STATE[(row && row.state) || ''] || PAPER_STATE.waiting; return { label: row && row.state === 'replaced' ? 'REPLACED BY ' + row.newer : p[0], color: p[1] }; }
+function safe(v) { return String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+
+// The page to print or to save as a PDF: white paper, one agreement, everything typed by a person made harmless.
+export function agreementPage(row, nameOf) {
+  var st = paperState(row); var back = (row.answers || []).filter(function (a) { return a.answer === 'withdrawn'; })[0];
+  var line = function (r) { return '<tr><td class="who" dir="auto">' + safe(r.name) + '</td><td dir="auto">' + safe(r.what) + (r.note ? '<div class="note">' + safe(r.note) + '</div>' : '') + '</td><td class="at">' + safe(agreementTime(r.at)) + '</td></tr>'; };
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe('Agreement ' + row.number) + '</title><style>'
+    + ':root{color-scheme:light}html{background:#fff}body{margin:0;background:#fff;color:#111;font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}main{max-width:720px;margin:0 auto;padding:28px 24px}'
+    + '.top{display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid #111;padding-bottom:10px;font-size:20px;font-weight:700}h1{font-size:18px;margin:18px 0 6px;overflow-wrap:anywhere}'
+    + '.words{white-space:pre-wrap;overflow-wrap:anywhere}.more{color:#333;margin-top:12px}table{width:100%;border-collapse:collapse;margin-top:18px}td{border-top:1px solid #bbb;padding:9px 10px 9px 0;vertical-align:top;overflow-wrap:anywhere}'
+    + 'tr:last-child td{border-bottom:1px solid #bbb}.who{font-weight:700}.at{text-align:right;white-space:nowrap;padding-right:0}.note{color:#333}.foot{color:#444;font-size:13px;margin-top:16px}'
+    + 'button{font:700 15px "Segoe UI",Arial,sans-serif;background:#f5b800;border:0;padding:12px 20px;min-height:44px;cursor:pointer;margin-bottom:18px}@media print{button{display:none}main{padding:0}}'
+    + '</style></head><body><main><button type="button" onclick="window.print()">Print or save as PDF</button>'
+    + '<div class="top"><span>' + safe('Agreement ' + row.number) + '</span><span style="color:' + st.color + '">' + safe(st.label) + '</span></div>'
+    + '<h1 dir="auto">' + safe(row.subject) + '</h1><div class="words" dir="auto">' + safe(row.words) + '</div>'
+    + (row.belongs || row.replaces ? '<div class="more">' + (row.belongs ? '<div dir="auto">Belongs to: ' + safe(row.belongs) + '</div>' : '') + (row.replaces ? '<div>New version of: Agreement ' + safe(row.replaces) + '</div>' : '') + '</div>' : '')
+    + '<table>' + answerRows(row, null, nameOf).map(line).join('') + '</table>'
+    + '<div class="foot">Times are Eastern. The words were locked on ' + safe(agreementTime(row.at)) + '.' + (back ? ' Taken back by ' + safe(nameIn(row, row.by, nameOf)) + ' on ' + safe(agreementTime(back.at)) + '.' : '') + '</div></main></body></html>';
+}

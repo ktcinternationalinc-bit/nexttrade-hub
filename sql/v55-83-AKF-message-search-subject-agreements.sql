@@ -39,7 +39,7 @@ DROP INDEX IF EXISTS public.hub_chats_one_open_per_people;
 CREATE UNIQUE INDEX hub_chats_one_open_per_people ON public.hub_chats (people_key, (COALESCE(about_message, '')), (lower(COALESCE(subject, '')))) WHERE closed_at IS NULL;
 -- new small lines inside a conversation: "Dana set the subject", "Sam agreed", "Dana took the agreement back"
 ALTER TABLE public.hub_chat_lines DROP CONSTRAINT IF EXISTS hub_chat_lines_kind_check;
-ALTER TABLE public.hub_chat_lines ADD CONSTRAINT hub_chat_lines_kind_check CHECK (kind IN ('text', 'closed', 'reopened', 'subject', 'agreed', 'withdrawn'));
+ALTER TABLE public.hub_chat_lines ADD CONSTRAINT hub_chat_lines_kind_check CHECK (kind IN ('text', 'closed', 'reopened', 'subject', 'agreed', 'not_agreed', 'withdrawn'));
 
 -- ── 3. AGREEMENTS ──
 CREATE TABLE IF NOT EXISTS public.hub_agreements (

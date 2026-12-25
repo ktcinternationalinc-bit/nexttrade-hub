@@ -1,0 +1,292 @@
+'use client';
+// v55.83-AKF — agreements in Messages (Max 25 Dec 2026: "This is what we use for agreements, all that stuff"; to the plan and its pictures:
+// "3: all of it"). Somebody writes the exact words, the others answer once: I agree, or I do not agree. Nothing can be changed afterwards;
+// a change is a new version. The screens: the form, the box that asks, the list, the paper to read and print, the line in a conversation.
+// Everything is decided by the Hub server (/api/chats, src/lib/agreements-server.js); here it is only shown.
+import React, { useEffect, useRef, useState } from 'react';
+import { keyForSend, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
+import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState } from '../lib/agreements';
+import { markParts } from '../lib/chat-find';
+import { C, SANS, AR, LBL, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
+
+function low(v) { return String(v === undefined || v === null ? '' : v).toLowerCase(); }
+var NO_NET = ' Check the internet connection and try again.';
+
+// My agreements, read when they are needed and again when something changed. seen = changes whenever one is made or answered.
+export function useAgreements(callRef, myId, on, seen) {
+  var [list, setList] = useState(null); var [more, setMore] = useState(false); var [state, setState] = useState(''); // '' | 'busy' | 'failed' | 'more'
+  var [show, setShow] = useState(null); // the one that is open: { id, busy | failed | gone | row }
+  var turn = useRef(0); var look = useRef(0);
+  function forget() { turn.current++; look.current++; setList(null); setMore(false); setState(''); setShow(null); }
+  useEffect(function () { forget(); }, [myId]); // eslint-disable-line react-hooks/exhaustive-deps
+  function load() {
+    var mine = ++turn.current; setState('busy');
+    return Promise.resolve().then(function () { return callRef.current({ action: 'agreements' }); }).then(function (j) {
+      if (turn.current !== mine) { return; }
+      if (j && j.ok) { setList(j.list || []); setMore(!!j.more); setState(''); } else { setState('failed'); }
+    }).catch(function () { if (turn.current === mine) { setState('failed'); } });
+  }
+  function older() {
+    if (!list || !list.length || !more || state) { return; }
+    var mine = turn.current; setState('more');
+    Promise.resolve().then(function () { return callRef.current({ action: 'agreements', before: list[list.length - 1].number }); }).then(function (j) {
+      if (turn.current !== mine) { return; }
+      setState('');
+      if (j && j.ok) { setList(function (l) { var have = {}; (l || []).forEach(function (a) { have[a.id] = true; }); return (l || []).concat((j.list || []).filter(function (a) { return !have[a.id]; })); }); setMore(!!j.more); }
+    }).catch(function () { if (turn.current === mine) { setState(''); } });
+  }
+  function read(id) { return Promise.resolve().then(function () { return callRef.current({ action: 'agreement', id: id }); }); }
+  function open(id, quiet) {
+    var mine = ++look.current;
+    if (!quiet) { setShow({ id: id, busy: true }); }
+    read(id).then(function (j) {
+      if (look.current !== mine) { return; }
+      if (j && j.ok) { setShow({ id: id, row: j.agreement }); } else if (!quiet) { setShow({ id: id, failed: true, gone: !!j && j.why === 'agree_not_yours' }); }
+    }).catch(function () { if (look.current === mine && !quiet) { setShow({ id: id, failed: true }); } });
+  }
+  useEffect(function () { if (on) { load(); if (show && show.row) { open(show.id, true); } } }, [on, seen, myId]); // eslint-disable-line react-hooks/exhaustive-deps
+  var by = {}; (list || []).forEach(function (a) { by[low(a.id)] = a; });
+  return { list: list, by: by, more: more, state: state, show: show, load: load, older: older, open: open, read: read, close: function () { look.current++; setShow(null); } };
+}
+
+function Lead({ children }) { return <div style={{ font: '400 14px/1.5 ' + SANS, color: C.sub, padding: '16px 14px' }}>{children}</div>; }
+
+// The list. rows = what the search found (then without the buttons on top), or nothing: all of mine. compact = one narrow column.
+export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, onFilter, onOpen, words, near }) {
+  var all = rows || ag.list;
+  if (!all) { return ag.state === 'failed' ? <div style={{ padding: 14 }}><Wrong mark="agree-failed">Your agreements could not be read right now.</Wrong><Btn mark="agree-again" onClick={ag.load} ar="حاول تاني">Try again</Btn></div> : <Lead>Reading your agreements…</Lead>; }
+  var sets = { all: all, me: all.filter(function (a) { return waitsForMe(a, me); }), others: all.filter(function (a) { return waitsForOthers(a, me); }) };
+  var on = rows ? 'all' : filter; var shown = sets[on] || all;
+  var pick = function (id, label) {
+    var is = on === id;
+    return <button key={id} type="button" data-hub-chats={'agree-' + id} aria-pressed={is} onClick={function () { onFilter(id); }} style={{ background: is ? C.gold : '#000000', color: is ? '#000000' : C.text, border: '1px solid ' + (is ? C.gold : C.sub), borderRadius: 2, padding: '8px 11px', minHeight: 40, font: '700 13px ' + SANS, cursor: 'pointer' }}>{label} {sets[id].length}{ag.more ? '+' : ''}</button>;
+  };
+  var mark = function (t) { return words && words.length ? markParts(t, words, near).map(function (p, i) { return p.on ? <mark key={i} style={{ background: C.gold, color: '#000000', padding: '0 2px' }}>{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>; }) : t; };
+  return (
+    <div data-hub-chats="agree-list">
+      {!rows ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '12px 14px' }}>{pick('all', 'All')}{pick('me', 'Waiting for me')}{pick('others', 'Waiting for others')}</div> : null}
+      {!shown.length ? <Lead>{rows ? 'No agreement has this.' : on === 'me' ? 'No agreement waits for you.' : on === 'others' ? 'No agreement waits for others.' : 'No agreement yet. Open a conversation and press + Agreement.'}</Lead> : null}
+      {shown.map(function (a) {
+        var st = stateWords(a, me, nameOf); var is = ag.show && low(ag.show.id) === low(a.id);
+        var block = <Block color={TONE[st.tone]} mark="agree-state">{st.label}</Block>; var day = <span style={{ font: '500 13px ' + SANS, color: C.sub, whiteSpace: 'nowrap' }}>{agreementDay(a.at, nowMs)}</span>;
+        return (
+          <button key={a.id} type="button" data-hub-chats="agree-row" data-id={a.id} aria-current={is ? 'true' : undefined} onClick={function () { onOpen(a.id); }}
+            style={{ display: 'grid', gridTemplateColumns: compact ? '34px minmax(0,1fr) auto' : '44px minmax(0,1fr) 190px 62px', columnGap: 10, alignItems: 'center', width: '100%', textAlign: 'left', background: is ? '#1e1803' : 'transparent', color: C.text, border: 0, borderTop: '1px solid ' + C.line, borderLeft: '4px solid ' + (is ? C.gold : 'transparent'), borderRadius: 0, padding: '11px 14px 11px 10px', cursor: 'pointer', fontFamily: SANS }}>
+            <span style={{ font: '700 14px ' + SANS, color: C.gold }}>{a.number}</span>
+            <span style={{ minWidth: 0 }}>
+              <span dir="auto" style={{ display: 'block', font: '700 15px/1.35 ' + SANS, overflowWrap: 'anywhere' }}>{mark(a.subject)}</span>
+              <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, overflowWrap: 'anywhere' }}>{peopleIn(a, me, nameOf)}{a.belongs ? <> · {mark(a.belongs)}</> : null}</span>
+            </span>
+            {compact ? <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>{block}{day}</span> : <><span style={{ minWidth: 0 }}>{block}</span><span style={{ textAlign: 'right' }}>{day}</span></>}
+          </button>
+        );
+      })}
+      {!rows && ag.more ? <div style={{ padding: 14, borderTop: '1px solid ' + C.line, display: 'flex' }}><Btn mark="agree-more" flex="1 1 auto" disabled={ag.state === 'more'} onClick={ag.older} ar="المزيد">{ag.state === 'more' ? 'Reading…' : 'Show more'}</Btn></div> : null}
+    </div>
+  );
+}
+
+// One agreement on white paper, exactly as it prints. onAnswer = it waits for me; onNew = write a new version; onBackTaken = after taking it back.
+export function AgreementPaper({ ag, me, nameOf, call, wide, onBack, onChat, onAnswer, onNew, onChanged }) {
+  var v = ag.show; var [sure, setSure] = useState(false); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var one = useRef(false);
+  var id = v ? v.id : null;
+  useEffect(function () { setSure(false); setWrong(''); }, [id]);
+  if (!v) { return <Lead>Press an agreement to read it.</Lead>; }
+  var row = v.row; var top = !wide ? <div style={{ padding: '10px 14px', borderBottom: '1px solid ' + C.line }}><MiniBtn mark="agree-to-list" onClick={onBack}>‹ Agreements</MiniBtn></div> : null;
+  if (!row) { return <div>{top}{v.busy ? <Lead>Reading the agreement…</Lead> : <div style={{ padding: 14 }}><Wrong mark="agree-read-failed">{v.gone ? 'That agreement is not one of yours.' : 'The agreement could not be read right now.'}</Wrong>{v.gone ? null : <Btn mark="agree-read-again" onClick={function () { ag.open(v.id); }} ar="حاول تاني">Try again</Btn>}</div>}</div>; }
+  var st = paperState(row); var mine = low(row.by) === low(me); var back = (row.answers || []).filter(function (a) { return a.answer === 'withdrawn'; })[0];
+  var print = function () {
+    setWrong('');
+    var w = null; try { w = window.open('', '_blank'); } catch (e) { w = null; }
+    if (!w || !w.document) { setWrong('The page to print could not open. Allow pop-ups for the Hub and press again.'); return; }
+    w.document.open(); w.document.write(agreementPage(row, nameOf)); w.document.close();
+  };
+  var takeBack = function () {
+    if (one.current) { return; }
+    one.current = true; setBusy(true); setWrong('');
+    Promise.resolve().then(function () { return call({ action: 'agree_back', id: row.id }); }).then(function (j) {
+      one.current = false; setBusy(false); setSure(false);
+      if (j && j.ok) { onChanged(); } else { setWrong((j && j.error) || 'It could not be taken back. Try again.'); if (j && j.why === 'agree_done') { onChanged(); } }
+    }).catch(function () { one.current = false; setBusy(false); setWrong('It could not be taken back.' + NO_NET); });
+  };
+  var cell = { borderTop: '1px solid #bbbbbb', padding: '9px 0', font: '400 14.5px/1.45 ' + SANS };
+  return (
+    <div data-hub-chats="agree-paper-side" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      {top}
+      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: 14 }}>
+        <div data-hub-chats="agree-paper" style={{ background: '#ffffff', color: '#111111', padding: '20px 20px 18px', borderRadius: 0 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, borderBottom: '3px solid #111111', paddingBottom: 8, font: '700 18px/1.3 ' + SANS, color: '#111111' }}><span>Agreement {row.number}</span><span data-hub-chats="agree-paper-state" style={{ color: st.color, textAlign: 'right' }}>{st.label}</span></div>
+          <div dir="auto" style={{ font: '700 17px/1.4 ' + SANS, color: '#111111', marginTop: 14, overflowWrap: 'anywhere' }}>{row.subject}</div>
+          <div dir="auto" data-hub-chats="agree-paper-words" style={{ font: '400 15px/1.55 ' + SANS, color: '#111111', marginTop: 6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.words}</div>
+          {row.belongs || row.replaces ? <div style={{ font: '400 14px/1.5 ' + SANS, color: '#333333', marginTop: 12 }}>{row.belongs ? <div dir="auto">Belongs to: {row.belongs}</div> : null}{row.replaces ? <div>New version of: Agreement {row.replaces}</div> : null}</div> : null}
+          <div style={{ marginTop: 16 }}>
+            {answerRows(row, me, nameOf).map(function (r) {
+              return (
+                <div key={r.id} data-hub-chats="agree-paper-person" style={Object.assign({}, cell, { display: 'flex', flexWrap: 'wrap', columnGap: 14, color: '#111111' })}>
+                  <span dir="auto" style={{ flex: '0 0 84px', fontWeight: 700, color: '#111111', overflowWrap: 'anywhere' }}>{r.name}</span><span style={{ flex: '1 1 130px', color: '#111111' }}>{r.what}{r.note ? <span dir="auto" style={{ display: 'block', color: '#333333', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{r.note}</span> : null}{!wide && r.at ? <span style={{ display: 'block', color: '#444444' }}>{agreementTime(r.at)}</span> : null}</span>{wide ? <span style={{ color: '#111111', whiteSpace: 'nowrap' }}>{agreementTime(r.at)}</span> : null}
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ borderTop: '1px solid #bbbbbb', paddingTop: 12, font: '400 13px/1.5 ' + SANS, color: '#444444' }}>Times are Eastern. The words were locked on {agreementTime(row.at)}.{back ? ' Taken back by ' + nameIn(row, row.by, nameOf) + ' on ' + agreementTime(back.at) + '.' : ''}</div>
+        </div>
+        <div style={{ marginTop: 12 }}><Wrong mark="agree-paper-wrong">{wrong}</Wrong></div>
+        {sure ? (
+          <div data-hub-chats="agree-back-sure" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: 12 }}>
+            <div style={{ font: '600 14px/1.5 ' + SANS, color: C.text, marginBottom: 10 }}>Take Agreement {row.number} back? Nobody can answer it any more. It stays in the list as taken back.</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Btn mark="agree-back-yes" red flex="1 1 150px" disabled={busy} onClick={takeBack} ar="اسحب الاتفاق">{busy ? 'Saving…' : 'Yes, take it back'}</Btn><Btn mark="agree-back-no" flex="1 1 110px" disabled={busy} onClick={function () { setSure(false); }} ar="لا">No, keep it</Btn></div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {waitsForMe(row, me) ? <Btn mark="agree-answer" green flex="1 1 100%" onClick={function () { onAnswer(row); }} ar="جاوب">Answer it</Btn> : null}
+            <Btn mark="agree-print" gold flex="1 1 150px" onClick={print} ar="طباعة">Print or PDF</Btn>
+            <Btn mark="agree-chat" flex="1 1 150px" onClick={function () { onChat(row.chat); }} ar="افتح المحادثة">Open conversation</Btn>
+            {row.state === 'replaced' ? <Btn mark="agree-newer" flex="1 1 100%" onClick={function () { ag.open(row.newerId); }}>Open Agreement {row.newer}</Btn>
+              : row.state !== 'waiting' ? <Btn mark="agree-new-version" flex="1 1 100%" onClick={function () { onNew(row); }} ar="نسخة جديدة">Write a new version</Btn>
+                : mine ? <Btn mark="agree-back" flex="1 1 100%" onClick={function () { setSure(true); }} ar="اسحب الاتفاق">Take it back</Btn> : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Write one down. start = { chat, title: who it is with, people: [{ id, name }] who can be asked, picked: [ids], must: [ids] that cannot be
+// unticked, line, subject, words, belongs, replaces: { id, number } }. onKeep(what is typed) keeps it while another screen shows.
+export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther }) {
+  var [f, setF] = useState({ subject: start.subject || '', words: start.words || '', belongs: start.belongs || '', picked: start.picked || [] });
+  var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [other, setOther] = useState(null); var one = useRef(false); var key = useRef(null);
+  var set = function (part) { setF(function (o) { var n = Object.assign({}, o, part); if (onKeep) { onKeep(n); } return n; }); };
+  var isMust = function (id) { return (start.must || []).some(function (x) { return low(x) === low(id); }); };
+  var is = function (id) { return isMust(id) || f.picked.some(function (x) { return low(x) === low(id); }); };
+  var who = start.people.filter(function (p) { return is(p.id); }).map(function (p) { return p.id; });
+  var can = !!f.subject.trim() && !!cleanWords(f.words) && who.length > 0 && !busy;
+  var send = function () {
+    if (!can || one.current) { return; }
+    var body = { chat: start.chat, line: start.line || null, subject: f.subject, words: f.words, people: who, belongs: f.belongs, replaces: start.replaces ? start.replaces.id : null };
+    key.current = keyForSend(key.current, JSON.stringify(body), Date.now(), CHAT_KEPT_KEY_MS); // the same words after a lost answer are the same send
+    one.current = true; setBusy(true); setWrong(''); setOther(null);
+    Promise.resolve().then(function () { return call(Object.assign({ action: 'agree_make', key: key.current.key }, body)); }).then(function (j) {
+      one.current = false; setBusy(false);
+      if (j && j.ok) { onDone(j); return; }
+      setWrong((j && j.error) || 'The agreement could not be sent. Try again.'); setOther((j && j.other) || null);
+    }).catch(function () { one.current = false; setBusy(false); setWrong('The agreement could not be sent.' + NO_NET); });
+  };
+  var field = Object.assign({}, FIELD, { marginBottom: 14 });
+  return (
+    <div data-hub-chats="agree-form" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>
+        <MiniBtn mark="agree-form-back" disabled={busy} onClick={onBack}>‹ Back</MiniBtn>
+        <span style={{ minWidth: 0 }}><span style={{ display: 'block', font: '700 15px/1.3 ' + SANS, color: C.text }}>{start.replaces ? 'New version of Agreement ' + start.replaces.number : 'New agreement'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اتفاق جديد</span></span><span dir="auto" style={{ display: 'block', font: '400 13px/1.35 ' + SANS, color: C.sub }}>{start.title}</span></span>
+      </div>
+      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: 14 }}>
+        <Label ar="الموضوع">Subject</Label>
+        <input data-hub-chats="agree-subject" type="text" dir="auto" aria-label="Subject of the agreement" value={f.subject} maxLength={AGREE_SUBJECT_MAX} onChange={function (e) { set({ subject: e.target.value }); }} style={Object.assign({}, field, { fontWeight: 700 })} />
+        <Label ar="نص الاتفاق">What we agree, exact words</Label>
+        <textarea data-hub-chats="agree-words" dir="auto" aria-label="What we agree, exact words" value={f.words} maxLength={AGREE_WORDS_MAX} rows={6} onChange={function (e) { set({ words: e.target.value }); }} style={Object.assign({}, field, { resize: 'vertical', marginBottom: start.line || start.replaces ? 6 : 14 })} />
+        {start.line || start.replaces ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginBottom: 14 }}>{start.replaces ? 'Filled in from Agreement ' + start.replaces.number + '. Change the words before you send.' : 'Filled in from the message. Fix the words before you send.'}</div> : null}
+        <Label ar="مين لازم يوافق">Who must agree</Label>
+        <div style={{ borderBottom: '1px solid ' + C.line, marginBottom: 14 }}>
+          {start.people.map(function (p) {
+            return (
+              <label key={p.id} data-hub-chats="agree-who" style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, borderTop: '1px solid ' + C.line, cursor: isMust(p.id) ? 'default' : 'pointer', color: C.text, font: '600 15px ' + SANS }}>
+                <input type="checkbox" checked={is(p.id)} disabled={isMust(p.id)} onChange={function () { set({ picked: is(p.id) ? f.picked.filter(function (x) { return low(x) !== low(p.id); }) : f.picked.concat([p.id]) }); }} style={{ width: 20, height: 20, accentColor: C.gold }} />
+                <span dir="auto">{p.name}</span>{isMust(p.id) ? <span style={{ font: '400 12.5px ' + SANS, color: C.sub }}>was in the older one</span> : null}
+              </label>
+            );
+          })}
+        </div>
+        <Label ar="تابع لإيه" note="you can leave it empty">Belongs to</Label>
+        <input data-hub-chats="agree-belongs" type="text" dir="auto" aria-label="Belongs to" value={f.belongs} maxLength={AGREE_BELONGS_MAX} placeholder="Release, invoice or customer" onChange={function (e) { set({ belongs: e.target.value }); }} style={field} />
+      </div>
+      <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
+        <Wrong mark="agree-form-wrong">{wrong}</Wrong>
+        {other ? <div style={{ marginBottom: 8 }}><MiniBtn mark="agree-form-other" gold onClick={function () { onOther(other); }}>Open that conversation</MiniBtn></div> : null}
+        <div style={{ display: 'flex' }}><Btn mark="agree-send" gold flex="1 1 auto" disabled={!can} onClick={send} ar="اطلب الموافقة">{busy ? 'Sending…' : 'Ask them to agree'}</Btn></div>
+        <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, textAlign: 'center', marginTop: 8 }}>After you send it, the words are locked. Sending it means that you agree.</div>
+      </div>
+    </div>
+  );
+}
+
+// The box that asks me. One agreement at a time; it comes back until it is answered. The buttons answer after a moment, so a press meant for the
+// page never agrees to anything, and an answer is asked for twice because it is for good.
+export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst }) {
+  var [step, setStep] = useState('ask'); var [armed, setArmed] = useState(false); var [note, setNote] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [over, setOver] = useState(false);
+  var one = useRef(false); var host = useRef(null); var id = ask.id; var shown = useRef(id); shown.current = id;
+  useEffect(function () {
+    setStep('ask'); setNote(''); setWrong(''); setOver(false);
+    try { // the keyboard goes to the box, unless another pop-up lies over it
+      if (typeof document === 'undefined' || !document.querySelector || document.querySelector('[data-phone-alerts="pop-host"], [data-team-message="popup"]')) { return; }
+      if (document.activeElement && document.activeElement.blur) { document.activeElement.blur(); }
+      if (host.current && host.current.focus) { host.current.focus(); }
+    } catch (e) { /* it works without the focus move */ }
+  }, [id]);
+  useEffect(function () { setArmed(false); var t = setTimeout(function () { setArmed(true); }, CHAT_BOX_ARM_MS); return function () { clearTimeout(t); }; }, [id, step]);
+  var from = nameIn(ask, ask.by, nameOf); var ready = armed && !busy; var when = '';
+  try { when = fmtWhen && ask.at ? fmtWhen(ask.at) : ''; } catch (e) { when = ''; }
+  var others = (ask.people || []).filter(function (p) { return low(p) !== low(me) && low(p) !== low(ask.by); }).map(function (p) { return nameIn(ask, p, nameOf); });
+  var go = function (what) { if (ready) { setWrong(''); setStep(what); } };
+  var answer = function (what) {
+    if (!ready || one.current) { return; }
+    one.current = true; setBusy(true); setWrong('');
+    Promise.resolve().then(function () { return call({ action: 'agree_answer', id: id, answer: what, note: what === 'not_agreed' ? note : '' }); }).then(function (j) {
+      one.current = false; setBusy(false);
+      if (j && j.ok) { onDone(id); return; }
+      if (shown.current !== id) { return; }
+      setWrong((j && j.error) || 'Your answer could not be saved. Try again.');
+      if (j && /^agree_(gone|refused|already|not_yours)$/.test(String(j.why || ''))) { setOver(true); }
+    }).catch(function () { one.current = false; setBusy(false); if (shown.current === id) { setWrong('Your answer could not be saved.' + NO_NET); } });
+  };
+  var big = function (mark, label, ar, color, onClick, flex) {
+    return (
+      <button type="button" data-hub-chats={mark} disabled={!ready} onClick={onClick} style={{ flex: flex, background: color || '#000000', color: color ? '#000000' : C.text, border: color ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '10px 12px', minHeight: 56, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+        <span style={{ display: 'block', font: '700 14px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{label}</span><span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12.5px ' + AR, marginTop: 2 }}>{ar}</span>
+      </button>
+    );
+  };
+  return (
+    <div data-hub-chats="agree-veil" style={{ position: 'fixed', inset: 0, zIndex: 980, background: 'rgba(0,0,0,0.72)', display: 'flex', padding: 16, overflow: 'auto' }}>
+      <div ref={host} data-hub-chats="agree-box" role="dialog" aria-modal="true" aria-labelledby="agree-box-title" tabIndex={-1} style={{ margin: 'auto', width: '100%', maxWidth: 600, boxSizing: 'border-box', outline: 'none', background: C.bg, border: '1px solid ' + C.gold, borderRadius: 2, boxShadow: '0 24px 80px rgba(0,0,0,0.9)', color: C.text, fontFamily: SANS }}>
+        <div style={Object.assign({}, LBL, { fontSize: 12, letterSpacing: '.08em', padding: '10px 14px', minHeight: 40, boxSizing: 'border-box', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, background: C.gold, color: '#000000' })}><span dir="auto">{from} asks you to agree</span><span style={{ flex: '0 0 auto', letterSpacing: '.04em' }}>{when}</span></div>
+        <div style={{ padding: '16px 16px 14px' }}>
+          <div style={Object.assign({}, LBL, { color: C.gold, fontSize: 12, letterSpacing: '.08em' })}>Agreement {ask.number}{waiting > 1 ? ' · ' + waiting + ' wait for you' : ''}</div>
+          <div id="agree-box-title" dir="auto" style={{ font: '700 19px/1.35 ' + SANS, color: C.text, marginTop: 4, overflowWrap: 'anywhere' }}>{ask.subject}</div>
+          <div dir="auto" data-hub-chats="agree-box-words" style={{ borderInlineStart: '4px solid ' + C.gold, padding: '2px 0 2px 12px', paddingInlineStart: 12, margin: '12px 0', font: '400 16px/1.55 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{ask.words}</div>
+          {ask.belongs ? <div dir="auto" style={{ font: '400 14px/1.45 ' + SANS, color: C.sub }}>{ask.belongs}</div> : null}
+          {others.length ? <div dir="auto" style={{ font: '400 14px/1.45 ' + SANS, color: C.sub }}>Also asked: {others.join(', ')}</div> : null}
+          <div style={{ marginTop: 14 }}><Wrong mark="agree-box-wrong">{wrong}</Wrong></div>
+          {over ? <div style={{ display: 'flex' }}>{big('agree-box-over', 'OK', 'تمام', C.gold, function () { onDone(id); }, '1 1 auto')}</div> : null}
+          {!over && step === 'ask' ? <>
+            <div style={{ display: 'flex' }}>{big('agree-yes', 'I agree', 'أوافق', C.green, function () { go('yes'); }, '1 1 auto')}</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>{big('agree-no', 'I do not agree', 'لا أوافق', null, function () { go('no'); }, '1 1 0')}{big('agree-first', 'Ask first', 'عندي سؤال', null, function () { if (ready) { onAskFirst(ask); } }, '1 1 0')}</div>
+            <button type="button" data-hub-chats="agree-later" disabled={!ready} onClick={function () { if (ready) { onLater(id); } }} style={{ background: 'transparent', color: C.sub, border: 0, padding: '10px 0 4px', minHeight: 40, font: '600 13px ' + SANS, textDecoration: 'underline', cursor: ready ? 'pointer' : 'default' }}>Remind me in 30 minutes <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>ذكّرني لاحقاً</span></button>
+            <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub }}>Your name and the time are saved with your answer. It cannot be changed afterwards.</div>
+          </> : null}
+          {!over && step === 'yes' ? <>
+            <div data-hub-chats="agree-sure" style={{ font: '700 15px/1.45 ' + SANS, color: C.text, marginBottom: 10 }}>Do you agree to exactly these words? It cannot be changed afterwards. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>موافق على النص ده بالظبط؟</span></div>
+            <div style={{ display: 'flex', gap: 8 }}>{big('agree-yes-sure', busy ? 'Saving…' : 'Yes, I agree', 'نعم، أوافق', C.green, function () { answer('agreed'); }, '2 1 0')}{big('agree-step-back', 'Back', 'رجوع', null, function () { go('ask'); }, '1 1 0')}</div>
+          </> : null}
+          {!over && step === 'no' ? <>
+            <Label ar="السبب" note="you can leave it empty">Why not</Label>
+            <textarea data-hub-chats="agree-note" dir="auto" aria-label="Why not" value={note} maxLength={AGREE_NOTE_MAX} rows={3} onChange={function (e) { setNote(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} />
+            <div style={{ display: 'flex', gap: 8 }}>{big('agree-no-sure', busy ? 'Saving…' : 'I do not agree', 'لا أوافق', C.red, function () { answer('not_agreed'); }, '2 1 0')}{big('agree-step-back', 'Back', 'رجوع', null, function () { go('ask'); }, '1 1 0')}</div>
+          </> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The line in a conversation that asks for an agreement. row = where it stands; nothing = not named in it, or not read yet: its line only.
+export function AgreementLine({ line, row, me, nameOf, onOpen, onAnswer }) {
+  if (!row) { return <div dir="auto" data-hub-chats="agree-line-plain" style={{ font: '700 14.5px/1.5 ' + SANS, color: C.text, overflowWrap: 'anywhere', marginTop: 2 }}>{line.body}</div>; }
+  var st = stateWords(row, me, nameOf);
+  return (
+    <div data-hub-chats="agree-line" style={{ marginTop: 4 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}><span style={Object.assign({}, LBL, { color: C.gold })}>Agreement {row.number}</span><Block color={TONE[st.tone]} mark="agree-line-state">{st.label}</Block></div>
+      <div dir="auto" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, margin: '6px 0 8px', overflowWrap: 'anywhere' }}>{row.subject}</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{waitsForMe(row, me) ? <Btn mark="agree-line-answer" gold onClick={function () { onAnswer(row); }} ar="جاوب">Answer it</Btn> : null}<Btn mark="agree-line-open" onClick={function () { onOpen(row.id); }} ar="افتح الاتفاق">Read it</Btn></div>
+    </div>
+  );
+}

@@ -143,9 +143,12 @@ export function chatPush(chatId, fromName, f) {
   var x = f || {};
   var id = String(chatId || '').toLowerCase();
   var from = personName(fromName);
-  var title = x.reply ? (from ? from + ' replied to your message' : 'a reply to your message')
+  var agree = 'agreement' + (lineNo(x.number) ? ' ' + lineNo(x.number) : ''); // v55.83-AKF: who asks, or how it ended; never its subject or its words
+  var title = x.asks ? (from ? from + ' asks you to agree' : 'you are asked to agree')
+    : x.answered === 'agreed' ? 'everybody agreed to ' + agree : x.answered === 'not_agreed' ? (from || 'somebody') + ' did not agree to ' + agree
+    : x.reply ? (from ? from + ' replied to your message' : 'a reply to your message')
     : 'message' + (from ? ' from ' + from : '') + (x.group ? ' (group)' : '');
-  return { kind: 'chat_line', id: id, title: 'KTC Hub · ' + title, body: 'Open it to read it and answer.', tag: 'chat-' + id, urgent: false,
+  return { kind: 'chat_line', id: id, title: 'KTC Hub · ' + title, body: x.answered ? 'Open it to see it.' : 'Open it to read it and answer.', tag: 'chat-' + id, urgent: false,
     url: '/?chat=' + id, line: lineNo(x.line) };
 }
 

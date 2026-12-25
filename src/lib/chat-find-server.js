@@ -6,6 +6,7 @@
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
 import { hasMore, myChat } from './chats-server';
+import { agreementsById } from './agreements-server';
 import { FIND_PAGE, FIND_DEEP, FIND_MIN, findWords, findMarks, findSnippet } from './chat-find';
 
 export var FIND_AROUND = 40; // lines shown before and after the one that was found
@@ -48,7 +49,9 @@ export async function findMessages(db, me, q) {
   var found = rows.filter(function (h) { return h && (h.kind === 'line' || h.kind === 'team'); });
   var total = near ? Math.min(found.length, FIND_PAGE) : found.length ? Number(found[0].total) || found.length : 0;
   var hit = function (h) { return hitOf(h, words, near); };
-  return { ok: true, words: words, near: near && rows.length > 0, chats: of('chat').map(hit), agreements: of('agreement').map(hit),
+  var agreed = await agreementsById(db, me, of('agreement').map(function (h) { return String(h.id); })); // with where each one stands
+  if (!agreed) { return { ok: false, why: 'read' }; }
+  return { ok: true, words: words, near: near && rows.length > 0, chats: of('chat').map(hit), agreements: agreed,
     messages: found.slice(0, FIND_PAGE).map(hit), total: total, more: !near && skip + found.length < total && skip + FIND_PAGE <= FIND_DEEP };
 }
 // the database is generous with "nearly": every word has to be really close to one in the text, the subject or a name

@@ -190,7 +190,7 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   check('another subject with the same people is a conversation of its own; the same subject goes to the open one', st.ok && !st.existed && db.t.hub_chats.length === 3 && db.t.hub_chats[2].subject === 'Rent 2027' && (await CS.startChat(db, DANA, [SAM], 'again', null, {}, clock, { subject: 'RENT 2027', key: 'k-0000000003' })).existed === true && db.t.hub_chats.length === 3, st);
   var rp = await CS.replyToMessage(db, DANA, M1, 'Thank you', {}, clock, 'k-0000000004'); var made = db.t.hub_chats.filter(function (c) { return c.about_message === M1; });
   check('a reply to a team message gets the title of that message as its subject', rp.ok && made.length === 1 && made[0].subject === 'New price list', rp);
-  check('the phone alert says who wrote, never the subject', !/subject/i.test(rd('src/lib/chats.js').split('export function chatPush')[1].split('\n}')[0]) && JSON.stringify(CH.chatPush(C1, 'Dana', { subject: 'Rent 2027' })).indexOf('Rent') === -1);
+  check('the phone alert says who wrote, never the subject', !/subject/i.test(rd('src/lib/chats.js').split('export function chatPush')[1].split('\n}')[0].replace(/\/\/.*$/gm, '')) && JSON.stringify(CH.chatPush(C1, 'Dana', { subject: 'Rent 2027' })).indexOf('Rent') === -1);
 
   console.log('\n3. The screen: search');
   await fresh(function () { hub.more = false; hub.rows.forEach(function (x) { x.subject = ''; }); });
