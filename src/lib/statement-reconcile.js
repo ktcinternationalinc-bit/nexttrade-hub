@@ -18,13 +18,19 @@ export function exactStatementFix(read, d) {
       d.sum.opening !== read.opening || !read.lines?.length) return null;
   var plan = autoReconcilePlan(read, d);
   if (!plan.ok || plan.independent || !plan.count) return null;
-  var keys = new Set(read.lines.map(l => l.date + '/' + l.amount));
+  var keys = new Map();
+  for (var p of read.lines) {
+    var k = p.date + '/' + p.amount;
+    keys.set(k, (keys.get(k) || 0) + 1);
+  }
   var lines = d.lines.filter(l => l.in_period && !l.duplicate);
   var ids = new Set(plan.add);
-  if (keys.size !== read.lines.length || lines.length !== keys.size || ids.size !== keys.size) return null;
+  if (lines.length !== read.lines.length || ids.size !== lines.length) return null;
   for (var line of lines) {
-    if (!line.id || !ids.delete(line.id) || !keys.delete(line.date + '/' + line.amount) ||
+    var key = line.date + '/' + line.amount;
+    if (!line.id || !ids.delete(line.id) || !keys.get(key) ||
         line.pending || line.later_statement_to || line.cleared || line.correction) return null;
+    keys.set(key, keys.get(key) - 1);
   }
   return {
     statement: d.statement.id, revision: d.statement.revision, file: d.files[0].id,

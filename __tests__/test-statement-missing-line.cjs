@@ -20,6 +20,9 @@ const ui = compile('src/components/BankStatementsPortal.jsx', {
   '../lib/supabase': {}, '../lib/hub-fetch': {hubFetch(){ throw Error('offline'); }}
 });
 const {diagnose,blocksStatementAdd,canAddOnDate} = require('../src/lib/statement-compare');
+const {statementAdditions,selectedAdditions}=require('../src/lib/statement-additions');
+const {statementGroupRecords,statementImportRecord}=require('../src/lib/statement-import-record');
+const {exactStatementFix}=require('../src/lib/statement-reconcile');
 test('PNC empty month needs explicit zero totals on a complete PDF', () => {
   const {readStatement} = require('../src/lib/statement-reader');
   const page = rows => rows.flatMap((s,i)=>s.split('|').map((str,j)=>({str,x:20+j*125,y:730-i*15,w:str.length*4})));
@@ -235,4 +238,107 @@ test('save rechecks permission, active period and duplicates on the linked accou
   w.rows([]);w.close();assert.equal((await w.run()).status,409);
   w.block();assert.equal((await w.run()).status,403);
   assert.equal(w.saved.length,0);
+});
+
+function repeated() {
+  const lines=[100000,100000,100000,50000,50000].map(amount=>({date:'2026-01-10',amount,text:'Remote Online Deposit 3'}));
+  const read={...pdf,lines,closing:pdf.opening+400000};
+  const hub=[lines[0],lines[3]].map((l,i)=>({...l,text:'REMOTE ONLINE DEPOSIT #   3',id:'t'+i,in_period:true}));
+  const detail={...d,files:[{id:'file',sha256:'hash'}],lines:hub,statement:{...statement,closing_minor:read.closing}};
+  const view={can_add_line:true,source:'feed',hub};
+  const groups=statementAdditions(detail,read,view);
+  return {read,detail,view,groups};
+}
+test('statement counts and additions remain separate, including after a partial selection',()=>{
+  const {read,detail,view,groups}=repeated();
+  assert.deepEqual(groups.map(g=>[g.count,g.ids.length,g.missing]),[[3,1,2],[2,1,1]]);
+  const React=require('react');
+  const html=require('react-dom/server').renderToStaticMarkup(React.createElement(ui.SuggestedAdditions,{groups}));
+  assert.match(html,/Add 3 selected entries to Hub/);assert.match(html,/2,500.00/);
+  assert.equal((html.match(/type="checkbox"/g)||[]).length,2);
+  assert.equal(selectedAdditions(groups,[groups[1]])[0].missing,1);
+  assert.equal(selectedAdditions(groups,[groups[1],groups[1]]),null);
+  for(const patch of [{missing:5},{ids:['wrong']},{amount:-100000},{text:'Other'}])
+    assert.equal(selectedAdditions(groups,[{...groups[0],...patch}]),null);
+  const records=statementGroupRecords({groups,company:'test',target:'acct',accountKey:'checking',evidence:{file_id:'file'}},{},{},'user');
+  assert.deepEqual(records.map(r=>r.amount),[-1000,-1000,-500]);
+  assert.deepEqual(records.map(r=>r.raw.statement_line.occurrence),[2,3,2]);
+  assert.equal(new Set(records.map(r=>r.plaid_transaction_id)).size,3);
+  const all=read.lines.map((l,i)=>({...l,in_period:true,id:'a'+i}));
+  const some=all.slice(0,4);
+  const left=statementAdditions({...detail,lines:some},read,{...view,hub:some});
+  assert.deepEqual(left.map(g=>g.missing),[1]);
+  assert.deepEqual(statementAdditions({...detail,lines:all},read,{...view,hub:all}),[]);
+  assert.equal(exactStatementFix(read,{...detail,lines:all}).lines.length,5);
+  assert.equal(exactStatementFix(read,{...detail,lines:all.map(l=>({...l,id:'same'}))}),null);
+  assert.equal(exactStatementFix(read,{...detail,lines:some}),null);
+  assert.equal(exactStatementFix(read,{...detail,lines:all.map((l,i)=>i?l:{...l,date:'2026-01-11'})}),null);
+});
+test('no grouped import for changed evidence, ambiguous neighbouring lines, or unsafe access',()=>{
+  const {read,detail,view}=repeated();
+  for(const patch of [{gap:true},{chain_break:true},{archive:{reconciled:true}},{can_open_pdf:false},
+    {rights:{...detail.rights,upload:false}},{statement:{...detail.statement,status:'reconciled'}},
+    {lines:detail.lines.map(l=>({...l,pending:true}))}])
+    assert.deepEqual(statementAdditions({...detail,...patch},read,view),[]);
+  for(const patch of [{checked:false},{unread:1},{lastFour:'9999'},{opening:0},{closing:0}])
+    assert.deepEqual(statementAdditions(detail,{...read,...patch},view),[]);
+  for(const patch of [{source:'wave'},{can_add_line:false},{hub:view.hub.map(l=>({...l,text:'Other'}))}])
+    assert.deepEqual(statementAdditions(detail,read,{...view,...patch}),[]);
+  const near={...view.hub[0],date:'2025-12-31',id:'other'};
+  assert.deepEqual(statementAdditions(detail,read,{...view,hub:[...view.hub,near]}).map(g=>g.amount),[50000]);
+});
+test('first occurrence shares the single-line id, retries collide and withdrawals keep their sign',()=>{
+  const plan={accountKey:'test',target:'manual',company:'a',groups:[{date:fee.date,amount:fee.amount,text:fee.text,count:2,ids:[],missing:2}]};
+  const single=statementImportRecord(plan,{},{},{date:fee.date,direction:'out',amount_abs:12,name:fee.text},'test');
+  const records=statementGroupRecords(plan,{},{},'test');
+  assert.equal(records[0].plaid_transaction_id,single.plaid_transaction_id);
+  assert.equal(records[0].amount,12);
+  assert.deepEqual(records.map(r=>r.plaid_transaction_id),statementGroupRecords(plan,{},{},'other').map(r=>r.plaid_transaction_id));
+});
+
+test('batch endpoint recounts the stored PDF, rechecks linked accounts, and inserts once',async()=>{
+  const {read,detail,view,groups}=repeated();
+  const buf=Buffer.from('fixture');
+  detail.files[0]={id:'file',bytes:buf.length,sha256:require('crypto').createHash('sha256').update(buf).digest('hex')};
+  let allowed=true,open=true,logged=0,stored=read;
+  const inserted=[];
+  const nearby=view.hub.map(l=>({id:l.id,date:l.date,direction:'in',amount_abs:l.amount/100}));
+  const who={canImport:true,profileId:'owner',ids:{ktc:'company'},db:{from(table){
+    const q={eq(){return q},in(k,list){assert.deepEqual(list,['manual','linked']);return q},
+      select(){return q},or(){return {data:nearby,count:nearby.length}},
+      maybeSingle(){return {data:table==='plaid_accounts'?{mask:'4213',connection_id:'conn',wave_business_id:'company'}:
+        {institution_name:'Bank',status:'manual'}}},
+      insert(rows){
+        assert.equal(table,'bank_transactions');
+        if(rows.some(r=>inserted.some(l=>r.plaid_transaction_id===l.plaid_transaction_id)))return {select:()=>({error:{code:'23505'}})};
+        inserted.push(...rows);q.data=rows.map((_,i)=>({id:'new'+i}));return q;
+      }};
+    return q;
+  }}};
+  const stub={'./audit-server':{audit:async()=>{logged++}},'./account-twins-server':{accountTwins:async()=>({manual:['manual','linked']})},
+    './server-permissions':{assertPermission:async()=>({ok:allowed})},'./statement-reader':{readStatement:()=>({accounts:[stored]})},
+    './pdf-statement-browser':{readPdfPagesInBrowser:async()=>[]},'pdfjs-dist/legacy/build/pdf.worker':{}};
+  const write=compile('src/lib/statement-portal-server.js',stub,`
+    export function testBatch(w,b,detail,view,buf,open) {
+      detailAction=async()=>json(detail);
+      fileForOpen=async()=>({f:{storage_path:'file'}});
+      readObject=async()=>({buf});
+      statementRow=async()=>({s:{revision:1,status:open?'open':'reconciled'}});
+      compareLinesAction=async(_,__,t)=>{t.id='manual';t.revision=1;return json({...view,statement_id:'m'})};
+      return addStatementLine(w,b,{});
+    }`).testBatch;
+  const run=(patch={})=>write(who,{action:'add_statement_lines',statement_id:'m',revision:1,file_id:'file',
+    confirmed:true,selected:groups,read,company:'wrong',...patch},detail,view,buf,open);
+  for(const patch of [{confirmed:false},{file_id:'other'},{revision:2},{selected:[{...groups[0],missing:3}]}])
+    assert.equal((await run(patch)).status,409);
+  allowed=false;assert.equal((await run()).status,403);allowed=true;
+  stored={...read,lines:read.lines.slice(1)};assert.equal((await run()).status,409);stored=read;
+  nearby.push({...nearby[0],id:'pending',pending:true});assert.equal((await run()).status,409);nearby.pop();
+  open=false;assert.equal((await run()).status,409);open=true;
+  assert.equal(inserted.length,0);
+  const results=await Promise.all([run(),run()]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.equal(logged,1);
+  assert.equal(inserted.length,3);
+  assert.ok(inserted.every(l=>l.account_id==='manual' && l.wave_business_id==='company' && l.raw.imported_by==='owner'));
 });

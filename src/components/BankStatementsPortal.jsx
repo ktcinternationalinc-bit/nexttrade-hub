@@ -18,6 +18,7 @@ import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statemen
 import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, STATUS_LABELS, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { exactStatementFix, sameStatementFix } from '../lib/statement-reconcile';
+import { statementAdditions } from '../lib/statement-additions';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { todayET } from '../lib/et-time';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped, assignBatchAccount, isMissingStatementPdf } from '../lib/statement-multi';
@@ -1285,6 +1286,27 @@ function StatementPanel(props) {
     setCmp(Object.assign({}, cmp, next, { alternate: { c: cmp.c, j: cmp.j } }));
     if (next.c.groups.extra.length && next.j.neighbours) readNeighbours(next.j.neighbours, d.account.last_four);
   }
+  async function addSelected(selected) {
+    if (!selected.length || !cmp || fixBusy || working || pendingCount || editLine || cmpBusy || opening || closing) return;
+    const rows = selected.map(g => g.date + ' · ' + g.text + ' · ' + lineKind(g.amount, card) + ' ' +
+      g.missing + ' × ' + money(Math.abs(g.amount)));
+    if (!window.confirm('Add these entries to ' + accountTitle(d) + '?\n' + rows.join('\n') +
+      '\nThe Hub will recheck the PDF and bank entries. The statement stays open.')) return;
+    setFixBusy(true); setFixMsg('Working…');
+    try {
+      const result = await api({ action: 'add_statement_lines', statement_id: st.id, revision: st.revision,
+        file_id: cmp.file, selected, confirmed: true });
+      if (result?.ok) {
+        say('Done. Added ' + result.imported + (result.imported === 1 ? ' entry.' : ' entries.') +
+          ' Review the updated difference before reconciling.');
+        props.onChanged();
+      } else say(result?.error || 'Could not confirm the import. Check the comparison before retrying.');
+    } catch (_) { say('Could not verify the result. Check again before retrying.'); }
+    finally {
+      comparedFor.current = null; setCmp(null); delete props.readCache.current[props.id];
+      try { await load(); } finally { setFixBusy(false); }
+    }
+  }
   async function addLine(line) {
     if (!cmp || !cmp.j.can_add_line || !line || fixBusy || working || pendingCount || !verifiedSegment(d, cmp.read)) return;
     var label = (line.text || 'Statement transaction').trim();
@@ -1472,6 +1494,12 @@ function StatementPanel(props) {
     own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
     neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
     prior: d.prior && !canVerifyAfterOpen(d) && st.status === 'open' ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
+  const additions = cmp && !cmp.alternate && !pendingCount && !editLine && !opening && !closing && !cmpBusy &&
+    cmp.c.counts.missing && !cmp.c.counts.extra && !cmp.c.counts.close
+    ? statementAdditions(d, cmp.read, cmp.j) : [];
+  const grouped = additions.length > 1 || additions.some(g => g.count > 1) ? additions : [];
+  if (grouped.length) diag = diag.filter(x => x.kind !== 'missing' || !grouped.some(g =>
+    x.row?.pdf[0]?.date === g.date && x.row.pdf[0].amount === g.amount));
   var diff = live.difference;
   var allowEdits = canTick && rights.payroll && !(d.archive && d.archive.reconciled);
   var editable = new Map();
@@ -1539,6 +1567,7 @@ function StatementPanel(props) {
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
         detail={d} offerOpening={offerOpening} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
+        additions={grouped} onAddSelected={addSelected}
         onConfirmMatches={!opening && !closing && !editLine && !cmpBusy && !working && !fixBusy ? confirmMatches : null}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
@@ -1630,6 +1659,26 @@ export function ClearingAdvice({ detail, read, pendingCount, onConfirmMatches })
   </div>;
 }
 
+export function SuggestedAdditions({ groups, card, busy, onAdd }) {
+  const [skip, setSkip] = useState([]);
+  const selected = groups.filter((g, i) => !skip.includes(i));
+  const count = selected.reduce((n, g) => n + g.missing, 0);
+  const net = selected.reduce((n, g) => n + g.missing * g.amount, 0);
+  return <fieldset disabled={busy} style={{ border: '1px solid ' + C.line, padding: 10, margin: '10px 0', minWidth: 0 }}>
+    <legend style={{ fontWeight: 700 }}>Suggested fix · Add missing entries to the Hub</legend>
+    <div>Choose which entries to add. Each occurrence on the statement counts separately.</div>
+    {groups.map((g, i) => <label key={g.date + '/' + g.amount} style={{ display: 'block', margin: '8px 0' }}>
+      <input type="checkbox" checked={!skip.includes(i)} onChange={e =>
+        setSkip(e.target.checked ? skip.filter(n => n !== i) : [...skip, i])} />{' '}
+      {g.date} · {g.text} · {lineKind(g.amount, card)} {money(Math.abs(g.amount))}
+      <span style={{ display: 'block', marginLeft: 22 }}>{g.count} on statement · {g.ids.length} in Hub · <b>Add {g.missing}</b></span>
+    </label>)}
+    <button type="button" style={GREEN_BTN} disabled={!count || busy} onClick={() => onAdd(selected)}>
+      Add {count} selected {count === 1 ? 'entry' : 'entries'} to Hub
+    </button>{' '}Net change {money(net)} · Review and reconcile after adding.
+  </fieldset>;
+}
+
 function CompareView(props) {
   var [showMatch, setShowMatch] = useState(false);
   var cm = props.cmp; var c = cm && cm.c; var j = cm && cm.j; var card = props.card;
@@ -1671,6 +1720,8 @@ function CompareView(props) {
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
+    {props.additions?.length > 0 && <SuggestedAdditions key={cm.file + '/' + cm.at} groups={props.additions}
+      card={card} busy={props.fixBusy || props.busy} onAdd={props.onAddSelected} />}
     {!props.offerOpening && props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
        verifiedSegment(props.detail, cm.read) ? <div style={{ color: '#fde68a', fontSize: 13, marginTop: 4 }}>
         First statement. The PDF opens at {money(cm.read.opening)}. Save and approve that opening before closing the month.
@@ -1685,7 +1736,7 @@ function CompareView(props) {
       <span style={{ color: C.dim }}>locks the month; the database checks the Wave opening and closing again</span></div> : null}
     {c.status === 'agrees' && props.open && j.source !== 'feed' && !j.can_reconcile_wave ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches KTC’s Wave record for this month.{j.fix_sql === false ? ' Locking it on the Wave record needs one database step that is not installed yet.' : !props.canReconcile ? ' Reconciling is for the people switched on to reconcile.' : ''}</div> : null}
     {c.status === 'differs' && props.open && j.can_note ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
-      <span>Fix the items below one by one (each says why and what to do). If a difference is understood and should stay:</span>
+      <span>Use the suggested fixes first. If a difference is understood and should stay, you can</span>
       <button type="button" style={AMBER_BTN} disabled={props.fixBusy} onClick={props.onNote}>Reconcile with a note</button></div> : null}
     {j.company === 'ktc' && j.source !== 'feed' && j.fix_sql === false ? <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The fix buttons need one database step that is not installed yet; the reasons and suggestions below still show.</div> : null}
     <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>Hub side: {src} for {c.period.from} to {c.period.to} (lines up to 10 days either side are used to find dates that differ).{srcNote}{crossNote}{j.hub.length ? '' : ' The Hub has no lines for this account on these days.'}</div>

@@ -23,6 +23,9 @@
 // SWC-safe: var + string concatenation.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { accountTwins } from './account-twins-server';
+import { selectedAdditions, statementAdditions } from './statement-additions';
+import { statementGroupRecords, statementImportRecord } from './statement-import-record';
+import { readStatement } from './statement-reader';
 import { audit } from './audit-server';
 import { assertPermission, loadUserPermissions, userHasPermission } from './server-permissions';
 import { windowFloorFor } from './visibility-window-server';
@@ -891,7 +894,7 @@ async function fixList(who, sid) {
 }
 // The one-line importer uses exactly the statement and feed scope of the comparison.
 // Never accept an account, company, category or payment destination from its caller.
-async function prepareStatementLine(who, body) {
+async function prepareStatementLine(who, body, batch = false) {
   var detail = await detailAction(who, body);
   if (!detail.ok) return { fail: detail };
   var d = await detail.json();
@@ -906,6 +909,7 @@ async function prepareStatementLine(who, body) {
       s.status !== 'open' || s.effective !== 'open' || s.changed_lines || (d.archive && d.archive.reconciled)) {
     return { fail: fail('The statement or its PDF changed, or the period is locked. Refresh before adding a line.', 409) };
   }
+  if (batch) return prepareAdditions(who, body, d, file);
   var day = body.date, amount = body.amount;
   var words = typeof body.description === 'string' ? maskDigits(body.description).replace(/\s+/g, ' ').trim().slice(0, 120) : '';
   if (!realDate(day) || day < s.period_from || day > s.period_to || !Number.isSafeInteger(amount) ||
@@ -948,12 +952,76 @@ async function prepareStatementLine(who, body) {
     evidence: { statement_id: s.id, file_id: file.id, revision: s.revision, confirmed_by: who.profileId } };
 }
 
-// This is a confirmed single-line bank import. It cannot edit, rename, or
-// approve another transaction. It never modifies Wave or closes a period.
+// Recount the original saved PDF on the server. A browser-supplied list of
+// repeated amounts is never evidence for making another copy.
+async function prepareAdditions(who, body, d, file) {
+  const ff = await fileForOpen(who, file.id);
+  if (ff.fail) return ff;
+  const obj = await readObject(who.db, ff.f.storage_path);
+  if (obj.error || obj.buf.length !== file.bytes || createHash('sha256').update(obj.buf).digest('hex') !== file.sha256)
+    return { fail: fail('Could not verify the stored statement. Nothing added.', 409) };
+  let pdf;
+  try {
+    // Include the worker in the server bundle. PDF.js otherwise tries to
+    // resolve a relative worker script from the deployed route directory.
+    if (!globalThis.pdfjsWorker) globalThis.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker');
+    const { readPdfPagesInBrowser } = await import('./pdf-statement-browser');
+    const parsed = readStatement(await readPdfPagesInBrowser(obj.buf));
+    const matches = parsed.accounts.filter(p => p.lastFour === d.account.last_four);
+    if (matches.length === 1) pdf = matches[0];
+  } catch (_) { return { fail: fail('The original statement could not be read again. Nothing added.', 409) }; }
+  if (!pdf || !pdf.lines?.length || pdf.lines.length > MAX_TICK || pdf.lines.some(l => !realDate(l.date)))
+    return { fail: fail('Check the PDF account and dates before importing.', 409) };
+  const target = {};
+  const response = await compareLinesAction(who, body, target);
+  if (!response.ok) return { fail: response };
+  const view = await response.json();
+  const groups = selectedAdditions(statementAdditions(d, pdf, view), body.selected);
+  if (!target.id || target.revision !== body.revision || view.statement_id !== d.statement.id || !groups)
+    return { fail: fail('The PDF or bank entries changed. Review the refreshed comparison.', 409) };
+  return { target: target.id, accountKey: d.statement.account_key, company: who.ids[d.company],
+    mask: d.account.last_four, groups, evidence: { statement_id: d.statement.id, file_id: file.id,
+      revision: d.statement.revision, confirmed_by: who.profileId } };
+}
+
+async function saveAdditions(who, body, plan, ids, account, connection) {
+  // Check pending and excluded entries as well as every active linked copy.
+  const dates = plan.groups.map(g => g.date).sort();
+  const lo = addDays(dates[0], -10), hi = addDays(dates[dates.length - 1], 10);
+  const nearby = await who.db.from('bank_transactions')
+    .select('id,date,posted_date,direction,amount_abs,pending,review_status', { count: 'exact' })
+    .eq('wave_business_id', plan.company).in('account_id', ids)
+    .or('and(date.gte.' + lo + ',date.lte.' + hi + '),and(posted_date.gte.' + lo + ',posted_date.lte.' + hi + ')');
+  if (nearby.error || !nearby.data || nearby.count !== nearby.data.length)
+    return fail('Could not verify all nearby bank entries. Nothing added.', 409);
+  for (const g of plan.groups) {
+    const from = addDays(g.date, -10), to = addDays(g.date, 10);
+    const matches = nearby.data.filter(l => Math.round(Number(l.amount_abs) * 100) === Math.abs(g.amount) &&
+      [l.date, l.posted_date].some(day => day && day >= from && day <= to));
+    if (matches.length !== g.ids.length || matches.some(l => !g.ids.includes(l.id) ||
+        l.pending || l.review_status === 'duplicate' || (l.posted_date || l.date) !== g.date ||
+        l.direction !== (g.amount > 0 ? 'in' : 'out')))
+      return fail('A nearby bank entry needs review. Nothing added.', 409);
+  }
+  const last = await statementRow(who, body.statement_id);
+  if (last.fail) return last.fail;
+  if (last.s.status !== 'open' || Number(last.s.revision) !== body.revision)
+    return fail('Statement changed. Refresh first.', 409);
+  const records = statementGroupRecords(plan, account, connection, who.profileId);
+  const saved = await who.db.from('bank_transactions').insert(records).select('id');
+  if (saved.error || saved.data?.length !== records.length)
+    return fail('Could not confirm the import. Check the refreshed comparison before retrying.', 409);
+  await audit(who.db, who.profileId, 'statement_rows_imported', 'plaid_account', plan.target,
+    { source_format: 'pdf', imported: records.length, statement_line: plan.evidence,
+      bank_transaction_ids: saved.data.map(r => r.id) });
+  return json({ ok: true, imported: records.length });
+}
+
+// Confirmed imports never modify Wave or close a period.
 async function addStatementLine(who, body, req) {
   var permission = await assertPermission(who.db, who.profileId, 'bank.connections', req);
   if (!permission.ok) return fail('Bank import permission is required.', permission.status || 403);
-  var plan = await prepareStatementLine(who, body);
+  var plan = await prepareStatementLine(who, body, body.action === 'add_statement_lines');
   if (plan.fail) return plan.fail;
   var a = await who.db.from('plaid_accounts').select('mask,connection_id,wave_business_id,excluded_wave_business_id,iso_currency')
     .eq('plaid_account_id', plan.target).maybeSingle();
@@ -968,6 +1036,7 @@ async function addStatementLine(who, body, req) {
   var twins = await accountTwins(who.db, [plan.target], true);
   var ids = twins[plan.target];
   if (!ids || !ids.includes(plan.target)) return fail('Unable to verify this account.', 409);
+  if (plan.groups) return saveAdditions(who, body, plan, ids, a.data, b.data);
   // PNC posts the same transfer a day later through the bank link. Include pending rows too.
   var nearby = await who.db.from('bank_transactions').select('id').eq('wave_business_id', plan.company)
     .in('account_id', ids).eq('amount_abs', row.amount_abs).eq('direction', row.direction)
@@ -978,14 +1047,7 @@ async function addStatementLine(who, body, req) {
   if (last.s.status !== 'open' || Number(last.s.revision) !== body.revision) return fail('Statement changed. Refresh first.', 409);
   // The action only handles a single unambiguous occurrence. Reuploads, two
   // callers, or differently spelled labels must contend on the same unique key.
-  var key = ['statement-line', plan.company, plan.accountKey, 'USD', row.date, row.direction, body.amount].join('|');
-  var id = 'manual-' + createHash('sha256').update(key).digest('hex');
-  var record = { connection_id: a.data.connection_id, account_id: plan.target, business_id: b.data.business_id || null,
-    wave_business_id: plan.company, bank_source: '[PDF] ' + (b.data.institution_name || 'statement'), plaid_transaction_id: id,
-    date: row.date, posted_date: row.date, amount: row.direction === 'out' ? row.amount_abs : -row.amount_abs,
-    amount_abs: row.amount_abs, direction: row.direction, iso_currency: 'USD', name: row.name, category: '',
-    channel: 'statement_import', pending: false, raw: { source: 'pdf_statement_import', imported_by: who.profileId,
-      imported_at: new Date().toISOString(), statement_line: plan.evidence } };
+  var record = statementImportRecord(plan, a.data, b.data, row, who.profileId);
   var saved = await who.db.from('bank_transactions').insert(record).select('id').single();
   if (saved.error || !saved.data) return fail(saved.error && saved.error.code === '23505' ?
     'This line was already added. Refresh to see it.' : 'Could not confirm the new line. Check again before retrying.', 409);
@@ -1245,7 +1307,7 @@ export async function statementsRequest(req, access) {
     if (action === 'line_statements') { return await lineStatements(who, body); }
     if (action === 'archive_accept') { return await acceptArchive(who, body); }
     if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
-    if (action === 'add_statement_line') return await addStatementLine(who, body, req);
+    if (action === 'add_statement_line' || action === 'add_statement_lines') return await addStatementLine(who, body, req);
     if (action === 'compare_lines') { return await compareLinesAction(who, body); }
     if (action === 'fix_date' || action === 'fix_exclude' || action === 'fix_undo') { return await fixAction(who, body, action); }
     if (action === 'reconcile_wave') { return await reconcileWaveAction(who, body); }
