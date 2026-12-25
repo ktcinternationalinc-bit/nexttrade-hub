@@ -5913,7 +5913,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJV — newest build (an additional card's charge that also comes in with the main card counts once, after every bank pull; on AJU). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJW — newest build (weekly and monthly attendance reports; on AJV). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJV — (an additional card's charge that also comes in with the main card counts once, after every bank pull) */}
               {/* v55.83-AJU — (Work Feed: owner and backup save at once; invoices already paid no longer show as owed) */}
               {/* v55.83-AJT — (work grades: 40% attendance and activity, 30% productivity, 30% quality; no login earns nothing; idle time counts once) */}
               {/* v55.83-AJS — (Orders: counted boxes open their orders, columns sort, bills open from the order; a load number typed with the word LOAD is found) */}

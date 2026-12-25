@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJW', date: '2026-12-25', label: 'Weekly and monthly attendance reports', items: [
+    'In Admin → Logins, compare your team for a week or a calendar month. Choose Daily log to see first login, last recorded activity when available and final logout together. An automatic timeout has its own label.',
+    'Select a name to review one person. Download the team summary, all daily records or an individual CSV. Hours and scores use the same attendance rules as before.',
+    'من الإدارة ← تسجيلات الدخول، قارن ساعات الفريق ودرجات الحضور لكل أسبوع أو شهر. يعرض السجل اليومي أول دخول وآخر نشاط عند توفره وآخر خروج. اختر اسمًا لمراجعة تقريره أو تنزيله.',
+  ] },
   { version: 'v55.83-AJV', date: '2026-12-25', label: 'A charge on an additional card is counted once, by itself', items: [
     'An additional card has its own list of charges at the bank, and the main card’s list repeats those same charges. So each charge came into the Hub twice, and three places counted it twice: Stats & Income Statement, the expenses in Profitability, and Books Home.',
     'Now the Hub takes care of it after every bank pull. The charge stays under the additional card. The second copy, under the main card, is marked as a duplicate and is not counted. Nothing is deleted: in Bank Review, the filter Duplicate shows the marked copies.',

@@ -14,6 +14,13 @@ export function periodRange(period, today) {
     return valid(period.from) && valid(period.to) && period.from<=period.to ? [period.from,period.to] : [null,null];
   }
   if (period === 'today') return [today, today];
+  if (period === 'week') return [monday(today), today];
+  if (period === 'last-week') return [shift(monday(today), -7), shift(monday(today), -1)];
+  if (period === 'month') return [today.slice(0,7)+'-01', today];
+  if (period === 'last-month') {
+    const end = shift(today.slice(0,7)+'-01', -1);
+    return [end.slice(0,7)+'-01', end];
+  }
   if (period === 'all') return [null, today];
   return [shift(today, -(period === 'yesterday' ? 1 : Number(period))), shift(today, -1)];
 }

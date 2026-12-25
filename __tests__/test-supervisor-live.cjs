@@ -17,7 +17,7 @@ const members = [2525,0,null,undefined].map((idle,i)=>({
 const code = require('node:fs').readFileSync('src/components/SupervisorTime.jsx','utf8');
 const mod = {};
 new Function('require','exports',transform(code,{transforms:['jsx','imports'],jsxRuntime:'automatic'}).code)(
-  name=>name==='../lib/supabase'?{}:name==='./WorkGrades'?require('../src/components/WorkGrades'):name.startsWith('../lib')?require('../src/'+name.slice(3)):require(name),mod);
+  name=>name==='../lib/supabase'?{}:name.startsWith('./')?require('../src/components/'+name.slice(2)):name.startsWith('../lib')?require('../src/'+name.slice(3)):require(name),mod);
 function render(period) {
   const original=React.useState;
   let i=0;

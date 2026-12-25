@@ -11,7 +11,10 @@ const full=score([day(0,3),day(3,8,2),day(6,8),day(4,8)]);
 assert.deepEqual(full.days.filter(d=>d.flexSelected).map(d=>d.date),[at(6),at(4)]);
 assert.deepEqual([full.attended,full.expected,full.logins,full.sundays,full.score.count,full.score.points],[2,2,4,1,2,100]);
 assert.deepEqual([full.logged,full.idle,full.active,full.target,full.credited],[27,2,25,16,16].map(n=>3600*n));
-assert.equal(full.days.find(d=>d.date===at(3)).score.points,78);
+// Eight hours logged, six active. Two hours idle already reduced activity by 15. No second deduction.
+const extra=full.days.find(d=>d.date===at(3)).score;
+assert.deepEqual([extra.signIn,extra.punctuality,extra.login,extra.activity,extra.deduction],[10,10,20,45,0]);
+assert.equal(extra.points,85);
 const one=score([day(6)]);
 assert.deepEqual([one.attendancePct,one.targetPct,one.score.points,one.score.missed,one.days[0].flexMissed],[50,50,50,1,1]);
 assert.equal(one.days[0].score.points,100,'weekly shortfall leaves the actual Sunday intact');
