@@ -350,9 +350,12 @@ export function WorkFeedView(props) {
   }, [accessKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AAH — who owns each task. Read for every signed-in person (names only). Since 9 Dec the feed shows only the person's own
   // tasks, so a failed read shows NOTHING and says so (never everybody's work).
-  function loadAssignments() {
+  var assignmentRequest = useRef(0);
+  function loadAssignments(saved) {
+    var ticket = ++assignmentRequest.current;
+    if (saved && saved.tasks && saved.names) { setAsg(saved); return; }
     if (!me) { setAsg(null); return; }
-    hubFetch('/api/work-feed/assignments', { method: 'GET' }).then(function (r) { return r.json(); }).then(function (j) { setAsg(j && j.ok ? { tasks: j.tasks || {}, names: j.names || {} } : { failed: true }); }).catch(function () { setAsg({ failed: true }); });
+    hubFetch('/api/work-feed/assignments', { method: 'GET' }).then(function (r) { return r.json(); }).then(function (j) { if (ticket !== assignmentRequest.current) return; setAsg(j && j.ok ? { tasks: j.tasks || {}, names: j.names || {} } : { failed: true }); }).catch(function () { if (ticket === assignmentRequest.current) setAsg({ failed: true }); });
   }
   useEffect(function () { loadAssignments(); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
   // Codex AAA-02: the invoices on the home screen load and change on their own (a bank match changes an AMOUNT, not the count). Watch

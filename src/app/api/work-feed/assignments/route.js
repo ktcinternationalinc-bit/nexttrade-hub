@@ -104,6 +104,12 @@ export async function POST(request) {
   var value = { version: 1, tasks: tasks, by: c.userId, by_name: meR.name || meR.email || null, at: new Date().toISOString() };
   var w = await writeAssignments(c.db, value, c.userId);
   if (w.error) { return out({ ok: false, error: 'The assignments could not be saved (' + w.error + '). Nothing changed.' }, 503); }
+  // A pick is confirmed only when a fresh read returns the saved revision and owners.
+  var saved = await readAssignments(c.db);
+  if (!saved.ok) return out({ ok: false, error: 'Could not confirm the saved assignments. Refresh to check them.' }, 503);
+  if (saved.at !== value.at || assignmentDiff(tasks, saved.tasks).length) {
+    return out({ ok: false, stale: true, error: 'The saved assignments differ from your choices. Reload the list before trying again.' }, 409);
+  }
   try { await audit(c.db, c.userId, 'work_feed_assignments_saved', 'setting', ASSIGNMENTS_KEY, { changes: assignmentDiff(before.tasks, tasks) }); } catch (eA) { /* the save stands; the audit helper never throws */ }
   return out({ ok: true, tasks: tasks, at: value.at, by_name: value.by_name });
 }

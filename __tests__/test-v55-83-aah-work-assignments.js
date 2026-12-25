@@ -24,7 +24,7 @@ function q(table) {
   };
   function run() {
     if (table === 'app_settings') {
-      if (st.up) { if (DB.failWrite) { return Promise.resolve({ error: { message: 'write refused' } }); } DB.settings[st.up.key] = st.up; return Promise.resolve({ data: [{ key: st.up.key }], error: null }); }
+      if (st.up) { if (DB.dropWrite) return Promise.resolve({ data: [], error: null }); if (DB.failWrite) { return Promise.resolve({ error: { message: 'write refused' } }); } DB.settings[st.up.key] = st.up; return Promise.resolve({ data: [{ key: st.up.key }], error: null }); }
       if (DB.failRead) { return Promise.resolve({ data: null, error: { message: 'read refused' } }); }
       var k = 'work_feed_assignments'; var row = DB.settings[k]; return Promise.resolve({ data: row ? [row] : [], error: null });
     }
@@ -129,5 +129,30 @@ DB.perms = { 'u-sam': { 'accounting.clickbooks.access': true, 'wires.signoff': t
   var RT = fs.readFileSync(path.join(root, 'src/app/api/work-feed/assignments/route.js'), 'utf8');
   check('31: the route only exports GET / POST and route settings (Next refuses other exports)', (RT.match(/^export /gm) || []).length === 6 && /export async function GET/.test(RT) && /export async function POST/.test(RT));
 
+  // Choose owners, reload the component, then try a rejected save without touching a real team.
+  var mount = require('./helpers/mini-react.js').mount;
+  global.window = { addEventListener: function () {}, removeEventListener: function () {} };
+  var hf = require(path.join(root, 'src/lib/hub-fetch.js'));
+  hf.hubFetch = async function (url, opts) {
+    if (url !== '/api/work-feed/assignments') throw Error('unexpected request');
+    return opts.method === 'POST' ? R.POST(req('u-max', JSON.parse(opts.body))) : R.GET(req('u-max'));
+  };
+  var confirmed = null;
+  function openPanel() { return mount(React.createElement(P.default, { userProfile: { id: 'u-max' }, onSaved: function (a) { confirmed = a; } })); }
+  var ui = openPanel(); await ui.settle();
+  function pick(label) { return ui.all(function (n) { return n.type === 'select' && n.props['aria-label'].startsWith(label + ' for Invoices that don'); })[0]; }
+  ui.type(pick('Owner'), 'u-sam'); await ui.settle();
+  check('32: choosing an owner saves automatically and removes the missing-owner warning', confirmed && confirmed.tasks.invoice_who_pays.primary === 'u-sam' && !WF.noOwnerTasks(confirmed).some(function (t) { return t.key === 'invoice_who_pays'; }), ui.text().slice(0,350));
+  ui.type(pick('Backup'), 'u-bea'); await ui.settle();
+  ui.close(); ui = openPanel(); await ui.settle();
+  check('33: a fresh read keeps both selections and the unrelated task', pick('Owner').props.value === 'u-sam' && pick('Backup').props.value === 'u-bea' && confirmed.tasks.wire_sign.primary === 'u-max');
+  DB.dropWrite = true;
+  ui.type(pick('Owner'), 'u-adm'); await ui.settle();
+  check('34: a write that silently disappears never shows as saved', /Not confirmed/.test(ui.text()) && confirmed.tasks.invoice_who_pays.primary === 'u-sam', ui.text().slice(0,300));
+  DB.dropWrite = false; ui.press(ui.button('Retry save')); await ui.settle();
+  check('35: retry persists the pending change', confirmed.tasks.invoice_who_pays.primary === 'u-adm');
+  ui.type(pick('Owner'), ''); await ui.settle(); ui.type(pick('Backup'), ''); await ui.settle();
+  check('36: clearing both picks really unassigns the task', !confirmed.tasks.invoice_who_pays);
+  ui.close();
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); if (failN) { process.exit(1); }
 })().catch(function (e) { console.log('CRASH ' + (e && e.stack || e)); process.exit(1); });
