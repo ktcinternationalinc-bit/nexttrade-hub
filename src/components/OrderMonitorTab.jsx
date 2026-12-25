@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAccountingRefresh } from './CategoryPicker';
+import OrderBillsAndCosts from './OrderBillsAndCosts'; // Max 24 Dec — the bills and costs of an order, on the order
 import { sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
 
 var INK = '#14202e'; var SUB = '#5b6676'; var LINE = '#dfe3ea'; var BG = '#f6f7f9';
@@ -321,7 +322,8 @@ export default function OrderMonitorTab(props) {
   }, []); // eslint-disable-line
   useEffect(() => {
     if (orderFocus?.id && data && rep && Number(rep.report?.id) === Number(orderFocus.id)) {
-      document.getElementById('nt-order-report')?.scrollIntoView({ block: 'start' });
+      const costs = orderFocus.section === 'bills' && document.getElementById('nt-order-costs');
+      (costs || document.getElementById('nt-order-report'))?.scrollIntoView({ block: 'start' });
     }
   }, [orderFocus, data, rep]);
   // v55.83-TM (Max, Nov 17: "links should lead to something to fix it") — open an invoice in the editor / start a new one
@@ -467,7 +469,7 @@ export default function OrderMonitorTab(props) {
     </div>;
   }
 
-  return <div ref={screen} className="grid gap-3" style={{ color: INK }}>
+  return <div ref={screen} className="grid grid-cols-1 gap-3" style={{ color: INK }}>
     <div className="rounded-xl" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
       <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid ' + LINE, background: BG }}>
         <b className="text-[14px]">🚚 Orders — stage and what is missing</b>
@@ -547,7 +549,7 @@ export default function OrderMonitorTab(props) {
       </div>}
       </div>}
     </div>
-    <div id="nt-order-report">{openId && <OrderReport rep={rep} onOpenBill={props.onOpenBill} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
+    <div id="nt-order-report">{openId && <OrderReport rep={rep} userId={userProfile && userProfile.id} costFocus={orderFocus} onOpenBill={props.onOpenBill} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
   </div>;
 }
 
@@ -600,7 +602,7 @@ function ArchiveView(p) {
 }
 
 function OrderReport(p) {
-  var j = p.rep;
+  var j = p.rep; var costs = useState(null); // the order whose "Bills and costs" is on the screen
   if (!j) { return <div className="rounded-xl p-4 text-[12px]" style={{ background: '#ffffff', border: '1px solid ' + LINE, color: SUB }}>Loading the order…</div>; }
   var r = j.report; var f = p.form; var setF = function (o) { p.setForm(Object.assign({}, f, o)); };
   var rank = STAGES.map(function (x) { return x[0]; }).indexOf(r.stage);
@@ -618,6 +620,7 @@ function OrderReport(p) {
           {[['Customer', r.customer || '—'], ['Destination', r.country || 'missing'], ['Scheduled shipping', r.scheduled ? nd(r.scheduled) + ' (New York)' : 'no load date/time'], ['Order · warehouse', r.id + (r.warehouse ? ' · ' + r.warehouse : '')], ['Stage', r.stage_label], ['Shipped', r.shipped_date ? nd(r.shipped_date) : 'not yet'], ['Invoice', r.invoice.words], ['Deposit', r.deposit.words]].map(function (x) { return <div key={x[0]}><div className="text-[10px] uppercase tracking-wide" style={{ color: SUB }}>{x[0]}</div>{x[1]}</div>; })}
         </div>
       </div>
+      <OrderBillsAndCosts order={r} source={j.source} stamp={j.as_of} userId={p.userId} focus={p.costFocus} onOpenBill={p.onOpenBill} onShown={costs[1]} />
       {(dl.state === 'missed' || dl.state === 'overdue_unshipped' || dl.state === 'short_notice') && <div className="rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: S.blocked[1], color: S.blocked[0], border: '1px solid ' + S.blocked[0] }}>{'⚠ ' + (dl.state === 'missed' ? '30-hour deadline missed — Shipping In Process was due ' : dl.state === 'short_notice' ? 'Booked with less than 30 hours’ notice — ships ' : 'Scheduled time passed and not shipped — was due ') + nd(dl.state === 'missed' ? new Date(dl.deadline_ms).toLocaleString('sv-SE', { timeZone: 'America/New_York' }) : dl.scheduled)}</div>}
       <div className="overflow-x-auto"><div className="grid" style={{ gridTemplateColumns: 'repeat(7, minmax(100px, 1fr))', minWidth: 700 }}>
         {STAGES.map(function (st, i) { var done = i < rank || r.stage === 'closed'; var cur = i === rank && r.stage !== 'closed';
@@ -654,7 +657,7 @@ function OrderReport(p) {
             <div>{r.closure.eligible ? <span style={{ color: S.done[0], fontWeight: 700 }}>{r.closure.forced ? 'Will be closed: ' + r.closure.words : 'Ready — closes automatically in the overnight review (when automatic closing is on).'}</span> : r.closure.held ? <span style={{ color: S.wait[0], fontWeight: 700 }}>{r.closure.words}</span> : <span style={{ color: SUB }}>{'Not ready to close: ' + (r.closure.missing || []).slice(0, 4).join('; ')}</span>}</div>
             {r.closure.forced && (r.closure.missing || []).length > 0 && <div style={{ color: S.wait[0] }}>{'Still open underneath: ' + r.closure.missing.join('; ')}</div>}
           </div>
-          {p.onOpenBill && Array.isArray(r.bills) && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
+          {p.onOpenBill && costs[0] !== r.id && Array.isArray(r.bills) && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
             {!r.bills.length ? <span style={{ color: SUB }}>No bill linked by release number. Check the container and booking in Bills.</span> : r.bills.map(function (b) {
               return <div key={b.id}><button type="button" className="underline font-semibold" onClick={function () { p.onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor }); }}>
                 {(b.bill_type === 'shipping' ? 'Forwarder' : b.bill_type === 'trucking' ? 'Trucker' : 'Other') + ' · ' + (b.vendor || '') + ' ' + (b.number || '')}

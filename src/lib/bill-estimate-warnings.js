@@ -1,23 +1,11 @@
 // Shipping variances are advisory. This module never updates an order or starts a payment.
 import { sameVendor } from './release-vendor';
-import { payerOf, priceOf } from './invoice-who-pays';
+import { ROUNDING_CENTS, costLine, fullBillCents, laneFigures, looksMistyped } from './order-shipping-costs';
+import { GROUPS, differenceText, reasonProblem, toCents } from './shipping-cost-words';
 
+export { looksMistyped, toCents, differenceText, reasonProblem };
 export const BILL_PARTS = ['freight', 'trucking'];
-export const PART_LABEL = { freight: 'Freight forwarder', trucking: 'Trucker' };
 export const WARNINGS_SINCE = '2026-06-01';
-
-export function toCents(value) {
-  if (value == null || !/^\d+(?:\.\d{1,2})?$/.test(String(value).trim())) return null;
-  const cents = Math.round(Number(value) * 100);
-  return Number.isSafeInteger(cents) ? cents : null;
-}
-
-export function reasonProblem(reason) {
-  const text = typeof reason === 'string' ? reason.trim() : '';
-  if (text.length < 3) return 'Write a reason of at least 3 characters.';
-  if (text.length > 500) return 'Keep the reason within 500 characters.';
-  return null;
-}
 
 // Every current bill in this lane must qualify before an amount becomes official.
 // A file path, a ledger payment or a payment date alone never proves a payment.
@@ -31,17 +19,19 @@ function officialBill(group, vendor, wires) {
     const cents = toCents(b.total_amount);
     const original = toCents(b.original_total_amount);
     return { id: String(b.id), number: String(b.bill_number || ''), vendor: String(b.vendor_name || '').trim(),
-      cents, originalCents: original !== cents ? original : null };
+      cents, fullCents: fullBillCents(b), originalCents: original !== cents ? original : null };
   }).sort((a,b) => a.id.localeCompare(b.id));
   if (!vendor) return { status: 'vendor_unknown', bills };
   if (bills.some(b => !sameVendor(vendor, b.vendor))) return { status: 'vendor_differs', bills };
   const states = bills.map(b => wires?.get(b.id));
-  const cents = bills.reduce((sum,b) => sum + b.cents, 0);
+  // A bill from an account statement keeps only the unpaid rest as its amount. The costs are compared with the full bill, a payment with the rest.
+  const cents = bills.reduce((sum,b) => sum + b.fullCents, 0);
+  const dueCents = bills.reduce((sum,b) => sum + b.cents, 0);
   // AJH (Max 24 Dec 2026): a person validated this bill, so its amount is compared even when its file is missing. The
   // payment side stays as strict as before: without the file it is never "verified".
   const missing = states.filter(w => w?.document !== 'present');
-  if (missing.length) return { status: 'no_document', bills, cents, fileState: missing.some(w => w?.document === 'missing_file') ? 'missing_file' : 'unavailable' };
-  return { status: 'official', bills, cents, states };
+  if (missing.length) return { status: 'no_document', bills, cents, dueCents, fileState: missing.some(w => w?.document === 'missing_file') ? 'missing_file' : 'unavailable' };
+  return { status: 'official', bills, cents, dueCents, states };
 }
 
 function paidState(bill) {
@@ -54,31 +44,20 @@ function paidState(bill) {
   const cash = states.reduce((s,w) => s + toCents(w.verified), 0);
   const credits = states.reduce((s,w) => s + toCents(w.credited), 0);
   const settled = states.every(w => ['verified','credited'].includes(w.status));
-  if (cash + credits > bill.cents || (settled && cash + credits !== bill.cents)) return { ...unknown, status: 'unmatched' };
+  if (cash + credits > bill.dueCents || (settled && cash + credits !== bill.dueCents)) return { ...unknown, status: 'unmatched' };
   const status = settled ? (cash ? 'verified' : 'credited') : (cash ? 'partly' : 'no_wire');
   return { status, cash: cash || null, credits };
 }
 
-// The warehouse's own typed amount is only tentative. More than 1.5 times, or less than half, of what it is compared with
-// is said to look mistyped (a dropped decimal point: 15000 for 1,500.00).
-export function looksMistyped(typed, expected) {
-  return !!typed && !!expected && (typed * 2 > expected * 3 || typed * 2 < expected);
-}
-
 // Pure comparison for one account-visible set of loads. Each row carries only the
 // unique invoice's terms, and a freshly checked group of bills for each lane.
-export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills = false) {
+export function billEstimateWarnings(rows, wires, fingerprintFor) {
   const open = [];
   for (const row of rows) {
     for (const part of BILL_PARTS) {
-      const payer = payerOf(row.terms, part);
-      if (payer === 'customer') continue;
-      const price = payer === 'ktc' ? toCents(priceOf(row.terms, part)) : null;
-      const estimateSource = price != null ? 'Invoice' : 'Warehouse';
-      const estimateCents = price ?? (toCents(row[part + '_estimate']) || null);
-      const typedCents = toCents(row[part + '_final']) || null;
-      const typedShared = !!typedCents && (row.flags || []).includes(part + '_wire_shared_by_several_orders');
-      const vendor = String((part === 'freight' ? row.freight_forwarder : row.trucker_name) || '').trim();
+      const figures = laneFigures(row, part);
+      if (!figures) continue;
+      const { payer, estimateSource, expectedCents: estimateCents, typedCents, typedShared, company: vendor } = figures;
       const group = row.matched[part];
       const bill = officialBill(group, vendor, wires);
       const billCents = bill.cents ?? null;
@@ -93,22 +72,14 @@ export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills =
       compare('bill_vs_typed', billCents, typedCents);
       const mistyped = looksMistyped(typedCents, billCents ?? estimateCents);
       for (const d of differences) if (mistyped && ['typed_vs_estimate','bill_vs_typed'].includes(d.kind)) d.mistyped = true;
-      if (paidStatus === 'verified' && creditCents > 0) {
+      if (paidStatus === 'verified' && creditCents > 0 && bill.dueCents === bill.cents) {
         compare('cash_vs_estimate', paidCents, estimateCents);
         compare('cash_vs_typed', paidCents, typedCents);
       }
       if (paidStatus === 'unmatched') differences.push({ kind: 'wire_unmatched' });
       if (!differences.length) continue;
-      const bills = bill.bills || [];
-      // A pending bill can be opened for review without counting it as an official amount.
-      // Old matches and out-of-window placeholders must never become navigation targets.
-      const billLinks = canOpenBills ? group
-        .filter(b => b.id && !b.stale && !b.deleted_at && b.record_status === 'active')
-        .map(b => ({ id: b.id, number: String(b.bill_number || ''), vendor: String(b.vendor_name || '').trim() })) : [];
-      const order = row.order_id && row.source && row.release_number
-        ? { id: row.order_id, source: row.source, release: String(row.release_number).trim() } : null;
       const key = [row.source, row.release_key, part].join(':');
-      // Include supporting facts even for a tentative warning. No document paths
+      // Include supporting facts even for a line whose bill nobody checked. No document paths
       // or bank identifiers are sent to the client.
       const evidence = group.map(b => [b.id,b.bill_number,b.vendor_name,b.total_amount,b.original_total_amount,
         b.validation_status,b.record_status,b.currency,b.disputed,b.stale,b.shared,wires?.get(String(b.id))])
@@ -116,30 +87,38 @@ export function billEstimateWarnings(rows, wires, fingerprintFor, canOpenBills =
       const fingerprint = fingerprintFor(JSON.stringify([key, row.order_id, row.day, row.terms?.invoice_id, payer,
         vendor, estimateSource, estimateCents, typedCents, typedShared, bill.status, evidence]));
       const reviewable = !group.some(b => wires?.get(String(b.id))?.status === 'unavailable');
-      open.push({ key, fingerprint, reviewable, part, partLabel: PART_LABEL[part], release: row.release_number || row.release_key,
-        customer: row.customer_name || '', vendor, bills, billLinks, order, billStatus: bill.status, estimateSource, estimateCents,
+      open.push({ key, fingerprint, reviewable, rowId: row.id, part, release: row.release_number || row.release_key,
+        bills: bill.bills || [], billStatus: bill.status, estimateSource, estimateCents,
         typedCents, typedShared, billCents, paidCents, creditCents, paidStatus, differences, shipDate: row.day,
-        // a slip in the tentative entry must not outrank real money once the bill is in
+        // a slip in the typed amount must not outrank real money once the bill is in
         biggestCents: Math.max(0, ...differences.filter(d => !(d.mistyped && d.kind === 'bill_vs_typed')).map(d => Math.abs(d.cents || 0))) });
     }
   }
   return open.sort((a,b) => b.biggestCents-a.biggestCents || a.key.localeCompare(b.key));
 }
 
-export function centsText(cents) {
-  if (cents === null || cents === undefined) return '—';
-  const n = Math.abs(Number(cents) || 0);
-  return '$' + Math.floor(n / 100).toLocaleString('en-US') + '.' + String(n % 100).padStart(2, '0');
-}
-
-export function differenceText(d) {
-  const amount = centsText(d.cents) + (d.cents > 0 ? ' over' : ' under');
-  if (d.kind === 'typed_vs_estimate') return 'The tentative amount is ' + amount + ' the estimate' + (d.mistyped ? ' — it looks mistyped, check it in the Warehouse' : '');
-  if (d.kind === 'bill_vs_estimate') return 'Official bill is ' + amount + ' the estimate';
-  if (d.kind === 'cash_vs_estimate') return 'Verified cash paid is ' + amount + ' the estimate';
-  if (d.kind === 'cash_vs_typed') return 'Verified cash paid is ' + amount + ' the tentative amount';
-  if (d.kind === 'vendor_differs') return 'The bill is from ' + (d.billVendor || 'another vendor') + ', but Shipping in Process names ' + (d.sipVendor || 'another vendor') + ' — check which one did the job (the bill is not counted until they match)';
-  if (d.kind === 'wire_unmatched') return 'The wire does not match the official bill — check it in Wires';
-  if (d.mistyped) return 'The tentative amount looks mistyped: it is ' + centsText(d.cents) + (d.cents > 0 ? ' under' : ' over') + ' the bill — correct it in the Warehouse';
-  return 'Official bill is ' + amount + ' the tentative amount';
+// The open warnings as the lines a person works on: orders on one bill are one line. Each line keeps its warnings (key + fingerprint), so
+// "leave it as it is" answers all of them. A line whose only question was "who paid the extra" goes away once that is answered.
+export function warningLines(warnings, ctx, optsFor) {
+  const lines = [];
+  const seen = new Map();
+  for (const w of warnings) {
+    const line = costLine(ctx.rows.get(w.rowId), w.part, ctx, optsFor(w));
+    const id = line.loads.map(l => l.release + ':' + l.part).join('|');
+    const item = { key: w.key, fingerprint: w.fingerprint, reviewable: w.reviewable };
+    if (seen.has(id)) { seen.get(id).items.push(item); continue; }
+    if (line.group === 'charged' && line.answer) continue;
+    line.items = [item];
+    if (line.group === 'ok') {
+      // only rounding is left (1,500 typed for a bill of 1,500.25): nothing for a person to do
+      if (w.differences.every(d => d.kind === 'bill_vs_typed' && Math.abs(d.cents) <= ROUNDING_CENTS)) continue;
+      line.group = 'look';
+      line.sentence = w.differences.map(differenceText).join('. ') + '.';
+    }
+    line.size = Math.abs(line.differenceCents ?? ((line.typedCents ?? 0) - (line.expectedCents ?? 0)));
+    seen.set(id, line);
+    lines.push(line);
+  }
+  const place = line => GROUPS.findIndex(g => g.id === line.group);
+  return lines.sort((a,b) => place(a)-place(b) || b.size-a.size || a.key.localeCompare(b.key));
 }

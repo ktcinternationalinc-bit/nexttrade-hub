@@ -8,7 +8,8 @@ require('sucrase/register');
 const { US_WAVE_BUSINESS_ID: US } = require('../src/lib/business-of');
 const { RTM_COMPANY_ID: RTM } = require('../src/lib/companies');
 const { sameVendor } = require('../src/lib/release-vendor');
-const { differenceText } = require('../src/lib/bill-estimate-warnings');
+const warningRules = require('../src/lib/bill-estimate-warnings');
+const { differenceText } = warningRules;
 const realDate = global.Date;
 global.Date = class extends realDate {
   constructor(...args) { super(...(args.length ? args : ['2026-12-23T16:00:00Z'])); }
@@ -28,7 +29,8 @@ const db = {
       eq(k,v) { list = list.filter(row => row[k] === v); return this; },
       in(k,values) { list = list.filter(row => values.includes(row[k])); return this; },
       maybeSingle() { single = true; return this; },
-      insert(row) { assert.equal(table,'bill_estimate_reviews'); insert = row; return this; },
+      not(k,op,v) { assert.equal(op,'is'); assert.equal(v,null); list = list.filter(row => row[k] != null); return this; },
+      insert(rows) { assert.equal(table,'bill_estimate_reviews'); insert = [].concat(rows); return this; },
       then(resolve) {
         if (fail === table) return resolve({error:{code:'XX000'}});
         if (missing === 'terms' && table === 'pl_invoice_terms' && columns.includes('_answered')) return resolve({error:{code:'42703'}});
@@ -36,7 +38,7 @@ const db = {
         if (missing === 'page' && table === 'bill_estimate_reviews' && !columns.includes('bill_ids')) return resolve({error:{code:'XX000'}});
         if (missing === 'table' && table === 'bill_estimate_reviews') return resolve({error:{code:'42P01'}});
         if (insert) {
-          list = [{ ...insert,id:'review' + list.length,seen_at:'2026-12-22' }];
+          list = insert.map((row,i) => ({ ...row,id:'review' + data[table].length + i,seen_at:'2026-12-22' }));
           data[table].push(...list);
         }
         if (columns !== '*') {
@@ -48,6 +50,9 @@ const db = {
     };
   }
 };
+// the comparison behind each line, as the route worked it out (the screen gets only the line)
+let compared;
+const watchedRules = { ...warningRules, warningLines: (open,...rest) => { compared = open; return warningRules.warningLines(open,...rest); } };
 const load = Module._load;
 const renderReact = { ...React, useEffect() {}, useState(value) { return [value?.loading ? renders : value, () => {}]; } };
 const stubs = {
@@ -70,6 +75,7 @@ const stubs = {
 };
 Module._load = function(name,parent,...rest) {
   if (name === 'react' && parent.filename.endsWith('BillEstimateWarnings.jsx')) return renderReact;
+  if (name.endsWith('/bill-estimate-warnings')) return watchedRules;
   const mock = stubs[name] || stubs[name.split('/').at(-1)];
   return mock || load.call(this,name,parent,...rest);
 };
@@ -91,7 +97,7 @@ function reset() {
       vendor_name:'Sample Shipping',currency:'USD',release_number:'8123-1',bill_number:'A1',wave_business_id:US,total_amount:120,
       original_total_amount:140,attachment_path:'bills/original.pdf'}],
     vendor_bill_payments:[],vendor_credit_applications:[],wire_package_lines:[],wire_packages:[],
-    rtm_bank_payment_links:[],rtm_bank_reconciliations:[],bank_transactions:[],bill_estimate_reviews:[]
+    rtm_bank_payment_links:[],rtm_bank_reconciliations:[],bank_transactions:[],bill_estimate_reviews:[],vendor_bill_lines:[],bill_extra_answers:[]
   };
 }
 const request = async (body = {}, status = 200) => {
@@ -100,8 +106,12 @@ const request = async (body = {}, status = 200) => {
   assert.equal(res.status,status,JSON.stringify(out));
   return out;
 };
-async function first() { return (await request()).open[0]; }
-function linkedBills(warning) { return warning.billLinks.map(b => [b.id,b.number]).sort(); }
+// one comparison with the line a person sees for it
+async function first() {
+  const { lines } = await request(), w = compared[0];
+  return w && { ...w, line: lines.find(l => l.items.some(i => i.key === w.key)) };
+}
+function linkedBills(warning) { return warning.line.bills.map(b => [b.id,b.number]).sort(); }
 const bank = {id:'debit',posted_date:'2026-06-04',direction:'out',pending:false,wave_business_id:RTM,iso_currency:'USD',amount_abs:103};
 function payment() {
   data.vendor_bill_payments = [{id:'p',bill_id:'a',voided:false,method:'wire',bank_transaction_id:'debit',amount:100,paid_date:'2026-06-03'}];
@@ -112,19 +122,19 @@ async function run() {
   reset();
   assert(sameVendor('Sample Shipping','Sample LLC'));
   assert(!sameVendor('Shipping LLC','Logistics LLC'));
-  const initial = await request(), warning = initial.open[0];
-  assert.equal(initial.open.length,1);
+  const initial = await request(), warning = { ...compared[0], line: initial.lines[0] };
+  assert.equal(initial.lines.length,1);
   assert.deepEqual(warning.differences.map(d => [d.kind,d.cents]),[['bill_vs_estimate',1],['bill_vs_typed',-1]]);
   assert.equal(warning.paidCents,null);
   assert.equal(warning.bills[0].originalCents,14000);
   assert.deepEqual(linkedBills(warning),[['a','A1']]);
   const order = {id:74,source:'nextrade-live',release:'8123-1'};
-  assert.deepEqual(warning.order,order);
+  assert.deepEqual(warning.line.order,order);
   assert(!JSON.stringify(initial).includes('original.pdf'));
-  assert.match(differenceText(warning.differences[1]),/0\.01 under/);
+  assert.match(differenceText(warning.differences[1]),/0\.01 less/);
   renders = { ...initial,viewer:'manager' };
-  const html = renderToStaticMarkup(React.createElement(Widget,{userId:'manager'}));
-  for (const label of ['#facc15','Mark seen','0.01 under','0.01 over','Invoice estimate']) assert(html.includes(label),label);
+  const html = renderToStaticMarkup(React.createElement(Widget,{userId:'manager',onOpen() {}}));
+  for (const label of ['#facc15','SHIPPING COSTS TO CHECK · 1','8123-1','We expected','$119.99','$120.01','$120.00','$0.01 more','Say who paid the extra','See why']) assert(html.includes(label),label);
   floor = '2026-06-02'; assert.equal(await first(),undefined);
   reset(); floor = '2026-06-01';
   data.accounting_invoices[0].invoice_date = '2026-05-30';
@@ -134,12 +144,14 @@ async function run() {
   assert.equal(scoped.estimateSource,'Warehouse');
   assert.equal(scoped.billCents,null);
   assert.deepEqual(scoped.bills,[]);
-  assert.deepEqual(scoped.billLinks,[]);
+  assert.deepEqual(scoped.line.bills,[]);
+  assert.equal(scoped.line.billedCents,null);
+  assert.match(scoped.line.sentence,/before the dates you can see/);
   reset(); viewer.excludePayroll=true;
   data.pl_warehouse_shipping[0].bill_checks = [{part:'freight',bills:[{id:'a'}]}];
   const excluded = await first();
   assert.equal(excluded.billCents,null);
-  assert.deepEqual(excluded.billLinks,[]);
+  assert.deepEqual(excluded.line.bills,[]);
   fail='payroll';
   await request({},503);
   await request({action:'mark_seen',key:warning.key,fingerprint:warning.fingerprint,reason:'Reviewed'},503);
@@ -156,8 +168,8 @@ async function run() {
 
   reset(); viewer['bills.view']=false;
   const restricted = await first();
-  assert.deepEqual(restricted.billLinks,[]);
-  assert.deepEqual(restricted.order,order);
+  assert.deepEqual(restricted.line.bills,[]);
+  assert.deepEqual(restricted.line.order,order);
   assert.equal(restricted.fingerprint,warning.fingerprint,'link permissions never change review evidence');
   viewer['bills.manage']=true;
   assert.deepEqual(linkedBills(await first()),[['a','A1']]);
@@ -166,8 +178,8 @@ async function run() {
   reset(); data.vendor_bills=[];
   const unbilled = await first();
   assert.equal(unbilled.billStatus,'none');
-  assert.deepEqual(unbilled.billLinks,[]);
-  assert.deepEqual(unbilled.order,order);
+  assert.deepEqual(unbilled.line.bills,[]);
+  assert.deepEqual(unbilled.line.order,order);
   reset(); data.vendor_bills[0].validation_status='draft';
   const pending = await first();
   assert.equal(pending.billStatus,'waiting');
@@ -177,7 +189,7 @@ async function run() {
   const review = {action:'mark_seen',key:pending.key,fingerprint:pending.fingerprint,reason:'Checked tentative rate'};
   assert((await request(review)).saved);
   assert.deepEqual(data.bill_estimate_reviews[0].bill_ids,[],'navigation does not make a pending bill official');
-  assert.deepEqual((await request()).open,[]);
+  assert.deepEqual((await request()).lines,[]);
   data.vendor_bills[0].validation_status='validated';
   assert.notEqual((await first()).fingerprint,pending.fingerprint);
   console.log('PASS exact bill and order targets, bill permissions and separate review evidence');
@@ -190,7 +202,7 @@ async function run() {
     assert.equal(w.billCents,null,JSON.stringify(patch));
     assert(w.differences.some(d => d.kind==='typed_vs_estimate'));
     if (patch.deleted_at || patch.record_status || patch.shipment_direction || patch.bill_type ||
-        patch.release_number==='8812' || patch.wave_business_id===RTM) assert.deepEqual(w.billLinks,[],JSON.stringify(patch));
+        patch.release_number==='8812' || patch.wave_business_id===RTM) assert.deepEqual(w.line.bills,[],JSON.stringify(patch));
   }
   reset(); doc=0;
   const missingDoc = await first();
@@ -246,13 +258,13 @@ async function run() {
   for (missing of ['terms','table','column','page']) {
     const result=await request();
     assert.equal(result.ready,false,missing);
-    assert.equal(result.open.length,1,missing);
-    await request({...mark,fingerprint:result.open[0].fingerprint},409);
+    assert.equal(result.lines.length,1,missing);
+    await request({...mark,fingerprint:result.lines[0].items[0].fingerprint},409);
     assert.equal(data.bill_estimate_reviews.length,0);
   }
-  missing=false; assert((await request(mark)).saved); assert.deepEqual((await request()).open,[]);
+  missing=false; assert((await request(mark)).saved); assert.deepEqual((await request()).lines,[]);
   assert.deepEqual(data.bill_estimate_reviews[0].bill_ids,['a']);
-  missing='page'; assert.equal((await request()).open.length,1); missing=false;
+  missing='page'; assert.equal((await request()).lines.length,1); missing=false;
   assert.deepEqual((await request()).history,[]); await request(mark,409);
   data.vendor_bills[0].total_amount=121; assert.notEqual((await first()).fingerprint,mark.fingerprint);
   viewer={role:'super_admin',isSuperAdmin:true};

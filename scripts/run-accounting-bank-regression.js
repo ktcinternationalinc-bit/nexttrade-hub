@@ -20,6 +20,8 @@ var MANIFEST = [
   { f: 'test-ktc-reconcile.cjs', label: 'new', why: 'Match saved bank entries once, including PNC checking accounts and card payments.' },
   // Run the offline PostgreSQL checks separately with node __tests__/test-shipping-migrations.cjs.
   { f: 'test-v55-83-aht-invoice-who-pays.js', label: 'new', why: 'v55.83-AIU. US invoice payer choices, estimates and Preload confirmation.' },
+  // The same screens in a real browser, computer and phone: PLAYWRIGHT_MODULE_PATH=... node scripts/test-shipping-costs-ui.cjs
+  { f: 'test-order-shipping-costs.js', label: 'new', why: 'Max 24 Dec: "what am I supposed to be seeing?" and "I should be able to click the bills for that related order from there": which bill belongs to which order, one bill for several orders, the full bill of an account statement, the words and the buttons of a shipping cost line.' },
   { f: 'test-v55-83-ahu-bill-estimate-warnings.js', label: 'new', why: 'v55.83-AIU. Compare shipping estimates with bills, payments and credits, and retain reviewed differences.' },
   { f: 'test-aiv-bank-sections.cjs', label: 'new', why: 'v55.83-AIV (Max 23 Dec, about the Bank screen: "why arent these going under their respective banks in in a separate sections"): the real Bank screen, one section per bank, an account with a link and statements is one row, every line still counted, private on both copies, staff and other companies as before' },
   { f: 'test-additional-card-copies.js', label: 'new', why: 'v55.83-AJV. A charge of an additional card that also comes in with the main card is counted once: one to one, settled lines only, a copy with work on it is left for a person, and every mark can be taken back.' },

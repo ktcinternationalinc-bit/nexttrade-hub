@@ -20,6 +20,7 @@ const Monitor = load('components/OrderMonitorTab.jsx', {
   '../lib/order-sections': load('lib/order-sections.js', {}),
   '../lib/supabase': {},
   './CategoryPicker': { useAccountingRefresh() {} },
+  './OrderBillsAndCosts': { __esModule: true, default: () => null }, // has its own tests: test-order-shipping-costs.js
 }).default;
 const shipped = '2027-03-13T15:00:00.000Z'; // 10 AM EST
 const due = '2027-03-15T15:00:00.000Z'; // 11 AM EDT, 48 elapsed hours later

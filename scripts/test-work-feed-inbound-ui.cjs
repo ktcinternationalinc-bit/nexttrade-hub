@@ -114,7 +114,7 @@ async function main() {
   const playwright = process.env.PLAYWRIGHT_MODULE_PATH ? require(process.env.PLAYWRIGHT_MODULE_PATH) : req('playwright');
   const packed = bundle();
   const tree = req('postcss').parse(read('src/app/globals.css')); tree.walkAtRules('import', r => r.remove());
-  const css = (await req('postcss')([req('tailwindcss')({ content: [{ raw: read('src/components/WorkFeed.jsx') + read('src/components/BillEstimateWarnings.jsx'), extension: 'jsx' }], theme: { extend: {} }, plugins: [] })]).process(tree, { from: undefined })).css;
+  const css = (await req('postcss')([req('tailwindcss')({ content: [{ raw: read('src/components/WorkFeed.jsx') + read('src/components/BillEstimateWarnings.jsx') + read('src/components/ShippingCostParts.jsx'), extension: 'jsx' }], theme: { extend: {} }, plugins: [] })]).process(tree, { from: undefined })).css;
   const assets = { '/app.js': packed.script, '/style.css': css + '\n' + packed.css,
     '/react.js': fs.readFileSync(path.join(path.dirname(req.resolve('react/package.json')), 'umd/react.development.js')),
     '/react-dom.js': fs.readFileSync(path.join(path.dirname(req.resolve('react-dom/package.json')), 'umd/react-dom.development.js')),
@@ -147,8 +147,7 @@ async function main() {
       }
       if (url.pathname === '/api/work-feed/corrected') return route.fulfill({ json: { ok: true, claims: [] } });
       if (url.pathname === '/api/work-feed/bill-estimate') {
-        if (body.action === 'mark_seen') differences = differences.filter(w => w.key !== body.key || w.fingerprint !== body.fingerprint);
-        return route.fulfill({ json: { ok: true, ready: true, open: differences } });
+        return route.fulfill({ json: { ok: true, ready: true, lines: differences } });
       }
       if (url.pathname === '/api/work-feed/team') return route.fulfill({ json: url.searchParams.has('user')
         ? { access: { any: true, canBills: true, canInvoices: true, canInbound: true, perms: { bills: true }, orderKeys: [orderType] } }
@@ -460,79 +459,47 @@ async function main() {
       assert.equal(await order.getByRole('button', { name: 'Go resolve →' }).count(), 0);
       assert.equal(requests.filter(entry => entry.body.action === 'work_feed').at(-1).body.feed_for, 'other-person');
     });
-    const bill = { id: billId, number: '34224', vendor: 'Sample Trucking' };
-    const warning = { key: 'sample:10021156:trucking', fingerprint: 'first', reviewable: true, partLabel: 'Trucker',
-      release: '1002-1156', vendor: bill.vendor, shipDate: '2026-06-30', estimateSource: 'Warehouse', estimateCents: 185000,
-      typedCents: 2012100, billCents: null, billStatus: 'no_document', bills: [bill], billLinks: [bill],
-      differences: [{ kind: 'typed_vs_estimate', cents: 1827100 }] };
-    const orderOnly = { ...warning, key: 'sample:10029991:freight', fingerprint: 'other', partLabel: 'Freight forwarder',
-      release: orderTarget.release, billStatus: 'none', bills: [], billLinks: [], order: { id: orderTarget.id, source, release: orderTarget.release } };
+    // the box itself and the order page have their own browser test: scripts/test-shipping-costs-ui.cjs
+    const costLine = (release, extra) => ({ key: 'sample:' + release + ':freight', part: 'freight', parts: ['freight'], name: 'Shipping', company: 'Sample Lines', group: 'charged', releases: [release], customer: 'Buyer',
+      loads: [{ release, part: 'freight', expectedCents: 200000, typedCents: 215000 }], order: { id: 1000 + Number(release.slice(-3)), source, release }, expectedCents: 200000, typedCents: 215000, typedWrong: false, billedCents: 215000, billedWords: '',
+      differenceCents: 15000, extraCents: 15000, bills: [], numbers: 'OX-1', sentence: 'Checked. Say who paid the extra $150.00.', todo: [], items: [{ key: 'sample:' + release + ':freight', fingerprint: 'first', reviewable: true }], ...extra });
     const marks = () => requests.filter(r => r.body.action === 'mark_seen');
     const lastTarget = () => page.evaluate(() => window.billLinks.at(-1).target);
     const back = () => page.getByRole('button', { name: /^Back from/ }).click();
-    const warningRow = page.getByTestId('bill-estimate-warning').filter({ hasText: warning.release });
-    await test('shipping difference opens the exact bill and returns to the same warning after reordering, with explicit save only', async () => {
-      // Reload moves the chosen release below the fold. Position-based navigation would land on the wrong row.
-      differences = [warning, orderOnly, ...Array.from({ length: 14 }, (_, i) => ({
-        ...orderOnly, key: 'other-' + i, fingerprint: 'other-' + i, release: '1002-' + (4000 + i), order: null,
-      }))];
+    const costRow = release => page.getByTestId('shipping-cost-line').filter({ hasText: release });
+    await test('a shipping cost opens its order at the bills, and Back finds the same line although the list changed its order', async () => {
+      differences = [costLine('1002-4100'), ...Array.from({ length: 14 }, (_, i) => costLine('1002-' + (4001 + i)))];
       await page.goto(origin + '/?shipping');
-      await warningRow.screenshot({ path: path.join(output, 'shipping-warning.png') });
-      await warningRow.getByText(/The tentative amount/).click();
-      assert.deepEqual(await lastTarget(), { kind: 'bill', id: billId, title: 'Bill 34224', bill_number: '34224', section: 'bill_validate' });
-      differences.reverse();
+      await costRow('1002-4100').getByRole('button', { name: /^See why/ }).press('Enter');
+      assert.deepEqual(await lastTarget(), { kind: 'order', id: 1100, source, release: '1002-4100', section: 'bills', part: 'freight' });
+      differences.reverse(); // now the last of 15 lines, under "more"
       await back();
-      const input = warningRow.getByLabel('Reason');
-      await input.waitFor();
-      assert(await input.evaluate(el => el === document.activeElement));
-      assert(await warningRow.evaluate(el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight));
+      await costRow('1002-4100').waitFor();
+      await page.waitForFunction(() => document.activeElement?.textContent.includes('1002-4100'));
+      assert(await costRow('1002-4100').evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight));
       assert.equal(marks().length, 0);
-      const save = warningRow.getByRole('button', { name: /Save.*mark seen/ });
-      assert(await save.isDisabled());
-      await input.fill('Checked the trucker charge');
-      await warningRow.getByRole('button', { name: /^Open bill 34224/ }).press('Enter');
-      await back();
-      assert.equal(await input.inputValue(), 'Checked the trucker charge');
-      assert.equal(marks().length, 0);
-      await save.click();
-      await warningRow.waitFor({ state: 'detached' });
-      assert.deepEqual(marks().map(r => r.body), [{ user_id: user, action: 'mark_seen', key: warning.key, fingerprint: 'first', reason: 'Checked the trucker charge' }]);
-      await page.getByRole('button', { name: /^Open order for Release/ }).press('Enter');
-      assert.deepEqual(await lastTarget(), orderTarget);
-      await back();
-      await page.getByLabel('Reason').waitFor();
-      assert.equal(marks().length, 1);
     });
-    await test('same-number bills are separate choices and changed facts do not reopen a draft', async () => {
-      const other = { ...bill, id: secondBill };
-      differences = [{ ...warning, billLinks: [bill, other], bills: [bill, other] }];
+    await test('Back says when the amounts changed, and when the line is done', async () => {
+      differences = [costLine('1002-4100'), costLine('1002-4001')];
       await page.goto(origin + '/?shipping');
-      await warningRow.getByRole('button', { name: 'Mark seen…' }).click();
-      await warningRow.getByLabel('Reason').fill('Old amount');
-      await warningRow.getByRole('button', { name: /Open bill 34224.*2 of 2/ }).click();
-      assert.equal((await lastTarget()).id, secondBill);
-      differences[0].fingerprint = 'revised';
+      await costRow('1002-4100').getByRole('button', { name: /^See why/ }).click();
+      differences[0] = costLine('1002-4100', { items: [{ key: 'sample:1002-4100:freight', fingerprint: 'revised', reviewable: true }] });
       await back();
-      await page.getByText(/changed. Review them again/).waitFor();
-      assert.equal(await warningRow.getByLabel('Reason').count(), 0);
-      await warningRow.getByRole('button', { name: /Open bill 34224.*1 of 2/ }).press('Enter');
-      assert.equal((await lastTarget()).id, billId);
-      differences = [];
+      await page.getByText('Release 1002-4100 · Shipping changed. Look at the new amounts.').waitFor();
+      await costRow('1002-4100').getByRole('button', { name: /^See why/ }).click();
+      differences.shift();
       await back();
-      await page.getByText(/is no longer open/).waitFor();
-      assert.equal(marks().length, 1);
+      await page.getByText('Release 1002-4100 · Shipping is done. It is no longer on the list.').waitFor();
+      assert.equal(await costRow('1002-4100').count(), 0);
+      assert.equal(marks().length, 0);
     });
-    await test('shipping review respects current Bills access and fits a phone', async () => {
-      differences = [{ ...warning, order: { id: 922, source, release: warning.release } }, orderOnly];
+    await test('the shipping costs fit a phone and are not shown on the feed of another person', async () => {
       await page.setViewportSize({ width: 390, height: 840 });
       await page.goto(origin + '/?shipping');
-      const openBill = page.getByRole('button', { name: /^Open bill 34224/ });
-      await openBill.waitFor();
-      assert(await openBill.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      const see = costRow('1002-4001').getByRole('button', { name: /^See why/ });
+      await see.waitFor();
+      assert(await see.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
       await page.getByTestId('bill-estimate-warnings').screenshot({ path: path.join(output, 'shipping-phone.png') });
-      await page.evaluate(p => window.setFixturePerms(p), { ...ordersPermissions, 'orders.manage': true });
-      await openBill.waitFor({ state: 'detached' });
-      assert.equal(await page.getByRole('button', { name: /^Open order for Release/ }).count(), 2);
       await teamSelect().selectOption('other-person');
       await page.getByTestId('bill-estimate-warnings').waitFor({ state: 'detached' });
     });

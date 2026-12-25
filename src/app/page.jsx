@@ -531,7 +531,7 @@ function HubApp() {
     if (target.kind === 'bill') { setAcctDeepLink({ sub: 'bills', bill: { id: target.id, bill_number: target.bill_number || '', title: target.title || '', section: target.section || '' } }); }
     else if (target.kind === 'wire') { setAcctDeepLink({ sub: 'wires', wire: { id: target.id } }); }
     else if (target.kind === 'profitability') { setAcctDeepLink({ sub: 'profitability', profitabilityTask: { month: target.month, task: target.task } }); }
-    else if (target.kind === 'order') { setAcctDeepLink({ sub: 'orders', order: { id: target.id, source: target.source, release: target.release } }); }
+    else if (target.kind === 'order') { setAcctDeepLink({ sub: 'orders', order: { id: target.id, source: target.source, release: target.release, section: target.section, part: target.part } }); }
     else { setAcctDeepLink({ sub: target.sub || 'waiting', txnId: target.txnId || null, list: target.list || null }); } // v55.83-AAI — feed items can open Bank Review ON a line (sub review + txnId) or a Wave clean-up list (sub wave_cleanup + list)
     setTab('accounting');
   };

@@ -1,98 +1,72 @@
 'use client';
+// SHIPPING COSTS TO CHECK, on My work (Max, 24 Dec 2026: "what am I supposed to be seeing?"). One row per bill: which order, what KTC expected,
+// what was typed, what was billed, and how far apart. "See why" opens the order at its bills, where the next step stands.
 import React, { useEffect, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
-import { centsText, differenceText, PART_LABEL, reasonProblem } from '../lib/bill-estimate-warnings';
+import { GROUPS, LANE_NAME, differenceText, moneyText } from '../lib/shipping-cost-words';
+import { BOX, FigureHead, Figures, GRID, INK, RULE, SUB, YELLOW } from './ShippingCostParts';
 
-const BILL_WORDS = {
-  waiting: 'waiting for validation', shared: 'covers several loads', other_currency: 'not in US dollars',
-  review: 'check the matched bills for this release',
-  vendor_unknown: 'no vendor in Shipping in Process — not counted', vendor_differs: 'from another vendor — not counted',
-  no_document: 'the bill file is missing',
-};
-
-const PAID_WORDS = {
-  not_checked: () => 'not checked yet', no_wire: w => 'no verified wire yet' + (w.creditCents ? ' · credit ' + centsText(w.creditCents) : ''), credited: w => 'settled by vendor credit ' + centsText(w.creditCents), partly: w => centsText(w.paidCents) + ' verified cash (partial)' + (w.creditCents ? ' + credit ' + centsText(w.creditCents) : ''),
-  verified: w => centsText(w.paidCents) + ' verified cash' + (w.creditCents ? ' + credit ' + centsText(w.creditCents) : ''), unmatched: () => 'wire does not match — check',
-  missing_file: () => 'cannot be confirmed — no bill file. Open the bill to attach it', unavailable: () => 'could not be checked',
-};
-const YELLOW = '#facc15'; const BLACK = '#000000'; const INK = '#fafafa'; const SUB = '#a3a3a3';
+const FIRST = 3; // rows shown before "more"
+// these groups say in the title what is wrong; the others need one more sentence on the row
+const TITLE_SAYS_IT = { unchecked: 1, charged: 1 };
 
 function post(userId, payload) {
   return hubFetch('/api/work-feed/bill-estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: userId }, payload)) })
     .then(async r => ({ ...(await r.json().catch(() => ({ ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ').' }))), status: r.status }))
     .catch(() => ({ ok: false, error: 'Could not reach the server.' }));
 }
+const loadsOf = lines => lines.reduce((n, line) => n + line.items.length, 0);
 
-function Amounts({ w }) {
-  return (
-    <span className="block mt-1 text-sm tabular-nums">
-      {w.estimateSource} estimate <strong>{centsText(w.estimateCents)}</strong>
-      {' · '}Warehouse entry <strong>{centsText(w.typedCents)}</strong>{w.typedCents !== null ? ' (tentative)' : ''}{w.typedShared ? ' (the same amount and date is typed on another order too — may be one payment for several loads)' : ''}
-      {' · '}Official bill <strong>{w.billCents === null ? (BILL_WORDS[w.billStatus] || 'not in yet') : centsText(w.billCents)}</strong>
-      {w.bills.length ? ' (bill ' + w.bills.map(b => (b.number || '—') + (b.originalCents !== null && b.originalCents !== undefined ? ', originally ' + centsText(b.originalCents) + ' — agreed reduction' : '')).join('; ') + ')' : ''}
-      {w.billCents !== null && <>{' · '}Settlement <strong>{PAID_WORDS[w.paidStatus] ? PAID_WORDS[w.paidStatus](w) : '—'}</strong></>}
+function Row({ line, here, refRow, onSee, disabled }) {
+  const releases = line.releases.join(' + ');
+  return <div className={GRID + ' px-3 py-2.5'} style={{ borderTop: '1px solid ' + RULE, outline: here ? '3px solid ' + YELLOW : undefined, outlineOffset: -3 }}
+    data-testid="shipping-cost-line" tabIndex={-1} ref={refRow}>
+    <span className="col-span-3 xl:col-span-1 block min-w-0" style={{ overflowWrap: 'anywhere' }}>
+      <span className="block text-[15px] font-bold" style={{ color: YELLOW, fontFamily: 'ui-monospace, Consolas, monospace' }}>{releases}</span>
+      <span className="block text-[13px]" style={{ color: SUB }}>{[line.customer, line.name, line.company].filter(Boolean).join(' · ')}</span>
+      {!TITLE_SAYS_IT[line.group] && <span className="block text-[13px]" style={{ color: INK }}>{line.sentence}</span>}
     </span>
-  );
+    <Figures line={line} />
+    {onSee && line.order ? <button type="button" disabled={disabled} onClick={() => onSee(line)} aria-label={'See why: ' + line.name + ' of ' + releases}
+      className="col-span-3 xl:col-span-1 px-2 py-2 text-sm font-extrabold hover:bg-yellow-400 hover:text-black focus-visible:outline-2 focus-visible:outline-white"
+      style={{ border: '2px solid ' + YELLOW, color: YELLOW }}>See why →</button> : <span className="hidden xl:block" />}
+  </div>;
 }
 
-function WarningSummary({ w, canOpenBills, onReview, disabled }) {
-  const bills = canOpenBills && onReview ? w.billLinks || [] : [];
-  const order = onReview && !bills.length && w.order;
-  const heading = 'Release ' + w.release + ' · ' + w.shipDate + ' · ' + w.partLabel +
-    (w.vendor ? ' · ' + w.vendor : '') + (w.customer ? ' · ' + w.customer : '');
-  const details = <>
-    <Amounts w={w} />
-    {w.differences.map(d => <span key={d.kind} className="block text-sm font-bold">→ {differenceText(d)}</span>)}
-  </>;
-  function openBill(b) {
-    onReview(w, { kind: 'bill', id: b.id, bill_number: b.number, title: b.number ? 'Bill ' + b.number : heading, section: 'bill_validate' });
-  }
-  if (bills.length === 1 || order) {
-    const bill = bills[0];
-    const label = bill ? 'Open bill' + (bill.number ? ' ' + bill.number : '') : 'Open order';
-    return <button type="button" disabled={disabled} aria-label={label + ' for ' + heading}
-      aria-describedby={'difference-' + w.fingerprint}
-      onClick={() => bill ? openBill(bill) : onReview(w, { kind: 'order', ...order })}
-      className="block w-full text-left hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-black"
-      style={{ color: BLACK, overflowWrap: 'anywhere' }}>
-      <span className="flex flex-wrap justify-between gap-x-3 text-sm font-extrabold">
-        <span>{heading}</span><span className="underline underline-offset-2">{label} →</span>
+function Group({ group, lines, open, onToggle, all, onAll, rowProps }) {
+  const loads = loadsOf(lines);
+  const shown = all ? lines : lines.slice(0, FIRST);
+  const hint = loads > lines.length ? group.hint + ' · ' + loads + ' orders on ' + lines.length + ' rows' : group.hint;
+  return <section aria-label={group.title} style={{ borderTop: '2px solid #525252' }} data-testid={'shipping-cost-group-' + group.id}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
+      <span className="px-2 py-0.5 text-center text-base font-extrabold tabular-nums" style={{ background: YELLOW, color: '#000000', minWidth: 40 }}>{loads}</span>
+      <span className="flex-1 min-w-0 md:flex md:flex-wrap md:items-baseline md:gap-x-3">
+        <span className="block text-base font-extrabold" style={{ color: INK }}>{group.title}</span>
+        <span className="block text-sm" style={{ color: SUB }}>{hint}</span>
       </span>
-      <span id={'difference-' + w.fingerprint}>{details}</span>
-    </button>;
-  }
-  return <>
-    <div className="text-sm font-extrabold" style={{ overflowWrap: 'anywhere' }}>{heading}</div>
-    {details}
-    {bills.length > 1 && <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-      {bills.map((b, i) => <button key={b.id} type="button" disabled={disabled} onClick={() => openBill(b)}
-        className="py-1 text-sm font-extrabold underline underline-offset-2" style={{ overflowWrap: 'anywhere' }}>
-        Open bill {b.number || '—'}{b.vendor ? ' · ' + b.vendor : ''} ({i + 1} of {bills.length}) →
-      </button>)}
+      <span aria-hidden="true" style={{ color: YELLOW, fontSize: 26, lineHeight: 1 }}>{open ? '▾' : '▸'}</span>
+    </button>
+    {open && <div className="pb-1">
+      <FigureHead />
+      {shown.map(line => <Row key={line.key} line={line} {...rowProps(line)} />)}
+      {lines.length > FIRST && <button type="button" onClick={onAll} className="block w-full px-3 py-2.5 text-left text-sm font-bold" style={{ borderTop: '1px solid ' + RULE, color: YELLOW }}>
+        {all ? '▴ Show fewer' : '▸ ' + (lines.length - FIRST) + ' more'}
+      </button>}
     </div>}
-  </>;
+  </section>;
 }
 
-export default function BillEstimateWarnings({ userId, isSuper, refresh, canOpenBills, onOpen, shippingReview, onReviewHandled }) {
+export default function BillEstimateWarnings({ userId, isSuper, refresh, onOpen, shippingReview, onReviewHandled }) {
   const [state, setState] = useState({ loading: true });
   const [turn, setTurn] = useState(0);
-  const [marking, setMarking] = useState(null);
-  const [reason, setReason] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState('');
+  const [folded, setFolded] = useState({}); // group → open or closed, once the person touched it
+  const [all, setAll] = useState({});
   const [showSeen, setShowSeen] = useState(false);
-  const reviewRow = useRef(null);
-  const [returnNotice, setReturnNotice] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [here, setHere] = useState(null); // the row the person came back to
+  const hereRow = useRef(null);
 
-  // Keep a draft reason across refreshes only for the same viewer and facts.
-  // The editor below is keyed by both the warning and its fingerprint.
-  useEffect(() => {
-    setMarking(null);
-    setReason('');
-    setNote('');
-    setShowSeen(false);
-    setReturnNotice(null);
-  }, [userId]);
+  useEffect(() => { setFolded({}); setAll({}); setShowSeen(false); setNotice(null); setHere(null); }, [userId]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -102,88 +76,61 @@ export default function BillEstimateWarnings({ userId, isSuper, refresh, canOpen
     return () => { live = false; };
   }, [userId, turn, refresh]);
 
-  // Back can arrive before the list, and the differences may have changed order or disappeared.
+  // Back from an order: show the same row again, or say that it is done. The list can arrive later than the click on Back.
   useEffect(() => {
     if (!shippingReview || state.viewer !== userId || state.loading) return;
     if (shippingReview.userId !== userId || state.status === 403) { onReviewHandled(); return; }
     if (!state.ok) return;
     onReviewHandled();
-    const w = state.open?.find(item => item.key === shippingReview.key);
-    if (!w) {
-      setReturnNotice({ message: 'The ' + shippingReview.partLabel.toLowerCase() + ' difference for release ' + shippingReview.release + ' is no longer open.' });
-      return;
-    }
-    reviewRow.current?.focus({ preventScroll: true });
-    reviewRow.current?.scrollIntoView({ block: 'center' });
-    if (w.fingerprint !== shippingReview.fingerprint) {
-      setReturnNotice({ key: w.key, message: 'The amounts or supporting records changed. Review them again before marking seen.' });
-    } else if (w.reviewable && state.ready) {
-      setMarking(w.key + w.fingerprint);
-      setReason(shippingReview.reason || '');
-    }
+    const line = (state.lines || []).find(l => l.items.some(i => i.key === shippingReview.key));
+    if (!line) { setHere(null); setNotice(shippingReview.title + ' is done. It is no longer on the list.'); return; }
+    const same = line.items.some(i => i.key === shippingReview.key && i.fingerprint === shippingReview.fingerprint);
+    setFolded(f => ({ ...f, [line.group]: true })); setAll(a => ({ ...a, [line.group]: true })); setHere(line.key);
+    setNotice(same ? null : shippingReview.title + ' changed. Look at the new amounts.');
   }, [shippingReview, onReviewHandled, state, userId]);
+  useEffect(() => {
+    if (!here) return;
+    hereRow.current?.focus({ preventScroll: true });
+    hereRow.current?.scrollIntoView({ block: 'center' });
+  }, [here]);
 
   if (state.viewer !== userId || state.status === 403) return null;
-  if (state.loading && !state.open) return null;
+  if (state.loading && !state.lines) return null;
   if (!state.ok) {
-    return <p role="status" className="mb-3 text-sm" style={{ color: '#fecaca' }} data-testid="bill-estimate-error">Estimate, typed and official bill amounts could not be checked: {state.error || 'no answer'} <button type="button" onClick={() => setTurn(t => t + 1)} className="underline">Refresh</button></p>;
+    return <p role="status" className="mb-3 text-sm" style={{ color: '#fecaca' }} data-testid="bill-estimate-error">The shipping costs could not be checked: {state.error || 'no answer'} <button type="button" onClick={() => setTurn(t => t + 1)} className="underline">Try again</button></p>;
   }
-  const open = state.open || [];
+  const lines = state.lines || [];
   const history = state.history || [];
+  const groups = GROUPS.map(group => ({ group, lines: lines.filter(l => l.group === group.id) })).filter(g => g.lines.length);
 
-  function review(w, target) {
-    const title = w.partLabel + ' · Release ' + w.release;
-    onOpen(target, {
-      title, todo: title + ' — ' + w.differences.map(differenceText).join('. ') + '. Return to your work feed to mark seen.',
-      shippingReview: { userId, key: w.key, fingerprint: w.fingerprint, partLabel: w.partLabel, release: w.release,
-        reason: marking === w.key + w.fingerprint ? reason : '' },
+  function see(line) {
+    const title = 'Release ' + line.releases.join(' + ') + ' · ' + line.name;
+    onOpen({ kind: 'order', ...line.order, section: 'bills', part: line.part }, {
+      title, todo: title + ' — ' + line.sentence, shippingReview: { userId, key: line.items[0].key, fingerprint: line.items[0].fingerprint, title },
     });
   }
 
-  async function save(w) {
-    setSaving(true); setNote('');
-    const answer = await post(userId, { action: 'mark_seen', key: w.key, fingerprint: w.fingerprint, reason });
-    setSaving(false);
-    if (!answer.ok) { setNote(answer.error || 'Nothing was saved.'); return; }
-    setMarking(null); setReason(''); setTurn(t => t + 1);
-  }
-
-  return (
-    <div data-testid="bill-estimate-warnings">
-      {returnNotice && !returnNotice.key && <p role="status" className="mb-2 text-sm font-bold" style={{ color: YELLOW }}>{returnNotice.message}</p>}
-      {open.length > 0 && <section role="status" aria-label="Estimate, typed and official bill differ" className="mb-3 p-3" style={{ background: YELLOW, color: BLACK, border: '3px solid ' + BLACK }}>
-        <div className="text-base font-extrabold">⚠ SHIPPING COST DIFFERENCES · {open.length} <button type="button" className="underline text-xs" disabled={saving} onClick={() => setTurn(t => t + 1)}>Refresh</button></div>
-        <div className="text-xs font-bold mb-1">Compare the estimate, tentative Warehouse entry and validated bill. Mark seen with a reason. These warnings do not stop closing.</div>
-        {!state.ready && <div className="text-xs font-bold mb-1">Review history is not available yet. You can still check the amounts.</div>}
-        {open.map(w => <div key={w.key + w.fingerprint} className="py-2" style={{ borderTop: '1px solid ' + BLACK }} data-testid="bill-estimate-warning"
-          tabIndex={-1} ref={shippingReview?.key === w.key ? reviewRow : null}>
-          {returnNotice?.key === w.key && <p role="status" className="mb-1 text-sm font-bold">{returnNotice.message}</p>}
-          <WarningSummary w={w} canOpenBills={canOpenBills} onReview={onOpen && review} disabled={saving || state.loading} />
-          <div className="mt-2 flex flex-wrap gap-2 items-center">
-            {!w.reviewable ? <span>Supporting records could not be checked. Refresh before marking seen.</span> : marking === w.key + w.fingerprint
-              ? <>
-                <input autoFocus value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="Why do they differ? e.g. detention, charged to the customer"
-                  className="px-2 py-1 text-sm" style={{ minWidth: 'min(100%, 320px)', flex: 1, background: '#ffffff', color: BLACK, border: '2px solid ' + BLACK }} aria-label="Reason" />
-                <button type="button" disabled={saving || state.loading || !state.ready || !!reasonProblem(reason)} onClick={() => save(w)} className="px-3 py-1 text-xs font-extrabold" style={{ background: BLACK, color: YELLOW }}>{saving ? 'Saving…' : 'Save — mark seen'}</button>
-                <button type="button" disabled={saving} onClick={() => { setMarking(null); setReason(''); setNote(''); }} className="px-3 py-1 text-xs font-bold" style={{ background: YELLOW, color: BLACK, border: '2px solid ' + BLACK }}>Cancel</button>
-              </>
-              : <button type="button" disabled={saving || state.loading || !state.ready} onClick={() => { setMarking(w.key + w.fingerprint); setReason(''); setNote(''); }} className="px-3 py-1 text-xs font-extrabold" style={{ background: BLACK, color: YELLOW, opacity: state.ready ? 1 : 0.5 }}>Mark seen…</button>}
-
-          </div>
-          {marking === w.key + w.fingerprint && note && <div role="alert" className="mt-1 text-xs font-bold">{note}</div>}
-        </div>)}
-      </section>}
-      {isSuper && history.length > 0 && <section className="mb-3 px-3 py-2" style={{ background: BLACK, border: '2px solid ' + YELLOW, color: INK }} data-testid="bill-estimate-seen">
-        <button type="button" onClick={() => setShowSeen(v => !v)} className="text-sm font-extrabold" style={{ color: YELLOW }} aria-expanded={showSeen}>
-          {showSeen ? '▾' : '▸'} Marked seen — {history.length} (super admin: every reason, also after the amounts changed)
-        </button>
-        {showSeen && history.map(r => <div key={'h' + r.id} className="py-2" style={{ borderTop: '1px solid #2a2a2a' }}>
-          <div className="text-sm font-bold">Release {r.release_number || '—'} · {PART_LABEL[r.part] || r.part}{r.current ? '' : ' · earlier version'}</div>
-          <div className="text-xs" style={{ color: SUB }}>When marked: estimate {centsText(r.estimate_cents)} · typed {centsText(r.typed_cents)} · bill {centsText(r.bill_cents)}{r.paid_cents !== null && r.paid_cents !== undefined ? ' · verified cash ' + centsText(r.paid_cents) : ''}{r.credit_cents ? ' + credit ' + centsText(r.credit_cents) : ''}</div>
-          {(Array.isArray(r.differences) ? r.differences : []).map(d => <div key={d.kind} className="text-xs" style={{ color: SUB }}>→ {differenceText(d)}</div>)}
-          <div className="text-sm mt-1">Reason: <strong>{r.reason}</strong> — {r.seen_by_name || 'someone'}{r.seen_at ? ', ' + String(r.seen_at).slice(0, 10) : ''}</div>
-        </div>)}
-      </section>}
-    </div>
-  );
+  return <div data-testid="bill-estimate-warnings">
+    {notice && <p role="status" className="mb-2 px-3 py-2 text-sm font-bold" style={{ background: YELLOW, color: '#000000' }}>{notice}</p>}
+    {lines.length > 0 && <section aria-label="Shipping costs to check" className="mb-3" style={{ border: '2px solid ' + YELLOW, background: BOX, color: INK }}>
+      <div className="flex items-center justify-between gap-3 px-3 py-2" style={{ background: YELLOW, color: '#000000' }}>
+        <h3 className="text-base md:text-lg font-extrabold">SHIPPING COSTS TO CHECK · {loadsOf(lines)}</h3>
+        <button type="button" className="text-sm font-bold underline" disabled={state.loading} onClick={() => setTurn(t => t + 1)}>{state.loading ? 'Reading…' : 'Refresh'}</button>
+      </div>
+      {groups.map(({ group, lines: list }, i) => <Group key={group.id} group={group} lines={list} open={folded[group.id] ?? i === 0} all={!!all[group.id]}
+        onToggle={() => setFolded(f => ({ ...f, [group.id]: !(f[group.id] ?? i === 0) }))} onAll={() => setAll(a => ({ ...a, [group.id]: !a[group.id] }))}
+        rowProps={line => ({ here: here === line.key, refRow: here === line.key ? hereRow : null, onSee: onOpen && see, disabled: state.loading })} />)}
+    </section>}
+    {isSuper && history.length > 0 && <section className="mb-3 px-3 py-2" style={{ background: BOX, border: '2px solid ' + YELLOW, color: INK }} data-testid="bill-estimate-seen">
+      <button type="button" onClick={() => setShowSeen(v => !v)} className="text-sm font-extrabold" style={{ color: YELLOW }} aria-expanded={showSeen}>
+        {showSeen ? '▾' : '▸'} Left as it is · {history.length} (only you see this)
+      </button>
+      {showSeen && history.map(r => <div key={'h' + r.id} className="py-2 mt-2" style={{ borderTop: '1px solid ' + RULE }}>
+        <div className="text-sm font-bold">Release {r.release_number || '—'} · {LANE_NAME[r.part] || r.part}{r.current ? '' : ' · the amounts changed since'}</div>
+        <div className="text-[13px] tabular-nums" style={{ color: SUB }}>Expected {moneyText(r.estimate_cents)} · typed {moneyText(r.typed_cents)} · billed {moneyText(r.bill_cents)}</div>
+        {(Array.isArray(r.differences) ? r.differences : []).map(d => <div key={d.kind} className="text-[13px]" style={{ color: SUB }}>{differenceText(d)}</div>)}
+        <div className="text-sm mt-1"><strong>{r.reason}</strong> · {r.seen_by_name || 'someone'}{r.seen_at ? ', ' + String(r.seen_at).slice(0, 10) : ''}</div>
+      </div>)}
+    </section>}
+  </div>;
 }

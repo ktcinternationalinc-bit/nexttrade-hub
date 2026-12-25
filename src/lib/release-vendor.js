@@ -9,6 +9,10 @@ function vendorWords(name) {
 }
 export function sameVendor(a, b) {
   var first = vendorWords(a);
-  var second = new Set(vendorWords(b));
-  return first.some(function (word) { return second.has(word); });
+  var words = vendorWords(b);
+  var second = new Set(words);
+  if (first.some(function (word) { return second.has(word); })) { return true; }
+  // the same name written with and without a space: "Blue Sky" and "BLUESKY UNLIMITED INC"
+  var x = first.join(''); var y = words.join('');
+  return Math.min(x.length, y.length) >= 6 && (x.startsWith(y) || y.startsWith(x));
 }
