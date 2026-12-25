@@ -655,6 +655,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       // v55.83-SU — the duplicate check ran by itself
       if (Number(data.duplicates_removed) > 0) { msg += ' 🧹 ' + data.duplicates_removed + ' line(s) that arrived a second time through another connection of the same account were removed automatically (kept on file — “Check for duplicates” → removed list → Restore).'; }
       if (Number(data.duplicates_to_review) > 0) { msg += ' 🔍 ' + data.duplicates_to_review + ' possible duplicate(s) need a person — press “Check for duplicates”.'; }
+      if (Number(data.card_copies_marked) > 0) { msg += ' ' + data.card_copies_marked + ' charge(s) of an additional card came in with the main card too: the second copy was marked as a duplicate, so each charge counts once.'; } // v55.83-AJV
+      if (Number(data.card_copies_left) > 0) { msg += ' 🔍 ' + data.card_copies_left + ' charge(s) of an additional card are in the Hub twice, and somebody already worked on the second copy, so it was left as it is. Look at it in Bank Review.'; }
       if (Number(data.manual_deduped) > 0) { msg += ' 🚩 ' + data.manual_deduped + ' duplicate(s) already on the Hub (CSV import or the earlier bank link) — ignored, nothing doubled.'; }
       // v55.83-AIV — the statement and the bank link date the same payment one day apart
       if (Number(data.one_day_apart) > 0) { msg += ' ' + data.one_day_apart + ' of them stood one day earlier or later on an uploaded statement.'; }

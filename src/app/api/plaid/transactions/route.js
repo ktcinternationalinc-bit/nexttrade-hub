@@ -17,6 +17,7 @@ import { readOverlap } from '../../../../lib/bank-overlap-server';
 import {routeBankAccounts} from '../../../../lib/bank-account-routing';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
 import { settlementWarning, bankFreshness, explainQuiet, markNewerHolders } from '../../../../lib/bank-sync-health';
+import { markCardCopies } from '../../../../lib/card-copies-server'; // v55.83-AJV — an additional card's charge that also comes in with the main card is counted once
 import { saveBankBalances } from '../../../../lib/bank-total-server'; // v55.83-AJR — keep the balance the bank sends with every pull
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
@@ -376,6 +377,10 @@ export async function POST(req) {
     // v55.83-UG — new lines arrive already categorized where a rule matches (blanks only; fail-soft — never blocks the sync)
     var rulesRun = null;
     if (synced > 0 && !bankOnly) { try { rulesRun = await runRulesAndRecord(supabase, 'bank sync'); } catch (eRR) { rulesRun = null; } }
+    // v55.83-AJV — the last step, when the pending lines are settled and the categories are written: the second copy of an additional
+    // card's charge (it comes in with the main card's feed too) is marked as a duplicate. Fail-soft; the next pull tries again.
+    var cardCopy = null;
+    if (synced > 0 && !bankOnly) { try { cardCopy = await markCardCopies(supabase, { connectionId: conn.id, accountIds: rawTxns.map(function (t) { return t && t.account_id; }), since: effStart }); } catch (eCC) { cardCopy = null; } }
 
     // v55.83-JR — compute the newest posted date overall + per account, and STORE the incremental
     // markers so the next sync pulls forward from here (the cursor for /transactions/get). Stored only
@@ -411,6 +416,8 @@ export async function POST(req) {
     return plaidJson({
       duplicates_removed: dupCheck ? dupCheck.removed : 0, duplicates_to_review: dupCheck ? dupCheck.to_review : 0, // v55.83-SU
       awaiting_assignment:routing.waiting.size,
+      card_copies_marked: cardCopy ? cardCopy.marked : 0, card_copies_left: cardCopy ? cardCopy.left : 0, // v55.83-AJV — marked by the Hub / left for a person, because somebody worked on that copy
+      card_copies_error: cardCopy && cardCopy.error ? cardCopy.error : null,
       synced: synced,
       refused: refused.length, refused_lines: refused.slice(0, 20), // v55.83-ABL
       new_lines: newLines == null ? null : Math.max(0, Math.min(newLines, synced)), // v55.83-ABL — lines the Hub did not have before this sync

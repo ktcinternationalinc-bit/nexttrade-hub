@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJV', date: '2026-12-25', label: 'A charge on an additional card is counted once, by itself', items: [
+    'An additional card has its own list of charges at the bank, and the main card’s list repeats those same charges. So each charge came into the Hub twice, and three places counted it twice: Stats & Income Statement, the expenses in Profitability, and Books Home.',
+    'Now the Hub takes care of it after every bank pull. The charge stays under the additional card. The second copy, under the main card, is marked as a duplicate and is not counted. Nothing is deleted: in Bank Review, the filter Duplicate shows the marked copies.',
+    'Two real charges of the same amount on the same day stay two. A charge that is still pending is left alone until the bank settles it.',
+    'If somebody already worked on the second copy (matched it, chose its category, reviewed it, wrote a note, or took the duplicate mark off), the Hub leaves it as it is. After a pull from Bank accounts, the message says how many there are.',
+    'المشتريات على الكارت الإضافي كانت بتدخل الـ Hub مرتين: مرة مع الكارت الإضافي ومرة مع الكارت الرئيسي. دلوقتي بعد كل سحب من البنك النسخة التانية بتتعلّم مكررة لوحدها وكل عملية بتتحسب مرة واحدة. مفيش حاجة بتتمسح.',
+    { superAdminOnly: true, text: 'lib/card-copies.js (rule) + lib/card-copies-server.js, called last in the bank pull (api/plaid/transactions). Pair: credit accounts, same bank, company and product, the extra one named “Additional …”, same privacy, not unlinked. Line: raw account_owner ends with the extra card’s last 4; owner, date, authorized, posted, cents, direction, currency and name equal; one to one, already marked copies use up their partner first. Settled lines only, and not while the pending line it replaces is still there. Mark = review_status duplicate, compare and set; the line that stays is read again afterwards. History: hub_audit_log card_copy_marked (values from before) and card_copy_left (once per line). Looks back 60 days or to the first day of the pull. No SQL.' },
+  ] },
   { version: 'v55.83-AJU', date: '2026-12-25', label: 'Paid invoices no longer show as owed, and the Work Feed keeps the owner you pick', items: [
     'Some invoices were paid by a bank match but still showed as owed on a few screens. Those screens now add up the payments themselves. This is fixed in Profitability (what each customer owes), Bank Review (the invoice lists), Cash on hand (invoices to receive), the KTC work lists and the tax pack.',
     'Reading invoices from Wave again no longer puts an invoice back to unpaid when its payment was matched only in the Hub.',
