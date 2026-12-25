@@ -5913,7 +5913,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKA — newest build (Shipping costs to check: one clear line per bill; Bills and costs on the order; on AJZ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKB — newest build (Shipping costs: says which bill still needs its release number or its file; on AKA). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKA — (Shipping costs to check: one clear line per bill; Bills and costs on the order) */}
               {/* v55.83-AJZ — (Quality: closing tickets on time, answers before the loading day, Egypt accounting, opening messages) */}
               {/* v55.83-AJY — (closed orders say if they wait for the final bill; the warehouse can ask the Hub whether that bill is there) */}
               {/* v55.83-AJX — (Orders: the reason typed beside a deposit N/A in the warehouse counts; Bank: Unmatch anyway says what was not saved) */}

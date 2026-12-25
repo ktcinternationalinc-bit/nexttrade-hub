@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKB', date: '2026-12-25', label: 'Shipping costs: which bill still needs its release number or its file', items: [
+    'Shipping costs to check: if a bill has no release number or no file, the line says so. A closed order becomes final when its bills are checked and their files are attached.',
+    'Bills: when one bill covers the shipping and the trucking of an order, it is compared with both together. It no longer asks who paid an extra that is not there.',
+    'Orders: the button that opens the invoice review again now says “Reopen invoice review”. It does not reopen the order.',
+    'تكاليف الشحن: لو الفاتورة ناقصها رقم الأوردر أو الملف، السطر بيقول كده. الأوردر بيتقفل نهائي لما فواتيره تتراجع ويكون ملفها موجود.',
+    { superAdminOnly: true, text: 'All transactions, “Hub ↔ tax record (KTC up to 31 Oct 2026)”: find a line by the last 4 digits and the exact amount. Every decision shows the date, the amount and the change before it is saved, and a list that is out of date is refused. No figure changes by itself. Bills: one bill for both parts is measured by bothPartsEstimates (lib/order-shipping-costs-server.js). No SQL.' },
+  ] },
   { version: 'v55.83-AKA', date: '2026-12-25', label: 'Shipping costs to check: one clear line per bill', items: [
     'My work, the yellow box with shipping costs: each line now shows four things: what we expected, what was typed in the warehouse, what the company billed, and the difference. The lines stand in groups, and each group says what to do.',
     'Click a line and the order opens at its new part “Bills and costs”. All the shipping and trucking bills of that order are there, and each one opens with one press.',
