@@ -11,13 +11,20 @@
 //   POST { action: 'start', people, text }          -> { ok, id, line, existed, rang }          start a conversation with these people (or use their open one)
 //   POST { action: 'reply', message, text }         -> { ok, id, line, existed, rang }          reply to a team message: a conversation with its sender
 //   POST { action: 'close', id }                    -> { ok, already }                          close it (it stays readable; writing in it opens it again)
+// v55.83-AKF (Max 25 Dec 2026: search, subject lines) — once sql/v55-83-AKF-message-search-subject-agreements.sql was run (list then says more: true):
+//   POST { action: 'find', text, person, from, to, skip } -> { ok, words, near, chats, agreements, messages, total, more } only what this person may already read
+//   POST { action: 'around', id, line | before | after }  -> { ok, chat, lines, older, newer }  the conversation around a message that was found (nothing counts as read)
+//   POST { action: 'team', id }                           -> { ok, message }                    one team message that was found, in full
+//   POST { action: 'subject', id, subject }               -> { ok, subject }                    give a conversation I am in a subject, or change it
+// start also takes subject.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
-import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat } from '../../../lib/chats-server';
+import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore } from '../../../lib/chats-server';
+import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -41,6 +48,9 @@ var WHY = {
   nobody_left: ['Nobody else in this conversation can sign in to the Hub any more, so nobody would read it. Nothing was sent.', 409],
   not_saved: ['This could not be saved right now. Press Acknowledge again.', 503],
   bad: ['That request is not complete.', 400],
+  more_off: ['This part of Messages is not switched on in the Hub yet.', 503],
+  no_subject: ['Type the subject first.', 400],
+  same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   own: ['This is your own message.', 400],
   not_yours_message: ['That message was not sent to you.', 404],
@@ -70,7 +80,7 @@ export async function POST(req) {
   if (action === 'list') {
     var l = await myChats(db, me, body.fates === true, Date.now());
     if (!l.ok) { return refused({ why: 'read' }); }
-    return answer({ ok: true, ready: l.ready, list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, now: Date.now() });
+    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, now: Date.now() });
   }
   if (action === 'ack') {
     var ak = await ackLine(db, me, body.id, body.line);
@@ -98,7 +108,7 @@ export async function POST(req) {
     return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
   }
   if (action === 'start') {
-    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key });
+    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject });
     if (!st.ok) { return refused(st); }
     return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang });
   }
@@ -111,6 +121,26 @@ export async function POST(req) {
     var c = await closeChat(db, me, body.id, Date.now());
     if (!c.ok) { return refused(c); }
     return answer({ ok: true, already: c.already === true });
+  }
+  if (action === 'find') {
+    var f = await findMessages(db, me, body);
+    if (!f.ok) { return refused(f); }
+    return answer(f);
+  }
+  if (action === 'around') {
+    var ar = await linesAround(db, me, body.id, body);
+    if (!ar.ok) { return refused(ar); }
+    return answer(ar);
+  }
+  if (action === 'team') {
+    var tm = await teamMessage(db, me, body.id);
+    if (!tm.ok) { return refused(tm, { not_yours: 'not_yours_message' }); }
+    return answer(tm);
+  }
+  if (action === 'subject') {
+    var sj = await nameChat(db, me, body.id, body.subject);
+    if (!sj.ok) { return refused(sj); }
+    return answer({ ok: true, subject: sj.subject });
   }
   return answer({ ok: false, error: 'Unknown action.' }, 400);
 }

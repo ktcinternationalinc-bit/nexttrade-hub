@@ -7,8 +7,8 @@
 import { alertFacts } from './phone-alerts-server';
 import { ALERT_LOG, settleAlerts } from './phone-alerts';
 import { ASK_TABLE, DRAFT_TABLE } from './preload-ask';
-import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_LINE_COLS } from './chats';
-import { tablesMissing } from './chats-server';
+import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_COLS_MORE, CHAT_LINE_COLS } from './chats';
+import { tablesMissing, hasMore } from './chats-server'; // v55.83-AKF: hasMore = conversations have a subject
 import { RULES_TABLE } from './alert-rules';
 import { MSG_PAGE, MSG_KINDS, messageKey, cleanQuery, wanted, chatItem, teamItem, teamPeople, askItem, ringsOfAsk, autoItem, ringGroups, openedBy, phoneCell, ms } from './all-messages';
 
@@ -32,7 +32,7 @@ export function nameMap(users) { var m = {}; (users || []).forEach(function (u) 
 
 // The four sources: where the lines are, and by which column they are in time.
 var SOURCES = {
-  chat: { col: 'last_line_at', size: ONE, rows: chatRowsOf, from: function (db) { return db.from(CHAT_TABLE).select(CHAT_COLS); } },
+  chat: { col: 'last_line_at', size: ONE, rows: chatRowsOf, from: function (db, more) { return db.from(CHAT_TABLE).select(more ? CHAT_COLS_MORE : CHAT_COLS); } },
   team: { col: 'created_at', size: ONE, rows: rows, from: function (db) { return db.from('announcements').select(ANN_COLS); } },
   ask: { col: 'asked_at', size: ONE, rows: rows, from: function (db) { return db.from(ASK_TABLE).select(ASK_COLS); } },
   auto: { col: 'at', size: RANG, rows: rows, from: function (db) { return db.from(ALERT_LOG).select(EVENT_COLS).eq('kind', 'rang').not('subject', 'like', 'MSG:%').not('subject', 'like', 'CHAT:%').not('subject', 'like', 'ASK:%'); } },
@@ -40,12 +40,12 @@ var SOURCES = {
 // The next lines of one source after its place, newest first: { list, full }. The place is a time and an id: first the other lines of
 // that very same time, then the older ones, so lines written in one moment are neither skipped nor shown twice.
 async function readOn(db, kind, pos) {
-  var s = SOURCES[kind];
+  var s = SOURCES[kind]; var more = kind === 'chat' && await hasMore(db);
   var page = function (q) { return s.rows(q.order(s.col, { ascending: false }).order('id', { ascending: false }).limit(s.size)); };
   var got;
-  if (!pos) { got = await page(s.from(db)); }
+  if (!pos) { got = await page(s.from(db, more)); }
   else {
-    var two = await Promise.all([page(s.from(db).eq(s.col, pos.at).lt('id', pos.id)), page(s.from(db).lt(s.col, pos.at))]);
+    var two = await Promise.all([page(s.from(db, more).eq(s.col, pos.at).lt('id', pos.id)), page(s.from(db, more).lt(s.col, pos.at))]);
     got = two[0].concat(two[1]);
   }
   return { list: got.slice(0, s.size).filter(function (r) { return ms(r[s.col]) > 0; }), full: got.length >= s.size };
@@ -120,7 +120,7 @@ function rangOf(events, id) { return events.filter(function (e) { return e.kind 
 function person(id, sent, rang, opened, answered, words) { var p = phoneCell(rang); return { id: id, sent: sent, phone: p.at, phone_why: p.at ? '' : p.why, opened: opened || null, answered: answered || null, words: words || '' }; }
 
 async function oneChat(db, id, beforeLine, users) {
-  var c = (await rows(db.from(CHAT_TABLE).select(CHAT_COLS).eq('id', id).limit(1)))[0];
+  var c = (await rows(db.from(CHAT_TABLE).select((await hasMore(db)) ? CHAT_COLS_MORE : CHAT_COLS).eq('id', id).limit(1)))[0];
   if (!c) { return null; }
   var lq = db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', id);
   var b = Number(beforeLine); if (Number.isSafeInteger(b) && b > 0) { lq = lq.lt('id', b); }
@@ -133,7 +133,7 @@ async function oneChat(db, id, beforeLine, users) {
   ]);
   var to = (c.people || []).filter(function (p) { return p !== c.started_by; });
   var about = got[4][0];
-  return { kind: 'chat', from: c.started_by, to: to, at: c.started_at, closed_at: c.closed_at || null, closed_by: c.closed_by || null, last_line_id: Number(c.last_line_id) || 0,
+  return { kind: 'chat', from: c.started_by, to: to, at: c.started_at, title: String(c.subject || ''), closed_at: c.closed_at || null, closed_by: c.closed_by || null, last_line_id: Number(c.last_line_id) || 0,
     lines: got[0].slice().reverse().map(function (l) { return { id: Number(l.id), by: l.person_id, at: l.at, kind: l.kind, text: String(l.body || '') }; }), more: got[0].length === DETAIL_LINES,
     about: about ? { by: about.posted_by, at: about.created_at, title: String(about.title || ''), text: String(about.body || '') } : null,
     table: to.map(function (p) {

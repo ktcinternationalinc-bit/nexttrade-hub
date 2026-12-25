@@ -1,0 +1,96 @@
+// v55.83-AKF — search in Messages, server side. Max 25 Dec 2026: "a search engine that we can search for certain keywords or search for
+// certain people that we sent it to ... find certain topics, agreements, whatever the case is".
+// The search itself is ONE function in the database (hub_find_messages, sql/v55-83-AKF-message-search-subject-agreements.sql). It gets
+// the verified signed-in person and answers only what that person may already read: conversations they are in, team messages sent to
+// them, to everybody since they joined, or by them, and agreements they are named in. Nothing here is written, nothing counts as read.
+// Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
+import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
+import { hasMore, myChat } from './chats-server';
+import { FIND_PAGE, FIND_DEEP, FIND_MIN, findWords, findMarks, findSnippet } from './chat-find';
+
+export var FIND_AROUND = 40; // lines shown before and after the one that was found
+var NEAR_LOOKED = 50;        // the closest ones the database names; the ones that really are close are kept
+
+function lineNo(v) { var n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; }
+async function ask(q) { try { var r = await q; return r || { error: { message: 'no answer' } }; } catch (e) { return { error: e || { message: 'failed' } }; } }
+function moment(v) { var t = typeof v === 'string' && v ? Date.parse(v) : NaN; return isFinite(t) ? new Date(t).toISOString() : null; }
+function same(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+
+function hitOf(r, words, near) {
+  if (r.kind === 'chat') { return { kind: 'chat', chat: String(r.chat_id), at: r.at, people: r.people || [], subject: r.subject || '' }; }
+  var out = { kind: r.kind, id: String(r.id), at: r.at, from: r.from_id || null, subject: r.subject || '', text: findSnippet(r.body, words, near) };
+  if (r.kind === 'team') { out.to = r.to_id || null; } else { out.chat = String(r.chat_id); out.people = r.people || []; }
+  return out;
+}
+
+// q = { text, person, from, to, skip }. Answers { ok, words, near, chats, agreements, messages, total, more }: total = how many messages
+// there are altogether; near = nothing has exactly these words, these come closest. Without words, a person or a date: idle.
+export async function findMessages(db, me, q) {
+  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var x = q || {};
+  var words = findWords(typeof x.text === 'string' ? x.text : '');
+  if (words.join('').length < FIND_MIN) { words = []; }
+  var person = isChatId(x.person) ? String(x.person).toLowerCase() : null;
+  var from = moment(x.from); var to = moment(x.to);
+  var none = { ok: true, words: words, near: false, chats: [], agreements: [], messages: [], total: 0, more: false };
+  if (!me || (!words.length && !person && !from && !to)) { return Object.assign(none, { idle: true }); }
+  var skip = Math.min(lineNo(x.skip), FIND_DEEP);
+  var run = function (near) { return ask(db.rpc('hub_find_messages', { p_me: me, p_words: words, p_near: near, p_person: person, p_from: from, p_to: to, p_skip: skip, p_take: near ? NEAR_LOOKED : FIND_PAGE })); };
+  var r = await run(false);
+  if (r.error || !Array.isArray(r.data)) { return { ok: false, why: 'read' }; }
+  var rows = r.data; var near = false;
+  if (!rows.length && !skip && words.some(function (w) { return w.length >= 4 && !/[0-9]/.test(w); })) {
+    var n = await run(true);
+    var u = n.error ? n : await ask(db.from('users').select('id, name, name_ar').limit(1000));
+    if (!n.error && Array.isArray(n.data) && !u.error) { near = true; rows = n.data.filter(function (h) { return closeEnough(h, words, u.data || [], me); }); }
+  }
+  var of = function (kind) { return rows.filter(function (h) { return h && h.kind === kind; }); };
+  var found = rows.filter(function (h) { return h && (h.kind === 'line' || h.kind === 'team'); });
+  var total = near ? Math.min(found.length, FIND_PAGE) : found.length ? Number(found[0].total) || found.length : 0;
+  var hit = function (h) { return hitOf(h, words, near); };
+  return { ok: true, words: words, near: near && rows.length > 0, chats: of('chat').map(hit), agreements: of('agreement').map(hit),
+    messages: found.slice(0, FIND_PAGE).map(hit), total: total, more: !near && skip + found.length < total && skip + FIND_PAGE <= FIND_DEEP };
+}
+// the database is generous with "nearly": every word has to be really close to one in the text, the subject or a name
+function closeEnough(h, words, users, me) {
+  var who = (h.people || []).concat([h.from_id, h.to_id]);
+  var names = users.filter(function (u) { return u && !same(u.id, me) && who.some(function (p) { return same(p, u.id); }); }).map(function (u) { return String(u.name || '') + ' ' + String(u.name_ar || ''); });
+  var all = [h.subject || '', h.body || ''].concat(names).join(' \n ');
+  return words.every(function (w) { return findMarks(all, [w], true).length > 0; });
+}
+
+// The conversation around one message that was found (x.line), or the lines before (x.before) or after (x.after) what shows. Only a
+// conversation this person is in. It is only looked at: nothing counts as read, nobody sees "opened".
+// Answers { ok, why, chat, lines, older, newer }.
+export async function linesAround(db, me, chatId, x) {
+  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var found = await myChat(db, me, chatId);
+  if (found.error) { return { ok: false, why: 'read' }; }
+  if (!found.chat) { return { ok: false, why: 'not_yours' }; }
+  var id = found.chat.id; var at = lineNo(x && x.line); var before = lineNo(x && x.before); var after = lineNo(x && x.after);
+  if (!at && !before && !after) { return { ok: false, why: 'bad' }; }
+  var read = function () { return db.from(CHAT_LINES).select(CHAT_LINE_COLS_MORE).eq('chat_id', id); };
+  var none = Promise.resolve({ data: [] });
+  var got = await Promise.all([
+    at ? ask(read().lte('id', at).order('id', { ascending: false }).limit(FIND_AROUND + 1)) : before ? ask(read().lt('id', before).order('id', { ascending: false }).limit(FIND_AROUND + 1)) : none,
+    at ? ask(read().gt('id', at).order('id', { ascending: true }).limit(FIND_AROUND + 1)) : after ? ask(read().gt('id', after).order('id', { ascending: true }).limit(FIND_AROUND + 1)) : none,
+  ]);
+  if (got[0].error || got[1].error) { return { ok: false, why: 'read' }; }
+  var old = got[0].data || []; var next = got[1].data || [];
+  if (at && (!old[0] || lineNo(old[0].id) !== at)) { return { ok: false, why: 'not_yours' }; }
+  return { ok: true, chat: found.chat, lines: old.slice(0, FIND_AROUND).reverse().concat(next.slice(0, FIND_AROUND)), older: old.length > FIND_AROUND, newer: next.length > FIND_AROUND };
+}
+
+// One team message that was found, to read it in full. The same rule as the search: sent to me, by me, or to everybody since I joined.
+export async function teamMessage(db, me, id) {
+  if (!me || !isChatId(id)) { return { ok: false, why: 'not_yours' }; }
+  var got = await Promise.all([
+    ask(db.from('announcements').select('id, title, body, posted_by, target_user, active, created_at').eq('id', String(id).toLowerCase()).limit(1)),
+    ask(db.from('users').select('id, created_at').eq('id', me).limit(1)),
+  ]);
+  if (got[0].error || got[1].error) { return { ok: false, why: 'read' }; }
+  var a = (got[0].data || [])[0]; var mine = (got[1].data || [])[0];
+  var toAll = a && !a.target_user && mine && mine.created_at && Date.parse(a.created_at) >= Date.parse(mine.created_at);
+  if (!a || !(same(a.target_user, me) || same(a.posted_by, me) || toAll)) { return { ok: false, why: 'not_yours' }; }
+  return { ok: true, message: { id: String(a.id), title: String(a.title || ''), text: String(a.body || ''), from: a.posted_by || null, to: a.target_user || null, at: a.created_at || null, off: a.active === false } };
+}

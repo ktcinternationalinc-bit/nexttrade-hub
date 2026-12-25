@@ -1,0 +1,45 @@
+'use client';
+// The look of Messages in one place (moved out of HubChats.jsx in v55.83-AKF, unchanged): true black, square corners, one gold accent,
+// solid status blocks with black letters. Every colour is set inline, so no other style of the Hub changes it.
+import React from 'react';
+
+export var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
+  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff', mine: '#1c2530', theirs: '#11161d', goldDark: '#2b2203' };
+export var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
+export var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
+export var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: 'uppercase' };
+export var TONE = { red: C.red, blue: C.blue, amber: C.amber, green: C.green, grey: C.mute };
+
+export function Block({ color, children, mark, blink }) {
+  return <span data-hub-chats={mark || 'block'} data-hub-blink={blink ? 'block' : undefined} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' })}>{children}</span>;
+}
+export function Btn({ mark, onClick, disabled, gold, red, green, children, ar, flex }) {
+  var bg = gold ? C.gold : red ? C.red : green ? C.green : '#000000';
+  var solid = gold || red || green;
+  return (
+    <button type="button" data-hub-chats={mark} disabled={!!disabled} onClick={onClick}
+      style={{ flex: flex || '0 0 auto', background: bg, color: solid ? '#000000' : C.text, border: solid ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '8px 12px', minHeight: 44, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+      <span style={{ display: 'block', font: '700 12.5px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{children}</span>
+      {ar ? <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, marginTop: 1 }}>{ar}</span> : null}
+    </button>
+  );
+}
+// a small button beside a title
+export function MiniBtn({ mark, onClick, disabled, gold, children }) {
+  return (
+    <button type="button" data-hub-chats={mark} disabled={!!disabled} onClick={onClick}
+      style={{ flex: '0 0 auto', background: '#000000', color: gold ? C.gold : C.text, border: '1px solid ' + (gold ? C.gold : C.sub), borderRadius: 2, padding: '6px 10px', minHeight: 36, font: '700 12.5px ' + SANS, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1, whiteSpace: 'nowrap' }}>{children}</button>
+  );
+}
+// red words when something did not work
+export function Wrong({ children, mark }) { return children ? <div data-hub-chats={mark || 'error'} role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{children}</div> : null; }
+export function Label({ children, ar, note }) { return <div style={Object.assign({}, LBL, { color: C.gold, margin: '0 0 6px' })}>{children}{ar ? <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, margin: '0 6px' }}>{ar}</span> : null}{note ? <span style={{ color: C.sub }}> · {note}</span> : null}</div>; }
+export var FIELD = { width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 12px', font: '400 16px/1.45 ' + SANS };
+
+// names as a person says them: "you", "you and Lee", "Dana, Lee and Kim". me comes first, as "you".
+export function peopleWords(ids, me, nameOf) {
+  var mine = String(me || '').toLowerCase(); var out = [];
+  (ids || []).forEach(function (id) { var v = String(id || '').toLowerCase(); if (v && v !== mine) { out.push(nameOf(v) || 'Someone'); } });
+  if ((ids || []).some(function (id) { return String(id || '').toLowerCase() === mine; })) { out.unshift('you'); }
+  return out.length > 1 ? out.slice(0, -1).join(', ') + ' and ' + out[out.length - 1] : out[0] || '';
+}

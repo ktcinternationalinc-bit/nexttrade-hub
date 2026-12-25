@@ -55,7 +55,7 @@ export function chatItem(chat, members, lines, cut) {
   else if (read.length) { status = st(read.length + ' of ' + readers.length + ' opened', 'amber'); }
   else { status = st('Not opened', 'red', last ? last.at : chat.last_line_at); }
   return { key: 'chat:' + chat.id, kind: 'chat', ms: ms(chat.last_line_at), at: chat.last_line_at, from: chat.started_by || null, to: others, people: people,
-    title: '', detail: { lines: texts.length, more: !!cut, about: !!chat.about_message }, status: status, waiting: !chat.closed_at && (!answered || read.length < readers.length) };
+    title: String(chat.subject || '').substring(0, 80), detail: { lines: texts.length, more: !!cut, about: !!chat.about_message }, status: status, waiting: !chat.closed_at && (!answered || read.length < readers.length) };
 }
 
 // who a team message went to: the one person, or everybody who was on the team then (and anyone who acknowledged it), never its sender

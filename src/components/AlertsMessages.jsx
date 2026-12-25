@@ -97,7 +97,7 @@ function toWords(item, nameOf) {
 // the two lines of a message in the list: { top, under }
 export function messageWords(item, nameOf) {
   var d = item.detail || {};
-  if (item.kind === 'chat') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Conversation · ' + d.lines + (d.more ? '+' : '') + (d.lines === 1 ? ' line' : ' lines') + (d.about ? ' · about a team message' : '') }; }
+  if (item.kind === 'chat') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Conversation · ' + (item.title ? '“' + item.title + '” · ' : '') + d.lines + (d.more ? '+' : '') + (d.lines === 1 ? ' line' : ' lines') + (d.about ? ' · about a team message' : '') }; }
   if (item.kind === 'team') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Team message · “' + item.title + '”' + (d.off ? ' · taken down' : '') }; }
   if (item.kind === 'ask') { return { top: nameOf(item.from) + ' → ' + toWords(item, nameOf), under: 'Ask Max · draft invoice ' + (d.invoice || '(number not known)') }; }
   var to = toWords(item, nameOf);
@@ -130,12 +130,12 @@ export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy }
     <div data-am="one" data-key={one.key}>
       <div dir="auto" style={{ font: '700 16px/1.35 ' + SANS, color: C.text }}>{top}</div>
       <div dir="auto" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginBottom: 10 }}>{under}</div>
-      {one.title && one.kind === 'team' ? <div dir="auto" data-am="one-title" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, marginBottom: 6, overflowWrap: 'anywhere' }}>{one.title}</div> : null}
+      {one.title && (one.kind === 'team' || one.kind === 'chat') ? <div dir="auto" data-am="one-title" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, marginBottom: 6, overflowWrap: 'anywhere' }}>{one.title}</div> : null}
       {one.about ? <div data-am="one-about" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 10px', marginBottom: 10 }}><div style={Object.assign({}, LBL, { color: C.gold })}>It answers this message from {nameOf(one.about.by)}</div><div dir="auto" style={{ font: '700 14px/1.4 ' + SANS, color: C.text, marginTop: 4, overflowWrap: 'anywhere' }}>{one.about.title}</div><div dir="auto" style={{ font: '400 13.5px/1.5 ' + SANS, color: C.body, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{one.about.text}</div></div> : null}
       {one.more ? <div style={{ marginBottom: 8 }}><Btn small mark="earlier" disabled={busy} onClick={onEarlier}>Show earlier lines</Btn></div> : null}
       <div data-am="one-lines" style={{ maxHeight: 420, overflowY: 'auto' }}>
         {(one.lines || []).map(function (l) {
-          if (l.kind !== 'text') { return <div key={l.id} data-am="one-mark" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>{nameOf(l.by)} {l.kind === 'closed' ? 'closed the conversation' : 'opened it again'} · {fmtWhen(l.at)}</div>; }
+          if (l.kind !== 'text') { return <div key={l.id} data-am="one-mark" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>{nameOf(l.by)} {l.kind === 'closed' ? 'closed the conversation' : l.kind === 'reopened' ? 'opened it again' : l.kind === 'subject' ? 'set the subject' + (l.text ? ': ' + l.text : '') : l.kind === 'agreed' ? 'answered an agreement' : l.kind === 'withdrawn' ? 'took an agreement back' : 'changed something here'} · {fmtWhen(l.at)}</div>; }
           return (
             <div key={l.id} data-am="one-line" style={{ background: C.panel2, border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 11px', marginBottom: 8 }}>
               <div style={{ font: '700 13px/1.4 ' + SANS, color: C.text }}>{l.by ? nameOf(l.by) : 'The Hub'} <span style={{ fontWeight: 400, color: C.sub }}>{fmtWhen(l.at)}</span></div>

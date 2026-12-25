@@ -13,6 +13,7 @@ import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_MEMBER_COLS, CHAT
 import { ringPeople } from './phone-alerts-server';
 import { cleanKey, CHAT_COUNTED, CHAT_COUNT_MAX, CHAT_ACKED, CHAT_OPENED, CHAT_BOXES, lineStart, inTalk, chatMarks, lineFates, rowFate } from './chats';
 import { isActiveUser } from './active-users';
+import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from './chats';
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
@@ -29,6 +30,31 @@ export function tablesMissing(error) {
   return c === '42P01' || c === 'PGRST205' || /does not exist|could not find the table|schema cache/i.test(m);
 }
 function twice(error) { return !!error && String(error.code || '') === '23505'; }
+
+// ---- v55.83-AKF — was the script for search, subject and agreements run? The database is asked once; a "no" is asked again after a
+// minute. Until it was run, everything here works as before, with the old columns only.
+var MORE_AGAIN_MS = 60000;
+var more = { yes: false, at: 0 };
+export function forgetMore() { more = { yes: false, at: 0 }; } // for the tests
+export async function hasMore(db) {
+  if (!db || typeof db.rpc !== 'function') { return false; }
+  if (more.yes) { return true; }
+  if (more.at && Date.now() - more.at < MORE_AGAIN_MS) { return false; }
+  var r = await ask(db.rpc('hub_messages_version'));
+  more = { yes: !r.error && Number(r.data) >= 1, at: Date.now() };
+  return more.yes;
+}
+async function chatCols(db) { return (await hasMore(db)) ? CHAT_COLS_MORE : CHAT_COLS; }
+async function lineCols(db) { return (await hasMore(db)) ? CHAT_LINE_COLS_MORE : CHAT_LINE_COLS; }
+// The open conversation of exactly these people, about this team message (whatever its subject is now), or about none and with this subject (or none).
+async function openTwin(db, peopleKeyIs, aboutId, subject) {
+  var full = await hasMore(db);
+  var q = db.from(CHAT_TABLE).select(full ? CHAT_COLS_MORE : CHAT_COLS).eq('people_key', peopleKeyIs).is('closed_at', null);
+  q = aboutId ? q.eq('about_message', aboutId) : q.is('about_message', null);
+  var r = await ask(q.limit(full ? 500 : 1));
+  if (r.error) { return { error: r.error, chat: null }; }
+  return { error: null, chat: (r.data || []).filter(function (c) { return c && (!full || !!aboutId || sameSubject(c.subject, subject)); })[0] || null };
+}
 
 // The fingerprint of a group of people: the same people always give the same one (the database allows one open conversation per
 // fingerprint). people = their ids, sorted (peopleSorted).
@@ -96,13 +122,13 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs) {
   });
   if (!open.length) { return { boxes: [], waiting: 0, news: news }; }
   open.sort(function (a, b) { return b - a; });
-  var r = await ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', open.slice(0, CHAT_BOXES)).order('id', { ascending: false }).limit(CHAT_BOXES));
+  var r = await ask(db.from(CHAT_LINES).select(await lineCols(db)).in('id', open.slice(0, CHAT_BOXES)).order('id', { ascending: false }).limit(CHAT_BOXES));
   if (r.error) { return null; }
   var by = {};
   chats.forEach(function (c) { by[String(c.id)] = c; });
   return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
-    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]) };
+    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), subject: String(by[String(l.chat_id)].subject || ''), agreement: l.agreement_id || null };
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -151,9 +177,9 @@ async function membersOf(db, chat) {
   return rows;
 }
 // One conversation, only when this person is in it. Answers the conversation or null (not there, or not theirs: the same answer).
-async function myChat(db, me, chatId) {
+export async function myChat(db, me, chatId) {
   if (!me || !isChatId(chatId)) { return { chat: null, error: null }; }
-  var c = await ask(db.from(CHAT_TABLE).select(CHAT_COLS).eq('id', String(chatId).toLowerCase()).limit(1));
+  var c = await ask(db.from(CHAT_TABLE).select(await chatCols(db)).eq('id', String(chatId).toLowerCase()).limit(1));
   if (c.error) { return { chat: null, error: c.error }; }
   var chat = (c.data || [])[0] || null;
   return { chat: chat && isMember(chat, me) ? chat : null, error: null };
@@ -165,9 +191,10 @@ async function myChat(db, me, chatId) {
 // Answers { ok, ready, list, boxes, waiting }; boxes null = could not be read this time.
 export async function myChats(db, me, fates, nowMs) {
   if (!me) { return { ok: false, ready: true, list: [] }; }
+  var cols = await chatCols(db); var lcols = await lineCols(db);
   var both = await Promise.all([
-    ask(db.from(CHAT_TABLE).select(CHAT_COLS).contains('people', [me]).is('closed_at', null).order('last_line_at', { ascending: false }).limit(CHAT_OPEN_SHOWN)),
-    ask(db.from(CHAT_TABLE).select(CHAT_COLS).contains('people', [me]).not('closed_at', 'is', null).order('closed_at', { ascending: false }).limit(CHAT_CLOSED_SHOWN)),
+    ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).is('closed_at', null).order('last_line_at', { ascending: false }).limit(CHAT_OPEN_SHOWN)),
+    ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).not('closed_at', 'is', null).order('closed_at', { ascending: false }).limit(CHAT_CLOSED_SHOWN)),
   ]);
   if (both[0].error || both[1].error) {
     var err = both[0].error || both[1].error;
@@ -181,10 +208,10 @@ export async function myChats(db, me, fates, nowMs) {
   var named = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
   var asks = [
     ask(db.from(CHAT_MEMBERS).select('chat_id, person_id, read_line_id, read_at').eq('person_id', me).in('chat_id', ids).limit(200)),
-    named.length ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).in('id', named).limit(200)) : { data: [] },
+    named.length ? ask(db.from(CHAT_LINES).select(lcols).in('id', named).limit(200)) : { data: [] },
   ];
   for (var g = 0; g < chats.length; g += ASKED_TOGETHER) {
-    asks.push(ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('kind', 'text').or(chats.slice(g, g + ASKED_TOGETHER).map(function (c) {
+    asks.push(ask(db.from(CHAT_LINES).select(lcols).eq('kind', 'text').or(chats.slice(g, g + ASKED_TOGETHER).map(function (c) {
       return 'and(chat_id.eq.' + c.id + ',id.gt.' + lineNo(c.last_line_id) + ')';
     }).join(',')).order('id', { ascending: false }).limit(200)));
   }
@@ -227,7 +254,7 @@ export async function openChat(db, me, chatId, before) {
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
-  var q = db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id);
+  var q = db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id);
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED])]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
@@ -253,9 +280,10 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   var from = lineNo(after);
+  var lcols = await lineCols(db);
   var tail = from > 0
-    ? ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).gt('id', from).order('id', { ascending: true }).limit(CHAT_PAGE))
-    : ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).order('id', { ascending: false }).limit(CHAT_TAIL));
+    ? ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).gt('id', from).order('id', { ascending: true }).limit(CHAT_PAGE))
+    : ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).order('id', { ascending: false }).limit(CHAT_TAIL));
   var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
@@ -395,13 +423,8 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
       // the same people have another open conversation: the line belongs there
       var k = await ask(db.from(CHAT_TABLE).select('people_key, about_message').eq('id', chat.id).limit(1));
       var mineKey = !k.error && (k.data || [])[0];
-      var other = null;
-      if (mineKey) {
-        var oq = db.from(CHAT_TABLE).select('id').eq('people_key', mineKey.people_key).is('closed_at', null);
-        oq = mineKey.about_message ? oq.eq('about_message', mineKey.about_message) : oq.is('about_message', null);
-        var o = await ask(oq.limit(1));
-        other = !o.error && (o.data || [])[0] ? (o.data || [])[0].id : null;
-      }
+      var o = mineKey ? await openTwin(db, mineKey.people_key, mineKey.about_message, chat.subject) : null;
+      var other = o && o.chat ? o.chat.id : null;
       return { ok: false, why: 'other_open', other: other };
     }
     if ((ro.data || []).length) {
@@ -441,7 +464,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
 }
 
 // Start a conversation with these people and write its first line. When the same people already have an open one, the line goes
-// there instead (one open conversation per group). about = the id of the team message it answers, or nothing.
+// there instead (one open conversation per group, and v55.83-AKF per subject: f.subject). about = the id of the team message it answers, or nothing.
 // Answers { ok, why, id, line, existed, rang }.
 export async function startChat(db, me, others, text, about, env, nowMs, f) {
   var body = cleanLine(text);
@@ -458,21 +481,21 @@ export async function startChat(db, me, others, text, about, env, nowMs, f) {
   var people = peopleSorted(ids, me);
   var key = peopleKey(people);
   var aboutId = about === undefined || about === null || String(about) === '' ? null : String(about).substring(0, 80);
-  var find = function () {
-    var q = db.from(CHAT_TABLE).select(CHAT_COLS).eq('people_key', key).is('closed_at', null);
-    q = aboutId ? q.eq('about_message', aboutId) : q.is('about_message', null);
-    return ask(q.limit(1));
-  };
+  var subject = cleanSubject(f && f.subject);
+  if (subject && !(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var find = function () { return openTwin(db, key, aboutId, subject); };
   var have = await find();
   if (have.error) { return { ok: false, why: tablesMissing(have.error) ? 'not_ready' : 'read' }; }
-  var chat = (have.data || [])[0] || null;
+  var chat = have.chat;
   var existed = !!chat;
   if (!chat) {
-    var made = await ask(db.from(CHAT_TABLE).insert({ started_by: me, people: people, people_key: key, about_message: aboutId }).select(CHAT_COLS));
+    var row = { started_by: me, people: people, people_key: key, about_message: aboutId };
+    if (subject) { row.subject = subject; }
+    var made = await ask(db.from(CHAT_TABLE).insert(row).select(await chatCols(db)));
     if (made.error && twice(made.error)) {
       // somebody (or a second press) started the same conversation in the same moment: use that one
       var again = await find();
-      chat = !again.error && (again.data || [])[0] ? (again.data || [])[0] : null;
+      chat = again.chat;
       existed = !!chat;
       if (!chat) { return { ok: false, why: 'write' }; }
     } else if (made.error || !(made.data || [])[0]) {
@@ -493,12 +516,12 @@ export async function replyToMessage(db, me, messageId, text, env, nowMs, key) {
   var mid = messageId === undefined || messageId === null ? '' : String(messageId).substring(0, 80);
   if (!me || !mid) { return { ok: false, why: 'bad' }; }
   if (!cleanLine(text)) { return { ok: false, why: 'empty' }; }
-  var a = await ask(db.from('announcements').select('id, posted_by, target_user, active').eq('id', /^[0-9]+$/.test(mid) ? Number(mid) : mid).limit(1));
+  var a = await ask(db.from('announcements').select('id, title, posted_by, target_user, active').eq('id', /^[0-9]+$/.test(mid) ? Number(mid) : mid).limit(1));
   if (a.error) { return { ok: false, why: 'read' }; }
   var no = replyRefused((a.data || [])[0], me);
   if (no) { return { ok: false, why: no }; }
   var msg = (a.data || [])[0];
-  return startChat(db, me, [msg.posted_by], text, String(msg.id), env, nowMs, { reply: true, key: key });
+  return startChat(db, me, [msg.posted_by], text, String(msg.id), env, nowMs, { reply: true, key: key, subject: (await hasMore(db)) ? cleanSubject(String(msg.title || '')) : '' }); // v55.83-AKF: its subject is the title of that message
 }
 
 // "It is no longer on my screen" (the person closed it, left the Hub, or walked away): the next line rings their phone again.
@@ -543,4 +566,28 @@ export async function closeChat(db, me, chatId, nowMs) {
   if (!(u.data || []).length) { return { ok: true, already: true }; }
   await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'closed', body: '' }));
   return { ok: true, already: false };
+}
+
+// v55.83-AKF — give a conversation I am in a subject, or change it. Anyone in it may. The conversation keeps a small line that says who
+// and when ("Dana set the subject: ..."); nobody's phone rings for it and nothing counts as new. Two open conversations of the same
+// people never have the same subject: then nothing is changed and the answer names the other one. Answers { ok, why, subject, other }.
+export async function nameChat(db, me, chatId, subject) {
+  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var words = cleanSubject(subject);
+  if (!words) { return { ok: false, why: 'no_subject' }; }
+  var found = await myChat(db, me, chatId);
+  if (found.error) { return { ok: false, why: 'read' }; }
+  var chat = found.chat;
+  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (String(chat.subject || '') === words) { return { ok: true, subject: words, already: true }; }
+  var u = await ask(db.from(CHAT_TABLE).update({ subject: words }).eq('id', chat.id).select('id, people_key'));
+  if (u.error) {
+    if (!twice(u.error)) { return { ok: false, why: 'write' }; }
+    var k = await ask(db.from(CHAT_TABLE).select('people_key').eq('id', chat.id).limit(1));
+    var twin = !k.error && (k.data || [])[0] ? await openTwin(db, (k.data || [])[0].people_key, chat.about_message, words) : null;
+    return { ok: false, why: 'same_subject', other: twin && twin.chat ? twin.chat.id : null };
+  }
+  if (!(u.data || []).length) { return { ok: false, why: 'write' }; }
+  await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'subject', body: words }));
+  return { ok: true, subject: words };
 }

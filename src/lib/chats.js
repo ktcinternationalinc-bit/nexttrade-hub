@@ -9,8 +9,12 @@ export var CHAT_TABLE = 'hub_chats';
 export var CHAT_MEMBERS = 'hub_chat_members';
 export var CHAT_LINES = 'hub_chat_lines';
 export var CHAT_COLS = 'id, started_by, started_at, about_message, people, closed_at, closed_by, last_line_id, last_line_at';
+export var CHAT_COLS_MORE = CHAT_COLS + ', subject';                // v55.83-AKF: once its database script was run
 export var CHAT_MEMBER_COLS = 'chat_id, person_id, read_line_id, read_at, seen_at, rang_line_id, rang_ok, rang_at';
 export var CHAT_LINE_COLS = 'id, chat_id, person_id, kind, body, at';
+
+export var CHAT_LINE_COLS_MORE = CHAT_LINE_COLS + ', agreement_id'; // v55.83-AKF
+export var CHAT_SUBJECT_MAX = 80;                // letters in the subject of a conversation
 
 export var CHAT_MAX_OTHERS = 30;                 // a conversation has the starter and at most this many others
 export var CHAT_LINE_MAX = 2000;                 // letters in one written line
@@ -51,6 +55,15 @@ export function cleanLine(text) {
   s = s.replace(/^\s+|\s+$/g, '');
   return s.length > CHAT_LINE_MAX ? s.substring(0, CHAT_LINE_MAX) : s;
 }
+
+// v55.83-AKF — the subject of a conversation (Max 25 Dec 2026: "Maybe we should have a subject line"): one line, no control
+// characters, at most 80 letters. '' = no subject.
+export function cleanSubject(text, max) {
+  if (typeof text !== 'string') { return ''; }
+  return Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim()).slice(0, Number(max) || CHAT_SUBJECT_MAX).join('').trim();
+}
+// the same subject, whatever its capitals (the database allows one open conversation of the same people per subject)
+export function sameSubject(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
 
 // One send has one key, made on the screen. Sending the same thing again after a lost answer carries the same key, and the Hub
 // then answers with the line it already saved instead of saving it twice. '' = no usable key.
@@ -207,7 +220,7 @@ export function chatRows(chats, mine, lastLines, fresh, me) {
   // a conversation with no written line (its first line could not be saved) is not listed: it shows once a line is in it
   var rows = (chats || []).filter(function (c) { return c && c.id && isMember(c, me) && lineNo(c.last_line_id) > 0; }).map(function (c) {
     var k = String(c.id); var l = last[k] || null;
-    return { id: k, open: !c.closed_at, people: (c.people || []).slice(), about: !!c.about_message, started_by: c.started_by || null,
+    return { id: k, open: !c.closed_at, people: (c.people || []).slice(), about: !!c.about_message, subject: String(c.subject || ''), started_by: c.started_by || null,
       closed_at: c.closed_at || null, closed_by: c.closed_by || null, last_line_at: c.last_line_at || c.started_at || null,
       last: l ? { person_id: l.person_id, kind: l.kind, text: String(l.body || '').replace(/\s+/g, ' ').substring(0, 120), at: l.at } : null,
       fresh: Math.max(0, Number((fresh || {})[k]) || 0),
