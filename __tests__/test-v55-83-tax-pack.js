@@ -273,21 +273,33 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     tables.users = [{ id: 'p1', role: 'admin' }]; r = await call({ report: 'scope' });
     check('route: scope → staff (not an accountant) with Tax pack: view and no payroll switch → payroll off', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === false, r);
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
+    // The default cash report reads posted bank lines. The accrual report reads the ledger totals.
+    var savedBank = tables.bank_transactions, savedCategories = tables.expense_categories;
+    tables.expense_categories = [{key:'salary', label:'Payroll – Salary', kind:'expense', active:true}];
+    tables.bank_transactions = [{id:'salary-1', posted_date:'2025-05-12', date:'2025-05-12', direction:'out', amount_abs:90, classification:'salary', pending:false}];
+    var cashQuery = { company:'ktc', report:'profit_loss', from:'2025-01-01', to:'2025-12-31' };
+    r = await call(cashQuery);
+    check('cash: payroll line blocks unauthorized staff before returning totals', r.status === 403 && /payroll/i.test(r.j.error) && !r.j.data, r);
+    tables.users = [{ id:'p1', role:'accountant' }];
+    r = await call(cashQuery);
+    check('cash: accountant sees exactly one bank payroll payment', r.status === 200 && r.j.basis_key === 'cash' && r.j.data.expense_minor === 9000, r);
+    tables.bank_transactions = savedBank; tables.expense_categories = savedCategories;
+    tables.users = [{ id:'p1', role:'admin' }];
     var payrollWave = wave.concat([{ account_name: 'Payroll – Salary', account_group: 'Expense', account_type: 'Payroll Expense', debit_minor: 9000, credit_minor: 0 }]);
     var saveWave = wave; wave = payrollWave;
-    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31', basis: 'accrual' });
     check('route: staff with Tax pack: view but not payroll → a report holding payroll is refused', r.status === 403 && /payroll/i.test(r.j.error), r);
-    tables.users = [{ id: 'p1', role: 'accountant' }]; r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    tables.users = [{ id: 'p1', role: 'accountant' }]; r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31', basis: 'accrual' });
     check('route: the accountant with no payroll switch still sees the report holding payroll (accountants always)', r.status === 200 && !!r.j.data, r);
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.payroll', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
-    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31', basis: 'accrual' });
     check('route: accountant with View + Payroll + KTC → 200, and the answer lists the companies open to them', r.status === 200 && r.j.ok && r.j.data.expense_minor === 39000 && r.j.companies.join() === 'ktc', r);
     wave = saveWave;
     r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
     check('route: a KTC-authorized accountant sees the eligible archive masks from the register', r.status === 200 && r.j.data.archive_reconciliations.length === 3, r);
     for (var basis of ['cash', 'accrual']) {
       r = await call({ company: 'ktc', report: 'profit_loss', from: '2026-10-01', to: '2026-11-30', basis: basis });
-      check('KTC cutover identifies the ' + basis + ' source basis', r.status === 200 && r.j.basis_key === basis && r.j.segments[0].to === '2026-10-31' && r.j.segments[1].from === '2026-11-01' && r.j.segments[0].evidence.includes(basis === 'cash' ? 'Cash profit adjusts' : 'Accrual profit uses'), r.j.segments);
+      check('KTC cutover identifies the ' + basis + ' source basis', r.status === 200 && r.j.basis_key === basis && r.j.segments[0].to === '2026-10-31' && r.j.segments[1].from === '2026-11-01' && r.j.segments[0].evidence.includes(basis === 'cash' ? 'KTC posted bank and card transactions with saved history' : 'Accrual profit uses'), r.j.segments);
     }
 
     who = { isVerifiedSuperAdmin: true }; calls = [];
