@@ -3,6 +3,7 @@
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
+import { livePaidCents, withLivePaid } from './invoice-paid-live';
 import { PAYROLL_RE, RTM_KNOWN_MASKS, KTC_OWN_MASKS } from './tax-pack-reports';
 import { rtmProviderPays, endingsOfAccountNames, RTM_PROVIDER_PAYS_UNTIL } from './rtm-provider-pays'; // v55.83-AHP
 import { applyVendorWirePaymentDates } from './vendor-wire-payment-dates'; // KTC Internal view: RTM's proof-of-payment dates, as Period Stats applies them
@@ -267,11 +268,20 @@ export async function hubBills(db, asOf) {
 // KTC invoice numbers the Hub has as fully paid (for "paid in the Hub, open in Wave")
 export async function hubPaidInvoiceNumbers(db) {
   var out = {};
+  // the stored status of an invoice can be behind (a payment matched only in the Hub): the live payments decide
+  var pays = [];
+  for (var pp = 0; pp < 20; pp++) {
+    var pq = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, voided, sync_status').order('id').range(pp * PAGE, pp * PAGE + PAGE - 1);
+    if (pq.error) { return { error: pq.error }; }
+    pays = pays.concat(pq.data || []);
+    if (!pq.data || pq.data.length < PAGE) { break; }
+  }
+  var paidBy = livePaidCents(pays);
   for (var pg = 0; pg < 20; pg++) {
-    var r = await db.from('accounting_invoices').select('invoice_number, payment_status, balance_due').eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').eq('payment_status', 'paid')
-      .order('invoice_number').range(pg * PAGE, pg * PAGE + PAGE - 1);
+    var r = await db.from('accounting_invoices').select('id, invoice_number, payment_status, total_amount, wave_imported_paid').eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active')
+      .order('invoice_number').order('id').range(pg * PAGE, pg * PAGE + PAGE - 1);
     if (r.error) { return { error: r.error }; }
-    (r.data || []).forEach(function (x) { if (x.invoice_number) { out[String(x.invoice_number).trim()] = true; } });
+    withLivePaid(r.data, paidBy).forEach(function (x) { if (x.invoice_number && (x.payment_status === 'paid' || (x.amount_paid > 0 && x.balance_due === 0))) { out[String(x.invoice_number).trim()] = true; } });
     if (!r.data || r.data.length < PAGE) { break; }
   }
   return { numbers: out };

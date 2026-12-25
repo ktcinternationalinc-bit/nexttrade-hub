@@ -9,6 +9,7 @@ import { loadUserPermissions } from '../../../../lib/server-permissions';
 import { fetchAllRows } from '../../../../lib/profitability-load-server';
 import { WATCH_BUILD, flaggedBillRows, watchFindings } from '../../../../lib/super-admin-watch';
 import { latestDecisions } from '../../../../lib/myday-super';
+import { livePaidCents, withLivePaid } from '../../../../lib/invoice-paid-live'; // paid = the live payments, never the stored figure
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -45,7 +46,9 @@ export async function POST(req) {
     var payments = await all(function () { return db.from('vendor_bill_payments').select('bill_id, amount, paid_date, voided').order('id'); });
     var audits = await all(function () { return db.from('hub_audit_log').select('action, entity_id, actor_id, details, created_at').eq('action', 'bill_price_resolution_cleared').order('created_at'); });
     var users = await all(function () { return db.from('users').select('id, name, email').order('id'); });
-    var invoices = await all(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, amount_paid, terms, notes, record_status, is_historical, release_number').order('id'); });
+    var invoices = await all(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, wave_imported_paid, terms, notes, record_status, is_historical, release_number').order('id'); });
+    var invPays = await all(function () { return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, voided, sync_status').order('id'); });
+    invoices = withLivePaid(invoices, livePaidCents(invPays));
     var items = await all(function () { return db.from('accounting_invoice_items').select('invoice_id, description, quantity, unit_price, line_total, wave_product_name').order('id'); });
     var customers = await all(function () { return db.from('accounting_customers').select('id, company_name, contact_name').order('id'); });
     var egypt = await all(function () { return db.from('invoices').select('id, order_number, customer_id, customer_name, customer_name_en, invoice_date, total_amount, total_collected, amount_paid').order('id'); });

@@ -13,6 +13,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { privateScope } from '../../../../lib/private-accounts-server';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { todayET } from '../../../../lib/et-time';
+import { livePaidCents, withLivePaid } from '../../../../lib/invoice-paid-live'; // paid = the live payments, never the stored figure
 import { occupiedLines } from '../../../../lib/bank-line-exclusive'; // v55.83-YF — one bank line, one use
 
 var API_BUILD_MARKER = 'v55.83-YF-cash-on-hand';
@@ -81,9 +82,13 @@ export async function POST(req) {
 
     if (action === 'open_invoices') {
       var q = String(body.q || '').trim().toLowerCase();
-      var oi = await db.from('accounting_invoices').select('id, invoice_number, invoice_date, total_amount, balance_due, payment_status, accounting_customer_id, currency, record_status')
+      var oi = await db.from('accounting_invoices').select('id, invoice_number, invoice_date, total_amount, wave_imported_paid, payment_status, accounting_customer_id, currency, record_status')
         .eq('wave_business_id', US_WAVE_BUSINESS_ID).neq('payment_status', 'paid').order('invoice_date', { ascending: false }).limit(1000);
       if (oi.error) { return bad('The invoices could not be read (' + oi.error.message + ').', 503); }
+      // open = total less the live payments: an invoice paid by a bank match is not offered again
+      var oiIds = (oi.data || []).map(function (x) { return x.id; }); var oiPays = [];
+      for (var pi = 0; pi < oiIds.length; pi += 200) { var oip = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, voided, sync_status').in('accounting_invoice_id', oiIds.slice(pi, pi + 200)); if (oip.error) { return bad('The payments of the invoices could not be read (' + oip.error.message + ').', 503); } oiPays = oiPays.concat(oip.data || []); }
+      oi = { data: withLivePaid(oi.data, livePaidCents(oiPays)) };
       var custIds = []; (oi.data || []).forEach(function (x) { if (x.accounting_customer_id && custIds.indexOf(x.accounting_customer_id) < 0) { custIds.push(x.accounting_customer_id); } });
       var custOf = {};
       for (var ci = 0; ci < custIds.length; ci += 200) { var cq = await db.from('accounting_customers').select('id, company_name').in('id', custIds.slice(ci, ci + 200)); if (!cq.error) { (cq.data || []).forEach(function (c) { custOf[c.id] = c.company_name || ''; }); } }

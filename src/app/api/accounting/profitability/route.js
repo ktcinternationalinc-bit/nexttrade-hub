@@ -28,6 +28,7 @@ import { nameKey, relKey, PRICING_BASES, DEFAULT_UNIT_FACTORS, unitKey } from '.
 import { buildInboundTrucking } from '../../../../lib/inbound-trucking'; // v55.83-VR — tracking only
 import { assembleProfitability } from '../../../../lib/profitability-assemble';
 import { paymentSyncDisplay } from '../../../../lib/payment-sync-display';
+import { livePaidCents, withLivePaid } from '../../../../lib/invoice-paid-live'; // paid = the live payments, never the stored figure
 import { customerBalances } from '../../../../lib/customer-balances'; // v55.83-WY — held for / still owed by each customer, today
 import { privateScope } from '../../../../lib/private-accounts-server'; // v55.83-WY — private bank accounts stay private
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
@@ -141,7 +142,10 @@ export async function POST(req) {
     // customer) and what each still owes (every live invoice with an open balance). Not part of any profit figure. Same P&L
     // permission; the person's history window and private bank accounts apply; another company's records are left out.
     if (action === 'customer_balances') {
-      var cbInv = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, amount_paid, balance_due, record_status, currency, wave_business_id, source').order('id', { ascending: true }); });
+      var cbInv = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, accounting_customer_id, invoice_date, total_amount, wave_imported_paid, record_status, currency, wave_business_id, source').order('id', { ascending: true }); });
+      // what is paid comes from the live payments: the stored amount_paid of an invoice can be behind (a payment matched only in the Hub)
+      var cbPays; try { cbPays = await fetchAll(function () { return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, voided, sync_status').order('id', { ascending: true }); }); } catch (ePay) { return bad('The payments of the invoices could not be read (' + ((ePay && ePay.message) || ePay) + ') — nothing shown.', 503); }
+      cbInv = withLivePaid(cbInv, livePaidCents(cbPays)).map(function (i) { return Object.assign({}, i, { balance_due: null }); }); // null = the report works the balance out itself, an applied credit included
       var cbCs = await fetchAll(function () { return db.from('accounting_customers').select('id, company_name, contact_name, business_tag').order('id', { ascending: true }); });
       var cbNames = {}; var cbTag = {}; cbCs.forEach(function (c) { cbNames[c.id] = c.company_name || c.contact_name || ''; if (c.business_tag) { cbTag[c.id] = c.business_tag; } });
       var cbCr = await db.from('customer_credits').select('id, accounting_customer_id, amount, status, source_transaction_id, applied_to_invoice_id, created_at, wave_business_id').in('status', ['open', 'applied']).limit(5000);

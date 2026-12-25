@@ -76,6 +76,7 @@ function post(body) { return ROUTE.POST({ json: async function () { return body;
   world.tables = {
     accounting_invoices: [Object.assign(inv('i1', 'A', 100, 100), { wave_business_id: US }), Object.assign(inv('i2', 'A', 30, 0), { wave_business_id: US }), Object.assign(inv('i3', 'B', 50, 20), { wave_business_id: US }), Object.assign(inv('eg', 'B', 80, 0), { wave_business_id: 'EGYPT-BIZ' })],
     accounting_customers: [{ id: 'A', company_name: 'Alpha', business_tag: null }, { id: 'B', company_name: 'Beta', business_tag: null }],
+    accounting_invoice_payments: [{ id: 'p1', accounting_invoice_id: 'i1', amount: 100, voided: false, sync_status: 'synced' }, { id: 'p2', accounting_invoice_id: 'i3', amount: 20, voided: false, sync_status: null }, { id: 'p3', accounting_invoice_id: 'i3', amount: 30, voided: true, sync_status: 'void' }],
     customer_credits: [cr('c1', 'A', 20, { wave_business_id: US }), cr('c9', 'B', 5, { status: 'void', wave_business_id: US })],
     unapplied_deposits: [{ id: 'u1', accounting_customer_id: null, amount: 12, status: 'open', bank_transaction_id: 'tx-u1', created_at: '2026-10-03T00:00:00Z', wave_business_id: US }],
     bank_transactions: [{ id: 'tx-c1', account_id: 'ACC1' }, { id: 'tx-u1', account_id: 'ACC1' }]
@@ -83,6 +84,14 @@ function post(body) { return ROUTE.POST({ json: async function () { return body;
   var r = await post({ user_id: 'u1', action: 'customer_balances' }); var b = r.body;
   check('ROUTE: answers today’s balances — Alpha held 20 and owed 30, Beta owed 30 (part paid), the Egyptian invoice left out, 12 not identified', r.status === 200 && b.ok === true && b.basis === 'today' && custOf(b, 'Alpha').held_cents === 2000 && custOf(b, 'Alpha').owed_cents === 3000 && custOf(b, 'Beta').owed_cents === 3000 && custOf(b, 'Beta').owed_partly_cents === 3000 && b.totals.unidentified_cents === 1200 && !!b.api_build_marker, b);
   check('ROUTE: read only — nothing written', !world.writes);
+  // 25 Dec 2026 — the stored figures of an invoice can be behind: the live payments decide what is owed
+  var keepInv = world.tables.accounting_invoices; var keepPay = world.tables.accounting_invoice_payments;
+  world.tables.accounting_invoices = [Object.assign(inv('w1', 'A', 100, 0), { wave_business_id: US }), Object.assign(inv('w2', 'A', 90, 0), { wave_business_id: US, wave_imported_paid: 90 }), Object.assign(inv('w3', 'B', 70, 25), { wave_business_id: US, wave_imported_paid: 25 }), Object.assign(inv('w4', 'B', 40, 0), { wave_business_id: US })];
+  world.tables.accounting_invoice_payments = [{ id: 'q1', accounting_invoice_id: 'w1', amount: 60, voided: false }, { id: 'q2', accounting_invoice_id: 'w1', amount: 40, voided: false }, { id: 'q3', accounting_invoice_id: 'w3', amount: 15, voided: false }, { id: 'q4', accounting_invoice_id: 'w4', amount: 55, voided: false }];
+  var rl = await post({ user_id: 'u1', action: 'customer_balances' }); var la = custOf(rl.body, 'Alpha'); var lb = custOf(rl.body, 'Beta');
+  check('ROUTE: an invoice stored as unpaid but paid by bank matches, or paid in Wave, is not owed; a part payment leaves only the rest', rl.status === 200 && la.owed_cents === 0 && la.recon.length === 0 && lb.owed_cents === 3000 && lb.owed_partly_cents === 3000, rl.body);
+  check('ROUTE: more received than the invoice total is listed to check, never as owed', lb.recon.length === 1 && lb.recon[0].balance_cents === 0 && lb.over_cents === 1500 && lb.recon[0].reason === 'more paid than its total', lb);
+  world.tables.accounting_invoices = keepInv; world.tables.accounting_invoice_payments = keepPay;
   world.perms = {}; var r0 = await post({ user_id: 'u1', action: 'customer_balances' });
   check('ROUTE: without the P&L permission → refused, no figure in the answer', r0.status === 403 && JSON.stringify(r0.body).indexOf('3000') < 0 && !r0.body.customers);
   world.perms = { 'pnl.view': true, 'accounting.managerial_insight': true }; world.priv = { error: 'Could not check private accounts (x)' }; var rp = await post({ user_id: 'u1', action: 'customer_balances' });

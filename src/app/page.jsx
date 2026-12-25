@@ -5913,7 +5913,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJT — newest build (work grades: 40% attendance and activity, 30% productivity, 30% quality; no login earns nothing; idle time counts once) */}
+              {/* v55.83-AJU — newest build (Work Feed: owner and backup save at once; invoices already paid no longer show as owed) */}
+              {/* v55.83-AJT — (work grades: 40% attendance and activity, 30% productivity, 30% quality; no login earns nothing; idle time counts once) */}
               {/* v55.83-AJS — (Orders: counted boxes open their orders, columns sort, bills open from the order; a load number typed with the word LOAD is found) */}
               {/* v55.83-AJR — (Projected balance on Books Home: bank accounts less cards, each dollar once, the age of the oldest balance, balances kept fresh by the bank pull; on AJL) */}
               {/* v55.83-AJP — (Bills: one clean line per bill, its next step on the line, every other button behind View) */}

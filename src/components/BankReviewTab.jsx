@@ -10,6 +10,7 @@ import SiloBanner from './SiloBanner';
 import { assertMatchSameSilo } from '../lib/wave-silo-guard';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { fetchAllRows } from '../lib/fetch-all-rows';
+import { livePaidCents, withLivePaid } from '../lib/invoice-paid-live';
 import { getActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import {
   canViewBank, canSeeAmounts, canClassify, canMatchPayments, canReopen,
@@ -315,7 +316,10 @@ export default function BankReviewTab(props) {
         }
       } catch (eAuto) {}
       setAcctCustomers(scopeIfRegistered((res[2] && res[2].data) || [], getActiveWaveBusiness(), reg, true));
-      setAcctInvoices(scopeIfRegistered((res[3] && res[3].data) || [], getActiveWaveBusiness(), reg, true));
+      // paid and open on every invoice come from the payments just read, so a paid invoice is not offered as open; if the payments
+      // could not be read, the stored figures stay
+      var payRead = res[8] && !res[8].error && Array.isArray(res[8].data);
+      setAcctInvoices(scopeIfRegistered(payRead ? withLivePaid((res[3] && res[3].data) || [], livePaidCents(res[8].data)) : ((res[3] && res[3].data) || []), getActiveWaveBusiness(), reg, true));
       setSel(function (cur) { return cur && t.find(function (x) { return x.id === cur.id; }) || null; });
       // v55.83-IN — deep-link from the Bank tab "Match in Bank Review" button: auto-open the txn.
       var deepId = props.deepLink && props.deepLink.txnId;

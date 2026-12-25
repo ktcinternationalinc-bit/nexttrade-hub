@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJU', date: '2026-12-25', label: 'Paid invoices no longer show as owed, and the Work Feed keeps the owner you pick', items: [
+    'Some invoices were paid by a bank match but still showed as owed on a few screens. Those screens now add up the payments themselves. This is fixed in Profitability (what each customer owes), Bank Review (the invoice lists), Cash on hand (invoices to receive), the KTC work lists and the tax pack.',
+    'Reading invoices from Wave again no longer puts an invoice back to unpaid when its payment was matched only in the Hub.',
+    'When a customer paid more than the invoice total, Profitability lists that invoice under “to check” with the extra. It is not counted as owed.',
+    'Work Feed: the owner and the backup you pick are saved at once. The Hub reads them back before it says saved. If it could not be saved, you see it and can try again.',
+    'فواتير مدفوعة كانت لسه ظاهرة إن عليها فلوس في كام شاشة. دلوقتي الشاشات دي بتجمع الدفعات نفسها. وفي الـ Work Feed، المسؤول والبديل بيتسجلوا أول ما تختارهم.',
+    { superAdminOnly: true, text: 'New rule in src/lib/invoice-paid-live.js: paid = wave_imported_paid + live payment rows. Used by profitability customer_balances, BankReviewTab, cash open_invoices, ktc-worklists, super-admin watch and hubPaidInvoiceNumbers. wave/import-invoices reads every live payment page by page and keeps Hub-only payments in amount_paid, balance_due and payment_status. No SQL and no stored figure is changed by this build. Work Feed (Codex): assignments route reads the stored record back, WorkAssignmentsPanel saves on pick and ignores an older answer. Tests: test-invoice-paid-live.js, test-v55-83-aah-work-assignments.js.' },
+  ] },
   { version: 'v55.83-AJT', date: '2026-12-25', label: 'Work grades: three parts, no login earns nothing, idle time counts once', items: [
     'Your work grade now has three parts. Attendance and activity is 40%, Productivity is 30% and Quality is 30%. Efficiency is no longer part of the grade and is no longer shown.',
     'This counts for every period that ends on or after December 14, 2026. The grade of an earlier period stays as it was.',

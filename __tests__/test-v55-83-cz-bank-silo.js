@@ -6,7 +6,7 @@ var sb=p('src/components/SiloBanner.jsx');
 var pass=0,fail=0;function ok(c,m){if(c)pass++;else{fail++;console.log('  ✗ '+m);}}
 // the leak fix
 ok(/setAcctCustomers\(scopeIfRegistered\(\(res\[2\] && res\[2\]\.data\) \|\| \[\], getActiveWaveBusiness\(\), reg, true\)\)/.test(r),'acctCustomers now scoped to active business (LEAK FIX)');
-ok(/setAcctInvoices\(scopeIfRegistered\(\(res\[3\]/.test(r),'acctInvoices still scoped');
+ok(/setAcctInvoices\(scopeIfRegistered\(payRead \? withLivePaid\(\(res\[3\][^;]*getActiveWaveBusiness\(\), reg, true\)\);/.test(r),'acctInvoices still scoped');
 ok(!/setAcctCustomers\(\(res\[2\] && res\[2\]\.data\) \|\| \[\]\)/.test(r),'old unscoped acctCustomers load removed');
 // cross-business guard
 ok(/assertMatchSameSilo\(\{ activeBusinessId: activeBiz, bankTxn: t, invoice: inv/.test(r) && /if \(!siloCheck\.ok\) \{ toast\.error\(siloCheck\.message\)/.test(r),'apply guard blocks cross-business via shared silo guard');

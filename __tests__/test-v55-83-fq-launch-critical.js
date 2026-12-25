@@ -8,7 +8,7 @@ ok(/import.*isPaymentVoid|isPaymentVoid.*payment-matching/.test(arh) && /!isPaym
 ok(/isPaymentVoid\(p\)\) return/.test(dash),'dashboard uses canonical void check');
 // #6 double-count guard
 ok(/DOUBLE-COUNT GUARD/.test(imp),'import has double-count guard');
-ok(/hubPushedByInv/.test(imp) && /not\('wave_payment_id', 'is', null\)/.test(imp),'sums Hub-pushed payments by wave_payment_id');
+ok(/hubPushedByInv/.test(imp) && /if \(pr\.wave_payment_id\) \{ hubPushedByInv/.test(imp),'sums Hub-pushed payments by wave_payment_id');
 ok(/var waveImportedPaid = r2\(paid - hubPushed\)/.test(imp),'wave_imported_paid excludes Hub-pushed portion');
 ok(/wave_imported_paid: waveImportedPaid/.test(imp),'writes adjusted wave_imported_paid');
 ok(/amount_paid: paid/.test(imp),'amount_paid stays full paid (no under-count)');

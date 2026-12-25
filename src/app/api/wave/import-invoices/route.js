@@ -113,11 +113,18 @@ export async function POST(request) {
     // Wave's amountPaid INCLUDES those same payments. So wave_imported_paid must EXCLUDE the
     // Hub-pushed portion, else paid = wave_imported_paid + SUM(hub rows) counts them twice.
     // Build a map: accounting_invoice_id -> SUM(amount) of non-void payments WITH a wave_payment_id.
-    var hubPushedByInv = {};
+    var hubPushedByInv = {}; var hubOnlyByInv = {}; // hubOnly = live payments matched in the Hub that Wave does not have
     try {
-      var ppRes = await admin.from('accounting_invoice_payments')
-        .select('accounting_invoice_id, amount, voided, sync_status, wave_payment_id')
-        .not('wave_payment_id', 'is', null);
+      // every live payment is read, page by page (Supabase stops at 1,000 rows without saying so)
+      var ppRes = { data: [], error: null };
+      for (var ppFrom = 0; ppFrom < 100000; ppFrom += 1000) {
+        var ppPage = await admin.from('accounting_invoice_payments')
+          .select('id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id')
+          .order('id', { ascending: true }).range(ppFrom, ppFrom + 999);
+        if (ppPage && ppPage.error) { ppRes = { data: null, error: ppPage.error }; break; }
+        ppRes.data = ppRes.data.concat((ppPage && ppPage.data) || []);
+        if (!ppPage || !ppPage.data || ppPage.data.length < 1000) { break; }
+      }
       // v55.83-IM (QA fix) — Supabase returns {data:null, error} WITHOUT throwing, so this
       // try/catch never fires on a query failure. If we don't check ppRes.error explicitly, a
       // transient failure yields ppRows=[] → hubPushedByInv stays empty → wave_imported_paid is
@@ -135,7 +142,8 @@ export async function POST(request) {
         var isVoid = (pr.voided === true) || (pr.sync_status === 'void' || pr.sync_status === 'voided' || pr.sync_status === 'cancelled' || pr.sync_status === 'reversed' || pr.sync_status === 'deleted');
         if (isVoid) { continue; }
         if (!pr.accounting_invoice_id) { continue; }
-        hubPushedByInv[pr.accounting_invoice_id] = (hubPushedByInv[pr.accounting_invoice_id] || 0) + (Number(pr.amount) || 0);
+        if (pr.wave_payment_id) { hubPushedByInv[pr.accounting_invoice_id] = (hubPushedByInv[pr.accounting_invoice_id] || 0) + (Number(pr.amount) || 0); }
+        else { hubOnlyByInv[pr.accounting_invoice_id] = (hubOnlyByInv[pr.accounting_invoice_id] || 0) + (Number(pr.amount) || 0); }
       }
     } catch (ePP) {
       report.errors.push('ABORT: exception loading Hub-pushed payments: ' + ((ePP && ePP.message) || String(ePP)));
@@ -225,6 +233,10 @@ export async function POST(request) {
           var hubPushed = existingInvId ? (hubPushedByInv[existingInvId] || 0) : 0;
           var waveImportedPaid = r2(paid - hubPushed);
           if (waveImportedPaid < 0) { waveImportedPaid = 0; }
+          // Money matched only in the Hub is paid too: Wave does not know it, so its own figure must not put the invoice back to unpaid.
+          var hubOnly = existingInvId ? r2(hubOnlyByInv[existingInvId] || 0) : 0;
+          var paidAll = hubOnly > 0 ? r2(waveImportedPaid + hubPushed + hubOnly) : paid;
+          var balanceAll = hubOnly > 0 ? Math.max(0, r2(total - paidAll)) : balance;
 
           if (report.samples.length < 6) {
             report.samples.push({ invoice: n.invoiceNumber, waveTotal: waveTotal, sumLines: sumLines, total: total, wavePaid: wavePaid, paid: paid, due: due, balance: balance, lines: items.length });
@@ -237,10 +249,10 @@ export async function POST(request) {
             due_date: n.dueDate || null,
             notes: n.memo || null,
             total_amount: total,
-            amount_paid: paid,
+            amount_paid: paidAll,
             wave_imported_paid: waveImportedPaid,
-            balance_due: balance,
-            payment_status: payStatus(total, balance, paid),
+            balance_due: balanceAll,
+            payment_status: payStatus(total, balanceAll, paidAll),
             approval_status: isDraftStatus(n.status) ? 'draft' : 'approved',
             wave_status: n.status || null,
             currency: curOf(n),

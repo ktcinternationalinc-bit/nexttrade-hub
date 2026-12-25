@@ -21,6 +21,7 @@ import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bil
 import { revenueScope, REVENUE_REFUSAL } from '../../../../lib/revenue-visibility';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { isPaymentVoid } from '../../../../lib/payment-matching';
+import { livePaidCents, withLivePaid } from '../../../../lib/invoice-paid-live'; // open = total less the live payments
 import { guardOf, paymentState, STATE_TODO } from '../../../../lib/ktc-worklists';
 
 export const dynamic = 'force-dynamic';
@@ -103,7 +104,9 @@ export async function POST(req) {
         items.forEach(function (i) { i.open_amount = i.status === 'open' ? i.amount : 0; });
       } else {
         var invNums = []; cws.forEach(function (c) { if (c.invoice_number && invNums.indexOf(c.invoice_number) < 0) { invNums.push(c.invoice_number); } });
-        var inv = invNums.length ? await readIn(db, 'accounting_invoices', 'id, invoice_number, invoice_date, total_amount, balance_due, payment_status, record_status, wave_business_id', 'invoice_number', invNums) : { rows: [] }; if (inv.error) { return fail(inv.error, 503); }
+        var inv = invNums.length ? await readIn(db, 'accounting_invoices', 'id, invoice_number, invoice_date, total_amount, wave_imported_paid, payment_status, record_status, wave_business_id', 'invoice_number', invNums) : { rows: [] }; if (inv.error) { return fail(inv.error, 503); }
+        var invPays = inv.rows.length ? await readIn(db, 'accounting_invoice_payments', 'id, accounting_invoice_id, amount, voided, sync_status', 'accounting_invoice_id', inv.rows.map(function (v) { return v.id; })) : { rows: [] }; if (invPays.error) { return fail(invPays.error, 503); }
+        inv = { rows: withLivePaid(inv.rows, livePaidCents(invPays.rows)) };
         // Codex AAI-02: an invoice is suggested only inside the history window (the rule invoice screens use: a dated invoice on/after the floor)
         var invByNum = {}; inv.rows.forEach(function (v) { if (v.wave_business_id === US_WAVE_BUSINESS_ID && v.record_status !== 'archived' && inWindow(v.invoice_date, floor)) { (invByNum[v.invoice_number] = invByNum[v.invoice_number] || []).push(v); } });
         var visIds = Object.keys(btById);

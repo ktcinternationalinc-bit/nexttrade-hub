@@ -48,7 +48,7 @@ export function customerBalances(input) {
     if (!inWindow(i.invoice_date)) { skipped.outside_window++; return; }
     var tot = cents(i.total_amount); var paid = cents(i.amount_paid); var adj = appliedTo[i.id] || 0;
     var expected = tot - paid - adj; var stored = (i.balance_due === null || i.balance_due === undefined) ? null : cents(i.balance_due);
-    var bal = stored === null ? expected : stored;
+    var bal = stored === null ? Math.max(0, expected) : stored;
     var cur = String(i.currency || 'USD').toUpperCase();
     var c = cust(i.accounting_customer_id);
     var row = { invoice_id: i.id, number: i.invoice_number || '', date: day(i.invoice_date), currency: cur, total_cents: tot, paid_cents: paid, balance_cents: bal, credit_applied_cents: adj };

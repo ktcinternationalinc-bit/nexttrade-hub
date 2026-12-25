@@ -106,6 +106,18 @@ Module._resolveFilename = function (req, parent) {
     check('import: an invoice that is not closed still takes Wave\'s paid figure exactly as before', o.wave_imported_paid === 50 && o.amount_paid === 50 && o.balance_due === 0 && o.payment_status === 'paid', o);
     check('import: no payment row is ever made', DB.accounting_invoice_payments.length === 0);
 
+    // 25 Dec 2026 — money matched only in the Hub stays on the invoice when Wave is read again
+    var keepFetch = global.fetch;
+    global.fetch = function () { return Promise.resolve({ status: 200, ok: true, json: function () { return Promise.resolve({ data: { business: { id: BIZ, invoices: { pageInfo: { currentPage: 1, totalPages: 1, totalCount: 2 }, edges: [{ node: waveNode('W2', 'S-2', 50, 20, 30) }] } } } }); } }); };
+    async function reimport(pays) { seed(); DB.accounting_invoice_payments = pays; var rr = await route.POST(req()); var jj = await rr.json(); return { j: jj, inv: DB.accounting_invoices.filter(function (r) { return r.id === 'inv-open'; })[0], rows: DB.accounting_invoice_payments.length }; }
+    var h1 = await reimport([{ id: 'h1', accounting_invoice_id: 'inv-open', amount: 30, voided: false, wave_payment_id: null }]);
+    check('import: 20 paid in Wave + 30 matched only in the Hub on an invoice of 50 = paid', h1.j.ok === true && h1.inv.wave_imported_paid === 20 && h1.inv.amount_paid === 50 && h1.inv.balance_due === 0 && h1.inv.payment_status === 'paid' && h1.rows === 1, h1);
+    var h2 = await reimport([{ id: 'h1', accounting_invoice_id: 'inv-open', amount: 20, voided: false, wave_payment_id: 'WP1' }]);
+    check('import: a payment the Hub sent to Wave is counted once', h2.inv.wave_imported_paid === 0 && h2.inv.amount_paid === 20 && h2.inv.balance_due === 30 && h2.inv.payment_status === 'partial', h2);
+    var h3 = await reimport([{ id: 'h1', accounting_invoice_id: 'inv-open', amount: 20, voided: false, wave_payment_id: 'WP1' }, { id: 'h2', accounting_invoice_id: 'inv-open', amount: 10, voided: false, wave_payment_id: null }, { id: 'h3', accounting_invoice_id: 'inv-open', amount: 20, voided: true, sync_status: 'void', wave_payment_id: null }]);
+    check('import: one sent to Wave, one only in the Hub, one voided = 30 paid, 20 open', h3.inv.wave_imported_paid === 0 && h3.inv.amount_paid === 30 && h3.inv.balance_due === 20 && h3.inv.payment_status === 'partial', h3);
+    global.fetch = keepFetch;
+
     // the column not installed yet → import works exactly as before (nothing is closed)
     seed(); DB.accounting_invoices.forEach(function (r) { delete r.closed_reason; delete r.closed_amount; }); global.__CLOSED_COLUMN_MISSING = true;
     res = await route.POST(req()); j = await res.json(); global.__CLOSED_COLUMN_MISSING = false;

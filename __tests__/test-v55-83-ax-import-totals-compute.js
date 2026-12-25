@@ -10,7 +10,7 @@ ok(/if \(paid < 0\) \{ paid = 0; \}/.test(r),'paid floored at 0');
 ok(/report\.samples\.push/.test(r)&&/sumLines: sumLines/.test(r),'diagnostic samples in report');
 ok(/function r2\(x\)/.test(r),'rounding helper');
 ok(/itemRows\[z\]\.invoice_id = invoiceId/.test(r)&&/delete\(\)\.eq\('invoice_id', invoiceId\)/.test(r),'items: set invoice_id then delete-then-insert (no dup)');
-ok(/payStatus\(total, balance, paid\)/.test(r),'payment status from computed values');
+ok(/payStatus\(total, balanceAll, paidAll\)/.test(r)&&/hubOnly > 0 \? r2\(waveImportedPaid \+ hubPushed \+ hubOnly\) : paid/.test(r),'payment status from computed values');
 ok(!/`/.test(r)&&!/\bconst /.test(r)&&!/\blet \b/.test(r)&&!/=>/.test(r),'SWC-safe');
 ok(/>v55\.83-[A-Z]+</.test(p('src/app/page.jsx')),'page has version stamp');
 ok(/version: 'v55\.83-AX'/.test(p('src/components/WhatsNewWidget.jsx')),'WhatsNew AX');

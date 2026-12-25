@@ -27,15 +27,16 @@ function world(installed) {
   db.t.cash_entries = installed ? [{ id: 'e1', kind: 'receive_invoice', amount: 600, entry_date: '2026-10-10', bank_transaction_id: 'L1', invoice_id: 'i1', person: 'Ahmed', reference: 'R-1', voided: false, created_at: '2026-10-10T10:00:00Z' },
     { id: 'e0', kind: 'adjust_in', amount: 50, entry_date: '2026-01-10', bank_transaction_id: 'L0', person: 'Max', reference: 'count', note: 'float', voided: false, created_at: '2026-01-10T10:00:00Z' },
     { id: 'e2', kind: 'deposit', amount: 100, entry_date: '2026-10-12', bank_transaction_id: 'L2', deposit_bank_transaction_id: null, person: 'Ahmed', reference: 'slip 7', voided: false, created_at: '2026-10-12T10:00:00Z' }] : [];
-  db.t.accounting_invoices = [{ id: 'i1', invoice_number: 'INV-1', invoice_date: '2026-10-01', total_amount: 1000, balance_due: 400, payment_status: 'partial', accounting_customer_id: 'c1', currency: 'USD', record_status: 'active', wave_business_id: US },
+  db.t.accounting_invoices = [{ id: 'i1', invoice_number: 'INV-1', invoice_date: '2026-10-01', total_amount: 1000, balance_due: 1000, payment_status: 'unpaid', accounting_customer_id: 'c1', currency: 'USD', record_status: 'active', wave_business_id: US },
     { id: 'i2', invoice_number: 'EG-1', invoice_date: '2026-10-01', total_amount: 50, balance_due: 50, payment_status: 'unpaid', currency: 'USD', record_status: 'active', wave_business_id: 'EG' },
+    { id: 'i4', invoice_number: 'INV-4', invoice_date: '2026-10-03', total_amount: 80, balance_due: 80, payment_status: 'unpaid', accounting_customer_id: 'c1', currency: 'USD', record_status: 'active', wave_business_id: US }, // paid in full by a bank match, the stored figures never moved
     { id: 'i3', invoice_number: 'INV-OLD', invoice_date: '2026-01-02', total_amount: 70, balance_due: 70, payment_status: 'unpaid', currency: 'USD', record_status: 'active', wave_business_id: US }];
   db.t.accounting_customers = [{ id: 'c1', company_name: 'Acme Trading' }];
   db.t.vendor_bills = [{ id: 'b1', wave_business_id: US, vendor_name: 'Kronos', bill_number: 'K-1', bill_date: '2026-10-02', total_amount: 400, currency: 'USD', record_status: 'active', disputed: false }];
   db.t.vendor_bill_payments = [{ bill_id: 'b1', amount: 100, voided: false }]; db.t.wire_package_lines = [{ bill_id: 'b1', amount: 50, is_open: true }];
   db.t.bank_transactions = [{ id: 'D1', wave_business_id: US, direction: 'in', pending: false, review_status: 'unreviewed', amount_abs: 100, date: '2026-10-13', name: 'DEPOSIT', account_id: 'A1' },
     { id: 'D2', wave_business_id: US, direction: 'in', pending: false, review_status: 'unreviewed', amount_abs: 100, date: '2026-10-14', name: 'MATCHED', account_id: 'A1', matched_invoice_id: 'iX' }];
-  db.t.accounting_invoice_payments = []; db.t.app_settings = [];
+  db.t.accounting_invoice_payments = [{ id: 'p1', accounting_invoice_id: 'i1', amount: 600, voided: false, sync_status: 'pending_wave_sync' }, { id: 'p2', accounting_invoice_id: 'i1', amount: 50, voided: true, sync_status: 'void' }, { id: 'p3', accounting_invoice_id: 'i4', amount: 80, voided: false, sync_status: null }]; db.t.app_settings = [];
   db.rpcs.hub_cash_installed = function () { return { data: installed === true, error: null }; };
   db.rpcs.hub_cash_balance = function () { return { data: 550, error: null }; };
   ['hub_cash_receive_invoice', 'hub_cash_pay_bill', 'hub_cash_deposit', 'hub_cash_deposit_pair', 'hub_cash_adjust', 'hub_cash_undo'].forEach(function (fn) {
