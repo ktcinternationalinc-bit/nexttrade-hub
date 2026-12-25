@@ -141,7 +141,7 @@ test('today is not held against anyone before it ends, and days off do not count
   const today=ticket({today:'2026-12-26'}).at(-1);
   assert.equal(today.score,85);
   const off=(id,date)=>works(id,date) && !(date>='2026-12-24' && date<='2026-12-28');
-  assert.deepEqual(scores(ticket({works:off,today:'2026-12-30'})),{'12-23':100,'12-29':85,'12-30':85});
+  assert.deepEqual(scores(ticket({works:off,today:'2026-12-30'})),{'12-23':100,'12-29':85,'12-30':65},'the deadline already passed yesterday, today is not a silent day yet');
 });
 
 const clean=(task,extra={})=>({...t.startingRules({order_status:A,bank_match:A,crm_update:A,wire_signoff_2:A},{ship_day:A,client_docs:A})[task],...extra});
@@ -210,13 +210,15 @@ test('an order that is put back for a correction keeps its first time',()=>{
   assert.deepEqual(boxes(['2026-12-22','12:00','3'],['2026-12-23','09:00','0'],['2026-12-26','09:00','1'],['2026-12-26','09:30','0']),[['2026-12-23',100]]);
   assert.deepEqual(boxes(['2026-12-22','12:00','3'],['2026-12-23','09:00','0'],['2026-12-26','09:00','1'],['2026-12-28','14:00','0']),[['2026-12-23',100],['2026-12-28',90]]);
 });
-test('the deposit answer must be there before the loading hour',()=>{
+test('the deposit answer must be there before the loading day in Eastern time',()=>{
   const rule=clean('deposit_answer'), now=at('2026-12-31'), load=change(['2026-12-22','09:00','2026-12-24 09:00']);
   const answers=(...list)=>run({load,deposit:change(...list),shipped:at('2026-12-24','15:00')},rule,now);
-  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-24','08:00','yes']),[['2026-12-24',100]]);
-  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-24','11:00','na']),[['2026-12-24',96]]);
-  assert.equal(answers(['2026-12-22','09:00',''],['2026-12-24','08:00','amount'])[0][1],70,'Yes without the amount is not an answer');
-  assert.equal(answers(['2026-12-22','09:00','no'])[0][1],70,'the order left without its deposit');
+  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-23','23:59','yes']),[['2026-12-23',100]]);
+  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-24','00:00','yes']),[['2026-12-24',98]]);
+  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-24','08:00','yes']),[['2026-12-24',84]]);
+  assert.deepEqual(answers(['2026-12-22','09:00',''],['2026-12-24','11:00','na']),[['2026-12-24',78]]);
+  assert.equal(answers(['2026-12-22','09:00',''],['2026-12-24','08:00','amount'])[0][1],52,'Yes without the amount is not an answer');
+  assert.equal(answers(['2026-12-22','09:00','no'])[0][1],52,'the order left without its deposit');
   assert.deepEqual(run({load,deposit:change(['2026-12-22','09:00','no'])},rule,now),[],'No is honest while the order waits');
   assert.deepEqual(answers(['2026-12-29','09:00','yes']),[],'already filled when the Hub looked the first time');
 });
@@ -355,7 +357,7 @@ test('US and Egypt stay on separate lists',()=>{
 });
 test('the first list uses the people the Hub already has, and every default is valid',()=>{
   const first=t.startingRules({order_status:A,bank_match:B,crm_update:C,wire_signoff_2:C},{ship_day:A,client_docs:B});
-  assert.equal(Object.keys(first).length,10); assert.equal(first.rates.on,false,'nobody enters rates in this list');
+  assert.equal(Object.keys(first).length,14); assert.equal(first.rates.on,false,'nobody enters rates in this list');
   for(const [key,rule] of Object.entries(first)) assert.equal(t.checkRule(rule).error,undefined,key);
   assert.equal(first.orange.on,false,'nobody owns the orange boxes yet'); assert.deepEqual(first.deposit_in.people,[{id:B,share:100}]);
   assert.equal(t.startingRules({},{}).crm.on,false);
@@ -377,7 +379,7 @@ test('another person in Task difficulty counts from that day, and the days befor
   let list=t.taskList([],start);
   assert.deepEqual(['2026-12-14','2026-12-21','2026-12-22','2026-12-28'].map(d=>who(list,'crm',d)),[A,A,B,undefined]);
   assert.equal(who(list,'deposit_in','2026-12-14'),C,'the first one recorded counts from the first day'); assert.equal(who(list,'ship_day','2026-12-14'),C); assert.equal(list.find(x=>x.task==='ship_day').history.length,1);
-  assert.equal(list.length,10); assert.equal(t.taskList([],t.startingHistory([])).find(x=>x.task==='crm').rule.on,false);
+  assert.equal(list.length,14); assert.equal(t.taskList([],t.startingHistory([])).find(x=>x.task==='crm').rule.on,false);
   const own={...t.startingRules({crm_update:C}).crm};
   list=t.taskList([{task:'crm',version:1,effective:'2026-12-23',created_at:'2026-12-23T15:00:00Z',rule:own}],start);
   assert.deepEqual(['2026-12-21','2026-12-22','2026-12-23','2026-12-28'].map(d=>who(list,'crm',d)),[A,B,C,C],'after the first save on the screen only the screen counts');

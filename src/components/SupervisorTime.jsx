@@ -1,6 +1,7 @@
 'use client';
 
 import WorkGrades from './WorkGrades';
+import AttendanceComparison, { saveAttendance } from './AttendanceComparison';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
 import { qualityStart } from '../lib/work-quality';
 import { gradeWhy } from '../lib/grade-why';
@@ -145,6 +146,7 @@ function LoginTimes({row,live,score}) {
     <td style={td}>{t?.first!=null?clockTime(t.first):t?.overnight?'Already signed in':missing}
       {t?.overnight && t.first!=null && <div style={small}>Also signed in overnight</div>}
       {checks && <ScheduleChange value={checks.start} morning missing={checks.missing}/>}</td>
+    <td style={td}>{row?.lastInput!=null?clockTime(row.lastInput):missing}</td>
     <td style={td}>{t?.open?<b style={{color:'#6ee7b7'}}>Still signed in</b>:t?.continues?'Continued overnight':
       t?.final!=null?<>{clockTime(t.final)}<div style={small}>{t.automatic?'Automatic timeout':live?'Latest today':'Signed out'}</div></>:missing}
       {checks && <ScheduleChange value={checks.end} missing={checks.missing}/>}</td>
@@ -231,7 +233,7 @@ function Days({ person }) {
     <div style={{ ...small, marginBottom: 8 }}>Select a tracked day to see sign-ins, idle periods, returns and sign-outs. Overlapping Hub and Warehouse time counts once.</div>
     <div style={{ overflow: 'auto', maxHeight: 340 }}>
       <table style={table}><thead style={{ position: 'sticky', top: 0, background: '#1d2b3d' }}><tr>
-        {['Day','First login','Final logout','Attendance','Activity grade','Points breakdown','Logged in','Active','Idle','Idle logouts'].map((key,i) => <th key={key} style={{ ...th, textAlign: i ? 'right' : 'left' }}>{key}</th>)}
+        {['Day','First login','Last activity','Final logout','Attendance','Activity grade','Points breakdown','Logged in','Active','Idle','Idle logouts'].map((key,i) => <th key={key} style={{ ...th, textAlign: i ? 'right' : 'left' }}>{key}</th>)}
       </tr></thead>
       {person.days.map(({date,off,excused,row,score,flexSelected,flexMissed}) => <tbody key={date}>
         <tr style={{cursor:'pointer'}} title="View times and calculation" onClick={()=>setAudit(audit===date?null:date)}>
@@ -250,38 +252,34 @@ function Days({ person }) {
           <td style={{ ...td, color:'#fcd34d' }}><div><b>{pct(activityShares(row?.active,row?.idle).idlePct)}</b></div>{row && row.idle==null ? 'Not tracked' : minutes(row?.idle)}</td>
           <td style={td}>{row?.timeouts ?? '—'}</td>
         </tr>
-        {audit===date && <tr><td colSpan={10} style={{ ...td, textAlign:'left',whiteSpace:'normal' }}><DayAudit member={person.id} date={date} row={row} score={score}/></td></tr>}
+        {audit===date && <tr><td colSpan={11} style={{ ...td, textAlign:'left',whiteSpace:'normal' }}><DayAudit member={person.id} date={date} row={row} score={score}/></td></tr>}
       </tbody>)}
     </table></div>
   </div>;
 }
 
-export function IndividualReport({members,workRows,selected,onSelect,today,from,to}) {
+export function IndividualReport({members,workRows,selected,onSelect,today,from,to,stale}) {
   const [openDate,setDate]=useState(null);
   const person=members.find(m=>m.id===selected);
   const work=workRows.find(w=>w.id===selected);
   const lines=person ? dailyLines(person,work,today) : [];
   const headers=lines.length ? Object.keys(lines[0].line) : [];
   function download() {
-    const url=URL.createObjectURL(new Blob([individualCsv(person.name,lines)],{type:'text/csv;charset=utf-8'}));
-    const link=document.createElement('a');
-    link.href=url;
-    link.download='Attendance-'+person.name.replace(/[^a-z0-9_-]+/gi,'-')+'-'+(from||person.start)+'-to-'+to+'.csv';
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    saveAttendance('Attendance-'+person.name.replace(/[^a-z0-9_-]+/gi,'-')+'-'+(from||person.start)+'-to-'+to,individualCsv(person.name,lines));
   }
-  return <section aria-label="Individual daily report" style={{marginBottom:18,paddingBottom:14,borderBottom:'1px solid #3b536e'}}>
+  return <section aria-label="Attendance reports" style={{marginBottom:18,paddingBottom:14,borderBottom:'1px solid #3b536e'}}>
     <div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}>
-      <label style={{fontSize:16,fontWeight:700}}>Individual daily report{' '}
-        <select aria-label="Team member for daily report" style={{...button,colorScheme:'dark'}} value={selected}
+      <label style={{fontSize:16,fontWeight:700}}>Attendance report{' '}
+        <select aria-label="Team member for daily report" style={{...button,colorScheme:'dark'}} value={person?.id||''}
           onChange={e=>{setDate(null);onSelect(e.target.value)}}>
-          <option value="">Choose a person</option>
+          <option value="">All team members</option>
           {members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
       </label>
       {lines.length>0 && <button type="button" style={button} onClick={download}>Download CSV</button>}
     </div>
-    {!person ? <p style={small}>Choose a person to see one row per day for the dates above.</p> : <>
+    {!person ? <AttendanceComparison members={members} workRows={workRows} today={today} from={from} to={to} onSelect={onSelect} button={button} stale={stale}/> : <>
+      <button type="button" style={{...button,marginTop:8}} onClick={()=>{setDate(null);onSelect('')}}>Back to team</button>
       <div style={{margin:'9px 0'}}>{person.name} · {from||person.start} to {to} ET · {person.attended} of {person.expected} scheduled days attended · {person.score.missed} missed · Attendance {person.score.points??'—'}{work ? ' · Work grade '+(work.overall??'—') : ''}</div>
       {work && <div style={{fontSize:13,marginBottom:6}}>{gradeWhy(work,person)}</div>}
       <div style={{...small,fontSize:12,marginBottom:8}}>Select a row for recorded times and calculations. Scroll right for all columns. Durations use hours, minutes and seconds. Grades use available evidence. Today and unverified times are provisional. Daily personal grades exclude management adjustments.</div>
@@ -342,7 +340,7 @@ export default function SupervisorTime({ snapshot }) {
     </div>
     <div style={{ display:'flex', flexWrap:'wrap', gap:6, margin:'12px 0' }} aria-label="Reporting period">
       <button type="button" style={button} onClick={()=>setPeriod({from:shift(today,-1),to:today})}>Yesterday + today</button>
-      {periods.map(([key,title]) => <button key={key} type="button" aria-pressed={key===period}
+      {[['week','This week'],['last-week','Last week'],['month','This month'],['last-month','Last month'],...periods].map(([key,title]) => <button key={key} type="button" aria-pressed={key===period}
         style={key===period ? {...button, color:'#201200',background:'#fbbf24',borderColor:'#fbbf24'} : button}
         onClick={() => setPeriod(key)}>{title}</button>)}
       <button type="button" aria-pressed={custom} style={custom ? {...button,color:'#201200',background:'#fbbf24'} : button}
@@ -360,13 +358,15 @@ export default function SupervisorTime({ snapshot }) {
       {live ? 'Includes ongoing idle time · Refreshes every 5 seconds' : 'Completed days only · Select Today to see current idle totals'}
       {result?.at && ' · Updated ' + result.at.toLocaleTimeString('en-US',{timeZone:'America/New_York'}) + ' ET'}
     </p>
-    <p style={{ fontSize:13, marginBottom:10 }}>Activity in any Hub or Warehouse login counts. Idle time adds up only when all logins have been quiet for 5 minutes. Select a name for first login and final logout by day. Select a date to see every session.</p>
+    <p style={{ fontSize:13, marginBottom:10 }}>Weeks run Monday through Sunday. Current periods run through today. Last activity is the latest recorded sign-in or input in Hub or Warehouse. Automatic logout can be 45 minutes later. Meeting credit and idle allowances affect active hours only. A dash means no record is available.</p>
+    {result?.inputReady===false && <p role="alert" style={{color:'#fcd34d'}}>Last activity is unavailable. A blank in that column does not mean someone stopped working. Login, logout and attendance reports are still available.</p>}
+    {result?.timesReady===false && <p role="alert" style={{color:'#fcd34d'}}>Some login and logout times are unavailable. Refresh to retry.</p>}
     {report && <WeeklyCalendar key={to} initial={to} report={report} canEdit={result.canEditCalendar} refresh={()=>setRetry(x=>x+1)}/>}
     {members.some(p=>p.weeklyTarget===2) && <p style={{fontSize:13,marginBottom:10,color:'#bae1ff'}}>2 days/week · Any two days from Monday through Sunday count, including Sunday. Partial weeks show progress. Shortfalls count only after Sunday ends, using the whole week to check attendance even when the selected range starts midweek.</p>}
     {from==null || from<=rolloutDate ? <p style={{color:'#fcd34d',fontSize:13,marginBottom:8}}>
       Activity tracking began December 15, 2026. Earlier records show login history only. A dash means no grade is available.
     </p> : null}
-    {report && <WorkGrades refresh={()=>setRetry(x=>x+1)} individualReport={workRows=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/>}
+    {report && <WorkGrades refresh={()=>setRetry(x=>x+1)} individualReport={(workRows,stale)=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to} stale={stale}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/>}
     <h4 style={{fontSize:17,fontWeight:750,marginBottom:8}}>Attendance &amp; activity</h4>
     <p style={small}>Select any number to see the days behind it. Select a day for the calculation, login sessions, meetings and idle periods.</p>
     <p style={{fontSize:13,marginBottom:8}}>The schedule is 9 AM to 5 PM Eastern. Each late start or early finish costs 1 point immediately, plus 0.5 per half hour, prorated by time. Early starts and late finishes earn up to 1 point each. The daily schedule penalty and total daily bonus are each capped at 5 points.</p>
@@ -382,11 +382,10 @@ export default function SupervisorTime({ snapshot }) {
       {members.some(p=>p.weeklyTarget===2) && <p>On the flexible schedule, each counted day has an 8-hour target. In each calendar week, we use up to two of the highest measured daily scores in the selected range. A missing day adds a zero only when the range includes the closed Sunday, tracking covered at least two dates, the person was eligible all week and there are no unmeasured logins that week. Week progress includes earlier days in that week, even outside this range.</p>}
       <p>Attendance counts scheduled days with a login. Target hours count up to 8 hours per scheduled day. Active and idle percentages divide the measured login time, including activity on days off. Estimated login time is excluded from these two percentages. This measures Hub and Warehouse activity. Calls and offline work without a meeting check-in can appear idle.</p>
     </details>
-    {result?.timesReady===false && <p role="alert" style={{color:'#fcd34d'}}>Some login and logout times are unavailable. Refresh to retry.</p>}
     {failed ? <p role="alert">Supervisor report unavailable. Check your access or press Refresh.</p> : !report ? <p role="status">Loading attendance…</p> :
       <div style={{ overflowX:'auto' }}><table style={table}>
         <thead style={{ background:'#1d2b3d',color:'#c5d6ec' }}><tr>
-          {['Team member',...(single?['First login','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>
+          {['Team member',...(single?['First login','Last activity','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>
             <th key={title} scope="col" style={{ ...th, textAlign:i?'right':'left' }}>{title}</th>)}
         </tr></thead>
         {members.map(p => {
@@ -422,10 +421,10 @@ export default function SupervisorTime({ snapshot }) {
               <td style={td}>{p.longest && p.longest.idle==null?'≈ ':''}{duration(p.longest?.logged)}<div style={small}>{p.longest && label(p.longest.date)}</div></td>
               <td style={td}>{minutes(p.idleAverage)}</td>
             </tr>
-            {open===p.id && <tr><td colSpan={single?13:11}><Days key={String(from)+to} person={p}/></td></tr>}
+            {open===p.id && <tr><td colSpan={single?14:11}><Days key={String(from)+to} person={p}/></td></tr>}
           </tbody>;
         })}
       </table></div>}
-    <p style={{ ...small, fontSize:12, marginTop:12 }}>Total idle includes all measured time. Points show average daily deductions for scored days. ≈ includes estimated login time from earlier records. A dash means time was unavailable. Login averages use days with recorded duration. Active and idle figures only cover measured days. Idle time starts after 5 minutes without movement or input. The first 5 minutes are excluded from idle time. Automatic logout occurs 45 minutes after the last activity. Earlier records retain the original 10-minute rule.</p></>}
+    <p style={{ ...small, fontSize:12, marginTop:12 }}>Total idle includes all measured time. Idle time already reduces active hours. It is counted only once under the current rules. ≈ includes estimated login time from earlier records. A dash means time was unavailable. Login averages use days with recorded duration. Active and idle figures only cover measured days. Idle time starts after 5 minutes without movement or input. The first 5 minutes are excluded from idle time. Automatic logout occurs 45 minutes after the last activity. Earlier records retain the original 10-minute rule.</p></>}
   </section>;
 }

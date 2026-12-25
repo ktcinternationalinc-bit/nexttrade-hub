@@ -24,7 +24,9 @@ export function gradeReasons(p,person,{rating=true}={}) {
   add(lost('productivity')-zero(idle.missed.length+idle.quiet.length),'less finished work than a full day');
 
   if(q?.parts && scored('quality') && q.weight) {
-    const piece=k=>q.parts[k]==null ? 0 : weight('quality')*(100-q.parts[k])*qualityParts[k]/q.weight;
+    const piece=k=>q.parts[k]==null ? 0 : weight('quality')*(100-q.parts[k])*(q.shares||qualityParts)[k]/q.weight;
+    add(piece('alerts'),'delayed responses to assigned alerts');
+    add(piece('messages'),'delayed responses to messages');
     const open=q.ticketList.filter(t=>!t.closed), dead=open.filter(untouched).length;
     add(piece('tickets'),dead ? (dead===open.length ? dead===1 ? 'the open ticket' : 'all '+dead+' open tickets' : dead+' of '+open.length+' open tickets')+' late and not updated' : 'tickets late or not updated');
     const worst=[...q.lines].sort((a,b)=>b.share*(100-b.score)-a.share*(100-a.score))[0];

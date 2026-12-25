@@ -32,7 +32,7 @@ export function cardPeriods(today) {
 }
 
 function ticketState(t) {
-  if(t.closed) return 'Closed '+(t.late ? plural(t.late,'workday')+' late' : 'on time')+', after days without an update';
+  if(t.closed) return 'Closed '+(t.late ? plural(t.late,'workday')+' late' : 'on time, after days without an update');
   const words=[];
   if(t.late) words.push(plural(t.late,'workday')+' past its due date ('+dayWords(t.due)+')');
   if(t.silent) words.push('no update for '+plural(t.silent,'workday'));
@@ -69,7 +69,13 @@ function dayLines(p,key,cost) {
 }
 
 function qualityLines(q,cost,missedDays) {
-  const out=[], part=key=>cost*(qualityParts[key]/q.weight)*(100-q.parts[key])/(100-q.score);
+  const out=[], part=key=>cost*((q.shares||qualityParts)[key]/q.weight)*(100-q.parts[key])/(100-q.score);
+  for(const key of ['alerts','messages']) if(q.parts[key]!=null) {
+    const rows=q.responses.filter(r=>r.part===key && r.score<100);
+    const lost=rows.reduce((sum,r)=>sum+100-r.score,15);
+    if(rows.length) out.push({area:key==='alerts'?'Alert updates':'Messages',note:'Time to act during work hours',cost:part(key),
+      examples:rows.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label+' · '+r.minutes+' work minutes'+(r.pending?' waiting':''),cost:part(key)*(100-r.score)/lost}))});
+  }
   if(q.parts.duties!=null) {
     const total=q.lines.reduce((sum,l)=>sum+l.share*(100-l.score),0);
     for(const l of q.lines) {
@@ -79,15 +85,17 @@ function qualityLines(q,cost,missedDays) {
         examples:examples.map(e=>({line:e.line,text:(isDate(e.label) ? dayWords(e.label) : e.label)+': '+workState(e),cost:line*(100-e.score)/lost}))});
     }
   }
-  if(q.parts.tickets!=null) {
-    const byTicket=new Map(); let lost=0;
+  if(q.parts.tickets!=null && q.parts.tickets<100) {
+    const byTicket=new Map(), days=q.ticketDaysList.length, outcomes=q.ticketList.reduce((n,t)=>n+(t.outcomes||0),0);
     for(const [,,list] of q.ticketDaysList) for(const t of list) {
-      const share=(100-t.score)/(list.length+(freeTicket(list)?1:0));
+      const share=(100-t.score)/(list.length+(freeTicket(list)?1:0))/days/(outcomes ? 2 : 1);
       byTicket.set(t.ticket,(byTicket.get(t.ticket)||0)+share);
-      lost+=share;
     }
-    lost+=q.ticketDaysList.reduce((sum,[,,list])=>sum+(freeTicket(list) ? 15/(list.length+1) : 0),0);
-    const examples=q.ticketList.filter(t=>t.average<85).map(t=>({line:'ticket|'+t.ticket,text:t.ticket+': '+ticketState(t),cost:part('tickets')*byTicket.get(t.ticket)/lost}));
+    const examples=q.ticketList.filter(t=>t.average<85 || (t.deadline??100)<100).map(t=>{
+      const missed=t.outcomes ? (100-t.deadline)*t.outcomes/(2*outcomes) : 0;
+      const share=(byTicket.get(t.ticket)||0)+missed;
+      return {line:'ticket|'+t.ticket,text:t.ticket+': '+ticketState(t),cost:part('tickets')*share/(100-q.parts.tickets)};
+    });
     if(examples.length) out.push({area:'Tickets',note:'An update at least every 2 workdays, and closed on time',cost:part('tickets'),examples:examples.sort((a,b)=>b.cost-a.cost)});
   }
   if(q.parts.mistakes!=null && q.bad.length) {
@@ -106,8 +114,10 @@ function qualityLines(q,cost,missedDays) {
 const advice={
   left_pending:'Move an order out of Pending as soon as you type its load date.',
   in_process:'Set the order to Shipping In Process within 12 hours after the load date is typed, and always before the loading hour.',
-  deposit_answer:'Fill the deposit answer (Yes with the amount, or Not needed) before the order loads.',
+  deposit_answer:'Fill the deposit answer (Yes with the amount, or Not needed) by 11:59 PM Eastern the day before loading.',
   matched:'Match customer money to its invoice or order on the day it arrives.',
+  egypt_matched:'Match incoming Egypt bank credits to an invoice or treasury entry.',
+  egypt_status:'Record the status of each Egypt check by the end of its due date.',
   shipped:'Press Shipped on the loading day.',
   orange:'Fill the orange boxes the day after the order ships.',
   invoice_docs:'Make the invoice the day after shipping, and answer "Customer Email and all paperwork completed" as soon as the documents go out.',
@@ -135,7 +145,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   add(names.attendance,'Showing up, 9 AM to 5 PM, and 8 active hours',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
   add('Productivity','Days without finished work, or with less than usual or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
   if(q?.score!=null && lost('quality')>=.05) {
-    const lines=qualityLines({...q,ticketDaysList:(p.quality?.tickets||[]).filter(([d])=>d>=period.from && d<=period.to)},lost('quality'),p.idle.missed).filter(l=>l.cost>=.05);
+    const lines=qualityLines({...q,ticketDaysList:(p.quality?.tickets||[]).filter(([d])=>d>=period.from && d<=period.to)},lost('quality'),p.idle?.missed ?? []).filter(l=>l.cost>=.05);
     lowered.push(...lines);
     // Work that was on time still leaves a little: said here, so the list adds up to the grade.
     add('Quality, smaller amounts','A ticket updated every second day counts 85, and every task starts with one result of 85. More work done on time makes this smaller.',lost('quality')-lines.reduce((sum,l)=>sum+l.cost,0),[]);
@@ -151,12 +161,14 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   const best=Object.entries(p.counts||{}).sort((a,b)=>b[1]-a[1])[0];
   if(best) helped.push(p.total+' recorded steps of work in this period.');
 
-  const next=[], open=(q?.ticketList||[]).filter(t=>!t.closed && t.average<85).slice(0,3).map(t=>t.ticket);
+  const next=[], open=(q?.ticketList||[]).filter(t=>!t.closed && (t.average<85 || t.late)).slice(0,3).map(t=>t.ticket);
   if(open.length) next.push('Close or update '+open.join(', ').replace(/, ([^,]*)$/,' and $1')+'. '+(open.length===1 ? 'It loses' : 'They lose')+' points every workday.');
   for(const l of lowered) {
     if(next.length>=5) break;
     const task=tasks.find(t=>t.rule.name===l.area);
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
+    else if(l.area==='Alert updates') next.push('Act on assigned alerts promptly. Opening an alert alone leaves the work waiting.');
+    else if(l.area==='Messages') next.push('Open and answer direct messages within a work hour.');
     else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
     else if(l.area==='Workdays without a login') next.push('Sign in on every workday. If you are away, ask for the day to be marked as vacation in the weekly calendar.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');

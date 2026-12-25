@@ -235,7 +235,7 @@ export default function WorkGrades({data:fresh,report,members,from,to,today,atte
     p.share=p.complete && teamSteps>0 ? rounded(100*p.total/teamSteps) : null;
   }
   return <section aria-label="Work grades" style={{background:'#0c1a2b',border:'1px solid #3b536e',borderRadius:8,padding:14,margin:'12px 0 20px'}}>
-    {individualReport?.(rows)}
+    {individualReport?.(rows,stale)}
     <div style={{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:12}}>
       <h4 style={{fontSize:17,fontWeight:750}}>Work grades</h4>
       <span style={secondary}>Hub + Warehouse · Same period as attendance · {to===today?'In progress':'Completed days'}

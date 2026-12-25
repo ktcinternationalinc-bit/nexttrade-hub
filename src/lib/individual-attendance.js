@@ -35,8 +35,11 @@ export function dailyLines(person,work,today) {
     const shares=activityShares(r?.active,r?.idle);
     const line={
       'Date ET':date,Status:status,'First login ET':t?.overnight?'Already signed in':first!=null?clock.format(first):null,
-      'Late by':time(late),'Final logout ET':t?.open?'Still signed in':t?.continues?'Continued overnight':last!=null?clock.format(last):null,
-      'Left early by':time(early),'Logout type':last==null?null:t.automatic?'Automatic':'Recorded',
+      'Last activity ET':r?.lastInput!=null?clock.format(r.lastInput):null,
+      'Final logout ET':t?.open?'Still signed in':t?.continues?'Continued overnight':last!=null?clock.format(last):null,
+      'Logout type':last==null?null:t.automatic?'Automatic timeout':'Recorded',
+      'Time tracking':!present?null:measured?'Measured':r.logged==null?'Login only':'Estimated',
+      'Late by':time(late),'Left early by':time(early),
       'Attendance and activity /100':s?.points,'Personal grade':overall,'Coverage %':coverage,
       Logged:time(r?.logged),'8h target %':day.off?null:s?.missed?0:!present||r.logged==null?null:percentage(Math.min(targetSeconds,r.logged),targetSeconds),
       Active:time(r?.active),'Active %':shares.activePct,Idle:time(r?.idle),'Idle %':shares.idlePct,
@@ -54,13 +57,17 @@ export function dailyLines(person,work,today) {
 }
 
 export function individualCsv(name,lines) {
+  return attendanceCsv(lines.map(({line})=>({'Team member':name,...line})));
+}
+
+export function attendanceCsv(lines) {
   if(!lines.length) return '';
   const quote=value=>{
     let raw=String(value??'');
     if(typeof value==='string' && /^\s*[=+@-]/.test(raw)) raw="'"+raw;
     return '"'+raw.replace(/[\r\n]+/g,' ').replaceAll('"','""')+'"';
   };
-  const headers=Object.keys(lines[0].line);
-  return '\uFEFF'+[['Team member',...headers],...lines.map(({line})=>[name,...headers.map(h=>line[h])])]
+  const headers=Object.keys(lines[0]);
+  return '\uFEFF'+[headers,...lines.map(line=>headers.map(h=>line[h]))]
     .map(row=>row.map(quote).join(',')).join('\r\n');
 }
