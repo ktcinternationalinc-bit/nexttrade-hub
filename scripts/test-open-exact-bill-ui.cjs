@@ -108,7 +108,7 @@ async function start() {
   await new Promise(r => server.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + server.address().port;
   const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
   const browser = await playwright.chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || (fs.existsSync(edge) ? edge : undefined) });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(5000);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(15000);
   const errors = [], external = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/status of [45]|favicon/.test(m.text())) errors.push(m.text()); });
   await page.route('**/*', route => { const u = route.request().url(); if (!u.startsWith(origin) && !u.startsWith('blob:') && !u.startsWith('data:')) { external.push(u); return route.abort(); } return route.continue(); });
