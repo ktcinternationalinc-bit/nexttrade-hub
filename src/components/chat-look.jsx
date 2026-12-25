@@ -10,8 +10,9 @@ export var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
 export var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: 'uppercase' };
 export var TONE = { red: C.red, blue: C.blue, amber: C.amber, green: C.green, grey: C.mute };
 
-export function Block({ color, children, mark, blink }) {
-  return <span data-hub-chats={mark || 'block'} data-hub-blink={blink ? 'block' : undefined} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' })}>{children}</span>;
+// wrap = long words (a full name) go on a second line instead of pushing what stands beside it away
+export function Block({ color, children, mark, blink, wrap }) {
+  return <span data-hub-chats={mark || 'block'} data-hub-blink={blink ? 'block' : undefined} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' }, wrap ? { display: 'inline-block', maxWidth: '100%', boxSizing: 'border-box', whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 } : null)}>{children}</span>;
 }
 export function Btn({ mark, onClick, disabled, gold, red, green, children, ar, flex }) {
   var bg = gold ? C.gold : red ? C.red : green ? C.green : '#000000';

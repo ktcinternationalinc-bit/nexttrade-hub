@@ -23,7 +23,7 @@ CREATE OR REPLACE FUNCTION public.hub_find_text(t text) RETURNS text LANGUAGE sq
   SELECT CASE WHEN joined = plain THEN plain ELSE plain || ' ' || joined END FROM (
     SELECT plain, regexp_replace(plain, '([a-z0-9])[-/.,]+(?=[0-9])', '\1', 'g') AS joined FROM (
       SELECT translate(regexp_replace(lower(coalesce(t, '')), '[\u064B-\u065F\u0670\u0640\u200B-\u200F\u202A-\u202E\u2066-\u2069]', '', 'g'),
-        'أإآٱىیةؤئک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹áàâäãåéèêëíìîïóòôöõúùûüñç', 'ااااييهويك01234567890123456789aaaaaaeeeeiiiiooooouuuunc') AS plain
+        'أإآٱىیةؤئک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹áàâäãåéèêëíìîïóòôöõúùûüñç٬٫', 'ااااييهويك01234567890123456789aaaaaaeeeeiiiiooooouuuunc,.') AS plain
     ) a
   ) b
 $find_text$;
@@ -68,13 +68,14 @@ CREATE TABLE IF NOT EXISTS public.hub_agreement_answers (
   agreement_id  uuid NOT NULL REFERENCES public.hub_agreements (id),
   person_id     uuid NOT NULL,
   person_name   text NOT NULL DEFAULT '',                                           -- written by the database from the agreement
-  answer        text NOT NULL CHECK (answer IN ('agreed', 'not_agreed', 'withdrawn')),
+  answer        text NOT NULL CHECK (answer IN ('agreed', 'not_agreed', 'withdrawn', 'seen')), -- withdrawn = the writer took it back; seen = the writer read how it ended
   note          text NOT NULL DEFAULT '' CHECK (char_length(note) <= 1000),
   at            timestamptz NOT NULL DEFAULT now()                                  -- written by the database's own clock
 );
 -- one answer per person, for good; and an agreement can be taken back once, by its writer
-CREATE UNIQUE INDEX IF NOT EXISTS hub_agreement_answers_once ON public.hub_agreement_answers (agreement_id, person_id) WHERE answer <> 'withdrawn';
+CREATE UNIQUE INDEX IF NOT EXISTS hub_agreement_answers_once ON public.hub_agreement_answers (agreement_id, person_id) WHERE answer IN ('agreed', 'not_agreed');
 CREATE UNIQUE INDEX IF NOT EXISTS hub_agreement_answers_back_once ON public.hub_agreement_answers (agreement_id) WHERE answer = 'withdrawn';
+CREATE UNIQUE INDEX IF NOT EXISTS hub_agreement_answers_seen_once ON public.hub_agreement_answers (agreement_id) WHERE answer = 'seen';
 
 -- the message in the conversation that asks for the agreement points at it
 ALTER TABLE public.hub_chat_lines ADD COLUMN IF NOT EXISTS agreement_id uuid REFERENCES public.hub_agreements (id);
@@ -89,8 +90,15 @@ BEGIN
   IF (SELECT count(DISTINCT p) FROM unnest(NEW.people) p) <> cardinality(NEW.people) THEN RAISE EXCEPTION 'agreement_people'; END IF;
   IF NEW.from_line_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.hub_chat_lines l WHERE l.id = NEW.from_line_id AND l.chat_id = NEW.chat_id AND l.kind = 'text') THEN RAISE EXCEPTION 'agreement_line'; END IF;
   IF NEW.replaces IS NOT NULL THEN
-    SELECT a.chat_id, a.people INTO o FROM public.hub_agreements a WHERE a.id = NEW.replaces;
+    SELECT a.id, a.chat_id, a.people, a.replaces INTO o FROM public.hub_agreements a WHERE a.id = NEW.replaces FOR UPDATE; -- one new version at a time
     IF o.chat_id IS DISTINCT FROM NEW.chat_id OR NOT (NEW.made_by = ANY (o.people)) THEN RAISE EXCEPTION 'agreement_replaces'; END IF;
+    -- a version that was refused or taken back never counted: this one is then a new version of the one before it
+    WHILE o.replaces IS NOT NULL AND EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = o.id AND w.answer IN ('not_agreed', 'withdrawn')) LOOP
+      SELECT a.id, a.chat_id, a.people, a.replaces INTO o FROM public.hub_agreements a WHERE a.id = o.replaces FOR UPDATE;
+    END LOOP;
+    NEW.replaces := o.id;
+    -- never two newer versions side by side: another one that waits or was agreed has to be used, or taken back, first
+    IF EXISTS (SELECT 1 FROM public.hub_agreements b WHERE b.replaces = o.id AND NOT EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = b.id AND w.answer IN ('not_agreed', 'withdrawn'))) THEN RAISE EXCEPTION 'agreement_newer'; END IF;
   END IF;
   RETURN NEW;
 END
@@ -109,8 +117,10 @@ DECLARE a record;
 BEGIN
   SELECT x.made_by, x.people, x.names INTO a FROM public.hub_agreements x WHERE x.id = NEW.agreement_id FOR UPDATE; -- one answer at a time
   IF a.made_by IS NULL OR NOT (NEW.person_id = ANY (a.people)) THEN RAISE EXCEPTION 'agreement_not_yours'; END IF;
-  IF EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = NEW.agreement_id AND w.answer = 'withdrawn') THEN RAISE EXCEPTION 'agreement_withdrawn'; END IF;
-  IF NEW.answer = 'withdrawn' THEN
+  IF NEW.answer <> 'seen' AND EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = NEW.agreement_id AND w.answer = 'withdrawn') THEN RAISE EXCEPTION 'agreement_withdrawn'; END IF;
+  IF NEW.answer = 'seen' THEN
+    IF NEW.person_id <> a.made_by THEN RAISE EXCEPTION 'agreement_not_yours'; END IF;
+  ELSIF NEW.answer = 'withdrawn' THEN
     IF NEW.person_id <> a.made_by THEN RAISE EXCEPTION 'agreement_not_yours'; END IF;
     IF (SELECT count(*) FROM public.hub_agreement_answers w WHERE w.agreement_id = NEW.agreement_id AND w.answer = 'agreed') = cardinality(a.people) THEN RAISE EXCEPTION 'agreement_done'; END IF;
   ELSIF EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = NEW.agreement_id AND w.answer = 'not_agreed' AND w.person_id <> NEW.person_id) THEN
@@ -144,13 +154,21 @@ CREATE TRIGGER hub_agreement_answers_no_change BEFORE UPDATE OR DELETE ON public
 DROP TRIGGER IF EXISTS hub_agreement_answers_no_truncate ON public.hub_agreement_answers;
 CREATE TRIGGER hub_agreement_answers_no_truncate BEFORE TRUNCATE ON public.hub_agreement_answers FOR EACH STATEMENT EXECUTE FUNCTION public.hub_agreements_add_only();
 
--- the agreements that wait for this person's answer, the oldest first
-CREATE OR REPLACE FUNCTION public.hub_agreements_waiting(p_me uuid) RETURNS SETOF public.hub_agreements LANGUAGE sql STABLE SET search_path = '' AS $waiting$
-  SELECT a.* FROM public.hub_agreements a
-  WHERE a.people @> ARRAY[p_me]
-    AND NOT EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = a.id AND (w.person_id = p_me OR w.answer IN ('not_agreed', 'withdrawn')))
-  ORDER BY a.number LIMIT 20
-$waiting$;
+-- what this person has to be told: the agreements that wait for their answer (ended is empty), the oldest first, and the ones they wrote that
+-- ended (agreed by everybody, or not agreed: by whom, why, when) and that they have not seen yet
+CREATE OR REPLACE FUNCTION public.hub_agreements_for_me(p_me uuid) RETURNS TABLE (id uuid, number bigint, chat_id uuid, made_by uuid, people uuid[], names jsonb, subject text, words text, belongs_to text, made_at timestamptz, ended text, ended_by uuid, ended_note text, ended_at timestamptz)
+LANGUAGE sql STABLE SET search_path = '' AS $for_me$
+  (SELECT a.id, a.number, a.chat_id, a.made_by, a.people, a.names, a.subject, a.words, a.belongs_to, a.made_at, NULL::text, NULL::uuid, NULL::text, NULL::timestamptz
+    FROM public.hub_agreements a WHERE a.people @> ARRAY[p_me]
+      AND NOT EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = a.id AND (w.person_id = p_me OR w.answer IN ('not_agreed', 'withdrawn')))
+    ORDER BY a.number LIMIT 20)
+  UNION ALL
+  (SELECT a.id, a.number, a.chat_id, a.made_by, a.people, a.names, a.subject, a.words, a.belongs_to, a.made_at, e.answer, e.person_id, e.note, e.at
+    FROM public.hub_agreements a CROSS JOIN LATERAL (SELECT w.answer, w.person_id, w.note, w.at FROM public.hub_agreement_answers w WHERE w.agreement_id = a.id AND w.answer IN ('agreed', 'not_agreed') ORDER BY (w.answer = 'not_agreed') DESC, w.at DESC LIMIT 1) e
+    WHERE a.made_by = p_me AND NOT EXISTS (SELECT 1 FROM public.hub_agreement_answers w WHERE w.agreement_id = a.id AND w.answer IN ('seen', 'withdrawn'))
+      AND (e.answer = 'not_agreed' OR (SELECT count(*) FROM public.hub_agreement_answers w WHERE w.agreement_id = a.id AND w.answer = 'agreed') = cardinality(a.people))
+    ORDER BY e.at LIMIT 5)
+$for_me$;
 
 -- ── THE SEARCH: only what this person may read — conversations they are in, team messages sent to them, to everybody since they
 -- joined, or by them, and agreements they are named in. Every word must be found. p_near = also small spelling mistakes.
@@ -183,7 +201,7 @@ LANGUAGE sql STABLE SET search_path = '' AS $find$
       AND (cardinality(p_words) = 0 OR false = ANY (m.has) OR EXISTS (SELECT 1 FROM w WHERE public.hub_find_hit(l.find_text, w.word, w.pat, w.num, w.near, w.arabic)))
     UNION ALL
     SELECT 'team', a.id::text, NULL, a.created_at, a.posted_by, a.target_user, NULL, a.title, COALESCE(a.body, ''), t.f
-    FROM public.announcements a CROSS JOIN LATERAL (SELECT public.hub_find_text(COALESCE(a.title, '') || ' ' || COALESCE(a.body, '')) AS f) t
+    FROM public.announcements a CROSS JOIN LATERAL (SELECT public.hub_find_text(COALESCE(a.title, '') || ' ' || COALESCE(a.body, '')) AS f OFFSET 0) t -- OFFSET 0: made once per message
     WHERE (a.target_user = p_me OR a.posted_by = p_me OR (a.target_user IS NULL AND a.created_at >= COALESCE((SELECT u.created_at FROM public.users u WHERE u.id = p_me), 'infinity')))
       AND (p_person IS NULL OR a.posted_by = p_person OR a.target_user = p_person) AND (p_from IS NULL OR a.created_at >= p_from) AND (p_to IS NULL OR a.created_at < p_to)
       AND NOT EXISTS (SELECT 1 FROM w WHERE NOT (public.hub_find_hit(t.f, w.word, w.pat, w.num, w.near, w.arabic)
@@ -217,8 +235,8 @@ REVOKE ALL ON public.hub_agreements, public.hub_agreement_answers FROM PUBLIC, a
 REVOKE ALL ON SEQUENCE public.hub_agreements_number_seq, public.hub_agreement_answers_id_seq FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT ON public.hub_agreements, public.hub_agreement_answers TO service_role; -- read, add. Never change, never delete.
 REVOKE ALL ON FUNCTION public.hub_find_text(text), public.hub_find_hit(text, text, text, text, boolean, boolean), public.hub_agreements_check(), public.hub_agreements_writer_agrees(), public.hub_agreement_answers_check(), public.hub_agreements_add_only(),
-  public.hub_agreements_waiting(uuid), public.hub_find_messages(uuid, text[], boolean, uuid, timestamptz, timestamptz, integer, integer), public.hub_messages_version() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.hub_find_text(text), public.hub_find_hit(text, text, text, text, boolean, boolean), public.hub_agreements_waiting(uuid), public.hub_find_messages(uuid, text[], boolean, uuid, timestamptz, timestamptz, integer, integer), public.hub_messages_version() TO service_role;
+  public.hub_agreements_for_me(uuid), public.hub_find_messages(uuid, text[], boolean, uuid, timestamptz, timestamptz, integer, integer), public.hub_messages_version() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.hub_find_text(text), public.hub_find_hit(text, text, text, text, boolean, boolean), public.hub_agreements_for_me(uuid), public.hub_find_messages(uuid, text[], boolean, uuid, timestamptz, timestamptz, integer, integer), public.hub_messages_version() TO service_role;
 
 COMMIT;
 NOTIFY pgrst, 'reload schema';

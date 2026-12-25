@@ -237,6 +237,10 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   await fresh(); global.window.innerWidth = 1400; stores = {}; draw(); await settle(); await type('find-text', 'price'); await later(400); await press('find-row', 0);
   check('on a wide screen results and message stand side by side', all('find-row').length === 2 && all('found-here').length === 1 && !all('found-back').length && all('find-row')[0].props['aria-current'] === 'true');
 
+  await fresh(); await type('find-text', 'price'); await later(600); await type('find-text', 'price of'); await press('find-row', 1); var mid = all('found').length === 1; await later(600);
+  check('a result that is opened while newer results are on their way: what shows and what opens stay the same message', mid && (function () { var seen2 = calls.filter(function (c) { return c.action === 'around'; }); return seen2.length === 1 && (!all('found').length || String(seen2[0].line) === '48'); }()), calls.slice(-3));
+  await fresh(); await type('find-text', 'price'); await later(600); await type('find-text', 'price of'); var asked2 = finds().length; await press('find-more'); check('"Show more" of the older results does nothing while the new ones are on their way', finds().length === asked2);
+
   console.log('\n4. The subject');
   await fresh();
   check('the subject is always the first line, the people under it', say('row-subject', 0) === 'Container prices' && say('row-people', 0) === 'Sam, Lee (group)' && say('row-subject', 1) === 'No subject' && say('row-people', 1) === 'Kim' && all('row-add-subject').length === 1);

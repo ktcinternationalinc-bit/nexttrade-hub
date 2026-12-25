@@ -21,6 +21,7 @@
 //   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, key } -> { ok, id, number, chat }  write one down and ask the others
 //   POST { action: 'agree_answer', id, answer, note }     -> { ok, state, already }             my own answer: 'agreed' or 'not_agreed', once
 //   POST { action: 'agree_back', id }                     -> { ok, already }                    take back one that I wrote
+//   POST { action: 'agree_seen', id }                     -> { ok }                             I read how one that I wrote ended: its box does not come again
 // list then also says asks: the agreements that wait for my answer (null = could not be read this time).
 // start also takes subject.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
@@ -31,7 +32,7 @@
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore } from '../../../lib/chats-server';
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
-import { myAgreements, agreementsForMe, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack } from '../../../lib/agreements-server';
+import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack } from '../../../lib/agreements-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -66,6 +67,7 @@ var WHY = {
   agree_all: ['Everybody of the older agreement has to be asked again.', 400],
   agree_waits: ['The older agreement still waits for answers. It has to be answered or taken back first.', 409],
   agree_replaced: ['That agreement was already replaced by a newer one. Write the new version from the newest one.', 409],
+  agree_newer: ['A newer version of this agreement already exists. Open that one: answer it, take it back, or write the new version from there.', 409],
   agree_line: ['The agreement could not be finished right now. Press the button again: it is never saved twice.', 503],
   agree_gone: ['This agreement was taken back, so it needs no answer any more. Nothing was saved.', 409],
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
@@ -99,7 +101,8 @@ export async function POST(req) {
   var me = who.userId;
 
   if (action === 'list') {
-    var both = await Promise.all([myChats(db, me, body.fates === true, Date.now()), agreementsForMe(db, me)]);
+    var asked = body.asks === true ? agreementsForMe(db, me) : []; // v55.83-AKF: a page from before it does not know them
+    var both = await Promise.all([myChats(db, me, body.fates === true, Date.now(), asked), asked]);
     var l = both[0];
     if (!l.ok) { return refused({ why: 'read' }); }
     return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], now: Date.now() });
@@ -174,6 +177,10 @@ export async function POST(req) {
   if (action === 'agree_answer') {
     var aa = await answerAgreement(db, me, body.id, body.answer, body.note, process.env);
     return aa.ok ? answer(aa) : refused(aa, { not_yours: 'agree_not_yours' });
+  }
+  if (action === 'agree_seen') {
+    var as = await agreementSeen(db, me, body.id);
+    return as.ok ? answer(as) : refused(as, { not_yours: 'agree_not_yours' });
   }
   if (action === 'agree_back') {
     var ab = await takeAgreementBack(db, me, body.id);

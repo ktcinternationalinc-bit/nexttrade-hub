@@ -11,7 +11,6 @@ export var AGREE_WORDS_MAX = 4000;
 export var AGREE_BELONGS_MAX = 80;
 export var AGREE_NOTE_MAX = 1000;
 export var AGREE_PAGE = 100;       // agreements in one answer; "Show more" brings the older ones
-export var AGREE_ASKED = 5;        // at most this many that wait for me come with the list, the oldest first
 
 function low(v) { return String(v === undefined || v === null ? '' : v).toLowerCase(); }
 function has(list, id) { return (list || []).some(function (x) { return low(x) === low(id); }); }

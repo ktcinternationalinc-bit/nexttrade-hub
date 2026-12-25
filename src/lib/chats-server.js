@@ -32,7 +32,8 @@ export function tablesMissing(error) {
 function twice(error) { return !!error && String(error.code || '') === '23505'; }
 
 // ---- v55.83-AKF — was the script for search, subject and agreements run? The database is asked once; a "no" is asked again after a
-// minute. Until it was run, everything here works as before, with the old columns only.
+// minute. Until it was run, everything here works as before, with the old columns only. Answers true, false (it was not run) or null: the
+// database could not say right now. Null is never remembered and never taken for a no (offWhy): a new line must not land in the wrong conversation.
 var MORE_AGAIN_MS = 60000;
 var more = { yes: false, at: 0 };
 export function forgetMore() { more = { yes: false, at: 0 }; } // for the tests
@@ -41,19 +42,24 @@ export async function hasMore(db) {
   if (more.yes) { return true; }
   if (more.at && Date.now() - more.at < MORE_AGAIN_MS) { return false; }
   var r = await ask(db.rpc('hub_messages_version'));
+  if (r.error && !functionMissing(r.error)) { return null; }
   more = { yes: !r.error && Number(r.data) >= 1, at: Date.now() };
   return more.yes;
 }
+function functionMissing(e) { return /^(PGRST202|42883)$/.test(String((e && e.code) || '')) || /could not find the function|function .*does not exist/i.test(String((e && e.message) || '')); }
+// '' when search, subjects and agreements are there; else why not: 'more_off' (the script was not run) or 'read' (could not be asked now)
+export async function offWhy(db) { var v = await hasMore(db); return v ? '' : v === null ? 'read' : 'more_off'; }
 async function chatCols(db) { return (await hasMore(db)) ? CHAT_COLS_MORE : CHAT_COLS; }
 async function lineCols(db) { return (await hasMore(db)) ? CHAT_LINE_COLS_MORE : CHAT_LINE_COLS; }
 // The open conversation of exactly these people, about this team message (whatever its subject is now), or about none and with this subject (or none).
 export async function openTwin(db, peopleKeyIs, aboutId, subject) {
   var full = await hasMore(db);
+  if (full === null) { return { error: { message: 'not known now' }, chat: null, all: [] }; }
   var q = db.from(CHAT_TABLE).select(full ? CHAT_COLS_MORE : CHAT_COLS).eq('people_key', peopleKeyIs).is('closed_at', null);
   q = aboutId ? q.eq('about_message', aboutId) : q.is('about_message', null);
   var r = await ask(q.limit(full ? 500 : 1));
-  if (r.error) { return { error: r.error, chat: null }; }
-  return { error: null, chat: (r.data || []).filter(function (c) { return c && (!full || !!aboutId || sameSubject(c.subject, subject)); })[0] || null };
+  if (r.error) { return { error: r.error, chat: null, all: [] }; }
+  return { error: null, all: (r.data || []).filter(Boolean), chat: (r.data || []).filter(function (c) { return c && (!full || !!aboutId || sameSubject(c.subject, subject)); })[0] || null };
 }
 
 // The fingerprint of a group of people: the same people always give the same one (the database allows one open conversation per
@@ -104,7 +110,11 @@ export async function ackLine(db, me, chatId, lineId) {
 // id: the numbers of those messages }, readAt = { conversation id: when I last read there }. A message of a conversation that is going
 // back and forth gets no box (inTalk): it is only counted in news, for the side that opens and blinks.
 // Answers { boxes, waiting, news: { conversation id: { n, top } } } or null when it could not be read (the screen then keeps what it has).
-async function boxesFor(db, me, chats, unread, readAt, nowMs) {
+// own (v55.83-AKF) = the agreements that wait for my answer, as the screen was given them: they have their own box. Null = not known now: no
+// box for any agreement this time. Every other line that asks for an agreement (I am not named in it, it was taken back) has a box like any line.
+async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
+  var has = own === null ? null : (own || []).filter(function (a) { return a && !a.ended; }).map(function (a) { return String(a.id).toLowerCase(); });
+  var ownBox = function (l) { return !!l.agreement && (has === null || has.indexOf(String(l.agreement).toLowerCase()) !== -1); };
   var ids = Object.keys(unread).filter(function (k) { return unread[k].length; });
   if (!ids.length) { return { boxes: [], waiting: 0, news: {} }; }
   var marks = await marksOf(db, ids, [CHAT_ACKED, CHAT_OPENED], me);
@@ -118,7 +128,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs) {
     var here = unread[k].filter(function (l) { return !acked[l.id]; });
     if (!here.length) { return; }
     news[k] = { n: here.length, top: Math.max.apply(null, here.map(function (l) { return l.id; })) };
-    here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs)) { open.push(l.id); } });
+    here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs) && !ownBox(l)) { open.push(l.id); } });
   });
   if (!open.length) { return { boxes: [], waiting: 0, news: news }; }
   open.sort(function (a, b) { return b - a; });
@@ -126,8 +136,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs) {
   if (r.error) { return null; }
   var by = {};
   chats.forEach(function (c) { by[String(c.id)] = c; });
-  var own = (r.data || []).filter(function (l) { return l && l.agreement_id; }).length; // v55.83-AKF: an agreement has its own box (it waits for an answer, not for being read)
-  return { waiting: open.length - own, news: news, boxes: (r.data || []).filter(function (l) { return l && !l.agreement_id && by[String(l.chat_id)]; }).map(function (l) {
+  return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
     return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), subject: String(by[String(l.chat_id)].subject || '') };
   }) };
@@ -190,8 +199,11 @@ export async function myChat(db, me, chatId) {
 // v55.83-AJF: and the boxes (boxesFor); with fates, also what happened with my newest message in each open one (asked while the list shows).
 // Each row says how many of its new messages I have not even acknowledged, and the newest of them (news: the ones that blink).
 // Answers { ok, ready, list, boxes, waiting }; boxes null = could not be read this time.
-export async function myChats(db, me, fates, nowMs) {
+// asked (v55.83-AKF) = agreementsForMe, or its promise, when the screen knows agreements; an older page gets ordinary boxes for them.
+export async function myChats(db, me, fates, nowMs, asked) {
   if (!me) { return { ok: false, ready: true, list: [] }; }
+  var full = await hasMore(db);
+  if (full === null) { return { ok: false, ready: true, list: [] }; } // not known right now: the screen keeps what it has
   var cols = await chatCols(db); var lcols = await lineCols(db);
   var both = await Promise.all([
     ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).is('closed_at', null).order('last_line_at', { ascending: false }).limit(CHAT_OPEN_SHOWN)),
@@ -234,13 +246,13 @@ export async function myChats(db, me, fates, nowMs) {
   if (behind.length) {
     var counted = behind.slice(0, CHAT_COUNTED);
     var counts = await Promise.all(counted.map(function (c) {
-      return ask(db.from(CHAT_LINES).select('id, at').eq('chat_id', c.id).eq('kind', 'text').neq('person_id', me).gt('id', readOf[String(c.id)] || 0).order('id', { ascending: false }).limit(CHAT_COUNT_MAX));
+      return ask(db.from(CHAT_LINES).select(full ? 'id, at, agreement_id' : 'id, at').eq('chat_id', c.id).eq('kind', 'text').neq('person_id', me).gt('id', readOf[String(c.id)] || 0).order('id', { ascending: false }).limit(CHAT_COUNT_MAX));
     }));
     if (counts.some(function (n) { return !!n.error; })) { return { ok: false, ready: true, list: [] }; }
-    counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at }; }); });
+    counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now()), fates === true ? fatesFor(db, me, chats) : null]);
+  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats) : null]);
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
@@ -496,11 +508,18 @@ export async function startChat(db, me, others, text, about, env, nowMs, f) {
   var key = peopleKey(people);
   var aboutId = about === undefined || about === null || String(about) === '' ? null : String(about).substring(0, 80);
   var subject = cleanSubject(f && f.subject);
-  if (subject && !(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  if (subject && (await offWhy(db))) { return { ok: false, why: await offWhy(db) }; }
   var find = function () { return openTwin(db, key, aboutId, subject); };
   var have = await find();
   if (have.error) { return { ok: false, why: tablesMissing(have.error) ? 'not_ready' : 'read' }; }
   var chat = have.chat;
+  var sendKey = cleanKey(f && f.key);
+  if (sendKey && have.all.length && (await hasMore(db))) { // this very send is already in a conversation of these people whose subject changed since
+    var sent = await ask(db.from(CHAT_LINES).select('chat_id').in('chat_id', have.all.map(function (c) { return c.id; })).eq('person_id', me).eq('send_key', sendKey).limit(1));
+    if (sent.error) { return { ok: false, why: 'read' }; }
+    var there = (sent.data || [])[0];
+    if (there) { chat = have.all.filter(function (c) { return String(c.id) === String(there.chat_id); })[0] || chat; }
+  }
   var existed = !!chat;
   if (!chat) {
     var row = { started_by: me, people: people, people_key: key, about_message: aboutId };
@@ -586,7 +605,7 @@ export async function closeChat(db, me, chatId, nowMs) {
 // and when ("Dana set the subject: ..."); nobody's phone rings for it and nothing counts as new. Two open conversations of the same
 // people never have the same subject: then nothing is changed and the answer names the other one. Answers { ok, why, subject, other }.
 export async function nameChat(db, me, chatId, subject) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var words = cleanSubject(subject);
   if (!words) { return { ok: false, why: 'no_subject' }; }
   var found = await myChat(db, me, chatId);

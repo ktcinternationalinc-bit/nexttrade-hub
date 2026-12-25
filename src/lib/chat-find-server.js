@@ -5,7 +5,7 @@
 // them, to everybody since they joined, or by them, and agreements they are named in. Nothing here is written, nothing counts as read.
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
-import { hasMore, myChat } from './chats-server';
+import { offWhy, myChat } from './chats-server';
 import { agreementsById } from './agreements-server';
 import { FIND_PAGE, FIND_DEEP, FIND_MIN, findWords, findMarks, findSnippet } from './chat-find';
 
@@ -27,7 +27,7 @@ function hitOf(r, words, near) {
 // q = { text, person, from, to, skip }. Answers { ok, words, near, chats, agreements, messages, total, more }: total = how many messages
 // there are altogether; near = nothing has exactly these words, these come closest. Without words, a person or a date: idle.
 export async function findMessages(db, me, q) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var x = q || {};
   var words = findWords(typeof x.text === 'string' ? x.text : '');
   if (words.join('').length < FIND_MIN) { words = []; }
@@ -66,7 +66,7 @@ function closeEnough(h, words, users, me) {
 // conversation this person is in. It is only looked at: nothing counts as read, nobody sees "opened".
 // Answers { ok, why, chat, lines, older, newer }.
 export async function linesAround(db, me, chatId, x) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: 'read' }; }
   if (!found.chat) { return { ok: false, why: 'not_yours' }; }

@@ -11,8 +11,8 @@ export var FIND_MIN = 2;               // letters before the search starts
 export var FIND_WAIT_MS = 350;         // the Hub is asked once the typing stopped for this long
 export var FIND_DEEP = 400;            // "Show more" goes this far back; older ones are found with one more word or a date
 
-var FROM = 'أإآٱىیةؤئک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹áàâäãåéèêëíìîïóòôöõúùûüñç';
-var TO = 'ااااييهويك01234567890123456789aaaaaaeeeeiiiiooooouuuunc';
+var FROM = 'أإآٱىیةؤئک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹áàâäãåéèêëíìîïóòôöõúùûüñç٬٫';
+var TO = 'ااااييهويك01234567890123456789aaaaaaeeeeiiiiooooouuuunc,.';
 var MAP = {};
 (function () { for (var i = 0; i < FROM.length; i++) { MAP[FROM.charAt(i)] = TO.charAt(i); } }());
 var DROP = /[\u064B-\u065F\u0670\u0640\u200B-\u200F\u202A-\u202E\u2066-\u2069]/;

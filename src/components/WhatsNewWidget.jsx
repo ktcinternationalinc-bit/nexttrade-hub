@@ -38,6 +38,7 @@ export const BUILD_HISTORY = [
     'The same people can now have more than one open conversation, one for each subject.',
     'Agreements: open a conversation and press “+ Agreement”, or press it on a message to start with those words. Write the exact words and tick who must agree. Each of them gets a box and answers: “I agree” or “I do not agree”.',
     'After you send an agreement, the words are locked. An answer cannot be changed. To change something, write a new version. The older one counts until everybody agrees to the new one.',
+    'The person who wrote it gets a box when everybody agreed, or when somebody did not agree, with the reason.',
     'The new tab “Agreements” shows every agreement you are named in, what waits for you and what waits for others. Press one to read it, print it or save it as a PDF.',
     'الرسائل: بقى فيها بحث بالكلمة أو الرقم أو الاسم. كل محادثة ليها موضوع بيبان الأول في القائمة. و“+ Agreement” بيكتب اتفاق بنصه، وكل واحد يدوس أوافق أو لا أوافق. النص والرد ما بيتغيروش بعد كده.',
     { superAdminOnly: true, text: 'Needs one database script: sql/v55-83-AKF-message-search-subject-agreements.sql. Until it is run, Messages works exactly as before. The search looks only in what the person can already open. An agreement can be opened only by the people named in it. Agreements and answers are add-only, kept so by the database itself. Phone alerts still carry no typed words, no subject either. Nothing older is changed.' },

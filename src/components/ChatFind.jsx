@@ -18,15 +18,16 @@ export function useFind(callRef, myId) {
   var [q, setQ] = useState(EMPTY);
   var [res, setRes] = useState(null);       // the answer: { words, near, chats, agreements, messages, total, more }
   var [state, setState] = useState('');     // '' | 'busy' | 'failed' | 'more'
-  var [sel, setSel] = useState(null);       // the message that is open: its place in res.messages
-  var [view, setView] = useState(null);     // what it shows: { key, chat, lines, older, newer } or { key, team } or { key, busy | failed | gone }
+  var [view, setView] = useState(null);     // the message that is open and what it shows: { m: the message, key, chat, lines, older, newer } or { key, team } or { key, busy | failed | gone }
   var [wide, setWide] = useState(false);
   var turn = useRef(0); var look = useRef(0); var asked = useRef('');
   var dates = findDates(q.pick, q.first, q.last, Date.now());
   var active = canFind(q.text) || !!q.person || !!dates.from || !!dates.to;
   var body = active ? { action: 'find', text: canFind(q.text) ? q.text : '', person: q.person || null, from: dates.from, to: dates.to } : null;
   var key = body ? JSON.stringify(body) : '';
-  function forget() { turn.current++; look.current++; asked.current = ''; setQ(EMPTY); setRes(null); setState(''); setSel(null); setView(null); }
+  // its place in the results that show now, or null: the results can change under an open message
+  var sel = null; if (view && res) { res.messages.forEach(function (m, i) { if (m.kind + ':' + m.id === view.key) { sel = i; } }); }
+  function forget() { turn.current++; look.current++; asked.current = ''; setQ(EMPTY); setRes(null); setState(''); setView(null); }
   useEffect(function () { forget(); }, [myId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () {
     var fit = function () { setWide(isWide()); }; fit();
@@ -42,14 +43,14 @@ export function useFind(callRef, myId) {
   }
   // the Hub is asked once the typing stopped for a moment
   useEffect(function () {
-    turn.current++; look.current++; setSel(null); setView(null);
+    turn.current++; look.current++; setView(null);
     if (!key) { setRes(null); setState(''); return undefined; }
     setState('busy');
     var t = setTimeout(run, FIND_WAIT_MS);
     return function () { clearTimeout(t); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   function more() {
-    if (!res || !res.more || state === 'more') { return Promise.resolve(null); }
+    if (!res || !res.more || state === 'more' || state === 'busy') { return Promise.resolve(null); } // busy: these are still the results of the words before
     var mine = turn.current; setState('more');
     return Promise.resolve().then(function () { return callRef.current(Object.assign({}, body, { skip: res.messages.length })); }).then(function (j) {
       if (turn.current !== mine) { return null; }
@@ -60,24 +61,23 @@ export function useFind(callRef, myId) {
       setRes(next); return next;
     }).catch(function () { if (turn.current === mine) { setState(''); } return null; });
   }
-  // open the message at this place of the results, where it was written
-  function show(i, list) {
-    var m = ((list || res || {}).messages || [])[i];
+  // open a message of the results, where it was written
+  function show(m) {
     if (!m) { return; }
     var mine = ++look.current; var k = m.kind + ':' + m.id;
-    setSel(i); setView({ key: k, busy: true });
+    setView({ m: m, key: k, busy: true });
     var ask = m.kind === 'team' ? { action: 'team', id: m.id } : { action: 'around', id: m.chat, line: m.id };
     Promise.resolve().then(function () { return callRef.current(ask); }).then(function (j) {
       if (look.current !== mine) { return; }
-      if (j && j.ok) { setView(m.kind === 'team' ? { key: k, team: j.message } : { key: k, chat: j.chat, lines: j.lines || [], older: !!j.older, newer: !!j.newer }); }
-      else { setView({ key: k, failed: true, gone: !!j && /^not_yours/.test(String(j.why || '')) }); }
-    }).catch(function () { if (look.current === mine) { setView({ key: k, failed: true }); } });
+      if (j && j.ok) { setView(m.kind === 'team' ? { m: m, key: k, team: j.message } : { m: m, key: k, chat: j.chat, lines: j.lines || [], older: !!j.older, newer: !!j.newer }); }
+      else { setView({ m: m, key: k, failed: true, gone: !!j && /^not_yours/.test(String(j.why || '')) }); }
+    }).catch(function () { if (look.current === mine) { setView({ m: m, key: k, failed: true }); } });
   }
   function step(by) {
     if (sel === null || !res) { return; }
     var i = sel + by;
-    if (i >= 0 && i < res.messages.length) { show(i); return; }
-    if (by > 0 && res.more) { more().then(function (next) { if (next && next.messages[i]) { show(i, next); } }); }
+    if (i >= 0 && i < res.messages.length) { show(res.messages[i]); return; }
+    if (by > 0 && res.more) { more().then(function (next) { if (next && next.messages[i]) { show(next.messages[i]); } }); }
   }
   // the messages before or after the ones that show
   function further(older) {
@@ -91,7 +91,7 @@ export function useFind(callRef, myId) {
     }).catch(function () { if (look.current === mine) { setView(function (v) { return v ? Object.assign({}, v, { reading: false }) : v; }); } });
   }
   return { q: q, set: function (part) { setQ(function (o) { return Object.assign({}, o, part); }); }, clear: forget, active: active, res: res, state: state, again: function () { setState('busy'); run(); },
-    sel: sel, view: view, wide: wide, show: show, back: function () { look.current++; setSel(null); setView(null); }, step: step, more: more, further: further };
+    sel: sel, view: view, wide: wide, show: show, back: function () { look.current++; setView(null); }, step: step, more: more, further: further };
 }
 
 function Marked({ text, words, near }) {
@@ -203,7 +203,7 @@ export function FindResults({ find, me, nameOf, fmtWhen, onChat }) {
       {list.length && !res.near ? <Strip mark="find-count">{res.total} {res.total === 1 ? 'message' : 'messages'} found · newest first</Strip> : null}
       {list.map(function (m, i) {
         return (
-          <Row key={m.kind + m.id} mark="find-row" data={m.id} on={find.sel === i} onClick={function () { find.show(i); }} noTitle={!m.subject}
+          <Row key={m.kind + m.id} mark="find-row" data={m.id} on={find.sel === i} onClick={function () { find.show(m); }} noTitle={!m.subject}
             title={m.subject ? <Marked text={m.subject} words={res.words} near={res.near} /> : 'No subject'} under={fromTo(m, me, nameOf) + ' · ' + whenOf(fmtWhen, m.at)}
             block={m.kind === 'team' ? <Block color={C.blue} mark="find-team">Team message</Block> : null}>
             <Marked text={m.text} words={res.words} near={res.near} />
@@ -221,11 +221,11 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemWords }) {
   var ready = v && v.lines && !v.keep ? v.key : v && v.team ? v.key : null;
   useEffect(function () { try { if (ready && hit.current && hit.current.scrollIntoView) { hit.current.scrollIntoView({ block: 'center' }); } } catch (e) { /* no scroll */ } }, [ready]);
   if (!v || !res) { return <div data-hub-chats="found-hint" style={{ padding: 24, font: '400 15px/1.5 ' + SANS, color: C.sub }}>Press a result to read it where it was written.</div>; }
-  var m = res.messages[find.sel] || null; var chat = v.chat;
+  var m = v.m; var chat = v.chat;
   var names = chat ? peopleWords(chat.people.filter(function (p) { return String(p).toLowerCase() !== String(me).toLowerCase(); }), me, nameOf) : '';
   var body;
   if (v.busy) { body = <div style={{ padding: 16, font: '500 14px/1.5 ' + SANS, color: C.sub }}>Reading…</div>; }
-  else if (v.failed) { body = <div style={{ padding: 16 }}><Wrong mark="found-failed">{v.gone ? 'This message cannot be opened.' : 'This could not be read right now.'}</Wrong>{v.gone ? null : <Btn mark="found-again" onClick={function () { find.show(find.sel); }} ar="حاول تاني">Try again</Btn>}</div>; }
+  else if (v.failed) { body = <div style={{ padding: 16 }}><Wrong mark="found-failed">{v.gone ? 'This message cannot be opened.' : 'This could not be read right now.'}</Wrong>{v.gone ? null : <Btn mark="found-again" onClick={function () { find.show(m); }} ar="حاول تاني">Try again</Btn>}</div>; }
   else if (v.team) {
     body = (
       <div ref={hit} data-hub-chats="found-team" style={{ margin: 16, border: '1px solid ' + C.gold, borderRadius: 2, padding: '12px 14px' }}>
@@ -253,7 +253,7 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemWords }) {
       </div>
     );
   }
-  var last = find.sel >= res.messages.length - 1 && !res.more;
+  var last = find.sel === null || (find.sel >= res.messages.length - 1 && !res.more);
   return (
     <div data-hub-chats="found" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>

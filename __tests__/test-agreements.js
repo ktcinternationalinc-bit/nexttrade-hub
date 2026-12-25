@@ -55,7 +55,8 @@ global.window = { innerWidth: 420, addEventListener: function () {}, removeEvent
 var AG = require(path.join(ROOT, 'src/lib/agreements.js')); var AS = require(path.join(ROOT, 'src/lib/agreements-server.js')); var CS = require(path.join(ROOT, 'src/lib/chats-server.js')); var CH = require(path.join(ROOT, 'src/lib/chats.js'));
 var HC = require(path.join(ROOT, 'src/components/HubChats.jsx'));
 var DANA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', SAM = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', LEE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', KIM = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-var C1 = '11111111-1111-4111-8111-111111111111'; var NAMES = {}; NAMES[DANA] = 'Dana'; NAMES[SAM] = 'Sam'; NAMES[LEE] = 'Lee'; NAMES[KIM] = 'Kim'; function nameOf(id) { return NAMES[id] || ''; }
+var C1 = '11111111-1111-4111-8111-111111111111', C2 = '22222222-2222-4222-8222-222222222222';
+global.window.pressed = []; global.window.addEventListener = function (kind, f) { if (kind === 'click') { global.window.pressed.push(f); } }; global.window.removeEventListener = function (kind, f) { global.window.pressed = global.window.pressed.filter(function (x) { return x !== f; }); }; var NAMES = {}; NAMES[DANA] = 'Dana'; NAMES[SAM] = 'Sam'; NAMES[LEE] = 'Lee'; NAMES[KIM] = 'Kim'; function nameOf(id) { return NAMES[id] || ''; }
 function aid(n) { return '7777777' + n + '-7777-4777-8777-777777777777'; }
 
 // ── a pretend database: agreements and answers can only be added, and it refuses what the triggers of the real one refuse
@@ -76,7 +77,7 @@ function makeDb() {
   };
   db.rpc = async function (name, args) {
     if (name === 'hub_messages_version') { return db.on ? { data: 1, error: null } : { data: null, error: { code: 'PGRST202', message: 'no function' } }; }
-    if (name === 'hub_agreements_waiting') { return { data: db.t.hub_agreements.filter(function (a) { return AG.agreementState(a.people, db.t.hub_agreement_answers.filter(function (x) { return x.agreement_id === a.id; }), null).waiting.indexOf(args.p_me) >= 0; }), error: null }; }
+    if (name === 'hub_agreements_for_me') { return { data: db.t.hub_agreements.filter(function (a) { return AG.agreementState(a.people, db.t.hub_agreement_answers.filter(function (x) { return x.agreement_id === a.id; }), null).waiting.indexOf(args.p_me) >= 0; }), error: null }; }
     return { data: [], error: null };
   };
   db.from = function (table) {
@@ -113,12 +114,13 @@ function resetHub() {
 }
 function answer(b) {
   var one = hub.list.filter(function (a) { return a.id === b.id; })[0];
-  if (b.action === 'list') { return { ok: true, ready: true, more: hub.more, list: [{ id: C1, open: true, people: [DANA, SAM, LEE, KIM], subject: 'Prices', fresh: 0, last: { person_id: SAM, kind: 'text', text: 'x' }, last_line_at: '2026-12-22T15:31:00Z' }], boxes: hub.boxes, waiting: hub.boxes.length, asks: hub.asks }; }
+  if (b.action === 'list') { return { ok: true, ready: true, more: hub.more, list: [{ id: C1, open: true, people: [DANA, SAM, LEE, KIM], subject: 'Prices', fresh: 0, last: { person_id: SAM, kind: 'text', text: 'x' }, last_line_at: '2026-12-22T15:31:00Z' }].concat(hub.rows || []), boxes: hub.boxes, waiting: hub.boxes.length, asks: hub.asks }; }
   if (b.action === 'agreements') { return { ok: true, list: hub.list, more: false }; }
   if (b.action === 'agreement') { return one ? { ok: true, agreement: one } : { ok: false, why: 'agree_not_yours', error: 'x' }; }
   if (b.action === 'agree_make') { return hub.make ? hub.make(b) : { ok: true, id: aid(9), number: 9, chat: b.chat }; }
   if (b.action === 'agree_answer') { if (hub.no) { return hub.no; } hub.asks = hub.asks.filter(function (a) { return a.id !== b.id; }); return { ok: true, state: 'agreed' }; }
   if (b.action === 'agree_back') { one.state = 'withdrawn'; one.waiting = []; return { ok: true }; }
+  if (b.action === 'agree_seen') { hub.asks = hub.asks.filter(function (a) { return a.id !== b.id; }); return { ok: true }; }
   if (b.action === 'open' || b.action === 'look') { return { ok: true, chat: { id: C1, people: [DANA, SAM, LEE, KIM], subject: 'Prices', closed_at: null }, members: [], lines: b.after ? [] : hub.lines, more: false, marks: [] }; }
   if (b.action === 'find') { return { ok: true, words: ['container'], near: false, chats: [], agreements: [hub.list[2]], messages: [], total: 0, more: false }; }
   return { ok: true };
@@ -186,6 +188,16 @@ var sent = function (a) { return calls.filter(function (c) { return c.action ===
   await fresh(function () { asks(); hub.no = { ok: false, why: 'write', error: 'It could not be saved.' }; }, true); await later(1000); await press('agree-yes'); await later(1000); await press('agree-yes-sure'); check('not saved: the box stays and can be pressed again', /could not be saved/.test(say('agree-box-wrong')) && all('agree-yes-sure')[0].props.disabled === false);
   await fresh(function () { hub.more = false; }); check('before the script was run: no tab, no box, no + Agreement', !all('tab-agreements').length && !all('agree-box').length); await press('row'); check('also in a conversation', !all('agree-new').length && !all('agree-on-this').length);
 
+  var press2 = function () { global.window.pressed.forEach(function (f) { f({ target: {} }); }); }; // a press on something outside the box
+  await fresh(asks, true); await later(1000); await press('agree-yes'); await later(1000); press2(); await press('agree-yes-sure'); check('a press that comes right after a press on another pop-up answers nothing', !sent('agree_answer').length); await later(1000); await press('agree-yes-sure'); check('a moment later it does', sent('agree_answer').length === 1);
+  check('the next agreement starts from its own first question, with its buttons off for a moment', /Lee asks you/.test(say('agree-box')) && !all('agree-yes-sure').length && all('agree-yes')[0].props.disabled === true);
+  await fresh(asks, true); await later(1000); await press('agree-yes'); await later(1000); hold = { action: 'agree_answer' }; await press('agree-yes-sure'); await later(21000); check('no answer from the Hub for 20 seconds: it says so, and the buttons work again', /could not be saved/.test(say('agree-box-wrong')) && all('agree-yes-sure')[0].props.disabled === false); hold = null;
+  await fresh(asks, true); await later(1000); await press('agree-yes'); await later(1000); hold = { action: 'agree_answer' }; await press('agree-yes-sure'); var lateOk = hold.ok; hold = null; HC.forgetChats(); who = LEE; hub.asks = [agr(4, SAM, [SAM, DANA, LEE], 'Holiday cover', 'waiting', { waiting: [LEE] })]; draw(); await settle(); await later(2000); lateOk({ ok: true }); await settle(); await later(1000); check('somebody else signed in meanwhile: their own box for the same agreement stays', /Holiday cover/.test(say('agree-box') || ''), say('agree-box')); who = DANA;
+  await fresh(function () { hub.asks = [Object.assign(agr(7, DANA, [DANA, KIM], 'Parking', 'not_agreed'), { ended: 'not_agreed', endedBy: KIM, note: 'Too far', endedAt: '2026-12-24T15:00:00Z' }), Object.assign(agr(2, DANA, [DANA, SAM], 'Container price', 'agreed'), { ended: 'agreed', endedBy: SAM, note: '', endedAt: '2026-12-24T15:00:00Z' })]; }, true); await later(1000);
+  check('the writer is told in the Hub who did not agree, and why', /Kim did not agree/.test(say('agree-ended')) && /Agreement 7Parking/.test(say('agree-ended')) && say('agree-ended-note') === 'Too far' && !/wait/.test(say('tab-agreements') || ''), say('agree-ended'));
+  await press('agree-ended-ok'); await later(1000); check('OK: it does not come again; then the one everybody agreed to', eq(sent('agree_seen'), [{ action: 'agree_seen', id: aid(7) }]) && /Everybody agreed/.test(say('agree-ended'))); await press('agree-ended-read'); await later(1000); check('Read it opens its paper', /Exact words of 2/.test(say('agree-paper') || '') && !all('agree-ended').length, say('agree-paper'));
+  await fresh(asks, true); check('a tapped agreement keeps the other alerts behind it', (HC.showMessageBox(C1, clock + 100), await settle(), HC.tappedMessageWaits() === true));
+
   console.log('\n4. The list, the paper, the form, the conversation');
   await fresh(); check('two tabs; agreements are read only when the tab is pressed', all('tab-agreements').length === 1 && !sent('agreements').length); await press('tab-agreements');
   var rowsNow = function () { return all('agree-row').map(function (x) { return x.props['data-id']; }); };
@@ -200,7 +212,17 @@ var sent = function (a) { return calls.filter(function (c) { return c.action ===
   await type('agree-words', 'It is $2,150 until March 31.'); await press('agree-form-back'); await press('agree-on-this'); check('going back and coming again: what was typed is still there', all('agree-words')[0].props.value === 'It is $2,150 until March 31.');
   hub.make = function () { return { ok: false, why: 'agree_line', error: 'Not finished. Press again.' }; }; await press('agree-send'); hub.make = null; await press('agree-send'); var m = sent('agree_make');
   check('a send that failed and is pressed again is the same send', m.length === 2 && !!m[0].key && m[0].key === m[1].key && m[1].line === 5 && m[1].chat === C1 && eq(m[1].people.slice().sort(), [SAM, LEE, KIM].sort()) && !all('agree-form').length, m);
-  hold = { action: 'agree_make' }; await press('agree-new'); await type('agree-words', 'Two presses'); all('agree-send')[0].props.onClick(); all('agree-send')[0].props.onClick(); await settle(); check('two quick presses send once', sent('agree_make').length === 3, sent('agree_make').length); hold = null;
+  await fresh(); await press('row'); await press('agree-on-this'); hub.make = function () { return { ok: false, why: 'agree_line', error: 'Not finished. Press again.' }; }; await press('agree-send'); await press('agree-form-back'); hub.make = null; await press('agree-on-this'); await press('agree-send'); m = sent('agree_make');
+  check('also when the form was left and opened again: never a second agreement', m.length === 2 && m[0].key === m[1].key, m);
+  await press('agree-on-this'); hold = { action: 'agree_make' }; await press('agree-send'); var h1 = hold; hold = null; HC.closeChatsPanel(); await settle(); h1.ok({ ok: false, why: 'agree_line', error: 'Not finished.' }); await settle(); check('Messages was closed meanwhile: it stays closed', !all('panel').length && all('agree-form').length === 0); HC.openChatsPanel(); await settle();
+  check('and then it says that the agreement was not finished', /was not finished/.test(say('agree-lost') || '')); await press('agree-lost-open'); check('Open it brings the form back, with the words and the reason', all('agree-words')[0].props.value === 'It is $2,150 until March.' && /Not finished/.test(say('agree-form-wrong')) && !all('agree-lost').length);
+  await press('agree-send'); check('and it is still the same send', sent('agree_make').length === 4 && sent('agree_make')[2].key === sent('agree_make')[3].key);
+  await fresh(); await press('tab-agreements'); await press('agree-row', 2); hold = { action: 'open' }; await press('agree-new-version'); var h2 = hold; hold = null; await press('agree-to-list'); h2.ok(answer({ action: 'open' })); await settle(); check('a new version that opens late does not take the person away from where they went', !all('agree-form').length && all('agree-row').length === 4);
+  await press('agree-row', 2); hub.no = 1; hold = { action: 'open' }; await press('agree-new-version'); hold.ok({ ok: false, why: 'read' }); hold = null; await settle(); check('and when it cannot be opened, the paper says so', /could not be read right now/.test(say('agree-paper-wrong')));
+  await fresh(function () { hub.list[2].coming = 4; }); await press('tab-agreements'); await press('agree-row', 2); check('while a newer version waits: it says so, and no second one can be written', /Agreement 4\. This one counts until everybody agrees/.test(say('agree-coming')) && !all('agree-new-version').length);
+  await fresh(function () { hub.rows = [{ id: C2, open: true, people: [DANA, KIM], subject: 'News', fresh: 1, news: { n: 1, top: 99 }, last: { person_id: KIM, kind: 'text', text: 'x' }, last_line_at: '2026-12-25T15:31:00Z' }]; }); await press('tab-agreements'); check('a new message is announced also over the agreements', /New message: News/.test(say('new-elsewhere') || ''), say('new-elsewhere'));
+  await fresh(); await press('row');
+  hold = { action: 'agree_make' }; await press('agree-new'); await type('agree-words', 'Two presses'); all('agree-send')[0].props.onClick(); all('agree-send')[0].props.onClick(); await settle(); check('two quick presses send once', sent('agree_make').length === 1, sent('agree_make').length); hold = null;
   await fresh(); await press('tab-agreements'); await press('agree-row', 2); await press('agree-new-version'); check('a new version: the old words, and everybody of the old one ticked for good', /New version of Agreement 2/.test(say('agree-form')) && all('agree-words')[0].props.value === 'Exact words of 2.' && all('agree-who').filter(function (x) { return x.props.children.filter(Boolean)[0].props.disabled; }).length === 2, say('agree-form'));
   await press('agree-send'); check('it goes with the number it replaces, and without Kim, who was not in it', sent('agree_make')[0].replaces === aid(2) && eq(sent('agree_make')[0].people.slice().sort(), [SAM, LEE].sort()), sent('agree_make')[0]);
 

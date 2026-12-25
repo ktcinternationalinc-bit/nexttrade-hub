@@ -5,10 +5,10 @@
 // checks who may answer once more by itself).
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_LINES, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
-import { hasMore, myChat, sayInChat, openTwin, ackLine, peopleKey } from './chats-server';
+import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
-import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, AGREE_ASKED, cleanWords, tooLong, agreementLine, agreementState } from './agreements';
+import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, cleanWords, tooLong, agreementLine, agreementState } from './agreements';
 
 var ROW_COLS = 'id, number, chat_id, made_by, people, names, subject, belongs_to, replaces, made_at';
 var RING_WAIT_MS = 6000;
@@ -23,7 +23,7 @@ function named(a, me) { return !!a && (a.people || []).some(function (p) { retur
 // the answers of these agreements, by agreement: { id: [answers] }, or null
 async function answersOf(db, ids, cols) {
   var parts = [];
-  for (var i = 0; i < ids.length; i += TOGETHER) { parts.push(ask(db.from(AGREE_ANSWERS).select(cols || 'agreement_id, person_id, answer, at').in('agreement_id', ids.slice(i, i + TOGETHER)).order('id', { ascending: true }).limit(1000))); }
+  for (var i = 0; i < ids.length; i += TOGETHER) { parts.push(ask(db.from(AGREE_ANSWERS).select(cols || 'agreement_id, person_id, answer, at').in('agreement_id', ids.slice(i, i + TOGETHER)).neq('answer', 'seen').order('id', { ascending: true }).limit(1000))); }
   var got = await Promise.all(parts); var out = {};
   if (got.some(function (r) { return r.error; })) { return null; }
   got.forEach(function (r) { (r.data || []).forEach(function (a) { var k = low(a.agreement_id); (out[k] = out[k] || []).push(a); }); });
@@ -38,17 +38,18 @@ async function rowsOf(db, list) {
   var next = got[1].data || []; var theirs = next.length ? await answersOf(db, next.map(function (n) { return n.id; })) : {};
   if (!theirs) { return null; }
   return list.map(function (a) {
-    var newer = next.filter(function (n) { return low(n.replaces) === low(a.id) && agreementState(n.people, theirs[low(n.id)], null).state === 'agreed'; })[0] || null;
+    var after = function (state) { return next.filter(function (n) { return low(n.replaces) === low(a.id) && agreementState(n.people, theirs[low(n.id)], null).state === state; })[0] || null; };
+    var newer = after('agreed'); var coming = after('waiting');
     var old = (got[2].data || []).filter(function (o) { return low(o.id) === low(a.replaces); })[0] || null;
     var st = agreementState(a.people, got[0][low(a.id)], newer && newer.number);
     return { id: String(a.id), number: Number(a.number), chat: String(a.chat_id), by: a.made_by, at: a.made_at, subject: a.subject, belongs: a.belongs_to || '', people: a.people || [], names: a.names || {},
-      state: st.state, waiting: st.waiting, newer: newer ? Number(newer.number) : null, newerId: newer ? String(newer.id) : null, replaces: old ? Number(old.number) : null, replacesId: old ? String(old.id) : null };
+      state: st.state, waiting: st.waiting, newer: newer ? Number(newer.number) : null, newerId: newer ? String(newer.id) : null, coming: coming ? Number(coming.number) : null, replaces: old ? Number(old.number) : null, replacesId: old ? String(old.id) : null };
   });
 }
 
 // My agreements, the newest first, or the ones older than a number: { ok, list, more }. A person sees only the ones they are named in.
 export async function myAgreements(db, me, before) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me) { return { ok: false, why: 'bad' }; }
   var q = db.from(AGREE_TABLE).select(ROW_COLS).contains('people', [me]);
   if (Number.isSafeInteger(Number(before)) && Number(before) > 0) { q = q.lt('number', Number(before)); }
@@ -65,18 +66,28 @@ export async function agreementsById(db, me, ids) {
   var by = {}; (r.data || []).forEach(function (a) { if (named(a, me)) { by[low(a.id)] = a; } });
   return rowsOf(db, ids.map(function (id) { return by[low(id)]; }).filter(Boolean));
 }
-// The ones that wait for my answer, with their words, for the box. Null = could not be read this time (the screen keeps what it has).
+// For the boxes: the ones that wait for my answer, with their words, and the ones I wrote that ended and I have not seen yet (ended =
+// 'agreed' or 'not_agreed', endedBy, note, endedAt). Null = could not be read this time (the screen keeps what it has).
 export async function agreementsForMe(db, me) {
-  if (!me || !(await hasMore(db))) { return []; }
-  var r = await ask(db.rpc('hub_agreements_waiting', { p_me: me }));
+  var off = me ? await offWhy(db) : 'more_off';
+  if (off) { return off === 'read' ? null : []; }
+  var r = await ask(db.rpc('hub_agreements_for_me', { p_me: me }));
   if (r.error || !Array.isArray(r.data)) { return null; }
-  return r.data.filter(function (a) { return named(a, me); }).slice(0, AGREE_ASKED).map(function (a) {
-    return { id: String(a.id), number: Number(a.number), chat: String(a.chat_id), by: a.made_by, at: a.made_at, subject: a.subject, words: a.words, belongs: a.belongs_to || '', people: a.people || [], names: a.names || {} };
+  return r.data.filter(function (a) { return named(a, me); }).map(function (a) {
+    return { id: String(a.id), number: Number(a.number), chat: String(a.chat_id), by: a.made_by, at: a.made_at, subject: a.subject, words: a.words, belongs: a.belongs_to || '', people: a.people || [], names: a.names || {},
+      ended: a.ended || null, endedBy: a.ended_by || null, note: a.ended_note || '', endedAt: a.ended_at || null };
   });
+}
+// The writer has read how it ended: its box does not come again. Answers { ok, why }.
+export async function agreementSeen(db, me, id) {
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
+  if (!me || !isChatId(id)) { return { ok: false, why: 'bad' }; }
+  var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: low(id), person_id: me, answer: 'seen', note: '' }));
+  return !w.error || twice(w.error) ? { ok: true } : { ok: false, why: said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' };
 }
 // One agreement in full: its words, every answer, who left. Only for a person named in it.
 export async function oneAgreement(db, me, id) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id)) { return { ok: false, why: 'not_yours' }; }
   var r = await ask(db.from(AGREE_TABLE).select(ROW_COLS + ', words, from_line_id').eq('id', low(id)).limit(1));
   if (r.error) { return { ok: false, why: 'read' }; }
@@ -93,7 +104,7 @@ export async function oneAgreement(db, me, id) {
 // conversation, and the phones of the people asked say who asks (never the subject, never the words). The same send arriving twice is saved
 // once, and the second time finishes what the first left undone. Answers { ok, why, id, number, chat, other }.
 export async function makeAgreement(db, me, f, env, nowMs) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var x = f || {}; var key = cleanKey(x.key); var words = cleanWords(x.words); var subject = cleanSubject(x.subject, AGREE_SUBJECT_MAX); var belongs = cleanSubject(x.belongs, AGREE_BELONGS_MAX);
   if (!me || !key) { return { ok: false, why: 'bad' }; }
   if (!subject) { return { ok: false, why: 'no_subject' }; }
@@ -137,13 +148,16 @@ export async function makeAgreement(db, me, f, env, nowMs) {
     var w = await ask(db.from(AGREE_TABLE).insert(row).select('id, number, subject'));
     made = !w.error && (w.data || [])[0];
     if (!made && twice(w.error)) { var again = await ask(db.from(AGREE_TABLE).select('id, number, subject').eq('made_by', me).eq('send_key', key).limit(1)); made = !again.error && (again.data || [])[0]; }
-    if (!made) { return { ok: false, why: said(w.error, 'agreement_people') ? 'agree_people' : said(w.error, 'agreement_line') || said(w.error, 'agreement_replaces') ? 'bad' : 'write' }; }
+    if (!made) { return { ok: false, why: said(w.error, 'agreement_people') ? 'agree_people' : said(w.error, 'agreement_newer') ? 'agree_newer' : said(w.error, 'agreement_line') || said(w.error, 'agreement_replaces') ? 'bad' : 'write' }; }
   }
   var told = await sayInChat(db, me, chat.id, agreementLine(made.number, made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
   // the agreement is saved and its box waits for everybody asked, also when the line did not get in: the same send again puts it in
-  if (!told.ok) { return { ok: false, why: told.why === 'unlisted' ? 'unlisted' : 'agree_line', id: made.id }; }
+  if (!told.ok) { return { ok: false, why: told.why === 'unlisted' || told.why === 'other_open' ? told.why : 'agree_line', id: made.id, other: told.other || null }; }
   return { ok: true, id: String(made.id), number: Number(made.number), chat: String(chat.id) };
 }
+
+// "Sam agreed. Agreement 14: ..." in the conversation, once per person and agreement
+function smallLine(a, me, kind) { return { chat_id: a.chat_id, person_id: me, kind: kind, body: agreementLine(a.number, a.subject), agreement_id: a.id, send_key: (kind === 'withdrawn' ? 'back-' : 'answer-') + low(a.id) }; }
 
 function ringMaker(db, a, me, how, line, env) {
   var t = null; var cap = new Promise(function (resolve) { t = setTimeout(resolve, RING_WAIT_MS); });
@@ -158,7 +172,7 @@ function ringMaker(db, a, me, how, line, env) {
 // My answer: answer = 'agreed' or 'not_agreed' (then note = why, if they want to say). Once, for good. The conversation gets a small line,
 // and the writer's phone rings when somebody does not agree, or when the last one agreed. Answers { ok, why, state, already }.
 export async function answerAgreement(db, me, id, answer, note, env) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id) || (answer !== 'agreed' && answer !== 'not_agreed')) { return { ok: false, why: 'bad' }; }
   var why = answer === 'not_agreed' ? cleanWords(note) : '';
   if (tooLong(why, AGREE_NOTE_MAX)) { return { ok: false, why: 'agree_note' }; }
@@ -174,34 +188,36 @@ export async function answerAgreement(db, me, id, answer, note, env) {
       var mine = await answersOf(db, [a.id]); var had = mine && (mine[low(a.id)] || []).filter(function (x) { return low(x.person_id) === low(me) && x.answer !== 'withdrawn'; })[0];
       if (!had) { return { ok: false, why: mine && said(w.error, 'agreement_refused') ? 'agree_refused' : 'write' }; }
       if (had.answer !== answer) { return { ok: false, why: 'agree_already' }; }
-      already = true; // the same answer again: its first answer was lost on the way
+      already = true; // the same answer again: the Hub's answer to the first was lost on the way. What it left undone is done now.
     } else { return { ok: false, why: said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
   }
   var l = await ask(db.from(CHAT_LINES).select('id').eq('chat_id', a.chat_id).eq('agreement_id', a.id).eq('kind', 'text').order('id', { ascending: true }).limit(1));
   var line = !l.error && (l.data || [])[0] ? Number(l.data[0].id) : 0;
   var after = await Promise.all([
     line ? ackLine(db, me, a.chat_id, line) : null, // answering it is also answering that message (the box, the work grades)
-    already ? null : ask(db.from(CHAT_LINES).insert({ chat_id: a.chat_id, person_id: me, kind: answer, body: agreementLine(a.number, a.subject) })),
+    ask(db.from(CHAT_LINES).insert(smallLine(a, me, answer))), // its own key: the same answer never makes two
     answersOf(db, [a.id]),
   ]);
-  var state = after[2] ? agreementState(a.people, after[2][low(a.id)], null).state : '';
-  if (!already && (state === 'agreed' || state === 'not_agreed')) { await ringMaker(db, a, me, state, line, env); }
+  var all = (after[2] && after[2][low(a.id)]) || [];
+  var state = after[2] ? agreementState(a.people, all, null).state : '';
+  // the writer's phone rings once, for the answer that ended it: my refusal, or my "I agree" when it was the last one (the database's clock says)
+  var mineAt = (all.filter(function (x) { return low(x.person_id) === low(me); })[0] || {}).at;
+  var last = answer === 'agreed' && !!mineAt && !all.some(function (x) { return String(x.at) > String(mineAt); });
+  if ((!already || !after[1].error) && state === answer && (answer === 'not_agreed' || last)) { await ringMaker(db, a, me, state, line, env); }
   return { ok: true, state: state, already: already };
 }
 
 // The writer takes an agreement back, while somebody still has to answer or after somebody did not agree. It stays in the list, as taken back.
 export async function takeAgreementBack(db, me, id) {
-  if (!(await hasMore(db))) { return { ok: false, why: 'more_off' }; }
+  var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id)) { return { ok: false, why: 'bad' }; }
   var r = await ask(db.from(AGREE_TABLE).select('id, number, chat_id, made_by, people, subject').eq('id', low(id)).limit(1));
   if (r.error) { return { ok: false, why: 'read' }; }
   var a = (r.data || [])[0];
   if (!named(a, me) || low(a.made_by) !== low(me)) { return { ok: false, why: 'not_yours' }; }
   var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: a.id, person_id: me, answer: 'withdrawn', note: '' }));
-  if (w.error) {
-    if (said(w.error, 'agreement_withdrawn') || twice(w.error)) { return { ok: true, already: true }; }
-    return { ok: false, why: said(w.error, 'agreement_done') ? 'agree_done' : said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' };
-  }
-  await ask(db.from(CHAT_LINES).insert({ chat_id: a.chat_id, person_id: me, kind: 'withdrawn', body: agreementLine(a.number, a.subject) }));
-  return { ok: true, already: false };
+  var already = !!w.error && (said(w.error, 'agreement_withdrawn') || twice(w.error));
+  if (w.error && !already) { return { ok: false, why: said(w.error, 'agreement_done') ? 'agree_done' : said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
+  await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')));
+  return { ok: true, already: already };
 }
