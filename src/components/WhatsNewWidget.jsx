@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKG', date: '2026-12-25', label: 'Get the KTC Hub on your phone', items: [
+    'If your phone is not connected to the Hub yet, a message with a code opens on your computer. Point the camera of your phone at the code and tap the link: the phone shows you what to press.',
+    'The message comes once a day. In between, the yellow tab “GET THE PHONE APP” on the right edge of the screen opens it. When your phone is connected, both go away by themselves.',
+    'You can also open hub.ktcus.com/phone on the phone. Android: press the yellow button. iPhone: follow the short steps in Safari.',
+    'لو موبايلك لسه مش متوصل بالهب، هتظهرلك رسالة فيها كود على الكمبيوتر. افتح كاميرا الموبايل على الكود واضغط على اللينك، والموبايل هيقولك تعمل إيه. أو افتح hub.ktcus.com/phone على الموبايل.',
+    { superAdminOnly: true, text: 'Who is asked: a person for whom the Hub has no phone or tablet that rings (minePhones = 0). A phone that has the icon but no alerts still counts as not connected. New: app/phone/page.jsx (open page, no sign-in, no data), components/GetPhoneApp.jsx, lib/get-app.js; PhoneAlerts.jsx shows the message and the tab after the box of the computer itself. No SQL.' },
+  ] },
   { version: 'v55.83-AKE', date: '2026-12-25', label: 'Bills: a click on a bill opens that bill', items: [
     '“Open bill” now opens that exact bill, from every screen. From an order and from Profitability it used to open the general Bills page.',
     'Only that bill is on the screen, open, with Edit and Validate at the top. When you come from an order, the line above the bill says what to do on it. “Show all bills” brings the full list, and “← Back to order …” takes you back to the order, also after you went to Wires to pay the bill.',

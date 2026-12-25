@@ -18,6 +18,8 @@ import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, 
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
+import { askForPhone, openByItself } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
+import { GetPhoneTab, GetPhoneBox, PhoneCode, lastAsked, noteAsked } from './GetPhoneApp';
 import { useChats, putMessageBoxesOff, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
@@ -838,6 +840,11 @@ export function PhoneAlertsDeskGate({ gate, busy, error, note, phoneOn, slow, on
                 <div data-phone-alerts="desk-phone-on" style={{ font: '500 14px/1.55 ' + SANS, color: C.body, marginTop: 10 }}>Your phone already gets the alerts. You are all set.</div>
               ) : (
                 <div data-phone-alerts="desk-phone-steps">
+                  {/* v55.83-AKG: the code opens hub.ktcus.com/phone on the phone, with the button and the steps for that phone */}
+                  <div data-phone-alerts="desk-phone-code" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center', marginTop: 14 }}>
+                    <PhoneCode size={150} />
+                    <div style={{ flex: '1 1 220px', minWidth: 0, font: '600 15px/1.5 ' + SANS, color: C.text }}>Quickest way: point the camera of your phone at this code and tap the link. The phone then shows what to press.</div>
+                  </div>
                   <div style={Object.assign({}, LBL, { color: C.gold, marginTop: 16 })}>Now your phone · Android</div>
                   <Step n="1">Open Chrome on the phone, go to hub.ktcus.com and sign in.</Step>
                   <Step n="2">Press Turn on in the black bar at the bottom, then Allow.</Step>
@@ -891,6 +898,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [deskSlow, setDeskSlow] = useState(false); // the browser's question did not come, or stayed unanswered: nobody is left stuck behind the box
   var [unsure, setUnsure] = useState(false); // the Hub could not say whether this computer is on (its check failed): the box does not ask on a guess
   var [settled, setSettled] = useState(false); // the first check of this device has finished (the bar waits for it, so it never flashes while a phone reconnects)
+  var [getBox, setGetBox] = useState(''); // v55.83-AKG: the message "Get the KTC Hub on your phone": '' | 'ask' | 'done' (the phone rings since then)
   var [reach, setReach] = useState({ loading: false, list: null, counts: null, error: '' });
   var [armed, setArmed] = useState(''); // the device whose Remove was pressed once (a second press removes it)
   var [offReason, setOffReason] = useState(''); // why the Hub keeps this device off: '' | 'turned_off' | 'removed_by_owner'
@@ -1176,6 +1184,29 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     return function () { clearTimeout(t); };
   }, [deskWaiting]);
 
+  // v55.83-AKG — Max 25 Dec 2026: "send a message to those who have not download the phone app. A button so they can download it".
+  // On a computer, after this computer itself is settled: the message once a day, and the tab all the time, until a phone rings.
+  var wantsPhone = !open && mounted && known && settled && desk === 'none' && askForPhone(facts);
+  useEffect(function () {
+    if (!wantsPhone) { return undefined; }
+    if (openByItself(lastAsked(), Date.now())) { noteAsked(); setGetBox('ask'); }
+    return undefined;
+  }, [wantsPhone]);
+  useEffect(function () { if (deskDone) { noteAsked(); } }, [deskDone]); // the box of the computer shows the phone steps now: the message waits a day, the tab is there
+  // is the phone there now? Asked while it is still wanted: every 10 seconds with the message open, else every 5 minutes, and only in front
+  useEffect(function () {
+    if (!wantsPhone) { return undefined; }
+    var look = function () {
+      if (document.visibilityState === 'hidden' || !callRef.current) { return; }
+      Promise.resolve(callRef.current({ action: 'config' })).then(function (j) {
+        if (j && j.ok && typeof j.minePhones === 'number' && j.minePhones > 0) { setPhoneOn(true); setGetBox(function (b) { return b === 'ask' ? 'done' : b; }); }
+      }, function () { /* the next look asks again */ });
+    };
+    var t = setInterval(look, getBox === 'ask' ? 10000 : 300000);
+    return function () { clearInterval(t); };
+  }, [wantsPhone, getBox]);
+  useEffect(function () { if (!signedIn) { setGetBox(''); } }, [signedIn]);
+
   // while the bar shows, the page gets room underneath so the bar never sits on top of the last line of a screen
   useEffect(function () {
     if (!showBar || typeof document === 'undefined' || !document.body) { return undefined; }
@@ -1195,6 +1226,9 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}
         onTest={test} onClose={function () { setDeskDone(false); setNote(''); setError(''); }} />;
       return createPortal(box, document.body);
+    }
+    if (typeof document !== 'undefined' && document.body && (wantsPhone || getBox === 'done')) { // v55.83-AKG
+      return createPortal(getBox ? <GetPhoneBox done={getBox === 'done'} onClose={function () { setGetBox(''); }} /> : <GetPhoneTab onClick={function () { setGetBox('ask'); }} />, document.body);
     }
     if (!showBar || typeof document === 'undefined' || !document.body) { return null; }
     // one tap is all 'turn_on' needs, so it cannot be put away, unless that tap just failed (a browser that cannot make an alert

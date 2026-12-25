@@ -5930,7 +5930,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKE — newest build (Bills: a click on a bill opens that exact bill, from every screen; on AKD). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKG — newest build (the Hub on your phone: hub.ktcus.com/phone, and a message with the code for everybody whose phone is not connected; on AKE). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKE — (Bills: a click on a bill opens that exact bill, from every screen; on AKD) */}
               {/* v55.83-AKD — (work grades: 35/30/35, and no answer costs points; on AKC) */}
               {/* v55.83-AKC — (alerts: the alert's own box first, then its order alone, with the point and how to finish it on top; the top bar fits a phone). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKB — (Shipping costs: says which bill still needs its release number or its file; on AKA). The badge reads BUILD_HISTORY[0]. */}

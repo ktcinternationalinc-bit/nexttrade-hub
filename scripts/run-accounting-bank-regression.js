@@ -20,6 +20,8 @@ var MANIFEST = [
   { f: 'test-ktc-reconcile.cjs', label: 'new', why: 'Match saved bank entries once, including PNC checking accounts and card payments.' },
   // Run the offline PostgreSQL checks separately with node __tests__/test-shipping-migrations.cjs.
   { f: 'test-v55-83-aht-invoice-who-pays.js', label: 'new', why: 'v55.83-AIU. US invoice payer choices, estimates and Preload confirmation.' },
+  // The page and the message in a real browser: PLAYWRIGHT_MODULE_PATH=... node scripts/test-get-phone-app-ui.cjs
+  { f: 'test-get-phone-app.js', label: 'new', why: 'v55.83-AKG (Max 25 Dec: "send a message to those who have not download the phone app. A button so they can download it"): the code for the camera read back square by square, the steps for every kind of phone, and who is asked, how often and until when' },
   // The clicks in a real browser, computer and phone: PLAYWRIGHT_MODULE_PATH=... node scripts/test-open-exact-bill-ui.cjs
   { f: 'test-open-exact-bill.js', label: 'new', why: 'v55.83-AKE (Max 25 Dec: "when i click on the bill it just takes me to the generic billing page..instead of the exact bill that is in question"): the real Accounting screen, every screen that opens a bill reaches that bill, Back, the same bill twice, no access; the line above the bill; Bills shows that bill alone.' },
   // The same screens in a real browser, computer and phone: PLAYWRIGHT_MODULE_PATH=... node scripts/test-shipping-costs-ui.cjs
