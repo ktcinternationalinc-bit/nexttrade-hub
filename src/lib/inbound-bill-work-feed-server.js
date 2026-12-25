@@ -207,12 +207,13 @@ export function productOnlyBill(bill, lines) {
       || ['weight', 'length'].includes(billUnit(line?.unit).kind)));
 }
 
-function candidateBills(receipt, bills, linesByBill, linked) {
+export function candidateBills(receipt, bills, linesByBill, linked) {
   // A charge line naming the load always stays (exact description match). A header
   // reference match stays unless the bill is a product bill (productOnlyBill).
+  // Max 24 Dec 2026: by its reference a load that came IN is offered inbound bills (or bills with no direction yet), never one marked Outbound / Operational.
   return bills.filter(bill => bill.record_status === 'active' && bill.currency === 'USD' && bill.disputed !== true
     && !linked.has(bill.id) && (list(linesByBill.get(bill.id)).some(line => line.line_kind === 'charge' && descriptionMatches(line.description, receipt))
-      || (proposeLinks(bill, [receipt]).candidates.length > 0 && !productOnlyBill(bill, list(linesByBill.get(bill.id))))))
+      || (!['outbound', 'operational'].includes(bill.shipment_direction) && proposeLinks(bill, [receipt]).candidates.length > 0 && !productOnlyBill(bill, list(linesByBill.get(bill.id))))))
     .map(bill => ({ bill_id: bill.id, bill_number: short(bill.bill_number) || null, vendor: short(bill.vendor_name) || null }))
     .sort((a, b) => a.bill_id.localeCompare(b.bill_id));
 }

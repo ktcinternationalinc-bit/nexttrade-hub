@@ -526,6 +526,26 @@ test('header: skipped when the bill has two lines, its one line names a load, tw
   assert.equal(h.tables.pnl_inbound_cost_versions.length, 1);
 });
 
+test('a load that came in is never linked to a line of a bill marked outbound or operational (Max 24 Dec 2026)', async () => {
+  const h = setup(); receipt(h, '51', '80260001'); receipt(h, '52', '80260002'); receipt(h, '53', '80260003');
+  bill(h, { number: 'OUT', shipment_direction: 'outbound' }, [['Freight 80260001', 600]]);
+  bill(h, { number: 'OPS', shipment_direction: 'operational' }, [['Freight 80260002', 600]]);
+  bill(h, { number: 'OPEN', shipment_direction: null }, [['Freight 80260003', 600]]);
+  const out = await h.job({ apply: true });
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.bill_number]), [['53', 'OPEN']]);
+  assert.equal(reasons(out)['51'], 'bill_not_inbound'); assert.equal(reasons(out)['52'], 'bill_not_inbound');
+});
+
+test('an outbound bill that also names the load never stands in the way of the right inbound bill (Max 24 Dec 2026)', async () => {
+  const h = setup(); receipt(h, '61', '80260011'); receipt(h, '62', '80260012');
+  bill(h, { number: 'OUT-A', shipment_direction: 'outbound' }, [['Freight 80260011', 600]]);
+  bill(h, { number: 'IN-A', shipment_direction: 'inbound' }, [['Freight 80260011', 600]]);
+  bill(h, { number: 'OUT-B', shipment_direction: 'outbound' }, [['Freight 80260012', 600]]);
+  bill(h, { number: 'IN-B', shipment_direction: 'inbound', release_number: '80260012' }, [['Freight', 600]]);
+  const out = await h.job({ apply: true });
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.bill_number]).sort(), [['61', 'IN-A'], ['62', 'IN-B']]);
+});
+
 test('header: a line naming the load always wins; sale releases, outbound and unvalidated bills never link by header', async () => {
   const h = setup(); receipt(h, '31', '80240001'); receipt(h, '32', '80240002'); receipt(h, '33', '80240003'); receipt(h, '34', '80240004');
   const kronos = bill(h, { number: '14490' }, [['Freight Kronos Invoice # KLNX200 - 80240001', 725]]);

@@ -1924,7 +1924,7 @@ export async function POST(req) {
         } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
       }
       return NextResponse.json({ ok: true,
-        warehouse_orders: (mOrders.data || []),
+        warehouse_orders: (mOrders.data || []), orders_error: (mOrders.error && (mOrders.error.message || 'error')) || null,
         shipments: (mShip.error ? [] : (mShip.data || [])),
         receipts: (mRec && mRec.receipts) || [], receipts_searched: (mRec && mRec.searched) || null, receipts_copy_updated: (mRec && mRec.copy_updated) || null, receipts_error: (mRec && mRec.error) || null, receipts_asked: mAsked,
         found: ((mOrders.data || []).length + (mShip.error ? 0 : (mShip.data || []).length) + ((mRec && mRec.receipts) || []).length) > 0 });

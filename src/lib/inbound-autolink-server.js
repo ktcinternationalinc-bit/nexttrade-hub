@@ -184,7 +184,11 @@ export async function planInboundAutoLinks(db, opts) {
   var lines = Array.from(lineMap.values());
   var bills = await readByIds(db, 'vendor_bills', BILL_COLUMNS, 'id', Array.from(new Set(lines.map(function (l) { return String(l.bill_id); }))), 'Bills');
   var billMap = new Map(bills.map(function (b) { return [String(b.id), b]; }));
-  var activeLines = lines.filter(function (l) { var b = billMap.get(String(l.bill_id)); return !!b && b.record_status === 'active'; });
+  // Max 24 Dec: a load that came IN takes an inbound bill (or one with no direction yet); lines of outbound / operational bills are only named as the reason
+  var notInbound = function (b) { return b.shipment_direction === 'outbound' || b.shipment_direction === 'operational'; };
+  var namedActive = lines.filter(function (l) { var b = billMap.get(String(l.bill_id)); return !!b && b.record_status === 'active'; });
+  var activeLines = namedActive.filter(function (l) { return !notInbound(billMap.get(String(l.bill_id))); });
+  var otherSideLines = namedActive.filter(function (l) { return notInbound(billMap.get(String(l.bill_id))); });
 
   // 4. (Max 9 Dec) one-load bills that name the load only in the header: active inbound bills whose header can name a load,
   //    with their lines
@@ -204,9 +208,11 @@ export async function planInboundAutoLinks(db, opts) {
     if (floor && (!validSelectionDate(date) || date < floor)) { return; } // outside the permitted history: never linked, never listed
     var naming = activeLines.filter(function (l) { return names(l.description, entry.ref); });
     var byHeader = naming.length === 0 ? headerBills.filter(function (hb) { return hb.receipts.indexOf(entry.receipt_id) >= 0; }) : [];
-    if (onlyBills && naming.length === 0 && !byHeader.some(function (hb) { return onlyBills.has(String(hb.bill.id)); })) { return; }
+    var otherSide = naming.length === 0 && byHeader.length === 0 ? otherSideLines.filter(function (l) { return names(l.description, entry.ref); }) : [];
+    if (onlyBills && naming.length === 0 && !byHeader.some(function (hb) { return onlyBills.has(String(hb.bill.id)); }) && !otherSide.some(function (l) { return onlyBills.has(String(l.bill_id)); })) { return; }
     if (onlyBills && naming.length > 0 && !naming.some(function (l) { return onlyBills.has(String(l.bill_id)); })) { return; }
     if (mappedReceipts.has(source + '|' + entry.receipt_id)) { return skip(entry, 'receipt_already_mapped'); }
+    if (otherSide.length) { var os = billMap.get(String(otherSide[0].bill_id)); return skip(entry, 'bill_not_inbound', { bill_id: os.id, bill_number: text(os.bill_number) || null, bill_line_id: otherSide[0].id }); }
     if (naming.length === 0 && byHeader.length === 0) { return skip(entry, 'no_bill_line_names_this_load'); }
     if (naming.length > 1) { return skip(entry, 'reference_on_several_bill_lines', { bill_line_ids: naming.map(function (l) { return l.id; }).sort() }); }
     var via = 'line', line, bill;

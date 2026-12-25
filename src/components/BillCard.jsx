@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { centsText, toCents, estimateFor, currentAnswer, ESTIMATE_LABEL, extraProblem } from '../lib/bill-extra';
 import { describeAudit, niceDate, niceWhen } from '../lib/audit-words';
 import { ExtraAnswered, ExtraFields, invoiceWords } from './BillExtraQuestion';
+import { loadInRelease, shownReference } from '../lib/bill-shipment-details';
 import css from './BillCard.module.css';
 
 var SHORT = 5; // history lines shown before "Show all"
@@ -122,7 +123,8 @@ export default function BillCard(p) {
   var est = estimateFor(b); var showEst = est && b.shipment_direction === 'outbound' && (b.bill_type === 'trucking' || b.bill_type === 'shipping');
   var billC = toCents(b.total_amount); var diff = showEst && billC !== null ? billC - est.cents : null;
   var ready = p.extrasReady === true; var needsAnswer = !!(ready && x && !answer);
-  var release = b.shipment_release || b.release_number; var reference = b.shipment_reference || b.other_reference;
+  var release = b.shipment_release || b.release_number; var reference = shownReference(b) || b.shipment_reference || b.other_reference;
+  if (shownReference(b) && String(release || '').trim() === loadInRelease(b)) { release = null; } // a load number typed in Release # is a reference, as in the list (Max 24 Dec)
   var customers = (ctx && ctx.customers) || [];
   var active = b.record_status === 'active'; var paid = active && !(Number(b.open) > 0.005); var credit = creditOn(b); var cash = Number(b.paid) > 0.005;
   return <article className={css.card} aria-label={'Bill ' + (b.bill_number || '') + ' of ' + b.vendor_name} data-testid="bill-card">

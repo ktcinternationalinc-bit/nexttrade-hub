@@ -96,8 +96,11 @@ export function matchShipmentOrder(bill, index) {
   return { state: 'matched', order: matches[0] };
 }
 
-export function shipmentEvidenceText(bill) {
-  const evidence = bill.shipment_evidence;
+// said: what this bill is told when that is not the whole look-up (addBillShipmentDetails). The duplicate warning asks for the whole one: an
+// order that WAS found is why two bills are, or are not, for the same shipment.
+export function shipmentEvidenceText(bill, whole) {
+  const full = bill.shipment_evidence;
+  const evidence = full && full.said !== undefined && !(whole && full.state === 'matched') ? full.said : full;
   if (!evidence) return null;
   const order = evidence.order;
   if (evidence.state === 'matched') {

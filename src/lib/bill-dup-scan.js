@@ -159,7 +159,7 @@ function verdictPrepared(P, Q) {
   if (differentContainers) reasons.push('Different containers: ' + P.containers.join(', ') + ' vs ' + Q.containers.join(', ') + '.');
   if (twoJobs) reasons.push('Different releases: ' + P.rel + ' vs ' + Q.rel + '.');
   if (P.serviceDate || Q.serviceDate) reasons.push('Date of service: ' + (P.serviceDate || 'unrecorded') + ' vs ' + (Q.serviceDate || 'unrecorded') + '.');
-  var warehouse = shipmentEvidenceText(b);
+  var warehouse = shipmentEvidenceText(b, true);
   if (warehouse) reasons.push((b.bill_number || 'Other bill') + ' · ' + warehouse);
   var distinctShipment = differentContainers || (!sameTruckingRelease && (differentService || differentOrders || differentShippingDates || (sameContainer && twoJobs)));
   return { level: distinctShipment && !(sameVendor && sameNum) ? 'unlikely' : (strong ? 'strong' : 'possible'), reasons: reasons };

@@ -37,6 +37,9 @@ export function wireReady(b) { return !!b && b.validation_status === 'validated'
 // earlier checks and sign-offs no longer count.
 // v55.83-TH — every bill column wireFingerprint reads. Any query whose rows feed a fingerprint must select at least these.
 export var WIRE_FINGERPRINT_BILL_FIELDS = 'id, vendor_name, bill_number, release_number, total_amount, record_status, other_reference, shipment_direction, validation_status';
+// the same rule as mayNameSaleRelease() in inbound-load-entry.js (this file stays import-free; test-inbound-outbound-sides.js checks they agree)
+export var MAY_BE_SALE_RELEASE = /(^|[^0-9])100\d[\s._/\u2010-\u2015\u2212\uFF0D-]*\d/;
+
 export function wireFingerprint(wire, lines, opts) {
   var parts = [String((wire && wire.id) || ''), r2(wire && wire.amount).toFixed(2)];
   // v55.83-RH — prepared wires have no payment yet: order by line / bill (RG wires keep ordering by payment, unchanged)
@@ -150,7 +153,9 @@ export function auditWire(input) {
     }
     else {
       if (dir === 'operational') { add('warn', 'OPERATIONAL_HAS_RELEASE', who + ' is marked OPERATIONAL (not for a shipment) but carries release ' + rel + ' — check which it is.'); } // v55.83-ZY
-      if (input && input.knownReleases && !known[rel]) { add('warn', 'RELEASE_UNKNOWN', who + ': release ' + rel + ' is not found in the orders or invoices.'); }
+      var loadNumber = dir === 'inbound' && !MAY_BE_SALE_RELEASE.test(String(b.release_number)); // Max 24 Dec: the load number of an inbound bill is not looked for among the orders going out
+      if (input && input.knownReleases && !known[rel] && loadNumber) { add('info', 'LOAD_IN_RELEASE', who + ' is inbound and has ' + String(b.release_number).trim() + ' in Release #. That is not a sale release, and it is not found in the orders or invoices.'); }
+      if (input && input.knownReleases && !known[rel] && !loadNumber) { add('warn', 'RELEASE_UNKNOWN', who + ': release ' + rel + ' is not found in the orders or invoices.'); }
       // v55.83-RK (Max, Nov 9 11:38: "actually is for a unique release number and date and or a unique reference and
       // date") — a DUPLICATE is the same vendor + the same release + the SAME bill date. The same release on another
       // date is a separate charge (shown for information). A missing date cannot be judged → the signers check it.

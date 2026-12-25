@@ -51,8 +51,8 @@ import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQue
 import { ExtraAnswersList } from './ExtraChargesReport';
 import cardStyles from './BillCard.module.css';
 import { billExtra, afterCheck, centsText, needsFile, vendorKey } from '../lib/bill-extra';
-import { directionWhileTyping, nothingFoundWords } from '../lib/inbound-load-entry'; // Max 24 Dec — a warehouse load number never picks Outbound by itself
-import { billShipmentDirection } from '../lib/bill-shipment-details';
+import { directionWhileTyping, warehouseMatch } from '../lib/inbound-load-entry'; // Max 24 Dec — a warehouse load number never picks Outbound by itself
+import { billShipmentDirection, shownReference } from '../lib/bill-shipment-details';
 
 const SHIPMENT_COLUMN_COUNT = 3;
 const BILL_COLUMN_COUNT = 11 + SHIPMENT_COLUMN_COUNT;
@@ -1217,7 +1217,7 @@ export default function BillsTab(props) {
           {renderBillList(function (b) {
             const direction = billShipmentDirection(b);
             const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;
-            const reference = direction === 'inbound' ? (b.shipment_reference || b.other_reference) : null;
+            const reference = shownReference(b);
             const suggestion = releaseSuggestion?.billId === b.id && releaseSuggestion.path === b.attachment_path ? releaseSuggestion : null;
             var late = b.record_status === 'active' && b.open > 0.005 && b.due_date && b.due_date < TODAY;
             var dupOn = b.record_status === 'active' && !!b.dup_flag; var dupStrong = dupOn && b.dup_flag.level === 'strong'; // v55.83-SV
@@ -1403,16 +1403,12 @@ export default function BillsTab(props) {
           showMatch({ reference: refv, asking: true }); setBusy(true);
           api({ action: 'match_reference', reference: refv, direction: validating.dir || undefined }).finally(function () { setBusy(false); }).then(function (j) {
             if (j && j.ok) {
-              var hits = (j.warehouse_orders || []).map(function (o) { return 'order ' + o.release_number + ' (' + (o.customer_name || '?') + ', ' + (o.order_date || '?') + ')'; })
-                .concat((j.shipments || []).map(function (sh) { return 'shipment ' + sh.shipment_ref + ' (' + (sh.supplier_name || '?') + (sh.received_date ? ', received ' + sh.received_date : ', ' + (sh.status || '')) + ')'; }));
-              // Max 20 Dec — an inbound load: the warehouse receipt (supplier, date received, bonded, what was scanned in); first for an inbound bill
-              var recHits = (j.receipts || []).map(function (r) { return 'warehouse receipt ' + r.receipt_id + ' (' + [r.reference, r.supplier, r.received ? 'received ' + r.received : '', r.bonded === true ? 'bonded' : r.bonded === false ? 'not bonded' : '', r.rows ? r.rows + ' lines scanned in' : r.items ? r.items + ' items' : '', r.ready ? '' : 'not finished'].filter(Boolean).join(', ') + ')'; });
-              hits = validating.dir === 'inbound' ? recHits.concat(hits) : validating.dir === 'outbound' ? hits : hits.concat(recHits); // an outbound bill: orders and shipments only (code review 20 Dec)
-              var none = hits.length ? '' : nothingFoundWords(refv, j, validating.dir);
-              showMatch({ reference: refv, found: hits.length > 0, hits: hits.slice(0, 5), none: none });
+              // Max 24 Dec: inbound bill = what came IN, outbound bill = what goes OUT, never the other way round (inbound-load-entry.js)
+              var side = validating.dir || validating.dirSuggest; var mt = warehouseMatch(refv, j, side); var hits = mt.hits; var none = mt.none;
+              showMatch({ reference: refv, found: hits.length > 0, hits: hits, none: none });
               if (hits.length) { toast.success('System match: ' + hits[0] + (hits.length > 1 ? ' (+' + (hits.length - 1) + ' more)' : '')); } else { toast.error(none); }
               // an inbound truck: the box in step 1 and the issues follow what was just found (Max 24 Dec)
-              if (recHits.length && (validating.dir || validating.dirSuggest) === 'inbound' && validating.btype === 'trucking' && !isNexpac(validating.bill.vendor_name)) { checkValidationInbound(false, true); }
+              if ((j.receipts || []).length && side === 'inbound' && validating.btype === 'trucking' && !isNexpac(validating.bill.vendor_name)) { checkValidationInbound(false, true); }
             } else { showMatch(null); toast.error((j && j.error) || 'Lookup failed.'); }
           }).catch(function () { showMatch(null); toast.error('Lookup failed.'); });
         }} className="px-2 py-1 rounded-lg text-[11px] font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>

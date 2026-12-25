@@ -32,6 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJO', date: '2026-12-24', label: 'Inbound bills match loads that came in, outbound bills match orders going out', items: [
+    'A bill for a load that came IN is now matched only to what came in: the warehouse receipt and other inbound bills. A bill for goods going OUT is matched only to Warehouse orders and other outbound bills.',
+    '“🔎 Check warehouse” follows this too. If only the other side has the number, that is not a match: the Hub says so, and you correct the number or the direction.',
+    'In the Bills list, an inbound truck bill no longer says “No matching order”. It shows its load number, also when it was typed in “Release #”, and whether the load was bonded when the Hub is sure which receipt it is.',
+    'The duplicate bill warning works as before. When another bill has a freight line for the same load, the check of an inbound bill warns you whatever that other bill is marked, and says so if it is marked Outbound or Operational.',
+    'فاتورة الشحنة الواردة بتتقارن بس باللي دخل: إيصال المخزن وفواتير الوارد التانية. وفاتورة الشحنة الصادرة بتتقارن بس بأوردرات المخزن وفواتير الصادر التانية.',
+    '“🔎 Check warehouse” ماشي على نفس القاعدة. لو الرقم موجود في الناحية التانية بس، ده مش تطابق: الهَب بيقول كده، وإنت تصلّح الرقم أو الاتجاه.',
+    'في قائمة الفواتير، فاتورة نقل الوارد مش هتقول تاني “No matching order”. هتبيّن رقم الشحنة، حتى لو مكتوب في “Release #”، وهل الشحنة بوندد ولا لأ لما الهَب يكون متأكد من إيصالها.',
+    'تحذير الفواتير المكررة شغال زي الأول. ولو فاتورة تانية فيها سطر نقل لنفس الشحنة، فحص الفاتورة الواردة بينبّهك أيًا كان اتجاهها، ولو عليها Outbound أو Operational بيقول كده.',
+    { superAdminOnly: true, text: 'warehouseMatch (inbound-load-entry.js); billShipmentDirection, loadInRelease and looksForOrder (bill-shipment-details.js); the order look-up is still made for every bill, because the duplicate warning reads it (shipment_evidence.said = what the bill itself is told); a freight line that names a load counts for “billed twice” whatever its bill is marked, and the mark is said (inbound-bill-check.js); bills marked Outbound or Operational are not offered for a load by their reference (inbound-bill-work-feed-server.js) and never linked by themselves (inbound-autolink-server.js); the wire check does not look for an inbound load among the orders (wire-audit.js). No SQL.' },
+  ] },
   { version: 'v55.83-AJN', date: '2026-12-24', label: 'Orders: a deposit marked received in Nextrade counts as received', items: [
     'Orders: when the Pre-load section in Nextrade says Deposit Received: Yes with its amount, the Hub now shows Received. Before, it said “Not received” and “Blocked — deposit” until somebody matched the bank payment to the order.',
     'If no bank payment is matched to that order yet, a small line under Received says so. It does not block the order. The Deposit button at the top of the list still shows these orders.',

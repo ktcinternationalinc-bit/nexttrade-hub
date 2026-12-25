@@ -1,4 +1,4 @@
-import { billShipmentDirection, inboundShipment, indexInboundReceipts, indexOutboundOrders, outboundRelease } from './bill-shipment-details';
+import { billShipmentDirection, inboundShipment, indexInboundReceipts, indexOutboundOrders, looksForOrder, outboundRelease, receiptNumbers } from './bill-shipment-details';
 import { billContainers, indexShipmentOrders, matchShipmentOrder } from './bill-shipment-evidence';
 import { warehouseFeedConfig } from './warehouse-feed-config';
 import { billReferences } from './weight-check';
@@ -31,8 +31,8 @@ export async function loadOutboundBillReferences(db, fetchAll, env = process.env
 async function loadInboundBillReceipts(db, fetchAll, bills, source) {
   if (!source || !bills.length) return null;
   const billIds = bills.map(bill => bill.id);
-  const references = [...new Set(bills.flatMap(bill => billReferences({ ...bill,
-    other_reference: bill.other_reference || bill.warehouse_reference }).map(ref => ref.norm)))];
+  const references = [...new Set(bills.flatMap(bill => receiptNumbers(bill)
+    .flatMap(number => billReferences({ ...bill, other_reference: number }).map(ref => ref.norm))))];
   const links = [];
   const receiptIds = new Set();
   for (let i = 0; i < billIds.length; i += 100) {
@@ -52,7 +52,7 @@ async function loadInboundBillReceipts(db, fetchAll, bills, source) {
 
 export async function addBillShipmentDetails(db, fetchAll, bills, env = process.env, { includeReceipts = true } = {}) {
   const inbound = bills.filter(bill => billShipmentDirection(bill) === 'inbound');
-  const shipmentBills = bills.filter(bill => billShipmentDirection(bill) === 'outbound' ||
+  const shipmentBills = bills.filter(bill => billShipmentDirection(bill) === 'outbound' || (!bill.shipment_direction && bill.release_number) ||
     ['trucking', 'shipping', 'brokerage'].includes(bill.bill_type) || billContainers(bill).length);
   const reviewedBills = [...new Set([...inbound, ...shipmentBills])];
   const byId = new Map(reviewedBills.filter(bill => bill.id).map(bill => [bill.id, bill]));
@@ -72,6 +72,10 @@ export async function addBillShipmentDetails(db, fetchAll, bills, env = process.
     needsOutboundLookup ? loadWarehouseOrders(db, fetchAll, env) : undefined,
     includeReceipts ? loadInboundBillReceipts(db, fetchAll, inbound.filter(bill => bill.id), receiptsFeedConfig(env).source) : undefined,
   ]);
+  const findOrder = bill => {
+    const match = matchShipmentOrder(bill, outboundIndex.value?.evidence);
+    return match.state === 'not_found' && outboundIndex.value?.partial ? { state: 'unavailable' } : match;
+  };
   for (const bill of reviewedBills) {
     const direction = billShipmentDirection(bill);
     if (direction === 'outbound' || (!direction && bill.bill_type === 'trucking')) {
@@ -85,8 +89,14 @@ export async function addBillShipmentDetails(db, fetchAll, bills, env = process.
       bill.shipment_bonded = details.bonded;
     }
     if (bill.release_number || bill.shipment_release || billContainers(bill).length) {
-      const match = matchShipmentOrder(bill, outboundIndex.value?.evidence);
-      bill.shipment_evidence = match.state === 'not_found' && outboundIndex.value?.partial ? { state: 'unavailable' } : match;
+      bill.shipment_evidence = findOrder(bill);
+      // kept whole for the duplicate warning; what is SAID on the bill is something else for a bill that is not about an order going out:
+      // nothing for what came in; with no direction yet, only an order that its container does name
+      if (!looksForOrder(bill)) {
+        const byContainer = direction ? null : findOrder({ ...bill, release_number: null, shipment_release: null,
+          container_number: [bill.container_number, bill.release_number].filter(Boolean).join(' ') });
+        bill.shipment_evidence = { ...bill.shipment_evidence, said: ['matched', 'ambiguous', 'unavailable'].includes(byContainer?.state) && billContainers(bill).length ? byContainer : null };
+      }
     }
   }
 }

@@ -1,15 +1,55 @@
 import { relKey } from './profitability';
 import { billReferences, normRef, proposeLinks } from './weight-check';
 import { containerNumbers } from './bill-shipment-evidence';
+import { mayNameSaleRelease } from './inbound-load-entry';
 
 const CONTAINER_KEY = /^[A-Z]{4}\d{7}$/;
 
+// Max 24 Dec 2026: only a sale release (100x-…) makes a bill with no direction an outbound one; a load number in Release # does not
 export function billShipmentDirection(bill) {
-  return bill.shipment_direction || (String(bill.release_number || '').trim() ? 'outbound' : null);
+  return bill.shipment_direction || (mayNameSaleRelease(bill.release_number) ? 'outbound' : null);
+}
+
+// the load number of an inbound bill when it was typed in Release #
+export function loadInRelease(bill) {
+  const written = String(bill.release_number || '').trim();
+  return written && !mayNameSaleRelease(written) ? written : null;
+}
+
+// May this bill be told about an order that goes OUT? For what came in: never, so also no “No matching order”. The one exception is
+// goods bought for a sale (an inbound bill, not a truck's, with a sale release on it). Only the sentence: the look-up itself is always made,
+// because the duplicate warning reads the release and the container of the order from it (second reader, 24 Dec).
+export function looksForOrder(bill) {
+  const direction = billShipmentDirection(bill);
+  if (direction === 'inbound') return !['trucking', 'shipping'].includes(bill.bill_type) && mayNameSaleRelease(bill.release_number);
+  return !!direction || !loadInRelease(bill);
 }
 
 function references(bill) {
   return [bill.other_reference, bill.warehouse_reference].map(value => String(value || '').trim()).filter(Boolean);
+}
+
+// 6 or more letters and digits, not a container number: one that names a single load (a container comes back with another load)
+function namesOneLoad(value) {
+  const norm = normRef(value);
+  return norm.length >= 6 && /\d/.test(norm) && !CONTAINER_KEY.test(norm);
+}
+
+// the numbers an inbound bill is looked up with among the receipts: its reference, and the load number typed in Release #
+export function receiptNumbers(bill) {
+  const first = references(bill)[0] || null;
+  const load = loadInRelease(bill);
+  if (!load || !namesOneLoad(load) || normRef(load) === normRef(first)) return [first];
+  return first ? [first, load] : [load];
+}
+
+// What the list and the card show under “Reference”: the bill's reference, and the number typed in Release # when that is another one
+export function shownReference(bill) {
+  if (![null, 'inbound'].includes(billShipmentDirection(bill))) return null;
+  const first = String(bill.shipment_reference || bill.other_reference || '').trim();
+  const load = loadInRelease(bill);
+  const another = load && (!first || /\d/.test(load)) && !normRef(first).includes(normRef(load)); // “N/A” says nothing next to a reference
+  return [first, another ? load : null].filter(Boolean).join(' · ') || null;
 }
 
 export function indexOutboundOrders(orders) {
@@ -80,13 +120,20 @@ export function indexInboundReceipts(receipts, linkRows) {
 }
 
 export function inboundShipment(bill, index) {
-  const reference = references(bill)[0] || null;
+  const reference = references(bill)[0] || null; // the number in Release # is added by shownReference
   if (!index) return { reference, bonded: null };
-  const receiptBill = { ...bill, other_reference: reference };
   const linked = index.linksByBill.get(bill.id);
-  const candidates = linked ? linked.map(id => index.byId.get(id)) : [...new Set(billReferences(receiptBill)
-    .flatMap(ref => [...(index.byReference.get(ref.norm) || [])]))]
-    .filter(receipt => !index.rejectedPairs.has(`${bill.id}:${receipt.id}`) && proposeLinks(receiptBill, [receipt]).candidates.length);
+  const named = number => {
+    const receiptBill = { ...bill, other_reference: number };
+    return [...new Set(billReferences(receiptBill).flatMap(ref => [...(index.byReference.get(ref.norm) || [])]))]
+      .filter(receipt => !index.rejectedPairs.has(`${bill.id}:${receipt.id}`) && proposeLinks(receiptBill, [receipt]).candidates.length);
+  };
+  // Two numbers: they must name the same receipt. A first number that is itself a load number (or a container) and is not held by the Hub
+  // is another load for all the Hub knows, so the second one answers nothing then (second reader, 24 Dec)
+  const [first, second] = receiptNumbers(bill);
+  const byFirst = linked ? [] : named(first);
+  const other = !linked && second && (byFirst.length || !(namesOneLoad(first) || CONTAINER_KEY.test(normRef(first)))) ? named(second) : [];
+  const candidates = linked ? linked.map(id => index.byId.get(id)) : [...new Set([...byFirst, ...other])];
   // A shared container or reference may identify multiple different shipments.
   if (!candidates.length || (!linked && candidates.length !== 1) || candidates.some(receipt => !receipt)) return { reference, bonded: null };
   const states = candidates.map(({ is_bonded_order: value }) => [true, 1, '1'].includes(value) ? true : [false, 0, '0'].includes(value) ? false : null);

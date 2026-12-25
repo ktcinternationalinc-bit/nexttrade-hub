@@ -383,7 +383,8 @@ export function compareInboundBill(bill, lines, ctx) {
       if (!lr && ownNo.length >= 5 && descriptionNamesReference(desc, ownNoRaw, 5)) { lr = { raw: ownNoRaw, own: true }; }
       if (!lr) { return; } // QA 20 Dec: a line counts whatever its bill's date or status (the monthly bill often comes later)
       var k = 'line:' + (l.id || (o.id + '#' + l.line_no)); if (hitKeys[k]) { return; } hitKeys[k] = true;
-      hits.push({ key: k, load: lr.raw, own: lr.own === true, words: (text(o.vendor_name) || 'a vendor') + ' bill ' + (text(o.bill_number) || '(no number)') + ' line ' + (l.line_no || '?') + ' ' + quoted(text(l.description)) + ' (' + dollars(cents(l.amount)) + (o.validation_status === 'validated' ? ', validated' : '') + ')' });
+      hits.push({ key: k, load: lr.raw, own: lr.own === true, words: (text(o.vendor_name) || 'a vendor') + ' bill ' + (text(o.bill_number) || '(no number)') + ' line ' + (l.line_no || '?') + ' ' + quoted(text(l.description)) + ' (' + dollars(cents(l.amount)) + (o.validation_status === 'validated' ? ', validated' : '') +
+        (o.shipment_direction === 'outbound' ? ', marked Outbound' : o.shipment_direction === 'operational' ? ', marked Operational' : '') + ')' }); // the line itself names the load that came in, so it counts whatever its bill is marked, and the mark is said
     });
     result.checked++;
     if (hits.length) {
