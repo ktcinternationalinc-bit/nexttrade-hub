@@ -291,6 +291,10 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   check('44: each of the twelve changes makes the list and the open order read again, once', deaf.length === 0, deaf);
   check('44b: and each name is the one the code really writes', Object.keys(written).length === 12 && Object.keys(written).every(function (a) { return written[a]; }), written);
 
+  l0 = reads('report'); o0 = reads('order');
+  DB.t.hub_audit_log.push({ id: 'n-bill', at: new Date().toISOString(), action: 'bill_updated' }); await later(125);
+  check('44c: a truck or freight bill typed, changed, validated or voided on the Bills screen makes both read again, once', reads('report') === l0 + 1 && reads('order') === o0 + 1, [reads('report') - l0, reads('order') - o0]);
+
   console.log('A colleague pays a truck or freight bill in cash, or closes an order, while this person has Orders open');
   function hide(on) { ui.box.getClientRects = function () { return on ? [] : [1]; }; }
   function paidInCash(bill) { // what the database function hub_cash_pay_bill writes: the payment, and one line in the history

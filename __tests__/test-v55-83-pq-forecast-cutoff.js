@@ -155,6 +155,8 @@ ok('9d: 📷 Import invoice opens the NORMAL editor prefilled — human confirms
   /📷 Import invoice/.test(ait) && /action: 'extract_invoice'/.test(ait) &&
   /cands\[0\]\.score >= 0\.99/.test(ait) && /review every field, then Save/.test(ait));
 
+ok('10: the forecast uses the Hub’s day (New York), so nothing moves a day ahead at 7 PM', /if \(action === 'forecast'\) \{\s*var todayF = todayET\(\);/.test(R('src/app/api/accounting/bills/route.js')));
+
 console.log('');
 console.log('PQ: ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) process.exit(1);

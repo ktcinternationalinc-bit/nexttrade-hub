@@ -53,6 +53,7 @@ import cardStyles from './BillCard.module.css';
 import { billExtra, afterCheck, centsText, needsFile, vendorKey } from '../lib/bill-extra';
 import { directionWhileTyping, warehouseMatch } from '../lib/inbound-load-entry'; // Max 24 Dec — a warehouse load number never picks Outbound by itself
 import { billShipmentDirection, shownReference } from '../lib/bill-shipment-details';
+import { todayET } from '../lib/et-time';
 import { billActions, mainAction, barActions, statusBlock, wireLine, validationLine, priceLine, dueLine, vendorFacts, heldLine, plainWord } from '../lib/bill-row'; // Max 24 Dec — one bill on one line, its next step on the line, every other button in one bar
 
 // Vendor | Bill # | Bill date, due | Release or reference | Amount | Paid | Still open | Status, validation | the main button and View
@@ -115,7 +116,7 @@ var SRC_WORDS = { vendor_default: '🏷 this vendor’s bills are always this wa
 // "__proto__" or "constructor" is an ordinary entry that can be opened and closed
 function nullDict() { return Object.create(null); }
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-var TODAY = new Date().toISOString().substring(0, 10);
+var TODAY = todayET(); // the Hub's day (New York): with the UTC day a bill due today was already late from 7 PM
 
 export default function BillsTab(props) {
   var userProfile = props.userProfile;
@@ -701,7 +702,7 @@ export default function BillsTab(props) {
   function wireUnder(b) {
     var w = wireLine(b, fmt); if (!w) { return null; }
     var id = b.wire_state.package_id;
-    return <div className={tableStyles.sub} title={b.wire_state_words || undefined}>{w.step + ', '}{id ? <button type="button" className={tableStyles.quietLink} onClick={function () { setWireQuick({ kind: 'package', id: id, label: w.wire }); }}>{w.wire}</button> : w.wire}{w.part ? <div>{w.part}</div> : null}</div>;
+    return <div className={tableStyles.sub} title={b.wire_state_words || undefined}>{w.step + ', '}{id ? <button type="button" className={tableStyles.quietLink} onClick={function () { setWireQuick({ kind: 'package', id: id, label: w.wire }); }}>{w.wire}</button> : w.wire}{w.payee ? <div>{'to ' + w.payee}</div> : null}{w.part ? <div>{w.part}</div> : null}</div>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
   function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, extra_answer: (dr.extra_answer && typeof dr.extra_answer === 'object') ? dr.extra_answer : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, dirSuggest: b.shipment_direction ? '' : (b.suggested_direction || ''), btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
@@ -1313,7 +1314,7 @@ export default function BillsTab(props) {
               {/* v55.83-RV (Max 22:47: "the validation section should go BELOW the actual bill ... so we are not scrolling all the way up")
                   — validate / pay / dispute / edit / void open right under the bill they are for */}
               {dupOn && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.warnLine} style={{ background: dupBackground, color: dupColor, boxShadow: 'inset 4px 0 0 ' + dupBorder }}><div>
-                <span><b>{dupLabel + ', check before paying.'}</b>{' ' + b.dup_flag.reasons.join(' ')}{(warehouseEvidence || serviceDate) && <span>{' ' + ['Date of service ' + (serviceDate ? niceDate(serviceDate) : 'not recorded') + '.', warehouseEvidence].filter(Boolean).join(' ')}</span>}</span>
+                <div><b>{dupLabel + ', check before paying.'}</b>{b.dup_flag.reasons.map(function (r1, i1) { return <div key={i1}>{r1}</div>; })}{(warehouseEvidence || serviceDate) && <div>{['Date of service ' + (serviceDate ? niceDate(serviceDate) : 'not recorded') + '.', warehouseEvidence].filter(Boolean).join(' ')}</div>}</div>
                 {canManage && (dupAsk && dupAsk.id === b.id ? <span className={tableStyles.warnForm}>
                   {b.dup_flag.others.length > 1 && <select aria-label="Bill to compare" value={dupAsk.otherId} onChange={e => setDupAsk({ ...dupAsk, otherId: e.target.value })} className={inp}>
                     <option value="">Choose the other bill</option>

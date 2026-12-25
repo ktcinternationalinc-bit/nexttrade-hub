@@ -20,13 +20,16 @@
 //
 // Pure functions: no database and no clock of their own. Safe in the browser and on the server. var + concatenation only.
 
+import { bankNameKey } from './bank-sections';
+
 export var BALANCE_OLD_DAYS = 4; // a counted balance this many days old (or more) is shown as old: a weekend alone never reaches it
 
 function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
 function cents(x) { return Math.round(num(x) * 100); }
 function low(x) { return String(x === null || x === undefined ? '' : x).toLowerCase(); }
-// first word of the bank's name (the same rule as account-twins-server). A link saved without a name ("Unknown Bank") has no bank.
-function bankWord(x) { var m = low(x).match(/[a-z0-9]+/); var w = m ? m[0] : ''; return w === 'unknown' ? '' : w; }
+// first word of the bank's name, read as the Bank screen reads it ("JPMorgan Chase" and "Chase" are one bank). A link saved
+// without a name ("Unknown Bank") has no bank.
+function bankWord(x) { var m = bankNameKey(low(x)).match(/[a-z0-9]+/); var w = m ? m[0] : ''; return w === 'unknown' ? '' : w; }
 function stamp(x) { var t = Date.parse(String(x || '')); return isNaN(t) ? 0 : t; }
 function typeOf(a) { return low(a && a.type); }
 
@@ -179,6 +182,9 @@ function compute(accounts, opts) {
   order.forEach(function (k) {
     var g = groups[k];
     // a copy that still belongs to the company comes first: with no balance yet it is "no saved balance", never "removed"
+    // "Unlink from company" marks only the copy on the newest link. An older copy left on a deleted link cannot be unlinked any
+    // more, so it follows the newer decision instead of coming back as bank money.
+    if (g.best && g.bestOut && o.deadLinks && o.deadLinks[g.best.connection_id] === true && isNewer(g.bestOut, g.best)) { g.best = null; g.live = null; }
     var a = g.best || (g.live ? null : g.bestOut);
     if (!a) { if (g.live) { noBalance.push({ name: g.live.name || null, mask: g.live.mask || null }); } return; }
     var kind = g.best ? kindOf(a) : 'removed';
@@ -222,7 +228,7 @@ export function leftOutCount(allRows, seenRows, opts) {
   var o = opts || {};
   var inst = o.institutions || {};
   var all = (allRows || []).filter(function (a) { return !!a; });
-  var full = compute(all, { institutions: inst, companyId: o.companyId });
+  var full = compute(all, { institutions: inst, companyId: o.companyId, deadLinks: o.deadLinks });
   var seenKeys = {};
   (seenRows || []).forEach(function (a) {
     if (!a || !hasSavedBalance(a) || isRemovedFromCompany(a, o.companyId)) { return; }

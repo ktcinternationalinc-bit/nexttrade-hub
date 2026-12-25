@@ -55,13 +55,17 @@ export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 
   'company_category_edited'].concat(ACCOUNTING_RELOAD_ACTIONS);
 
 // AJN: what changes an order (its deposit, invoice or payments). The Orders screen reads the live warehouse each time, so it follows only
-// these and not the category work above.
+// these and not the category work above. Books Home follows the same list: the forecast and Projected balance are made of invoices, bills and
+// their payments.
 export var ORDER_CHANGE_ACTIONS = ['deposit_matched_to_invoice', 'deposit_split_saved', 'match_reversed', 'invoice_payment_reallocated',
   'customer_credit_applied', 'customer_credit_restored_after_void', 'customer_credit_unapplied', 'customer_credit_reconciled',
   'order_deposit_linked', 'order_deposit_unlinked', 'order_deposit_status_set',
   'preload_invoice_created', 'preload_invoice_save', 'preload_invoice_confirm', 'us_invoice_edit', 'invoice_approved', 'invoice_delete', 'invoice_void',
   'invoice_release_copied_from_po', 'invoice_settled', 'invoice_settle_undone',
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
+  // the bill itself: a trucking or freight bill is part of an order's checklist, and every bill is part of what we owe
+  'bill_created', 'bill_imported_from_file', 'bill_updated', 'bill_voided', 'bill_deleted', 'bill_validated', 'bill_validation_reopened',
+  'bill_validation_progress_saved', 'bill_amount_lowered_vendor_agreed',
   'cash_receive_invoice', 'cash_pay_bill', 'cash_undo', // written by the Cash on Hand functions in the database
   'invoice_archive', 'invoice_cancel', 'invoice_restore', // invoice-lifecycle: 'invoice_' + the action
   'order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set', 'order_closed_manually'];

@@ -39,6 +39,12 @@ export function wireReady(b) { return !!b && b.validation_status === 'validated'
 export var WIRE_FINGERPRINT_BILL_FIELDS = 'id, vendor_name, bill_number, release_number, total_amount, record_status, other_reference, shipment_direction, validation_status';
 // the same rule as mayNameSaleRelease() in inbound-load-entry.js (this file stays import-free; test-inbound-outbound-sides.js checks they agree)
 export var MAY_BE_SALE_RELEASE = /(^|[^0-9])100\d[\s._/\u2010-\u2015\u2212\uFF0D-]*\d/;
+// A number in Release # that names a load which came in: 6 or more letters and digits with a digit in it, no sale release and not written
+// like one that was mistyped (102-123). “N/A”, a short number or a mistyped release stays the warning it was.
+function loadNumberIn(value) {
+  var s = String(value || '').trim(); var bare = s.replace(/[^A-Za-z0-9]/g, '');
+  return bare.length >= 6 && /\d/.test(bare) && !MAY_BE_SALE_RELEASE.test(s) && !/^\d{2,4}[^A-Za-z0-9]+\d{2,5}$/.test(s) ? s : null;
+}
 
 export function wireFingerprint(wire, lines, opts) {
   var parts = [String((wire && wire.id) || ''), r2(wire && wire.amount).toFixed(2)];
@@ -141,7 +147,8 @@ export function auditWire(input) {
         if (input.releaseOptional === true) { /* NextTrade overhead (payroll, rent, utilities) is neither */ }
         else { add('block', 'DIRECTION_MISSING', who + ': tick INBOUND, OUTBOUND or OPERATIONAL (outbound needs the release #, inbound needs the reference, operational needs neither).'); }
       } else if (dir === 'inbound' && !normRef(b.other_reference)) {
-        add('block', 'REFERENCE_MISSING', who + ' is INBOUND and has no reference (BOL / PO / container…) — an inbound bill needs it.');
+        var standsIn = loadNumberIn(b.release_number); // the list shows it as the bill's reference; the wire still needs it in the Reference box
+        add('block', 'REFERENCE_MISSING', who + ' is INBOUND and has no reference (BOL / PO / container…) — an inbound bill needs it.' + (standsIn ? ' ' + standsIn + ' stands in Release #: open the bill, Edit, and put it in Reference.' : ''));
       }
     }
     if (!rel) {
@@ -153,7 +160,7 @@ export function auditWire(input) {
     }
     else {
       if (dir === 'operational') { add('warn', 'OPERATIONAL_HAS_RELEASE', who + ' is marked OPERATIONAL (not for a shipment) but carries release ' + rel + ' — check which it is.'); } // v55.83-ZY
-      var loadNumber = dir === 'inbound' && !MAY_BE_SALE_RELEASE.test(String(b.release_number)); // Max 24 Dec: the load number of an inbound bill is not looked for among the orders going out
+      var loadNumber = dir === 'inbound' && !!loadNumberIn(b.release_number); // Max 24 Dec: the load number of an inbound bill is not looked for among the orders going out
       if (input && input.knownReleases && !known[rel] && loadNumber) { add('info', 'LOAD_IN_RELEASE', who + ' is inbound and has ' + String(b.release_number).trim() + ' in Release #. That is not a sale release, and it is not found in the orders or invoices.'); }
       if (input && input.knownReleases && !known[rel] && !loadNumber) { add('warn', 'RELEASE_UNKNOWN', who + ': release ' + rel + ' is not found in the orders or invoices.'); }
       // v55.83-RK (Max, Nov 9 11:38: "actually is for a unique release number and date and or a unique reference and
@@ -268,7 +275,7 @@ export function auditWire(input) {
   }
   var blocks = checks.filter(function (c) { return c.level === 'block'; }).length;
   var warns = checks.filter(function (c) { return c.level === 'warn'; }).length;
-  if (!blocks && !warns) { checks.push({ level: 'ok', code: 'ALL_CLEAR', text: 'Every bill belongs to a release, none was paid before, no duplicated release or reference numbers, and the bills explain the whole wire.' }); }
+  if (!blocks && !warns) { checks.push({ level: 'ok', code: 'ALL_CLEAR', text: (checks.some(function (c) { return c.code === 'LOAD_IN_RELEASE'; }) ? 'Every bill belongs to a release or to a load that came in' : 'Every bill belongs to a release') + ', none was paid before, no duplicated release or reference numbers, and the bills explain the whole wire.' }); }
   return { checks: checks, pass: blocks === 0, blocks: blocks, warns: warns, placed: placed };
 }
 
@@ -360,7 +367,7 @@ export function auditPackage(input) {
   }
   var blocks = checks.filter(function (c) { return c.level === 'block'; }).length;
   var warns = checks.filter(function (c) { return c.level === 'warn'; }).length;
-  if (!blocks && !warns) { checks.push({ level: 'ok', code: 'ALL_CLEAR', text: 'Every bill belongs to a release, none was paid before, no duplicated release or reference numbers, every bill belongs on this wire' + (tot.fee > 0.005 ? ' (plus the fee shown)' : '') + '.' }); }
+  if (!blocks && !warns) { checks.push({ level: 'ok', code: 'ALL_CLEAR', text: (checks.some(function (c) { return c.code === 'LOAD_IN_RELEASE'; }) ? 'Every bill belongs to a release or to a load that came in' : 'Every bill belongs to a release') + ', none was paid before, no duplicated release or reference numbers, every bill belongs on this wire' + (tot.fee > 0.005 ? ' (plus the fee shown)' : '') + '.' }); }
   return { checks: checks, pass: blocks === 0, blocks: blocks, warns: warns, bills: tot.bills, fee: tot.fee, total: tot.total };
 }
 // draft → needs audit / flagged / awaiting 1st / awaiting 2nd / READY TO SEND → sent → attached (→ complete once proofs are in)

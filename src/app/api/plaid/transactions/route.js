@@ -222,7 +222,8 @@ export async function POST(req) {
     // delivered again after the balances were asked for, nothing is saved this time: an older balance never gets a newer date.
     var balSave = null;
     try { balSave = await saveBankBalances(supabase, conn.id, acctsFromPlaid, bankFresh && bankFresh.last_update ? bankFresh.last_update : null, new Date().toISOString(), balFetchedAt); }
-    catch (eBalSave) { balSave = null; }
+    catch (eBalSave) { balSave = { saved: 0, error: 'failed' }; }
+    if (balSave && balSave.error) { console.error('[plaid/transactions] the bank balances were not saved: ' + balSave.error); }
 
     // v55.83-AIV — before any line is saved: an account that is private in the Hub stays private on this link too
     if (!bankOnly && acctsFromPlaid && acctsFromPlaid.length) {
@@ -415,6 +416,7 @@ export async function POST(req) {
       new_lines: newLines == null ? null : Math.max(0, Math.min(newLines, synced)), // v55.83-ABL — lines the Hub did not have before this sync
       bank_freshness: bankFresh, // v55.83-ABL — when the bank last gave Plaid fresh data
       balances_saved: balSave ? balSave.saved : 0, // v55.83-AJR — account balances that were newer than the ones on file
+      balances_error: balSave && balSave.error ? balSave.error : null, // read | write | failed: the pull went on, the balances stayed as they were
       superseded: superseded.length,
       pending_settled: pendingSettled, // v55.83-TU
       settlement_warning: settlementIssue,

@@ -31,7 +31,7 @@ export async function readBankTotal(db, companyId, opts) {
     } catch (eInst) { inst = {}; dead = {}; }
   }
   var out = bankTotal(seen, { institutions: inst, today: o.today, companyId: companyId, investmentBanks: investmentBanksOf(all, inst), deadLinks: dead });
-  if (out) { out.private_hidden = leftOutCount(all, seen, { institutions: inst, companyId: companyId }); }
+  if (out) { out.private_hidden = leftOutCount(all, seen, { institutions: inst, companyId: companyId, deadLinks: dead }); }
   return out;
 }
 

@@ -160,7 +160,7 @@ export default function BillLinesPanel(p) {
     <div className="flex gap-2 items-center">
       {canEdit && <button onClick={function () { setEd(lines.map(function (l) { return { line_kind: l.line_kind, description: l.description, qty: l.qty, unit: l.unit, unit_price: l.unit_price, amount: l.amount }; })); }} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#e0e7ff', color: '#312e81' }}>{lines.length ? '✏ Edit lines' : '＋ Add lines'}</button>}
       {p.canManage && !d.locked && <button disabled={busy} onClick={recheck} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#f1f5f9', color: SUB }}>↻ Check prices again</button>}
-      {d.locked && <span className="text-[10px]" style={{ color: MUTED }}>Validated — the lines are locked. To change them: ✓ VALIDATED → ↩ Reopen (then validate again).</span>}
+      {d.locked && <span className="text-[10px]" style={{ color: MUTED }}>Validated — the lines are locked. To change them: View → Reopen validation (then validate again).</span>}
     </div>
   </div>;
 }

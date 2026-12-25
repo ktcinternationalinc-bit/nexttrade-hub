@@ -51,7 +51,7 @@ export function statusBlock(b) {
 export function wireLine(b, money) {
   if (!onWire(b)) { return null; }
   var w = b.wire_state;
-  return { step: w.state === 'ready' ? 'Ready' : w.state === 'sent' ? 'Sent' + (w.sent_date ? ' ' + niceDate(w.sent_date) : '') : 'Being prepared', wire: w.wire,
+  return { step: w.state === 'ready' ? 'Ready' : w.state === 'sent' ? 'Sent' + (w.sent_date ? ' ' + niceDate(w.sent_date) : '') : 'Being prepared', wire: w.wire, payee: w.payee || null,
     part: w.amount < (Number(b.open) || 0) - 0.005 ? '$' + money(w.amount) + ' of $' + money(b.open) : null };
 }
 // validation in words. "Validated" is not repeated under a wire (only a validated bill goes on one); a bill that is NOT validated is always said.

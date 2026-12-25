@@ -17,6 +17,7 @@ import InvoicePeek from './InvoicePeek'; // v55.83-PS — click a reference → 
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import { acctAccess, canSeeInsight } from '../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { canSeeMargin } from '../lib/margin-visibility';
+import { useAccountingRefresh } from './CategoryPicker'; // v55.83-AJR — the forecast follows bills, invoices and payments changed on any screen
 import { ProjectedBalanceRow, BankMoneyPanel } from './ProjectedBalance'; // v55.83-AJR — the bank money behind Projected balance
 
 function nd(x) { return (x === null || x === undefined) ? '—' : '$' + (Number(x) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } // v55.83-PO
@@ -62,10 +63,10 @@ export default function BooksHomeTab(props) {
     ['This month', TODAY.substring(0, 8) + '01', ''],
   ];
 
-  function billsApi(payload) {
+  function billsApi(payload, onStatus) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id }, payload)) })
-      .then(function (r) { return r.json(); });
+      .then(function (r) { if (onStatus) { onStatus(r.status); } return r.json(); });
   }
 
   function loadCashflow(f, t) {
@@ -132,11 +133,32 @@ export default function BooksHomeTab(props) {
         else { setLate({ rows: [], total_late: 0, total_open: 0, denied: true, error: (j && j.error) || '' }); } // PG: degrade, don't hang
       }).catch(function () { setLate({ rows: [], total_late: 0, total_open: 0, denied: true }); });
   }
-  function loadForecastStrip() {
-    billsApi({ action: 'forecast' }).then(function (j) {
-      if (j && j.ok) { setFc(j); } else { setFc({ denied: true }); }
-    }).catch(function () { setFc({ denied: true }); });
+  // quiet = in the background: a read that fails leaves the figures as they are. An older answer never replaces a newer one.
+  // Refused (401 or 403: the right was taken away, or signed out) is not a failed read: the figures and the open list go at once.
+  var fcRead = useRef({ asked: 0, shown: 0, at: 0, heard: null, timer: null }); var homeRef = useRef(null);
+  function loadForecastStrip(quiet) {
+    var st = fcRead.current; var n = ++st.asked; st.at = Date.now(); clearTimeout(st.timer);
+    var refused = false;
+    billsApi({ action: 'forecast' }, function (status) { refused = status === 401 || status === 403; }).then(function (j) {
+      if (n < st.shown) { return; }
+      if (j && j.ok) { st.shown = n; setFc(j); }
+      else if (!quiet || refused) { st.shown = n; setFc({ denied: true }); setFcDrill(null); setBankOpen(false); }
+    }).catch(function () { if ((!quiet || refused) && n > st.shown) { st.shown = n; setFc({ denied: true }); setFcDrill(null); setBankOpen(false); } });
   }
+  // A bill, an invoice or a payment changed on another screen or by a colleague: read again, at most once a minute, and only while this
+  // screen is in view (behind another screen it waits until it is in view again).
+  function followForecast() {
+    var st = fcRead.current; clearTimeout(st.timer);
+    var away = document.visibilityState === 'hidden' || (homeRef.current && !homeRef.current.getClientRects().length);
+    var wait = away ? 5000 : st.at + 60000 - Date.now();
+    if (wait > 0) { st.timer = setTimeout(followForecast, wait); return; }
+    loadForecastStrip(true);
+  }
+  useAccountingRefresh(function (at) {
+    var st = fcRead.current; var first = st.heard === null; st.heard = at;
+    if (!first) { followForecast(); } // the first answer is only the starting point: the strip is being read at the same moment
+  }, !(fc && fc.denied), 'orders');
+  useEffect(function () { return function () { clearTimeout(fcRead.current.timer); }; }, []);
   function loadDrift() {
     billsApi({ action: 'drift_status' }).then(function (j) {
       if (j && j.ok && j.available && j.drift && Number(j.drift.count) > 0) { setDrift(j.drift); }
@@ -156,7 +178,7 @@ export default function BooksHomeTab(props) {
   useEffect(function () { loadCashflow(from, to); loadPeriodStats(from, to); loadQueues(); loadCatalog(); loadProposals(); loadLate(); loadDrift(); loadForecastStrip(); }, []);
   // v55.83-SO — coming Back to this screen after a quick jump: refresh the numbers, keep the filters
   useEffect(function () {
-    function onBack(ev) { if (ev && ev.detail && ev.detail.sub === 'books_home') { loadQueues(); } }
+    function onBack(ev) { if (ev && ev.detail && ev.detail.sub === 'books_home') { loadQueues(); loadForecastStrip(true); } }
     window.addEventListener('nt-acct-returned', onBack);
     return function () { window.removeEventListener('nt-acct-returned', onBack); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -233,7 +255,7 @@ export default function BooksHomeTab(props) {
     return <div className="rounded-xl p-3" style={{ background: p2.bg, border: '1px solid ' + p2.border, minWidth: 150 }}>{inner}</div>;
   }
 
-  return <div className="flex flex-col gap-3">
+  return <div className="flex flex-col gap-3" ref={homeRef}>
     <InvoicePeek invoiceId={openInvoiceDetailsOnly ? null : peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); onGo('invoices'); }} />
     {/* ── Period + cash flow ── */}
     <div className="bg-white rounded-xl border border-slate-200 p-3">

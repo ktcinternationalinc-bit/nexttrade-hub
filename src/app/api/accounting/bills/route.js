@@ -817,7 +817,7 @@ export async function POST(req) {
           if (Object.prototype.hasOwnProperty.call(fields, 'shipment_direction')) { vDiff('inbound / outbound', cur.data.shipment_direction, fields.shipment_direction); }
           if (Object.prototype.hasOwnProperty.call(fields, 'release_number') && String(cur.data.release_number || '').trim()) { vDiff('release #', cur.data.release_number, fields.release_number); }
           if (Object.prototype.hasOwnProperty.call(fields, 'other_reference') && String(cur.data.other_reference || '').trim()) { vDiff('reference', cur.data.other_reference, fields.other_reference); }
-          if (vChanged.length) { return NextResponse.json({ error: 'This bill is VALIDATED — its ' + vChanged.join(', ') + ' cannot change. Reopen the validation first (✓ VALIDATED → ↩ Reopen), then edit and validate it again.' }, { status: 409 }); }
+          if (vChanged.length) { return NextResponse.json({ error: 'This bill is VALIDATED — its ' + vChanged.join(', ') + ' cannot change. Reopen the validation first (View → Reopen validation), then edit and validate it again.' }, { status: 409 }); }
           delete fields.direction_source; delete fields.bill_type_source;
         }
         // v55.83-XX (Max, 23 Nov: Nextrade bills "will be available for only Nextrade payments") — a Nextrade bill (an ACTIVE NextTrade
@@ -2296,7 +2296,7 @@ export async function POST(req) {
     //  bills we owe same thing... shortages... click the cards to see the
     //  underlying numbers and where they're coming from")
     if (action === 'forecast') {
-      var todayF = new Date().toISOString().substring(0, 10);
+      var todayF = todayET(); // the Hub's day: with the UTC day every invoice and bill moved one day ahead from 7 PM Eastern
       // v55.83-PQ (Max, Nov 7 04:54): "it pulls in invoices that are not
       // matched in the new system and thus showing as old... maybe we should
       // just look at only invoices April 1st on created... and we need to see
