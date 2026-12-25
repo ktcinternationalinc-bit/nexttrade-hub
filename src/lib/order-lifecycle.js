@@ -168,6 +168,10 @@ export function sameCustomer(a, b) {
 // closing waits for the match, see evaluateOrder). An empty answer is not a "no", but it is not a yes: then the matched money decides.
 export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   var h = hub || {}; var p = pre || {};
+  // the reason typed beside N/A in Nextrade (Pre-load) counts as the note; a warehouse that does not send it behaves as before
+  var said = lc(p.deposit_received) === 'na' ? String(p.deposit_na_comment || '').trim() : '';
+  if (said.length < 5) { said = ''; } // the same rule as the Hub's own note: a dash or a dot is not a reason
+  if (h.status === 'not_required' && !h.note && said) { h = { status: 'not_required', note: said }; }
   if (h.status === 'not_required') { return { status: 'not_required', note: h.note || null, required: 0, matched: 0, blocked: false, words: h.note ? 'Not required — ' + h.note : 'Not required — a note is needed', complete: !!h.note }; }
   var required = r2(Number(String(p.deposit_amount || '').replace(/[$,\s]/g, '')) || 0);
   var byTx = {}; var loose = 0;
@@ -177,7 +181,8 @@ export function depositState(pre, hub, invoicePayments, links, importedPaid) {
   Object.keys(byTx).forEach(function (k) { matched = r2(matched + Math.max(byTx[k].inv, byTx[k].link)); });
   var ntx = lc(p.deposit_received);
   if (!(required > 0)) {
-    if (ntx === 'na' && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write in the Hub why no deposit is needed', complete: false }; }
+    if (ntx === 'na' && h.status !== 'required' && said) { return { status: 'not_required', note: said, required: 0, matched: matched, blocked: false, words: 'Not required, marked N/A in Nextrade — ' + said, complete: true }; }
+    if (ntx === 'na' && h.status !== 'required') { return { status: 'not_required', note: null, required: 0, matched: matched, blocked: false, words: 'Marked N/A in Nextrade — write why no deposit is needed, beside the N/A in Nextrade or here', complete: false }; }
     return { status: 'unknown', required: null, matched: matched, blocked: false, words: ntx === 'yes' ? 'Nextrade says the deposit was received, but its amount is not typed (Pre-load)' : 'Deposit amount not set in Nextrade (Pre-load)', complete: false };
   }
   if (matched + 0.005 >= required) { return { status: 'received', required: required, matched: matched, blocked: false, words: '$' + matched.toFixed(2) + ' of $' + required.toFixed(2) + ' matched to this order', complete: true }; }

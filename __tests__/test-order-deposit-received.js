@@ -47,6 +47,13 @@ d = dep('na', '', 0);
 check('10b: na without an amount → not required, not blocked', d.status === 'not_required' && d.blocked === false, d);
 d = dep('na', '900', 0, { status: 'required' });
 check('11: N/A, but a person said in the Hub that the deposit IS required → still blocked', d.status === 'not_received' && d.blocked === true, d);
+// 25 Dec 2026 — the reason typed beside N/A in Nextrade (Pre-load, deposit_na_comment) is the note
+function na(x, hub, answer, amount) { return L.depositState({ deposit_received: answer || 'na', deposit_amount: amount || '', deposit_na_comment: x }, hub || {}, [], [], 0); }
+d = na('open account customer');
+check('10c: N/A with a reason typed in Nextrade → complete, the reason is shown', d.status === 'not_required' && d.complete === true && d.blocked === false && /open account customer/.test(d.words) && d.note === 'open account customer', d);
+check('10d: N/A without a reason, a blank or only a dash → still not complete', [undefined, null, '', '   ', '-', '...'].every(function (x) { var v = na(x); return v.status === 'not_required' && v.complete === false; }));
+check('10e: the reason counts only for N/A: with Yes, No or no answer nothing changes', JSON.stringify(na('open account customer', {}, 'no', '900')) === JSON.stringify(na('', {}, 'no', '900')) && JSON.stringify(na('open account customer', {}, 'yes')) === JSON.stringify(na('', {}, 'yes')) && L.depositState({ deposit_na_comment: 'open account customer' }, {}, [], [], 0).complete === false);
+check('10f: “required again” in the Hub wins over the reason; the Hub’s own note is kept', na('open account customer', { status: 'required' }).complete === false && na('from Nextrade', { status: 'not_required', note: 'from the Hub' }).note === 'from the Hub' && na('from Nextrade', { status: 'not_required', note: null }).complete === true);
 d = dep('no', '900', 0, { status: 'not_required', note: 'open account customer' });
 check('12: “Deposit not required” with a note in the Hub still wins', d.status === 'not_required' && d.complete === true, d);
 
