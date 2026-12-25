@@ -225,8 +225,10 @@ async function main() {
       await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']);
       await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0); await page.getByText(/^\d+ bills$/).first().waitFor();
       await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Duplicate']); await button('Duplicate').click();
+      await page.evaluate(() => { window.said = []; new MutationObserver(() => window.said.push(document.querySelector('#nt-one-bill [role=status]')?.innerText || '')).observe(document.body, { childList: true, subtree: true, characterData: true }); });
       await page.getByPlaceholder('Bill # *').first().fill('OX-777'); await button('Save').first().click(); await page.getByText('Bill OX-777', { exact: false }).first().waitFor(); await settled();
       assert.equal(await rows().count(), 1); assert.match(await rows().first().innerText(), /OX-777/); await shot('copy');
+      assert.deepEqual((await page.evaluate(() => window.said)).filter(x => /cannot be shown|is not open yet/.test(x)), [], 'the new copy was called deleted while the list was read again');
     });
     await test('a bill deleted from its own screen: the sentence, not the general page', async () => {
       await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Delete']); await button('Delete').click();

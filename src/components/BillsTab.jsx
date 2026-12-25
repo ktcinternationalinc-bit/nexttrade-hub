@@ -255,11 +255,12 @@ export default function BillsTab(props) {
       })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
+  var sRd = useState(0); var reading = sRd[0] > 0; var setReading = sRd[1]; // the list is being read (busy ends with whatever was saved)
   function load() {
-    setBusy(true);
+    setBusy(true); setReading(function (n) { return n + 1; });
     api({ action: 'list' }).then(function (j) {
       if (j && j.ok) { setData(j); setLoadErr(''); } else { setLoadErr((j && j.error) || 'Could not load bills.'); toast.error((j && j.error) || 'Could not load bills.'); }
-    }).finally(function () { setBusy(false); });
+    }).finally(function () { setBusy(false); setReading(function (n) { return n - 1; }); });
   }
   // v55.83-XL (Max, Nov 23) + AKE (Max 25 Dec: "it just takes me to the generic billing page..instead of the exact bill") — a bill pressed anywhere
   // in the Hub: ONLY that bill is on the screen, open, with its buttons; nothing of the list around it until "Show all bills". When it still needs
@@ -945,7 +946,7 @@ export default function BillsTab(props) {
   const openTool = tools.filter(function (tool) { return tool[0] === panel; })[0];
   const extraWaiting = data && data.extras_ready ? waitingForAnswer(bills) : [];
   // the boxes above the list: what each one is and, in a few words, what is in it now. A yellow edge = somebody still has to answer.
-  const oneLine = oneBill ? oneBillLine(oneBill, { bill: oneRow, read: !!data, failed: !!loadErr, from: props.openedFromLabel }) : null;
+  const oneLine = oneBill ? oneBillLine(oneBill, { bill: oneRow, read: !!data && !reading && !loadErr, failed: !!loadErr && !reading, from: props.openedFromLabel }) : null; // while the list is read again, a new copy is not in it yet
   const boxes = [
     { key: 'tools', label: 'Tools', line: openTool ? openTool[1] + ' is open' : 'Reports, checks, rules' },
     canManage && { key: 'mailbox', label: 'Mailbox', line: reading ? 'Reading…' : 'Scan for new bills' },
