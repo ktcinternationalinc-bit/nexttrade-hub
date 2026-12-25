@@ -138,7 +138,7 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     r = await call({ company: 'ktc', report: 'pnl_months', from: '2024-01-01', to: '2026-12-31' });
     check('P&L by month: more than 24 months is refused with a plain message', r.status === 422 && /24 months or fewer/.test(r.j.error), r);
     r = await call({ company: 'ktc', report: 'pnl_months', from: '2025-01-01', to: '2025-02-28', basis: 'cash' });
-    check('P&L by month on the KTC cash basis carries the cash adjustment line and the basis note', r.status === 200 && r.j.basis_key === 'cash' && r.j.data.sections.some(function (s) { return s.rows.some(function (x) { return x.cash_adjustment; }); }) && /Cash basis/.test(r.j.notes.join(' ')), r.j);
+    check('KTC cash months count the two actual January payments once with no second adjustment', r.status === 200 && r.j.basis_key === 'cash' && r.j.data.net['2025-01'] === -39000 && r.j.data.net['2025-02'] === 0 && r.j.data.net_minor === -39000 && !r.j.data.sections.some(function (s) { return s.rows.some(function (x) { return x.cash_adjustment; }); }) && /when received/.test(r.j.notes.join(' ')), r.j);
     calls = []; r = await call({ company: 'ktc', report: 'pnl_compare', from: '2025-01-01', to: '2025-12-31', basis: 'accrual' });
     check('vs last year: the same dates one year earlier, read separately', r.status === 200 && r.j.prior.from === '2024-01-01' && r.j.prior.to === '2024-12-31' && calls.some(function (c) { return c[0] === 'wave_history_ledger_totals' && c[1].p_from === '2024-01-01' && c[1].p_to === '2024-12-31'; }), r.j.prior);
     check('vs last year: net 700 this year, 200 last year, +500 (+250%)', r.j.data.net.current === 70000 && r.j.data.net.prior === 20000 && r.j.data.net_change.change_minor === 50000 && r.j.data.net_change.change_pct === 250, r.j.data.net_change);
@@ -169,6 +169,8 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     r = await call({ company: 'ktc', report: 'drill', from: '2025-01-01', to: '2025-12-31', group: 'pnl', basis: 'accrual' });
     check('drill (net profit): every P&L account\'s lines', r.status === 200 && r.j.data.group === 'pnl' && r.j.data.rows.some(function (x) { return x.account === 'Rent'; }), r.j.data);
     r = await call({ company: 'ktc', report: 'drill', from: '2026-12-01', to: '2026-12-31', account: 'Utilities' });
+    check('December cash excludes an accrual-only utility line with no posted bank payment', r.status === 200 && r.j.basis_key === 'cash' && r.j.data.rows.length === 0 && r.j.data.complete, r.j.data);
+    r = await call({ company: 'ktc', report: 'drill', from: '2026-12-01', to: '2026-12-31', account: 'Utilities', basis: 'accrual' });
     check('drill: Hub books (ClickBooks) lines too', r.status === 200 && r.j.data.rows.length === 1 && r.j.data.rows[0].source === 'clickbooks', r.j.data);
     r = await call({ company: 'rtm', report: 'drill', from: '2025-01-01', to: '2025-12-31', account: 'Rent', kind: 'balance' });
     check('drill (balance) where there is no balance sheet → refused in plain words', r.status === 422 && /no balance sheet/.test(r.j.error), r);
@@ -287,7 +289,7 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     check('/tax-pack mounts the Accounting portal', /import AccountingPortal from '\.\.\/\.\.\/components\/accounting-portal\/AccountingPortal'/.test(page) && /<AccountingPortal \/>/.test(page));
     // CHANGED ON PURPOSE (merge with Build 1, 12 Dec): the section now mounts Build 1's screen (real PDFs + reconcile), also for accountants
     // switched on for a company's bank statements; the old masked screen is no longer rendered.
-    check('Bank statements & reconciliation: the statements build\'s screen is mounted', /<BankStatementsPortal \/>/.test(shell) && /import BankStatementsPortal from '\.\.\/BankStatementsPortal'/.test(shell) && !/<MonthlyBankStatements/.test(shell) && /companiesFor\(acct, 'statements'\)/.test(shell));
+    check('Bank statements & reconciliation: the statements build\'s screen is mounted', /<BankStatementsPortal refreshVersion=\{statementVersion\} \/>/.test(shell) && /import BankStatementsPortal from '\.\.\/BankStatementsPortal'/.test(shell) && !/<MonthlyBankStatements/.test(shell) && /companiesFor\(acct, 'statements'\)/.test(shell));
     // CHANGED ON PURPOSE (v55.83-AHM, Max 13 Dec: a date outside the period switches the top period to Custom dates): the Data sections
     // also get onPeriod (Transactions uses it; the others ignore it).
     check('the six Data sections retain company/date/scope/theme and add Hub category navigation with report invalidation', ['Transactions', 'Sales', 'Purchases', 'Journal', 'Close', 'Documents'].every(function (n) { return shell.indexOf("import * as " + n + "Part from './Portal" + n + "'") >= 0; }) && /<Part key=\{section \+ company\} company=\{company\} from=\{period \? period\.from : ''\} to=\{period \? period\.to : ''\} scope=\{acct\} theme=\{THEME\} onChanged=\{forgetAnswers\} onCategorize=\{mayOpen \? function \(\) \{ go\('income_expenses'\); \} : null\}\s+onPeriod=\{function \(p\) \{ setKind\('custom'\); setCFrom\(p\.from\); setCTo\(p\.to\); clearReport\(\); \}\} \/>/.test(shell));

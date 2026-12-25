@@ -41,16 +41,16 @@ var grid = {
 };
 var g = html(React.createElement(UI.Grid, { grid: grid, openId: 's2', onOpen: function () {}, onEmpty: function () {} }));
 var rows = g.split('<tr>').slice(2);
-function cellsOf(row) { return row.split('<td').slice(2).map(function (c) { var mk = c.match(/>([^<]*)<\/div>/); var bg = c.match(/background:(#[0-9a-f]{6})/); return (bg ? bg[1] : '') + '|' + (mk ? mk[1] : ''); }); }
+function cellsOf(row) { return row.split('<td').slice(2).map(function (c) { var html = c.split('</td>')[0]; var text = html.slice(html.indexOf('>') + 1).replace(/<[^>]*>/g, ''); var bg = html.match(/background:(#[0-9a-f]{6})/); return (bg ? bg[1] : '') + '|' + text; }); }
 var bankRow = rows.filter(function (r) { return /First Test Bank/.test(r); })[0];
 var cells = cellsOf(bankRow);
 check('24 month columns, Jan 25 … Dec 26', (g.match(/<th[ >]/g) || []).length === 25 && /Jan 25/.test(g) && /Dec 26/.test(g));
 check('a statement counts in the month it ENDS: Feb (reconciled, green ✓), Mar (Recheck, amber R)', cells[1] === '#16a34a|✓' && cells[2] === '#ca8a04|R', cells.slice(0, 4));
-check('January shows the 2025 KTC archive reconciliation (A)', cells[0] === '#16a34a|A', cells[0]);
-check('a month with no statement is grey', cells[3] === '#3f3f46|', cells[3]);
+check('January keeps the archive reconciliation and asks for the missing original PDF', cells[0] === '#16a34a|A?' && /Reconciled \(2025 archive\), PDF missing/.test(bankRow), cells[0]);
+check('a due month with no statement asks for a PDF in yellow', cells[3] === '#facc15|?' && /Apr 25, No statement, PDF missing/.test(bankRow), cells[3]);
 var cardRow = rows.filter(function (r) { return /Card Test Bank/.test(r); })[0];
 check('the card’s statement ending in Dec 26 is red (uploaded, not reconciled)', cellsOf(cardRow)[23] === '#dc2626|!' && /card/.test(cardRow));
-check('an archive-only account still gets a row, its difference amber', /Archive only/.test(g) && cellsOf(rows.filter(function (r) { return /Archive only/.test(r); })[0])[3] === '#ca8a04|A!');
+check('an archive-only account still gets a row, its difference amber', /Archive only/.test(g) && cellsOf(rows.filter(function (r) { return /Archive only/.test(r); })[0])[3] === '#ca8a04|A!?');
 check('accounts show the last 4 only; the account column is sticky; the open statement is outlined', /••0101/.test(g) && /position:sticky;left:0/.test(g) && /outline:2px solid #fff/.test(g));
 check('the manual account is marked as added by hand', /Old Test Bank ••0202/.test(g) && /added by hand/.test(g));
 check('no rounded corners', !/border-radius/.test(g));
@@ -63,11 +63,13 @@ check('lines: money in / out columns, ticked-from-PDF note', /1,000\.00/.test(lg
 check('a hidden payroll line: words only, no amount', /Payroll \(hidden\)<\/td><td[^>]*>—<\/td><td[^>]*>—<\/td>/.test(lg));
 check('a line ticked here but not saved yet is highlighted', /background:#1e293b/.test(lg));
 
-var rn = html(React.createElement(UI.ReaderNote, { found: { bankName: 'Chase', warnings: ['This PDF holds 2 accounts.'] }, account: { last_four: '0101' }, mismatch: true,
+var rn = html(React.createElement(UI.ReaderNote, { found: { bankName: 'Chase', warnings: ['This PDF holds 2 accounts.'] }, account: { last_four: '0102' }, verification: { other: false, fours: ["0102"] },
   read: { lastFour: '0102', periodFrom: '2025-01-01', periodTo: '2025-01-31', opening: 100000, closing: 120000, lines: [{}, {}, {}], checked: true } }));
-check('reader note: what was read, ADDS UP, a different last 4 is warned about', /ADDS UP/.test(rn) && /••0102/.test(rn) && /ends in 0102/.test(rn) && /2 accounts/.test(rn));
+check('reader note shows the extracted account, balance check and multi-account warning', /ADDS UP/.test(rn) && /••0102/.test(rn) && /2 accounts/.test(rn));
+var wrong = html(React.createElement(UI.ReaderNote, {found: {}, account: {last_four: '0101'}, verification: {other: true, fours: ['0102']}, read: {checked: true, lines: []}}));
+check('a different last four shows the two masked accounts instead of a reassuring balance', /role="alert"/.test(wrong) && /••0102/.test(wrong) && /••0101/.test(wrong) && !/ADDS UP/.test(wrong));
 var legend = html(React.createElement(UI.Legend));
-check('legend: the five colours and the END-date rule', /Reconciled/.test(legend) && /Recheck/.test(legend) && /not reconciled/.test(legend) && /No statement/.test(legend) && /archive/.test(legend) && /END date/.test(legend));
+check('legend: reconciliation, missing PDF and the END-date rule', /Reconciled/.test(legend) && /Recheck/.test(legend) && /Needs reconciliation/.test(legend) && /Missing statement PDF/.test(legend) && /archive/.test(legend) && /END date/.test(legend));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);
