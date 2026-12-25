@@ -160,7 +160,7 @@ function InvoiceReview(p) {
         {(!fromArchive ? ['corrected', 'invoice_created', 'non_issue'] : []).map(function (choice) {
           return <Btn key={choice} disabled={saving || p.busy || (choice === 'invoice_created' && !r.linked)} onClick={function () { save(choice); }}>{REVIEW_WORDS[choice]}</Btn>;
         })}
-        {r.completed && <Btn disabled={saving || p.busy} onClick={function () { save('open'); }}>{fromArchive ? 'Put order back' : 'Reopen'}</Btn>}
+        {r.completed && <Btn disabled={saving || p.busy} onClick={function () { save('open'); }}>{fromArchive ? 'Put order back' : 'Reopen invoice review'}</Btn>}
         <Btn disabled={saving} onClick={function () { setEditing(false); }}>Cancel</Btn>
       </div>
       {!fromArchive && !r.linked && <span style={{ color: SUB }}>Save the invoice with this Release Number to enable Invoice created.</span>}

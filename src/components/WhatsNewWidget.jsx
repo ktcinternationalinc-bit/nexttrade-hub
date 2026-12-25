@@ -38,7 +38,7 @@ export const BUILD_HISTORY = [
     'Two orders on one bill are one line. A bill that came in with an account statement is found by its booking or container number and compared with its full amount.',
     'If the difference is fine, press “Leave it as it is”, write why, and the line goes away. The reason stays on the order.',
     'في شغلي، المربع الأصفر بتاع تكاليف الشحن: كل سطر بيقول المتوقع والمكتوب في المخزن والفاتورة والفرق. اضغط على السطر والأوردر يفتح عند كل فواتيره، وكل فاتورة تفتح بضغطة واحدة.',
-    { superAdminOnly: true, text: 'New: lib/order-shipping-costs.js (rule), order-shipping-costs-server.js (reads), shipping-cost-words.js, OrderBillsAndCosts.jsx, ShippingCostParts.jsx; route api/work-feed/bill-estimate has a new action “order”. Leaving a line as it is stays with the managers and the owner. No SQL, no bill or payment is changed.' },
+    { superAdminOnly: true, text: 'New: lib/order-shipping-costs.js (rule), order-shipping-costs-server.js (reads), shipping-cost-words.js, OrderBillsAndCosts.jsx, ShippingCostParts.jsx; route api/work-feed/bill-estimate has a new action “order_costs”. Leaving a line as it is stays with the managers and the owner. No SQL, no bill or payment is changed.' },
   ] },
   { version: 'v55.83-AJZ', date: '2026-12-25', label: 'Quality grade: closing tickets on time, and opening your messages', items: [
     'Tickets: half of the ticket score is the daily work, and half is closing on time. On time is 100. One workday late is 50, then 10 less for each day. A ticket somebody closed and that had to be opened again counts as a mistake.',
