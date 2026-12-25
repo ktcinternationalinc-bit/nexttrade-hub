@@ -63,8 +63,11 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   var shared = lineOf(j, '1002-9101', 'freight');
   same('20: two orders on one bill are ONE line: the full bill against both orders', [shared.expectedCents, shared.typedCents, shared.billedCents, shared.differenceCents, shared.items.length, shared.bills.map(function (x) { return x.number; })], [600000, 372500, 602500, 2500, 2, ['OX-501']]);
   same('21: it opens the bill to check; nobody is sent to the warehouse to change a typed number (that box is gone since 25 Dec 2026)', shared.todo.map(function (t) { return t.label + ' | ' + t.how; }), [
-    'Open bill OX-501 | Check it: $6,025.00 billed, $6,000.00 expected. At “This bill is for” press Outbound.']);
-  check('21a: it says which typed number is wrong and what happens to it', /\$700\.00 typed on order 1002-9102 is wrong\. The typed number is only a note\. The checked bill replaces it\.$/.test(shared.sentence), shared.sentence);
+    'Open bill OX-501 | Press Edit, type 1002-9101, 1002-9102 at “Release #” and press Save. Then press Validate: $6,025.00 billed, $6,000.00 expected.']);
+  check('21a: it says which typed number is wrong and what happens to it', /\$700\.00 typed on order 1002-9102 is wrong\. The typed number is only a note\. The checked bill replaces it\./.test(shared.sentence), shared.sentence);
+  same('21b: a bill found by its booking number alone needs its release number before it can be checked: the line says so, and the button opens the bill itself', [shared.missing, / The release number is missing on the bill\.$/.test(shared.sentence), shared.todo[0].card], ['The release number is missing on the bill.', true, true]);
+  var found = lineOf(j, '1002-9103', 'freight');
+  same('21c: a bill the check links by its container needs no number: the button opens its checking window', [found.missing, found.todo.map(function (t) { return t.label + ' | ' + t.how; }), found.todo[0].card], ['', ['Open bill OX-502 | Check it: $3,700.00 billed, $1,900.00 expected. At “This bill is for” press Outbound.'], false]);
   same('22: the button opens exactly that bill', shared.todo[0].bill, { id: billOf('OX-501').id, number: 'OX-501', vendor: 'Oceanex Logistics Inc.' });
   var both = lineOf(j, '1002-9111', 'trucking');
   same('23: one bill for the shipping and the trucking of an order is compared with both', [both.name, both.expectedCents, both.typedCents, both.billedCents, both.typedWrong], ['Shipping and trucking', 259100, 252400, 252400, false]);
@@ -97,18 +100,36 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   same('39b: what is recorded as paid on each bill, without the voided payment', [p.lanes[1].bills[0].paidCents, p.others[0].paidCents, p.lanes[0].bills[0].paidCents], [150000, 200050, 0]);
   same('40: an order that is not there', (await page(123456)).status, 404);
   rowOf(9110).status = 'closed';
-  check('41: on a closed order the text says to press Reopen', /if the box is locked, press Reopen first/.test(JSON.stringify((await page(9110)).lanes.map(function (l) { return l.todo.filter(function (t) { return t.kind === 'fix_warehouse'; }); }))));
+  check('41: on a closed order the text says who can unlock it (the warehouse hides Reopen from everybody else)', /This order is closed\. If the box is locked, somebody who may reopen orders has to reopen it first\./.test(JSON.stringify((await page(9110)).lanes.map(function (l) { return l.todo.filter(function (t) { return t.kind === 'fix_warehouse'; }); }))));
   rowOf(9101).ship_date = rowOf(9101).shipped_date = '2026-02-02'; rowOf(9101).booking_number = null; rowOf(9101).freight_invoice = 'OX-501';
   check('42: the order page works for an order from before June too', (await page(9101)).lanes[0].bills.length === 1);
 
   console.log('After somebody checked the bill');
   fresh(); Object.assign(billOf('OX-501'), { validation_status: 'validated', shipment_direction: 'outbound' }); delete billOf('OX-501').lines_total; j = await list(); shared = lineOf(j, '1002-9101', 'freight');
-  same('42a: still both orders, still the full bill (not the unpaid rest of 1,000), and the wrong 700 is what is left', [shared.group, shared.releases, shared.billedCents, shared.differenceCents, shared.todo.map(function (t) { return t.label; })], ['typed', ['1002-9101', '1002-9102'], 602500, 2500, []]);
-  check('42c: and the line says how it ends', /The bill counts, not the typed number: press “Leave it as it is”\.$/.test(shared.sentence), shared.sentence);
+  same('42a: still both orders, still the full bill (not the unpaid rest of 1,000), and the wrong 700 is what is left', [shared.group, shared.releases, shared.billedCents, shared.differenceCents, shared.todo.map(function (t) { return t.kind + ' ' + t.label + ' | ' + t.how; })], ['typed', ['1002-9101', '1002-9102'], 602500, 2500, ['complete_bill Open bill OX-501 | Press Edit, type 1002-9101, 1002-9102 at “Release #” and press Save.']]);
+  check('42c: and the line says how it ends', /The bill counts, not the typed number: press “Leave it as it is”\. The release number is missing on the bill\.$/.test(shared.sentence), shared.sentence);
   rowOf(9102).freight_final = 3000; j = await list(); shared = lineOf(j, '1002-9101', 'freight');
   check('42b: with the 700 corrected only the extra is left. Bills knows this bill by its rest, so the answer is written on the order, not there', !shared || (shared.group === 'charged' && !shared.todo.some(function (t) { return t.kind === 'who_paid'; }) && /Say why with “Leave it as it is”/.test(shared.sentence)), shared);
   Object.assign(billOf('OX-502'), { validation_status: 'validated', shipment_direction: 'outbound', shipment_releases: [{ key: '10029103', raw: '1002-9103' }] }); rowOf(9103).freight_final = 3700; j = await list();
   same('42c: a bill that Bills links to the same order: the question is asked there', lineOf(j, '1002-9103', 'freight').todo.map(function (t) { return t.kind + ' ' + t.bill.number; }), ['who_paid OX-502']);
+  fresh(); Object.assign(billOf('OX-505'), { validation_status: 'validated', shipment_direction: 'outbound', total_amount: 2700, shipment_releases: [{ key: '10029111', raw: '1002-9111' }] }); j = await list(); both = lineOf(j, '1002-9111', 'trucking');
+  same('42j: one bill for both parts, 109 above the two together: Bills measures it the same way, so the question is asked there', [both.expectedCents, both.extraCents, both.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [259100, 10900, ['who_paid | Say there who paid the extra $109.00.']]);
+  state.data.bill_extra_answers.push({ id: 'e2', bill_id: billOf('OX-505').id, bill_cents: 270000, estimate_cents: 259100, estimate_source: 'warehouse', extra_cents: 10900, answer: 'ktc', charged_cents: null, invoice_id: null, invoice_number: null, note: 'Waiting time', answered_by: 'manager', answered_by_name: 'Reviewer', answered_at: '2026-08-12T10:00:00Z' });
+  rowOf(9111).freight_final = 2700; rowOf(9111).trucking_final = null; j = await list();
+  check('42k: and the answer given there takes the line off the list', !lineOf(j, '1002-9111', 'trucking'), lineOf(j, '1002-9111', 'trucking'));
+
+  console.log('What is still missing on a bill');
+  fresh(); billOf('RO-11').attachment_path = ' '; j = await list(); var nofile = lineOf(j, '1002-9101', 'trucking');
+  same('42e: a checked bill without its file: said in the line, and where to add it, in the same step as the question', [/ The file of the bill is missing\.$/.test(nofile.sentence), nofile.todo.map(function (t) { return t.kind + ' | ' + t.how; })], [true, ['who_paid | Say there who paid the extra $300.00. At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.']]);
+  billOf('OX-504').attachment_path = null; p = await page(9105);
+  same('42f: less than expected is no question, but the file still is a step, and it opens the bill itself', [p.lanes[0].todo.map(function (t) { return [t.kind, t.card, t.bill.number, t.how]; })], [[['complete_bill', true, 'OX-504', 'At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.']]]);
+  billOf('OX-503').attachment_path = null; rowOf(9104).freight_estimate = 2150; p = await page(9104);
+  same('42g: also when every amount is right', [p.lanes[0].group, p.lanes[0].todo.map(function (t) { return t.kind; })], ['ok', ['complete_bill']]);
+  Object.assign(billOf('RO-11'), { attachment_path: null }); state.viewer['bills.view'] = false; j = await list(); var hid = lineOf(j, '1002-9101', 'trucking');
+  check('42h: a person who may not open bills gets no button to add it', hid.bills.length === 0 && !hid.todo.some(function (t) { return t.bill; }), hid);
+  fresh(); Object.assign(billOf('RO-11'), { release_number: '1002-9101', attachment_path: null }); state.data.vendor_bills.push(Object.assign({}, billOf('RO-11'), { id: 'second', bill_number: 'RO-21', total_amount: 100, attachment_path: 'bills/y.pdf' })); p = await page(9101);
+  same('42i: with two bills on one part the line names the one without a file', [p.lanes[1].bills.length, p.lanes[1].missing], [2, 'The file of bill RO-11 is missing.']);
+
   fresh(); var warn = require('../src/lib/bill-estimate-warnings').billEstimateWarnings; var row = Object.assign({}, rowOf(9104), { day: '2026-08-10', matched: { trucking: [], freight: [Object.assign({}, billOf('OX-503'), { total_amount: 500, lines_total: '2150.00', notes: 'ACCOUNTING_STATEMENT' })] } });
   var paidRest = warn([row], new Map([[billOf('OX-503').id, { status: 'verified', verified: 500, credited: 0, document: 'present' }]]), String)[0];
   same('42d: a payment is held against the unpaid rest, the cost against the full bill', [paidRest.paidStatus, paidRest.billCents], ['verified', 215000]);
@@ -143,7 +164,11 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   same('54: on the order page: no other bills', (await page(9101)).others, []);
   fresh(); state.viewer = { role: 'sales', 'accounting.view': true, 'orders.monitor': true, 'accounting.clickbooks.access': true, 'bills.view': true };
   same('55: a person who may open orders and bills sees the order page, not the box, and cannot leave a line', [(await list()).status, (await page(9101)).can_leave, (await page(9101)).lanes[0].items, (await ask({ action: 'mark_seen', items: [{ key: 'a', fingerprint: 'b' }], reason: 'Agreed' })).status], [403, false, [], 403]);
-  state.viewer['bills.view'] = false;
+  rowOf(9101).freight_final = 3000; rowOf(9102).freight_final = 700; Object.assign(billOf('OX-501'), { validation_status: 'validated', shipment_direction: 'outbound' }); p = await page(9101);
+  check('55b: that person is never told to press a button that is not there', !/Leave it as it is/.test(JSON.stringify(p)) && / A manager can close this line\./.test(p.lanes[0].sentence), p.lanes[0]);
+  state.viewer = fixture.reviewer(); p = await page(9101);
+  check('55c: a manager reads which button to press', /press “Leave it as it is”/.test(p.lanes[0].sentence) && !/A manager can/.test(p.lanes[0].sentence), p.lanes[0].sentence);
+  state.viewer = { role: 'sales', 'accounting.view': true, 'orders.monitor': true, 'accounting.clickbooks.access': true };
   same('56: without Bills that person sees nothing here', (await page(9101)).status, 403);
   fresh(); state.floor = '2026-08-01'; rowOf(9101).ship_date = rowOf(9101).shipped_date = '2026-07-30'; j = await list(); shared = lineOf(j, '1002-9102', 'freight');
   same('57: an order from before the dates a person may see: no part of the shared bill is shown as if it were all of it', [shared.group, shared.bills, shared.billedCents, shared.differenceCents], ['look', [], null, null]);

@@ -24,7 +24,8 @@ function Row({ line, here, refRow, onSee, disabled }) {
     <span className="col-span-3 xl:col-span-1 block min-w-0" style={{ overflowWrap: 'anywhere' }}>
       <span className="block text-[15px] font-bold" style={{ color: YELLOW, fontFamily: 'ui-monospace, Consolas, monospace' }}>{releases}</span>
       <span className="block text-[13px]" style={{ color: SUB }}>{[line.customer, line.name, line.company].filter(Boolean).join(' · ')}</span>
-      {!TITLE_SAYS_IT[line.group] && <span className="block text-[13px]" style={{ color: INK }}>{line.sentence}</span>}
+      {!TITLE_SAYS_IT[line.group] ? <span className="block text-[13px]" style={{ color: INK }}>{line.sentence}</span>
+        : line.missing && <span className="block text-[13px]" style={{ color: INK }}>{line.missing}</span>}
     </span>
     <Figures line={line} />
     {onSee && line.order ? <button type="button" disabled={disabled} onClick={() => onSee(line)} aria-label={'See why: ' + line.name + ' of ' + releases}

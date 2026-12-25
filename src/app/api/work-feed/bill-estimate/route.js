@@ -8,15 +8,11 @@ import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bil
 import { audit } from '../../../../lib/audit-server';
 import { billEstimateWarnings, reasonProblem, warningLines, WARNINGS_SINCE } from '../../../../lib/bill-estimate-warnings';
 import { orderShippingCosts } from '../../../../lib/order-shipping-costs';
-import { loadOrderBills } from '../../../../lib/order-shipping-costs-server';
+import { loadOrderBills, loadTerms } from '../../../../lib/order-shipping-costs-server';
 import { readAnswers } from '../../../../lib/bill-extra-server';
 import { answerLine, currentAnswer } from '../../../../lib/bill-extra';
 import { createHash } from 'node:crypto';
 import { loadVerifiedWires, readIn } from '../../../../lib/release-wire-server';
-import { PAYER_FIELDS } from '../../../../lib/invoice-who-pays';
-import { invoicePayersReady } from '../../../../lib/invoice-payer-readiness';
-import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
-import { splitReleases } from '../../../../lib/warehouse-shipping';
 import { nyDate } from '../../../../lib/release-costs-feed';
 
 export const dynamic = 'force-dynamic';
@@ -27,33 +23,6 @@ function canReviewBillEstimates(viewer) {
   if (!viewer || viewer.readError || !viewer.role) return false;
   if (viewer.isSuperAdmin === true) return true;
   return userHasPermission(viewer, 'accounting.view') && reviewsVendorPayments(viewer.role, userHasPermission(viewer, 'orders.manage'));
-}
-
-async function loadTerms(db, rows, floor) {
-  const ids = [...new Set(rows.flatMap(r => r.invoice_matches?.length === 1 ? [r.invoice_matches[0].id] : []).filter(Boolean))];
-  if (!ids.length) return true;
-  const ready = await invoicePayersReady(db);
-  const fields = ready ? PAYER_FIELDS : 'customer_does_trucking,customer_does_freight';
-  const [invoices, terms] = await Promise.all([
-    readIn(db, 'accounting_invoices', 'id,release_number,record_status,wave_business_id,invoice_date,created_at', 'id', ids),
-    // Read the existing payer switches even before the optional per-part estimate columns are installed.
-    readIn(db, 'pl_invoice_terms', 'invoice_id,' + fields, 'invoice_id', ids, 'invoice_id')
-  ]);
-  const releases = new Map();
-  for (const invoice of invoices) {
-    if (floor && String(invoice.invoice_date || invoice.created_at || '').slice(0,10) < floor) continue;
-    const keys = splitReleases(invoice.release_number);
-    if (keys.length === 1 && invoice.record_status === 'active' && invoice.wave_business_id === US_WAVE_BUSINESS_ID) {
-      releases.set(invoice.id, keys[0].key);
-    }
-  }
-  const byInvoice = new Map(terms.map(t => [t.invoice_id,t]));
-  for (const row of rows) {
-    if (row.invoice_matches?.length !== 1) continue;
-    const id = row.invoice_matches[0].id;
-    if (releases.get(id) === row.release_key) row.terms = byInvoice.get(id);
-  }
-  return ready;
 }
 
 // Every order that shares a bill with one of these orders: their figures are compared together, so their invoice terms are needed too.
@@ -111,9 +80,9 @@ async function currentWarnings(db, source, floor, only) {
 }
 
 // What one line needs beside the amounts: who paid the extra, the state of the payment, and whether a bill that was here is gone.
-function lineOptions(facts, canOpenBills, row, part, paid) {
+function lineOptions(facts, canOpenBills, row, part, paid, canLeave) {
   const group = row.matched?.[part] || [];
-  return { canOpenBills, paid, stale: group.some(b => b.stale && b.id),
+  return { canOpenBills, canLeave, paid, stale: group.some(b => b.stale && b.id),
     fileMissing: group.some(b => facts.wires.get(String(b.id))?.document === 'missing_file'),
     answerText: answerLine,
     answerFor: (id, billCents, estimateCents) => currentAnswer({ billCents, estimateCents }, facts.answers.byBill[id]) };
@@ -193,7 +162,7 @@ export async function POST(request) {
       if (!facts.order) return respond({ ok:false,error:'That order is not in the warehouse list.' },404);
       const now = await readReviews(db,facts,false);
       const mine = part => facts.warnings.filter(w => w.rowId === facts.order.id && w.part === part)[0];
-      const costs = orderShippingCosts(facts.order, facts.ctx, part => lineOptions(facts, canOpenBills, facts.order, part, mine(part)?.paidStatus));
+      const costs = orderShippingCosts(facts.order, facts.ctx, part => lineOptions(facts, canOpenBills, facts.order, part, mine(part)?.paidStatus, reviewer));
       for (const lane of costs.lanes) {
         const has = w => lane.loads.some(l => l.release === String(w.release) && l.part === w.part);
         lane.items = reviewer ? now.open.filter(has).map(w => ({ key:w.key, fingerprint:w.fingerprint, reviewable:w.reviewable })) : [];

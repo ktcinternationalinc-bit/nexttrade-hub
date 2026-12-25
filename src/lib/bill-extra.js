@@ -26,7 +26,9 @@ export function centsText(c) {
   return '$' + (Number(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function named(e) { return e && ESTIMATE_LABEL[e.source] && Number.isSafeInteger(e.cents) && e.cents >= 0 ? { cents: e.cents, source: e.source } : null; }
+// both = the estimate of the shipping and the trucking together, for a bill that covers the two
+export function estimateLabel(e) { return ESTIMATE_LABEL[e.source] + (e.both ? ', shipping and trucking' : ''); }
+function named(e) { return e && ESTIMATE_LABEL[e.source] && Number.isSafeInteger(e.cents) && e.cents >= 0 ? Object.assign({ cents: e.cents, source: e.source }, e.both ? { both: true } : {}) : null; }
 // The estimate a saved check compared this bill with. A check saved since this build names it (shipment_estimate); an older one is read
 // from the two figures it kept (a quote of 0 is a quote nobody made, as in the yellow box). Combined "shipping + trucking" estimates
 // never count for one bill.
@@ -44,9 +46,10 @@ export function estimateOf(check) {
 // The estimate of one bill. An older check never kept the price on the customer's invoice: the server looks it up and sends it beside the
 // check (invoice_estimate, never stored on the bill). estimate_unread = it could not be looked up, so no extra is worked out or asked.
 export function namesEstimate(bill) { return !!named(bill && bill.price_check && bill.price_check.shipment_estimate); }
+// both_estimate = the server found that this one bill covers the shipping AND the trucking of its order: it is measured from both together.
 export function estimateFor(bill) {
   var b = bill || {};
-  return (!namesEstimate(b) && named(b.invoice_estimate)) || estimateOf(b.price_check);
+  return named(b.both_estimate) || (!namesEstimate(b) && named(b.invoice_estimate)) || estimateOf(b.price_check);
 }
 // can this bill have an extra at all: an active outbound trucking or shipping bill in US dollars
 export function canHaveExtra(b) {
@@ -64,7 +67,7 @@ export function billExtra(bill) {
 
 // A row of the Bills list after its price check ran again: the extra is worked out again, and an answer stays only on the same figures.
 export function afterCheck(row) {
-  var b = Object.assign({}, row, { invoice_estimate: undefined, estimate_unread: undefined }); var was = b.extra; var x = billExtra(b);
+  var b = Object.assign({}, row, { invoice_estimate: undefined, both_estimate: undefined, estimate_unread: undefined }); var was = b.extra; var x = billExtra(b);
   if (x) { x.answer = was && was.answer && was.billCents === x.billCents && was.estimateCents === x.estimateCents ? was.answer : null; }
   b.extra = x || undefined;
   return b;

@@ -48,9 +48,9 @@ function Leave({ lane, userId, onSaved }) {
 function Lane({ lane, first, asked, canLeave, userId, onOpenBill, onSaved }) {
   const openable = lane.items.length > 0 && canLeave && lane.items.every(i => i.reviewable);
   // the step buttons open the same bills; the ones a person has nothing to do on stand on the line
-  const inSteps = lane.todo.filter(t => t.bill).map(t => t.bill.id);
+  const steps = lane.left ? lane.todo.filter(t => t.kind === 'complete_bill') : lane.items.length || lane.todo.some(t => t.bill) ? lane.todo : [];
+  const inSteps = steps.filter(t => t.bill).map(t => t.bill.id);
   const others = lane.bills.filter(b => !inSteps.includes(b.id));
-  const steps = lane.items.length || lane.todo.some(t => t.bill) ? lane.todo : [];
   return <div data-testid={'order-cost-' + lane.part} className="py-3" style={{ borderTop: first ? undefined : '1px solid ' + RULE, outline: asked ? '3px solid ' + YELLOW : undefined, outlineOffset: -3 }}>
     <div className={GRID + ' px-3'}>
       <span className="col-span-3 xl:col-span-1 block min-w-0">
@@ -64,12 +64,12 @@ function Lane({ lane, first, asked, canLeave, userId, onOpenBill, onSaved }) {
     <p className="px-3 mt-1.5 text-sm" style={{ color: INK }}>{lane.sentence}{lane.extraIs ? ' On the bill the extra ' + moneyText(lane.extraCents) + ' is “' + lane.extraIs + '”.' : ''}</p>
     {lane.bills.length > 0 && <p className="px-3 mt-1 text-[13px] tabular-nums" style={{ color: SUB }}>Recorded payments: {paidWords(lane.bills)}</p>}
     {lane.left && <p className="px-3 mt-1 text-sm" style={{ color: SUB }}>Left as it is: <strong style={{ color: INK }}>{lane.left.reason}</strong> · {lane.left.by || 'someone'}{lane.left.at ? ', ' + String(lane.left.at).slice(0, 10) : ''}</p>}
-    {(steps.length > 0 || openable) && !lane.left && <div className="mx-3 mt-2.5 grid gap-2 md:grid-cols-[290px_minmax(0,1fr)] md:gap-x-4 items-center">
+    {(steps.length > 0 || (openable && !lane.left)) && <div className="mx-3 mt-2.5 grid gap-2 md:grid-cols-[290px_minmax(0,1fr)] md:gap-x-4 items-center">
       {steps.map((step, i) => {
         const label = (steps.length > 1 ? (i + 1) + ' · ' : '') + step.label;
         const look = i === 0 ? FULL : PLAIN;
         return <React.Fragment key={i}>
-          {step.bill && onOpenBill ? <button type="button" onClick={() => onOpenBill({ id: step.bill.id, bill_number: step.bill.number, title: step.bill.vendor, section: 'bill_validate' })} className={BUTTON} style={look}>{label}</button>
+          {step.bill && onOpenBill ? <button type="button" onClick={() => onOpenBill({ id: step.bill.id, bill_number: step.bill.number, title: step.bill.vendor, ...(step.card ? {} : { section: 'bill_validate' }) })} className={BUTTON} style={look}>{label}</button>
             : step.link ? <a href={step.link} target="_blank" rel="noreferrer" className={BUTTON} style={look}>{label} ↗</a>
               : <strong className="block text-sm md:text-right" style={{ color: YELLOW }}>{label}</strong>}
           <span className="text-sm" style={{ color: SUB, overflowWrap: 'anywhere' }}>{step.how}</span>

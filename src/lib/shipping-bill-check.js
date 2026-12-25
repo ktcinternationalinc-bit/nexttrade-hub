@@ -5,6 +5,8 @@ import { WHO_PAYS_SINCE, PAYER_FIELDS, payerOf, priceOf, whoPaysPartGaps } from 
 import { estimateOf } from './bill-extra';
 import { invoicePayersReady } from './invoice-payer-readiness';
 import { US_WAVE_BUSINESS_ID } from './business-of';
+import { bothPartsEstimates } from './order-shipping-costs-server';
+import { mayCoverBoth } from './order-shipping-costs';
 
 const transportParts = { shipping: 'freight', trucking: 'trucking' };
 const shipmentCostTypes = ['shipping', 'trucking', 'bonded_brokerage', 'other_services'];
@@ -28,7 +30,7 @@ function receiptOrder(bill) {
   return (bill.created_at || bill.bill_date || '') + '|' + bill.id;
 }
 
-export function compareShippingBill(bill, lines, { warehouse, estimates, previousBills, combinedEstimates = [] }) {
+export function compareShippingBill(bill, lines, { warehouse, estimates, previousBills, combinedEstimates = [], both = null }) {
   const index = indexWarehouseShippingReferences(warehouse);
   const link = outboundBillReleases(bill, index);
   const flags = [];
@@ -94,24 +96,26 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
     return result;
   }
 
-  const typedByRelease = new Map(estimates.filter(row => row.part === part).map(row => [row.release_key, row.amount]));
+  // both = this one bill covers the shipping and the trucking of its order: each source is the two parts together
+  const parts = both ? ['freight', 'trucking'] : [part];
+  const typedByRelease = new Map(estimates.map(row => [row.release_key + ':' + row.part, row.amount]));
   function quote(release, field) {
     const orders = index.releases.get(release.key) || [];
     return orders.length === 1 && !orders[0].conflict ? orders[0][field] : null;
   }
   const sources = [
-    ['Hub estimate', release => typedByRelease.get(release.key) ?? quote(release, 'manual_' + part)],
-    ['Nextrade Warehouse estimate', release => quote(release, part + '_estimate')],
+    ['Hub estimate', (release, one) => typedByRelease.get(release.key + ':' + one) ?? quote(release, 'manual_' + one)],
+    ['Nextrade Warehouse estimate', (release, one) => quote(release, one + '_estimate')],
   ];
   let compared = false;
   for (const [source, getAmount] of sources) {
-    const values = link.releases.map(release => cents(getAmount(release)));
+    const values = link.releases.flatMap(release => parts.map(one => cents(getAmount(release, one))));
     if (values.some(value => value === null)) continue;
     compared = true;
     const expected = values.reduce((sum, value) => sum + value, 0);
-    result.comparisons.push({ source, expected: expected / 100, actual: amount / 100 });
+    result.comparisons.push({ source, expected: expected / 100, actual: amount / 100, ...(both ? { both: true } : {}) });
     if (amount === expected) continue;
-    flags.push(issue('amount_differs', releases + ' · ' + part + ' billed ' + dollars.format(amount / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + ' (' + (amount > expected ? '+' : '−') + dollars.format(Math.abs(amount - expected) / 100) + ').', { rule_id: key + ':' + source, expected: expected / 100, actual: amount / 100 }));
+    flags.push(issue('amount_differs', releases + ' · ' + (both ? 'shipping and trucking' : part) + ' billed ' + dollars.format(amount / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + ' (' + (amount > expected ? '+' : '−') + dollars.format(Math.abs(amount - expected) / 100) + ').', { rule_id: key + ':' + source, expected: expected / 100, actual: amount / 100 }));
   }
   if (link.releases.length === 1) {
     const release = link.releases[0];
@@ -160,11 +164,17 @@ export async function checkShippingBill(db, bill, lines) {
     { source: 'Hub combined release estimate', amount: releaseEstimate?.data?.outbound_estimate },
     { source: 'Hub invoice shipping estimate', amount: invoiceEstimate },
   ].filter(estimate => cents(estimate.amount) !== null);
-  const result = compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates });
+  // an order that names this company for the shipping and the trucking: does this one bill cover both?
+  const oneCompany = part && link.releases.every(release => {
+    const rows = warehouse.filter(row => row.release_key === release.key);
+    return rows.length === 1 && mayCoverBoth(bill, rows[0]);
+  });
+  const both = oneCompany ? (await bothPartsEstimates(db, source.data?.value || 'nextrade-staging', [{ bill, releases: link.releases }])).get(bill.id) || null : null;
+  const result = compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates, both });
   result.flags = result.flags.concat(await whoPaysFlags(db, bill, link.releases, warehouse));
   // The one estimate "Who paid the extra?" measures from: the same order the work feed uses (invoice price, warehouse quote, Hub estimate).
   const invoicePrice = invoicePrices[0];
-  if (part) result.estimate = invoicePrice == null ? estimateOf({ shipment_comparisons: result.comparisons }) : { source: 'invoice', cents: invoicePrice };
+  if (part) result.estimate = both || (invoicePrice == null ? estimateOf({ shipment_comparisons: result.comparisons }) : { source: 'invoice', cents: invoicePrice });
   return result;
 }
 

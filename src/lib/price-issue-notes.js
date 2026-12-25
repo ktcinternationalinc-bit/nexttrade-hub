@@ -81,7 +81,7 @@ function moreLess(f) { var a = Number(f && f.actual), e = Number(f && f.expected
 export function issuePlainTitle(flag) {
   var f = flag || {}; var c = String(f.code || ''); var t = String(f.text || '');
   if (c === 'shipment_amount_differs') {
-    var part = / · freight billed /.test(t) ? 'Freight' : 'Trucking';
+    var part = / · shipping and trucking billed /.test(t) ? 'Shipping and trucking' : / · freight billed /.test(t) ? 'Freight' : 'Trucking';
     var src = /Hub estimate/.test(t) ? 'the Hub estimate' : 'the warehouse estimate';
     return part + ' billed ' + moreLess(f) + ' ' + src;
   }

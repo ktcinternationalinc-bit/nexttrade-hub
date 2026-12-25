@@ -131,7 +131,9 @@ async function main() {
         assert.equal(await costs().getByText(/in the warehouse ↗/).count(), 0); // the typed number is only a note: nobody is sent to change it
         await costs().getByText(/The typed number is only a note/).first().waitFor();
         await costs().getByRole('button', { name: /Open bill OX-501/ }).click();
-        assert.deepEqual(await opened(), { id: 'b-OX-501-1000', bill_number: 'OX-501', title: 'Oceanex Logistics Inc.', section: 'bill_validate' });
+        // its release number is typed on the bill itself, so the bill opens and not its checking window
+        assert.deepEqual(await opened(), { id: 'b-OX-501-1000', bill_number: 'OX-501', title: 'Oceanex Logistics Inc.' });
+        await costs().getByText('Press Edit, type 1002-9101, 1002-9102 at “Release #” and press Save.', { exact: false }).waitFor();
         assert.equal(await page.getByText('Bills on this release').count(), 0); // the older list never stands beside the new one
       });
     }
@@ -174,8 +176,17 @@ async function main() {
     await test('one bill for shipping and trucking is one block, and the other bills of an order open too', async () => {
       await fresh(); await see('Shipping and trucking of 1002-9111').click(); await inView();
       assert.equal(await costs().locator('[data-testid^=order-cost-]').count(), 1); await shot('one-bill-both');
+      await costs().getByRole('button', { name: /Open bill OX-505/ }).click(); assert.equal((await opened()).section, 'bill_validate'); // it can be checked right away
       await fresh(); await openGroup('charged'); await see('Trucking of 1002-9101').click(); await inView();
       await costs().getByRole('button', { name: 'GD-1' }).click(); assert.equal((await opened()).id, 'b-GD-1-8000'); await shot('other-bills');
+    });
+    await test('a checked bill without its file: the order says so and opens the bill where it is added, also after the line was left', async () => {
+      await fresh(); const ox = t.state.data.vendor_bills.find(b => b.bill_number === 'OX-504'); ox.attachment_path = null; await page.reload(); await box().waitFor();
+      await openGroup('charged'); await group('charged').getByRole('button', { name: '1 more' }).click(); await see('Shipping of 1002-9105').click(); await inView(); await costs().getByText('The file of the bill is missing.', { exact: false }).waitFor();
+      await costs().getByText('At “Bill file” press “＋ Attach the bill”', { exact: false }).waitFor(); await shot('no-file');
+      await costs().getByRole('button', { name: /Open bill OX-504/ }).click(); assert.deepEqual(await opened(), { id: ox.id, bill_number: 'OX-504', title: ox.vendor_name });
+      await page.getByRole('button', { name: 'Leave it as it is' }).first().click(); await page.getByLabel('Why it stays as it is').fill('Agreed by phone'); await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await costs().getByText('Left as it is:', { exact: false }).waitFor(); assert.equal(await costs().getByRole('button', { name: /Open bill OX-504/ }).count(), 1); await shot('no-file-left');
     });
     await test('without the right to open bills: the reason is said, and there is no bill button', async () => {
       await fresh('?nobills'); t.state.viewer['bills.view'] = false; await page.reload(); await box().waitFor();

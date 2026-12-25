@@ -55,7 +55,7 @@ export function ShipmentCompareTable(p) {
       <tbody>{rows.map(function (r, i) {
         var d = (Number(r.actual) || 0) - (Number(r.expected) || 0); var same = Math.abs(d) < 0.005;
         return <tr key={r.source + ':' + i}>
-          <td style={td}>{r.source}</td>
+          <td style={td}>{r.source + (r.both ? ', shipping and trucking' : '')}</td>
           <td style={Object.assign({}, td, { textAlign: 'right', fontVariantNumeric: 'tabular-nums' })}>{money(r.expected)}</td>
           <td style={Object.assign({}, td, { textAlign: 'right', fontVariantNumeric: 'tabular-nums' })}>{money(r.actual)}</td>
           <td style={Object.assign({}, td, { textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 800, color: same ? GREEN : d > 0 ? '#b91c1c' : '#1d4ed8' })}>{same ? 'same' : (d > 0 ? '+' : '−') + money(Math.abs(d))}</td>

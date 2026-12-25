@@ -4,7 +4,7 @@
 // Bills. Everything that was in the old opened row is still here; editing the lines, the warehouse check and the payments are the folded
 // parts at the bottom (children). Reads: bill_card + bill_history. The one thing it saves is the answer to "Who paid the extra?".
 import React, { useState, useEffect, useRef } from 'react';
-import { centsText, toCents, estimateFor, currentAnswer, ESTIMATE_LABEL, extraProblem } from '../lib/bill-extra';
+import { centsText, toCents, estimateFor, currentAnswer, estimateLabel, extraProblem } from '../lib/bill-extra';
 import { describeAudit, niceDate, niceWhen } from '../lib/audit-words';
 import { ExtraAnswered, ExtraFields, invoiceWords } from './BillExtraQuestion';
 import { loadInRelease, shownReference } from '../lib/bill-shipment-details';
@@ -145,7 +145,7 @@ export default function BillCard(p) {
       <div><dt>Paid</dt><dd>{paidWords(b, p.payments)}</dd></div>
     </dl>
     <dl className={css.money}>{showEst ? <>
-      <div><dt>Estimate</dt><dd>{centsText(est.cents)}<small>{ESTIMATE_LABEL[est.source]}</small></dd></div>
+      <div><dt>Estimate</dt><dd>{centsText(est.cents)}<small>{estimateLabel(est)}</small></dd></div>
       <div><dt>Bill</dt><dd>{usd(b.total_amount)}</dd></div>
       <div data-extra={diff > 0}><dt>{diff > 0 ? 'Extra' : diff < 0 ? 'Under the estimate' : 'Difference'}</dt><dd>{diff === 0 ? 'None' : centsText(Math.abs(diff))}</dd></div></>
       : <><div><dt>Bill</dt><dd>{usd(b.total_amount)}</dd></div><div><dt>Paid</dt><dd>{usd(b.paid)}{credit > 0 && <small>{'Less vendor credit ' + usd(credit)}</small>}</dd></div><div><dt>Still open</dt><dd>{usd(b.open)}</dd></div></>}</dl>

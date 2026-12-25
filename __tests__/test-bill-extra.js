@@ -186,6 +186,50 @@ console.log('Who paid the extra? — rules, route, screens, bills with no file')
   r = await call('u3', { action: 'extras_summary' });
   check('4j: the totals need the right to see money totals', r.http === 403 || r.ok === true && !!r.summary, r);
 
+  // ── 4b. one bill for the shipping AND the trucking of an order is measured from both together (GM, 25 Dec 2026), the same as on the order page
+  function oneCompany(total, o) { // the order names one company for both parts: shipping 1,900, trucking 700
+    seed(); db.t.vendor_bills = [row(1, Object.assign({ vendor_name: 'Oceanex Logistics Inc.', bill_type: 'shipping', total_amount: total, price_check: { status: 'ok', flags: [], shipment_estimate: { source: 'warehouse', cents: 190000 }, shipment_releases: [{ raw: '1002-7001', key: '10027001' }] } }, o || {}))];
+    Object.assign(db.t.pl_warehouse_shipping[0], { freight_forwarder: 'OCEANEX', trucker_name: 'OCEANEX LOGISTICS', freight_estimate: 1900, trucking_estimate: 700 }); db.t.vendor_bill_lines = [];
+    return listed(1);
+  }
+  var ob = await oneCompany(2600);
+  check('4k: 2,600 for both parts, 1,900 and 700 expected: nothing is extra, nobody is asked', !ob.extra && X.estimateFor(ob).cents === 260000 && X.estimateFor(ob).both === true, [ob.extra, ob.both_estimate]);
+  check('4k2: the estimate is looked up, never written on the bill', !bill(1).both_estimate && bill(1).price_check.shipment_estimate.cents === 190000);
+  r = await call('u1', { action: 'save_extra_answer', id: id(1), extra_cents: 70000, extra_answer: { answer: 'ktc', note: 'Agreed' } });
+  check('4k3: an answer on the 700 that is not extra is refused', r.http === 409 && db.t.bill_extra_answers.length === 0, r);
+  r = await call('u1', { action: 'extras_summary' });
+  check('4k4: the report line leaves it out', r.ok && r.summary.bills === 0, r.summary);
+  ob = await oneCompany(2650);
+  check('4l: 2,650: the extra is 50, not 750', ob.extra && ob.extra.extraCents === 5000 && X.estimateFor(ob).both === true, ob.extra);
+  r = await call('u1', { action: 'save_extra_answer', id: id(1), extra_cents: 5000, extra_answer: { answer: 'ktc', note: 'Agreed' } });
+  check('4l2: and the answer is kept on that figure', r.ok && r.answer.estimate_cents === 260000 && r.answer.extra_cents === 5000 && (await listed(1)).extra.answer.id === r.answer.id, r);
+  ob = await oneCompany(2100);
+  check('4m: 2,100 is nearer to the shipping alone: the extra is 200, as before', ob.extra && ob.extra.extraCents === 20000 && !X.estimateFor(ob).both, ob.extra);
+  ob = await oneCompany(2600); db.t.vendor_bills.push(row(2, { vendor_name: 'Oceanex Logistics Inc.', bill_type: 'trucking', total_amount: 700 })); ob = await listed(1);
+  check('4n: the trucking has a bill of its own: this one is the shipping alone and 700 too high', ob.extra && ob.extra.extraCents === 70000, ob.extra);
+  ob = await oneCompany(2600); db.t.pl_warehouse_shipping[0].trucker_name = 'ROADONE'; ob = await listed(1);
+  check('4o: another trucking company on the order: 700 too high', ob.extra && ob.extra.extraCents === 70000, ob.extra);
+  ob = await oneCompany(2600); db.t.pl_warehouse_shipping[0].trucking_estimate = null; ob = await listed(1);
+  check('4p: no trucking estimate: nothing is guessed, as before', ob.extra && ob.extra.extraCents === 70000, ob.extra);
+  ob = await oneCompany(2600); terms(800); db.t.pl_warehouse_shipping[0].trucking_estimate = 100; ob = await listed(1);
+  check('4q: the price on the invoice comes first here too: 1,900 and 800', !ob.extra && X.estimateFor(ob).cents === 270000, [ob.extra, ob.both_estimate]);
+  ob = await oneCompany(2600); brokenTable = 'pl_warehouse_shipping'; ob = await listed(1);
+  check('4r: when the orders cannot be read nothing is asked, and the list says so', !ob.extra && ob.warn.some(function (w) { return /orders of the shipping and trucking bills could not be read/.test(w); }), [ob.extra, ob.warn]);
+  r = await call('u1', { action: 'save_extra_answer', id: id(1), extra_cents: 70000, extra_answer: { answer: 'ktc', note: 'Agreed' } });
+  check('4r2: and no answer is saved', r.http === 503 && db.t.bill_extra_answers.length === 0, r);
+  brokenTable = '';
+  // the check in the Validate window
+  ob = await oneCompany(2650, { validation_status: 'pending', price_check: null });
+  r = await call('u1', { action: 'price_check', id: id(1) }); var pb = r.price_check;
+  var warehouseRow = (pb.shipment_comparisons || []).filter(function (c) { return /Warehouse/.test(c.source); })[0];
+  check('4s: the Validate window compares it with 2,600, says for what, and keeps that estimate', r.ok && pb.shipment_estimate.cents === 260000 && pb.shipment_estimate.both === true && warehouseRow.expected === 2600 && warehouseRow.both === true, pb);
+  var amountFlag = pb.flags.filter(function (f) { return f.code === 'shipment_amount_differs'; })[0];
+  check('4s2: and the issue is in those words', /shipping and trucking billed \$2,650\.00 vs Nextrade Warehouse estimate \$2,600\.00 \(\+\$50\.00\)/.test(amountFlag.text) && require(path.join(root, 'src/lib/price-issue-notes.js')).issuePlainTitle(amountFlag) === 'Shipping and trucking billed more than the warehouse estimate', amountFlag);
+  check('4s3: the table names it', /Nextrade Warehouse estimate, shipping and trucking/.test(html(h(require(path.join(root, 'src/components/ValidateSteps.jsx')).ShipmentCompareTable, { check: pb }))));
+  check('4s4: the card names it too', X.estimateLabel(pb.shipment_estimate) === X.estimateLabel({ source: 'warehouse' }) + ', shipping and trucking', X.estimateLabel(pb.shipment_estimate));
+  ob = await oneCompany(2600, { validation_status: 'pending', price_check: null }); r = await call('u1', { action: 'price_check', id: id(1) });
+  check('4t: exactly both estimates: no amount issue at all', !r.price_check.flags.some(function (f) { return f.code === 'shipment_amount_differs'; }), r.price_check.flags);
+
   // ── 5. validating a bill above its estimate
   seed();
   var V = { action: 'validate_bill', id: id(6), checks: CK, notes: 'Checked against the delivery order', bill_type: 'trucking', shipment_direction: 'outbound' };

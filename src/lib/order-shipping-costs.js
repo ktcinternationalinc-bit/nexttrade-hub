@@ -17,7 +17,9 @@ export var LANES = ['freight', 'trucking'];
 var BILL_LANE = { shipping: 'freight', trucking: 'trucking' };
 // the boxes in the warehouse, exactly as they are named there
 export var NAME_BOX = { freight: 'Freight Forwarder', trucking: 'Trucker Name' };
-var REOPEN = ' This order is closed: if the box is locked, press Reopen first.';
+var REOPEN = ' This order is closed. If the box is locked, somebody who may reopen orders has to reopen it first.';
+// An order becomes final only with a checked bill that has its file and is linked to the order.
+var ATTACH = 'At “Bill file” press “＋ Attach the bill”: without the file the order cannot become final.';
 // A container or a booking number is used again after some months, so the bill has to be near the ship date. 60 days hid real matches.
 export var MATCH_DAYS = 120;
 // the warehouse amount is often typed without the cents
@@ -99,13 +101,14 @@ function findOrders(bill, index, bookings, bookingOnly) {
 }
 
 // → Map: warehouse row id → { freight: [], trucking: [], other: [] }. Each entry: { id, number, vendor, cents, openCents, checked, kind, how,
-// releases, unknown, asks, bill }. asks = the Bills screen links the bill to the same orders and the same amount, so it asks there who paid an extra. releases = every order on that bill; unknown = a release number on the bill that the warehouse list does not have
+// releases, unknown, asks, linked, file, bill }. linked = the outbound rule (checking a bill, closing an order) finds the same orders by
+// itself; when it does not, somebody has to type the release number on the bill. asks = the Bills screen links the bill to the same orders and the same amount, so it asks there who paid an extra. releases = every order on that bill; unknown = a release number on the bill that the warehouse list does not have
 // (then the bill is never compared with the other orders alone); bill = the record itself (server side only, never sent to a screen).
 export function matchOrderBills(bills, warehouseRows, readyIndex) {
   var index = readyIndex || indexWarehouseShippingReferences(warehouseRows);
   var bookings = bookingIndex(index); var out = new Map();
   withoutReplaced((bills || []).filter(isOrderBill)).forEach(function (b) {
-    var lane = BILL_LANE[b.bill_type] || null; var hits = new Map(); var unknown = []; var asks = false; var cents = fullBillCents(b);
+    var lane = BILL_LANE[b.bill_type] || null; var hits = new Map(); var unknown = []; var asks = false; var cents = fullBillCents(b); var rule = lane ? outboundBillReleases(b, index).releases.map(function (r) { return r.key; }) : [];
     if (lane && b.shipment_direction === 'inbound') { lane = null; } // an inbound truck is never this order's shipping cost
     if (lane && b.shipment_direction === 'outbound') {
       var linked = outboundBillReleases(b, index);
@@ -125,7 +128,8 @@ export function matchOrderBills(bills, warehouseRows, readyIndex) {
       if (!out.has(row.id)) { out.set(row.id, { freight: [], trucking: [], other: [] }); }
       out.get(row.id)[lane || 'other'].push({ id: String(b.id), number: String(b.bill_number || '').trim(), vendor: String(b.vendor_name || '').trim(),
         cents: cents, openCents: toCents(b.total_amount), checked: b.validation_status === 'validated' && !b.disputed,
-        kind: lane || (b.shipment_direction === 'inbound' ? 'inbound ' : '') + String(b.bill_type || b.category || 'bill').replace(/_/g, ' '), how: how, releases: releases, unknown: unknown, asks: asks, bill: b });
+        kind: lane || (b.shipment_direction === 'inbound' ? 'inbound ' : '') + String(b.bill_type || b.category || 'bill').replace(/_/g, ' '), how: how, releases: releases, unknown: unknown, asks: asks,
+        linked: releases.every(function (r) { return rule.indexOf(r.key) >= 0; }), file: !!String(b.attachment_path || '').trim(), bill: b });
     });
   });
   return out;
@@ -144,6 +148,9 @@ export function laneFigures(row, part) {
 
 function otherLane(part) { return part === 'freight' ? 'trucking' : 'freight'; }
 function billsOf(matched, row, part) { var m = matched.get(row.id); return m ? m[part] : []; }
+
+// may this bill cover the other part of its order too? Only when the order names the bill's company there as well.
+export function mayCoverBoth(bill, row) { return !!row && !row.conflict && sameCompany(bill.bill_type === 'shipping' ? row.trucker_name : row.freight_forwarder, bill.vendor_name); }
 
 // Everything that has to be compared together, starting from one part of one order: the other orders on the same bill and the other bills of
 // those orders. ctx = { matched, rows: Map id → warehouse row, floor }.
@@ -183,7 +190,7 @@ function andList(list) { return list.length < 2 ? list.join('') : list.slice(0, 
 function plainAmount(cents) { return (Number(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false }); }
 
 // One line: everything a person needs to know about one part of an order, in plain words.
-// opts: { canOpenBills, answerFor(billId, billCents, expectedCents) → who paid the extra or null, answerText(answer), paid: the payment status of
+// opts: { canOpenBills, canLeave: false when this person may not press "Leave it as it is", answerFor(billId, billCents, expectedCents) → who paid the extra or null, answerText(answer), paid: the payment status of
 // the checked bill, fileMissing, stale: true when a bill that was here is gone }
 export function costLine(row, part, ctx, opts) {
   var o = opts || {}; var g = costGroup(row, part, ctx);
@@ -240,9 +247,18 @@ export function costLine(row, part, ctx, opts) {
   var company = own.company || vendor; var asked = company || 'the company';
   var numbers = andList(g.bills.map(function (b) { return b.number; }));
   var several = g.bills.length > 1;
-  // Bills asks who paid the extra of ONE bill for one part, measured from the same expected amount. Anything else is answered on the order itself.
-  var askThere = g.bills.length === 1 && g.bills[0].asks && !both && (releases.length === 1 || figures.every(function (f) { return f.estimateSource === 'Warehouse'; }));
+  // Bills asks who paid the extra of ONE bill, measured from the same expected amount (one bill for both parts: from the two together, see
+  // bothPartsEstimates). Anything else is answered on the order itself.
+  var askThere = g.bills.length === 1 && g.bills[0].asks && (both || releases.length === 1 || figures.every(function (f) { return f.estimateSource === 'Warehouse'; }));
   var extra = difference > 0 ? difference : 0;
+  var leave = o.canLeave === false ? 'A manager can close this line.' : '';
+  // what is still missing on the bills themselves
+  var shown = g.hidden || withheld ? [] : g.bills;
+  var noNumber = shown.filter(function (b) { return !b.linked && !splitReleases(b.bill.release_number).length; });
+  var noFile = shown.filter(function (b) { return !b.file; });
+  function which(list) { return several ? (list.length > 1 ? 'bills ' : 'bill ') + andList(list.map(function (b) { return b.number; })) : 'the bill'; }
+  var missing = [noNumber.length ? 'The release number is missing on ' + which(noNumber) + '.' : '',
+    noFile.length ? 'The file of ' + which(noFile) + ' is missing.' : o.fileMissing && !unchecked.length ? 'The file of the bill is missing.' : ''].filter(Boolean).join(' ');
   var answer = g.bills.length === 1 && extra && o.answerFor ? o.answerFor(g.bills[0].id, billed, expected) : null;
   // one short line that says what is going on
   var words = [];
@@ -258,32 +274,42 @@ export function costLine(row, part, ctx, opts) {
   if (!g.hidden && !withheld && (releases.length > 1 || both || several) && g.bills.length) {
     words.push((several ? g.bills.length + ' bills' : 'One bill') + ' for ' + (both ? 'the shipping and the trucking of ' : '') + andList(releases) + '.');
   }
-  if (group === 'charged' && extra) { words.push(answer ? o.answerText(answer) + '.' : askThere ? 'Say who paid the extra ' + moneyText(extra) + '.' : 'The company charged ' + moneyText(extra) + ' more than expected. Say why with “Leave it as it is”.'); }
+  if (group === 'charged' && extra) { words.push(answer ? o.answerText(answer) + '.' : askThere ? 'Say who paid the extra ' + moneyText(extra) + '.' : 'The company charged ' + moneyText(extra) + ' more than expected. ' + (leave || 'Say why with “Leave it as it is”.')); }
   if (group === 'charged' && difference < 0) { words.push('The company charged ' + moneyText(difference) + ' less than expected.'); }
   fixes.forEach(function (f) {
     if (!f.otherBox && f.rightCents !== null && releases.length === 1 && group === 'typed') { words.push('The warehouse says ' + moneyText(f.typedCents) + ', the bill says ' + moneyText(f.rightCents) + '.'); }
     if (f.otherBox) { words.push(moneyText(f.typedCents) + ' is the ' + LANE_NAME[otherLane(f.part)].toLowerCase() + ' bill, typed in the ' + LANE_NAME[f.part].toLowerCase() + ' box' + (releases.length > 1 ? ' of ' + f.release : '') + '.'); }
   });
   if (fixes.length && g.bills.length && releases.length > 1) { words.push(fixes.map(function (f) { return moneyText(f.typedCents) + ' typed on order ' + f.release; }).join(' and ') + (fixes.length > 1 ? ' are' : ' is') + ' wrong.'); }
-  if (fixes.length) { words.push(group === 'typed' && g.bills.length ? 'The bill counts, not the typed number' + (extra && !answer && askThere ? '.' : ': press “Leave it as it is”.') : 'The typed number is only a note. The checked bill replaces it.'); }
+  if (fixes.length) { words.push(group === 'typed' && g.bills.length ? 'The bill counts, not the typed number' + (extra && !answer && askThere ? '.' : leave ? '. ' + leave : ': press “Leave it as it is”.') : 'The typed number is only a note. The checked bill replaces it.'); }
   if (!g.bills.length && !fixes.length && typed !== null && expected !== null && typed !== expected) { words.push('Typed in the warehouse: ' + moneyText(typed - expected) + (typed > expected ? ' more' : ' less') + ' than expected.'); }
   if (figures.some(function (f) { return f.typedShared; }) && !g.bills.length) { words.push('The same amount and date is typed on another order too: it may be one payment for several orders.'); }
   if (o.paid === 'unmatched') { words.push('The payment does not match the bill. Check it in Wires.'); }
-  if (o.fileMissing && !unchecked.length) { words.push('The file of the bill is missing.'); }
+  if (missing) { words.push(missing); }
 
-  // what to do, in order. button = opens something; the rest is words only
+  // what to do, in order. button = opens something; the rest is words only. card = open the bill itself, not its checking window: the release
+  // number and the file are entered there, also on a bill that is checked already.
   var todo = [];
+  function typeNumber(b) { return noNumber.indexOf(b) >= 0 ? 'Press Edit, type ' + b.releases.map(function (r) { return r.raw; }).sort().join(', ') + ' at “Release #” and press Save.' : ''; }
+  function attach(b) { return noFile.indexOf(b) >= 0 ? ATTACH : ''; }
+  function billStep(kind, b, how) { todo.push({ kind: kind, bill: { id: b.id, number: b.number, vendor: b.vendor }, label: 'Open bill ' + b.number, card: kind === 'complete_bill' || noNumber.indexOf(b) >= 0, how: how.filter(Boolean).join(' ') }); }
+  var asked2 = !unchecked.length && extra && !answer && askThere;
   if (o.canOpenBills && !g.hidden) {
-    (unchecked.length ? unchecked : extra && !answer && askThere ? g.bills : []).forEach(function (b) {
-      todo.push({ kind: unchecked.length ? 'open_bill' : 'who_paid', bill: { id: b.id, number: b.number, vendor: b.vendor }, label: 'Open bill ' + b.number,
-        how: unchecked.length ? (several ? 'Check it: ' + moneyText(b.cents) + ' on this one.' : difference ? 'Check it: ' + moneyText(billed) + ' billed, ' + moneyText(expected) + ' expected.' : 'Check it.') +
-          (b.bill.shipment_direction ? '' : ' At “This bill is for” press Outbound.') : 'Say there who paid the extra ' + moneyText(extra) + '.' });
+    (unchecked.length ? unchecked : asked2 ? g.bills : []).forEach(function (b) {
+      if (!unchecked.length) { billStep('who_paid', b, ['Say there who paid the extra ' + moneyText(extra) + '.', typeNumber(b), attach(b)]); return; }
+      var amounts = several ? moneyText(b.cents) + ' on this one.' : difference ? moneyText(billed) + ' billed, ' + moneyText(expected) + ' expected.' : '';
+      // without the number the bill cannot be checked; typing it marks the bill as outbound
+      if (typeNumber(b)) { billStep('open_bill', b, [typeNumber(b), 'Then press Validate' + (amounts ? ': ' + amounts : '.'), attach(b)]); return; }
+      billStep('open_bill', b, ['Check it' + (amounts ? ': ' + amounts : '.'), b.bill.shipment_direction ? '' : 'At “This bill is for” press Outbound.', attach(b)]);
     });
   }
   if (wrongCompany) {
     // the name as this order already writes it, when the same company stands in the other box
     var written = String((part === 'freight' ? row.trucker_name : row.freight_forwarder) || '').trim(); var rightName = written && sameVendor(written, vendor) ? written : dot(vendor);
     todo.push({ kind: 'fix_warehouse', link: row.source_link || null, label: 'Fix the name in the warehouse', how: 'Shipping In Process → ' + NAME_BOX[part] + ' → change ' + own.company + ' to ' + rightName + ' → Submit.' + (row.status === 'closed' ? REOPEN : '') });
+  }
+  if (o.canOpenBills && !g.hidden && !asked2) {
+    g.bills.forEach(function (b) { if (b.checked && (typeNumber(b) || attach(b))) { billStep('complete_bill', b, [typeNumber(b), attach(b)]); } });
   }
   // The amount typed in the warehouse is only a note since the order can close before its bill (25 Dec 2026): nobody can or has to change it there.
   if (!g.bills.length && !own.customer && !o.stale) {
@@ -299,7 +325,7 @@ export function costLine(row, part, ctx, opts) {
     billedWords: billed !== null ? '' : withheld ? 'In the Hub' : g.bills.length || o.stale ? 'See the order' : 'Not received yet',
     checked: g.bills.length > 0 && !unchecked.length, answer: answer,
     bills: o.canOpenBills && !g.hidden ? g.bills.map(function (b) { return { id: b.id, number: b.number, vendor: b.vendor, cents: b.cents, openCents: b.openCents, checked: b.checked }; }) : [],
-    numbers: withheld || g.hidden ? '' : numbers, sentence: words.filter(Boolean).join(' '), todo: todo
+    numbers: withheld || g.hidden ? '' : numbers, missing: missing, sentence: words.filter(Boolean).join(' '), todo: todo
   };
 }
 

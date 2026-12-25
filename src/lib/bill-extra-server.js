@@ -3,8 +3,9 @@
 import { fetchAllPagesStrict } from './paged-fetch';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { splitReleases } from './warehouse-shipping';
-import { billExtra, canHaveExtra, centsText, currentAnswer, extraProblem, namesEstimate, toCents } from './bill-extra';
+import { billExtra, canHaveExtra, centsText, currentAnswer, estimateFor, extraProblem, namesEstimate, toCents } from './bill-extra';
 import { invoicePricesForBills } from './shipping-bill-check';
+import { bothPartsEstimates } from './order-shipping-costs-server';
 
 var FIELDS = 'id,bill_id,bill_cents,estimate_cents,estimate_source,extra_cents,answer,charged_cents,invoice_id,invoice_number,note,answered_by,answered_by_name,answered_at';
 var TRANSPORT_WORDS = /\b(truck\w*|dray\w*|freight|deliver\w*|haul\w*|chassis|storage|detention|demurrage|dry[ -]?run|split|waiting|overweight|fuel|toll\w*|surcharge|accessorial|pre[ -]?pull|layover|shipping|transport\w*|extra|additional)\b/i;
@@ -32,6 +33,28 @@ export async function readAnswers(db, billId) {
 // read those bills are marked estimate_unread and nothing is asked about them: an answer is kept for good, so it is never given on a
 // figure that may be wrong. → '' or the words to show.
 export async function addInvoiceEstimates(db, bills) {
+  var prices = await addInvoicePrices(db, bills); var both = await addBothParts(db, bills);
+  return [prices, both].filter(Boolean).join(' ');
+}
+
+// One bill for the shipping and the trucking of an order is measured from both together. Only bills that look too high now are looked at.
+// When the orders cannot be read, nothing is asked about them (as below).
+async function addBothParts(db, bills) {
+  var high = (bills || []).filter(function (b) { return billExtra(b) && !estimateFor(b).both; });
+  if (!high.length) { return ''; }
+  try {
+    var source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
+    if (source.error) { throw new Error('The Warehouse copy could not be read.'); }
+    var found = await bothPartsEstimates(db, (source.data && source.data.value) || 'nextrade-staging', high.map(function (b) { return { bill: { id: b.id, bill_type: b.bill_type, vendor_name: b.vendor_name, total_amount: b.total_amount }, releases: releasesOf(b) }; }));
+    high.forEach(function (b) { if (found.has(b.id)) { b.both_estimate = found.get(b.id); } });
+    return '';
+  } catch (e) {
+    high.forEach(function (b) { b.estimate_unread = true; });
+    return 'The orders of the shipping and trucking bills could not be read, so their extras are not shown.';
+  }
+}
+
+async function addInvoicePrices(db, bills) {
   var older = (bills || []).filter(function (b) { return canHaveExtra(b) && !namesEstimate(b); });
   var one = older.map(function (b) { var r = releasesOf(b); return { bill: b, key: r.length === 1 && r[0] ? r[0].key : '' }; }).filter(function (x) { return !!x.key; });
   if (!one.length) { return ''; }
