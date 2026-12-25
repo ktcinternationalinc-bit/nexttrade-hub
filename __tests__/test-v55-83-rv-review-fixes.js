@@ -48,7 +48,7 @@ console.log('RV — the 16 review findings, fixed');
   check('H1c: from the wire screen, a validated release # or direction cannot be changed', !e3.ok && /VALIDATED/.test(e3.error) && !e4.ok && /VALIDATED/.test(e4.error) && b(V).release_number === '1003-1' && b(V).shipment_direction === 'outbound', { e3: e3, e4: e4 });
   // HIGH #2 — reopen from the screen
   var BT = R('src/components/BillsTab.jsx');
-  check('H2: ✓ VALIDATED has "↩ Reopen" (asks why, on the screen) → reopen_validation; the locked-lines text says how', BT.indexOf("setRowAsk({ kind: 'reopen', bill: b, text: '' })") > 0 && BT.indexOf("{ action: 'reopen_validation', id: ra.bill.id, reason: ra.text || '' }") > 0 && R('src/components/BillLinesPanel.jsx').indexOf('✓ VALIDATED → ↩ Reopen') > 0);
+  check('H2: a validated bill has "Reopen validation" (asks why, on the screen) → reopen_validation; the locked-lines text names that very button', BT.indexOf("setRowAsk({ kind: 'reopen', bill: b, text: '' })") > 0 && BT.indexOf("{ action: 'reopen_validation', id: ra.bill.id, reason: ra.text || '' }") > 0 && R('src/components/BillLinesPanel.jsx').indexOf('View → Reopen validation') > 0 && BT.indexOf("{ label: 'Reopen validation'") > 0);
   var ro = await call(bills, 'u1', { action: 'reopen_validation', id: V, reason: 'wrong amount on the bill' });
   check('H2b: reopening works (PENDING again, audited)', ro.ok && b(V).validation_status === 'pending' && db.t.hub_audit_log.some(function (h) { return h.action === 'bill_validation_reopened'; }), ro);
   // HIGH #3 — "Validate now" on the wire screen
