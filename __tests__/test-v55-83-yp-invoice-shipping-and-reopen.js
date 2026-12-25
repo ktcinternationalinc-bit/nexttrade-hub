@@ -125,7 +125,7 @@ var COMPLETE = [R('100277', 'trucking', 900), R('100277', 'freight', 1322)];
     /id="nt-invoice-ship-cost"[^\n]+disabled=\{locked\(editing\) \|\| noLineExw\b/.test(tab));
   check('32 (source): the markup control responds to actual costs or a server request for an override reason',
     tab.includes("var belowMinimum = st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c)") &&
-    tab.includes('(belowMinimum || (scopedEditor(editing) && scopedMarkupRequired)) && <div id="nt-ship-override"') &&
+    tab.includes("(belowMinimum || ((scopedEditor(editing) || preload) && scopedMarkupRequired) || (preload && st === 'CNF_SEPARATE' && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c))) && <div id=\"nt-ship-override\"") &&
     tab.includes("{st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div"));
   check('33 (source): "actual" = the breakdown box reported a complete breakdown for THIS release text; Save uses the same answer', tab.indexOf("setShipActualFor(String(hdr.release_number || '').trim() || null);") > 0 && tab.indexOf("return !!r && shipActualFor === r;") > 0 && tab.indexOf('{ costIsActual: shipCostIsActual()') > 0);
   check('34 (source): a locked (approved) invoice is never changed by the automatic line', /function autoShipLine\(costText, terms\) \{\s*if \(locked\(editing\)\) \{ return; \}/.test(tab));
@@ -146,7 +146,7 @@ var COMPLETE = [R('100277', 'trucking', 900), R('100277', 'freight', 1322)];
 
   // ── 8. housekeeping ──
   var page = read('src/app/page.jsx'); var wn = read('src/components/WhatsNewWidget.jsx');
-  check('40: What\'s New has the YP entry and the badge names the newest entry on top', wn.indexOf("version: 'v55.83-YP'") > 0 && (function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55.83-[A-Z]{2,3}(?:\.\d+)?)'/.exec(wn); return !!top && page.indexOf('>' + top[1] + '</span>') > 0; })());
+  check('40: history includes YP and the badge shows the newest entry', require('./helpers/current-build-badge.cjs')(page, wn, 'YP'));
   check('41: the test is in the regression runner', read('scripts/run-accounting-bank-regression.js').indexOf('test-v55-83-yp-invoice-shipping-and-reopen.js') > 0);
 
   console.log('\nYP: ' + pass + ' passed, ' + failN + ' failed');
