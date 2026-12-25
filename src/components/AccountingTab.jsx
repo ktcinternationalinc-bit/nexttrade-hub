@@ -345,7 +345,7 @@ export default function AccountingTab(props) {
       {sub === 'cash' && <div className="p-3"><CashOnHandPanel userProfile={props.userProfile} toast={props.toast} /></div>}
       {sub === 'sales_report' && <SalesReportTab {...props} />}
       {sub === 'pnl' && <PnLTab {...props} />}
-      {alive('orders') && <div className="p-3" style={shown('orders')}><OrderMonitorTab {...props} onGo={goFrom} /></div>}
+      {alive('orders') && <div className="p-3" style={shown('orders')}><OrderMonitorTab {...props} onGo={goFrom} onOpenBill={hubAllows('bills') && (bossA || (mp['pnl.view_revenue'] !== false && (mp['bills.view'] === true || mp['bills.manage'] === true))) ? openBillFrom : null} /></div>}
       {sub === 'arrival_reminders' && <div className="p-3"><ArrivalRemindersTab {...props} /></div>}
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
       {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} costGroupTarget={costGroupTarget} /></div>}

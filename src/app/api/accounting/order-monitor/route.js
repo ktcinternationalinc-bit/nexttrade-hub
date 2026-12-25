@@ -379,7 +379,14 @@ async function runNightly(db, kind, byId) {
       var mode = ev.closure.forced ? 'override' : 'auto';
       var reason = ev.closure.forced ? ev.closure.words : 'All applicable requirements met, invoices paid, forwarder and trucker bills paid (overnight review).';
       var nx = await closeTracked(db, all.cfg, ev, mode, reason, byId, 'KTC Hub overnight review', 'nightly:' + run.data.id + ':' + o.id);
-      if (nx.ok) { s.closed.push(o.release_number || String(o.id)); } else { s.close_failures.push((o.release_number || o.id) + ': ' + (nx.error || 'failed')); }
+      if (nx.ok) {
+        s.closed.push(o.release_number || String(o.id));
+        if (!nx.repeat) {
+          await audit(db, byId, 'order_closed_automatically', 'warehouse_order', String(o.id), { release: o.release_number, mode: mode, run: run.data.id });
+        }
+      } else {
+        s.close_failures.push((o.release_number || o.id) + ': ' + (nx.error || 'failed'));
+      }
     }
     await db.from('order_review_runs').update({ finished_at: new Date().toISOString(), ok: s.close_failures.length === 0, summary: s, error: s.close_failures.length ? s.close_failures.length + ' closure(s) failed' : null }).eq('id', run.data.id);
     return { ok: true, summary: s };
@@ -557,7 +564,8 @@ export async function POST(req) {
         var cl = await db.from('order_closures').select('mode, reason, closed_at, written_to_nextrade, open_exceptions').eq('source', one.cfg.source).eq('order_id', ev.order.id).order('closed_at', { ascending: false }).limit(10); extra.closures = cl.data || [];
       }
       var closeO = closingAllowed(one.cfg);
-      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: ev.bills, overrides: ev.overrides, deposit_links: ev.deposit_links }), extra: extra, source: one.cfg.source, as_of: asOf, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
+      var canReadBills = isSuper || (await assertPermission(db, userId, 'bills.view', req))?.ok === true || (await assertPermission(db, userId, 'bills.manage', req))?.ok === true;
+      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: canReadBills ? ev.bills : null, overrides: ev.overrides, deposit_links: ev.deposit_links }), extra: extra, source: one.cfg.source, as_of: asOf, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
     }
     if (!canManage && ['set_deposit_status', 'link_deposit', 'unlink_deposit', 'override', 'end_override', 'close_order', 'run_now', 'deposit_candidates', 'archive_row', 'unarchive_row', 'set_invoice_review'].indexOf(action) >= 0) { return bad('This needs the "Orders: Manage" permission — Settings → Module Access.', 403); }
     var cfgM = feedConfig(); if (cfgM.error) { return bad(cfgM.error, 503); }

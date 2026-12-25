@@ -185,6 +185,7 @@ export default function OrderMonitorTab(props) {
   var [reconRefresh, setReconRefresh] = useState(0);
   var s11 = useState(null); var archF = s11[0]; var setArchF = s11[1]; // v55.83-UC — { id, choice, note }: the row being marked Non issue / Corrected
   var s12 = useState(null); var backF = s12[0]; var setBackF = s12[1]; // v55.83-UC — { id, note }: the archived row being put back
+  var [sortBy, setSortBy] = useState({ column: -1, direction: 1 });
   const orderRead = useRef(0);
   const listRead = useRef({ asked: 0, shown: 0 }); // the newest request wins, whichever answer comes last
   const repRead = useRef({ asked: 0, shown: 0 });  // the same for the open order
@@ -416,14 +417,22 @@ export default function OrderMonitorTab(props) {
   var archShown = archivedAll.filter(function (a) { var x = a.archive; var sn = x.snapshot || {}; return !tq || (String(x.release_number || '') + ' ' + x.order_id + ' ' + (sn.customer || '') + ' ' + (sn.country || '') + ' ' + (x.note || '') + ' ' + x.by_name + ' ' + x.choice_words).toLowerCase().indexOf(tq) >= 0; });
   // a row whose note is being written stays in this list, also when a background read says it no longer belongs here
   function writing(r) { return openForms.current[r.id] === filter || (archF && archF.id === r.id && archF.shownIn === filter); }
+  // A summary button and its results must use the same rule. Keep the broader investigation filters below.
+  var cards = [
+    ['due_now', '30-hour deadline missed or due', 'blocked', function (r) { return ['missed','overdue_unshipped','due_soon','short_notice'].includes(r.deadline.state); }],
+    ['missing_invoice', 'Shipped — missing invoice', 'blocked', function (r) { return r.invoice.state === 'missing_overdue' && !(r.invoice_review?.completed && !r.invoice_review.linked); }],
+    ['blocked_deposit', 'Waiting for deposit — blocked', 'wait', function (r) { return r.deposit.blocked && !r.shipped_date && !['shipped', 'post_loading_documentation', 'end_stage', 'closed'].includes(r.stage); }],
+    ['shipped', 'Shipped — outstanding requirements', 'wait', function (r) { return r.shipped_outstanding; }],
+    ['close', 'Ready to close', 'done', function (r) { return r.closable; }]
+  ];
+  var selectedCard = cards.find(function (c) { return c[0] === filter; });
   function fits(r) {
+    if (selectedCard) return selectedCard[3](r);
     if (filter === 'client_docs' && !docsDue(r)) { return false; }
     if (filter === 'deadline' && ['missed', 'overdue_unshipped', 'due_soon', 'short_notice', 'no_schedule'].indexOf(r.deadline.state) < 0) { return false; }
     if (filter === 'invoice' && ((r.invoice_review && r.invoice_review.completed && !r.invoice_review.linked) ||
         !(r.invoice.severe || ['po_so_only', 'cancelled_only', 'missing_overdue', 'draft_only'].indexOf(r.invoice.state) >= 0))) { return false; }
     if (filter === 'deposit' && !(r.deposit.blocked || r.deposit.bank_open || r.deposit.status === 'unknown')) { return false; }
-    if (filter === 'shipped' && !r.shipped_outstanding) { return false; }
-    if (filter === 'close' && !r.closable) { return false; }
     return true;
   }
   function inF(r) {
@@ -431,7 +440,15 @@ export default function OrderMonitorTab(props) {
     var t = q.trim().toLowerCase(); if (t && (String(r.release_number) + ' ' + r.id + ' ' + (r.customer || '') + ' ' + (r.country || '') + ' ' + (r.america_match && r.america_match.invoice || '')).toLowerCase().indexOf(t) < 0) { return false; }
     return true;
   }
+  function sortValue(r, i) {
+    return [r.release_number || r.id, r.customer, r.scheduled || r.shipped_date, r.stage_label, r.readiness.words, INV_WORDS[r.invoice.state] || r.invoice.state, DEP_WORDS[r.deposit.status] || r.deposit.status, r.next_action][i];
+  }
   var shown = (filter === 'invoice_completed' ? invoiceCompleted : rows).filter(inF).sort(function (a, b) {
+    if (sortBy.column >= 0) {
+      var left = sortValue(a, sortBy.column), right = sortValue(b, sortBy.column);
+      if (!left !== !right) return left ? -1 : 1;
+      return sortBy.direction * String(left || '').localeCompare(String(right || ''), 'en', { numeric: true, sensitivity: 'base' }) || a.id - b.id;
+    }
     if (filter === 'client_docs') {
       return DOC_QUEUE.indexOf(a.client_docs.state) - DOC_QUEUE.indexOf(b.client_docs.state) ||
         String(a.client_docs.due_at || '9').localeCompare(String(b.client_docs.due_at || '9'));
@@ -439,8 +456,6 @@ export default function OrderMonitorTab(props) {
     var w = function (r) { return r.readiness.key === 'blocked' ? 0 : (r.invoice.severe ? 1 : (r.readiness.key === 'wait' ? 2 : 3)); };
     return w(a) - w(b) || String(a.scheduled || '9').localeCompare(String(b.scheduled || '9'));
   });
-  var k = { dead: rows.filter(function (r) { return ['missed', 'overdue_unshipped', 'due_soon', 'short_notice'].indexOf(r.deadline.state) >= 0; }).length, inv: rows.filter(function (r) { return r.invoice.state === 'missing_overdue'; }).length,
-    dep: rows.filter(function (r) { return r.deposit.blocked; }).length, shipped: rows.filter(function (r) { return r.shipped_outstanding; }).length, close: rows.filter(function (r) { return r.closable; }).length };
   var runs = data.runs || {}; var set = data.settings || {};
   // the invoice cell: each invoice opens in the editor; a missing one has + New invoice; a P.O./S.O.-only one has a one-click copy
   function invFix(inv, rel) {
@@ -475,8 +490,13 @@ export default function OrderMonitorTab(props) {
       {view === 'recon' && <ReconView call={call} openInvoice={openInvoice} newInvoice={newInvoice} copyRelease={copyRelease} busy={busy} saveReview={saveInvoiceReview} refresh={reconRefresh} />}
       {view === 'orders' && <div>
       <div className="grid gap-2 p-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        {[[k.dead, '30-hour deadline missed or due', 'blocked'], [k.inv, 'Shipped — missing invoice', 'blocked'], [k.dep, 'Waiting for deposit — blocked', 'wait'], [k.shipped, 'Shipped — outstanding requirements', 'wait'], [k.close, 'Ready to close', 'done']].map(function (x) {
-          return <div key={x[1]} className="rounded-lg px-3 py-2" style={{ border: '1px solid ' + (x[0] && x[2] === 'blocked' ? S.blocked[0] : LINE) }}><div className="text-[22px] font-extrabold tabular-nums" style={{ color: x[0] ? S[x[2]][0] : INK }}>{x[0]}</div><div className="text-[11px]" style={{ color: SUB }}>{x[1]}</div></div>; })}
+        {cards.map(function (card) {
+          var active = filter === card[0], count = rows.filter(card[3]).length;
+          return <button key={card[0]} type="button" aria-pressed={active} onClick={function () { setQ(''); setFilter(card[0]); }}
+            className="rounded-lg px-3 py-2 text-left" style={{ border: '1px solid ' + (active ? INK : count && card[2] === 'blocked' ? S.blocked[0] : LINE), background: active ? '#edf5ff' : BG }}>
+            <div className="text-[22px] font-extrabold tabular-nums" style={{ color: count ? S[card[2]][0] : INK }}>{count}</div><div className="text-[11px]" style={{ color: SUB }}>{card[1]}</div>
+          </button>;
+        })}
       </div>
       <div className="flex flex-wrap gap-1.5 px-3 pb-2 items-center">
         {FILTERS.map(function (f) { return <button key={f[0]} type="button" onClick={function () { setFilter(f[0]); }} className="px-3 py-1 rounded-full text-[11px] font-bold" style={filter === f[0] ? { background: INK, color: '#ffffff' } : { background: '#ffffff', color: INK, border: '1px solid ' + LINE }}>{f[1]}</button>; })}
@@ -488,7 +508,12 @@ export default function OrderMonitorTab(props) {
       {filter !== 'archived' && <div>
       <div className="overflow-auto nt-solid-head" style={{ borderTop: '1px solid ' + LINE, maxHeight: '62vh' }}>
         <table className="w-full text-[11px]" style={{ minWidth: 1180 }}>
-          <thead><tr>{['Release · order', 'Customer · destination', 'Scheduled / shipped', 'Stage', 'Readiness', 'Invoice', 'Deposit', 'Now → Next · what it needs', ''].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-semibold sticky top-0" style={{ background: BG, color: SUB, borderBottom: '1px solid ' + LINE }}>{h}</th>; })}</tr></thead>
+          <thead><tr>{['Release · order', 'Customer · destination', 'Scheduled / shipped', 'Stage', 'Readiness', 'Invoice', 'Deposit', 'Now → Next · what it needs', ''].map(function (h, i) {
+            var selected = sortBy.column === i;
+            return <th key={h} aria-sort={!h ? undefined : selected ? (sortBy.direction === 1 ? 'ascending' : 'descending') : 'none'} className="px-2 py-1.5 text-left font-semibold sticky top-0" style={{ background: BG, color: SUB, borderBottom: '1px solid ' + LINE }}>
+              {h && <button type="button" onClick={function () { setSortBy({ column: i, direction: selected ? -sortBy.direction : 1 }); }}>{h}<span aria-hidden="true">{selected ? sortBy.direction === 1 ? ' ↑' : ' ↓' : ' ↕'}</span></button>}
+            </th>;
+          })}</tr></thead>
           <tbody>{shown.map(function (r) {
             var sev = r.readiness.key === 'blocked' || r.invoice.severe;
             return <tr key={r.id} style={{ borderBottom: '1px solid ' + LINE, background: openId === r.id ? '#eef4fb' : '#ffffff', boxShadow: sev ? 'inset 3px 0 0 ' + S.blocked[0] : (r.readiness.key === 'wait' ? 'inset 3px 0 0 ' + S.wait[0] : 'none') }}>
@@ -521,7 +546,7 @@ export default function OrderMonitorTab(props) {
       </div>}
       </div>}
     </div>
-    <div id="nt-order-report">{openId && <OrderReport rep={rep} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
+    <div id="nt-order-report">{openId && <OrderReport rep={rep} onOpenBill={props.onOpenBill} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
   </div>;
 }
 
@@ -628,8 +653,12 @@ function OrderReport(p) {
             <div>{r.closure.eligible ? <span style={{ color: S.done[0], fontWeight: 700 }}>{r.closure.forced ? 'Will be closed: ' + r.closure.words : 'Ready — closes automatically in the overnight review (when automatic closing is on).'}</span> : r.closure.held ? <span style={{ color: S.wait[0], fontWeight: 700 }}>{r.closure.words}</span> : <span style={{ color: SUB }}>{'Not ready to close: ' + (r.closure.missing || []).slice(0, 4).join('; ')}</span>}</div>
             {r.closure.forced && (r.closure.missing || []).length > 0 && <div style={{ color: S.wait[0] }}>{'Still open underneath: ' + r.closure.missing.join('; ')}</div>}
           </div>
-          <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
-            {(r.bills || []).length === 0 ? <span style={{ color: SUB }}>No forwarder or trucker bill in the Hub yet.</span> : r.bills.map(function (b) { return <div key={b.id}>{(b.bill_type === 'shipping' ? 'Forwarder' : 'Trucker') + ' · ' + (b.vendor || '') + ' ' + (b.number || '') + ' · $' + fmt(b.total) + ' · ' + (b.paid + 0.005 >= b.total ? 'paid' : 'paid $' + fmt(b.paid))}</div>; })}</div>
+          {p.onOpenBill && Array.isArray(r.bills) && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
+            {!r.bills.length ? <span style={{ color: SUB }}>No bill linked by release number. Check the container and booking in Bills.</span> : r.bills.map(function (b) {
+              return <div key={b.id}><button type="button" className="underline font-semibold" onClick={function () { p.onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor }); }}>
+                {(b.bill_type === 'shipping' ? 'Forwarder' : b.bill_type === 'trucking' ? 'Trucker' : 'Other') + ' · ' + (b.vendor || '') + ' ' + (b.number || '')}
+              </button>{' · $' + fmt(b.total) + ' · Recorded payments $' + fmt(b.paid)}</div>;
+            })}</div>}
           {(j.extra.archive || []).length > 0 && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Archive history (Non issue / Corrected)</b>{j.extra.archive.map(function (a, i) { return <div key={i} style={{ color: SUB }}>{({ non_issue: 'Non issue', corrected: 'Corrected' })[a.choice] + ' — ' + (a.archived_by_name || 'someone') + ', ' + when(a.archived_at) + (a.note ? ': ' + a.note : '') + (a.restored_at ? ' · put back by ' + (a.restored_by_name || 'someone') + ', ' + when(a.restored_at) + (a.restore_note ? ': ' + a.restore_note : '') : ' · in the archive now')}</div>; })}</div>}
           {(j.extra.alerts || []).length > 0 && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>30-hour alerts</b>{j.extra.alerts.map(function (a, i) { return <div key={i} style={{ color: SUB }}>{(DL_WORDS[a.kind] || a.kind) + ' · ' + (a.sent_at ? 'emailed ' + when(a.sent_at) : (a.send_error ? 'NOT sent: ' + a.send_error : 'recorded (alerts off)')) + (a.resolved_at ? ' · resolved ' + when(a.resolved_at) + (a.resolved_why ? ' (' + a.resolved_why + ')' : '') : ' · open')}</div>; })}</div>}
         </div>
