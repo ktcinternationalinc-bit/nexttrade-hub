@@ -87,6 +87,12 @@ var DOORS = [['orders', 'OrderMonitorTab'], ['waiting', 'WaitingTab'], ['profita
   await pay(); heard['hub-open-warehouse-check']({ detail: { wire_id: 'w1' } }); await page.settle(3);
   same('6f: from Wires, a jump to Bills that is not about one bill asks for the whole list', [screens.BillsTab.openBillTarget, screens.BillsTab.wholeListAsk > asked], [null, true]); page.close();
 
+  // the menu while Bills is already on the screen: the order is left for good, a visit to Wires does not bring it back
+  page = open({ deepLink: { sub: 'orders' }, frameNav: false }); bills = await press(page, 'OrderMonitorTab', [{ id: 'bill-1', bill_number: 'OX-1', from: 'order 1002-9101' }]);
+  page.press(page.button('💸 Bills')); await page.settle(3);
+  var gone = !page.button(/^← Back to/); await pay(); page.press(page.button(/^← Back to/)); await page.settle(3);
+  same('6g: Bills from the menu, then Wires and Back: no way back to an order that was left', [gone, screens.BillsTab.active, screens.BillsTab.openBillTarget, !!page.button(/^← Back to/)], [true, true, null, false]); page.close();
+
   console.log('Part 2: the line above the bill');
   var O = require(path.join(root, 'src/lib/one-bill.js'));
   var T = { id: 'bill-1', bill_number: 'OX-1', title: 'Sample vendor · bill OX-1' };
@@ -94,7 +100,7 @@ var DOORS = [['orders', 'OrderMonitorTab'], ['waiting', 'WaitingTab'], ['profita
   same('8: deleted, or not for this person', O.oneBillLine(T, { bill: null, read: true }), { tone: 'bad', text: 'Bill OX-1 cannot be shown. It was deleted, or you do not have access to it.' });
   same('9: void', O.oneBillLine(T, { bill: { bill_number: 'OX-1', record_status: 'void' }, read: true }), { tone: 'bad', text: 'Bill OX-1 is void. It is kept for the record only.' });
   same('10: still reading; reading failed', [O.oneBillLine(T, { read: false }).text, O.oneBillLine(T, { read: false, failed: true }).text], ['Bill OX-1 is opening…', 'Bill OX-1 is not open yet. Press “Try again”.']);
-  same('11: a bill without a number is called by its vendor, also when the title of the list says so', [O.billName({ title: 'Sample vendor · bill —' }), O.billName({ title: 'Sample vendor' }), O.billName({}), O.billName(null), O.billName({ title: 'Bill without number' }), O.billName({ title: 'Bill' })], ['The bill of Sample vendor', 'The bill of Sample vendor', 'This bill', 'This bill', 'This bill', 'This bill']);
+  same('11: a bill without a number is called by its vendor, also when the title of the list says so', [O.billName({ title: 'Sample vendor · bill —' }), O.billName({ title: 'Sample vendor' }), O.billName({}), O.billName(null), O.billName({ title: 'Bill without number' }), O.billName({ title: 'Bill' }), O.billName({ title: 'Sample vendor / No bill number / 1002-9101' })], ['The bill of Sample vendor', 'The bill of Sample vendor', 'This bill', 'This bill', 'This bill', 'This bill', 'The bill of Sample vendor']);
   same('12: a link carries no number: the line takes it from the bill', O.oneBillLine({ id: 'bill-1', bill_number: '', title: '' }, { bill: { bill_number: 'OX-1', record_status: 'active' }, read: true, from: 'a link from the warehouse' }).text, 'Bill OX-1, opened from a link from the warehouse. Only this bill is shown.');
 
   console.log('Part 3: Bills shows that bill alone');

@@ -2,10 +2,10 @@
 // bill that is in question"). Whoever presses a bill anywhere in the Hub gets that bill, and one line that says what is on the screen.
 // target = { id, bill_number, title }: the bill that was pressed.
 
-// how the bill is called in a sentence. A bill without a number is named by its vendor, the first part of what the button said ("Vendor · bill —").
+// how the bill is called in a sentence. A bill without a number is named by its vendor, the first part of what the button said ("Vendor · bill —", "Vendor / No bill number").
 export function billName(target) {
   var number = String((target && target.bill_number) || '').trim(); if (number) { return 'Bill ' + number; }
-  var title = String((target && target.title) || '').split(' · ')[0].trim(); if (/^bill( without number)?$/i.test(title)) { title = ''; } // a button's word, not a vendor
+  var title = String((target && target.title) || '').split(/ · | \/ No bill number/)[0].trim(); if (/^bill( without number)?$/i.test(title)) { title = ''; } // a button's word, not a vendor
   return title ? 'The bill of ' + title : 'This bill';
 }
 

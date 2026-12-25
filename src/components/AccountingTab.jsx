@@ -130,7 +130,7 @@ export default function AccountingTab(props) {
     }
     try { window.addEventListener('hub-open-nextrade-wire', onOpenWire); } catch (e0) { return undefined; }
     return function () { try { window.removeEventListener('hub-open-nextrade-wire', onOpenWire); } catch (e1) {} };
-  }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sub, back, billTarget]); // eslint-disable-line react-hooks/exhaustive-deps -- goFrom remembers the bill and its way back as they are NOW
   useEffect(function () { if (sub !== 'wires' && wirePreset) { setWirePreset(null); } }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps -- leaving Wires forgets the preset (a later visit opens nothing by itself)
   // v55.83-ZL (Max 26 Nov: "check for a specific wire that was built..only looking at those bills"): a wire's "Check these bills against the
   // warehouse" asks (window event hub-open-warehouse-check) for Bills → Warehouse check with that wire chosen. Nothing is written by opening it.
@@ -280,8 +280,8 @@ export default function AccountingTab(props) {
   var cutoverEnabled = clickbooksEnabled && process.env.NEXT_PUBLIC_CLICKBOOKS_US_CUTOVER_ENABLED === 'true';
   var canClickbooks = financialAccess.canViewFullDashboard === true || financialAccess.isVerifiedSuperAdmin === true;
   var canLedgerly = financialAccess.canViewFullDashboard === true || financialAccess.canViewBankBalances === true;
-  if (!hasAnyAccounting && billTarget && props.permsReady === false) { return <p role="status" className="m-6 p-4 text-sm font-bold" style={{ background: '#ffffff', color: '#0f172a', maxWidth: 560 }}>{billOpening(billTarget)}</p>; } // the switches are still being read
   if (!hasAnyAccounting) {
+    if (billTarget && props.permsReady === false) { return <p role="status" className="m-6 p-4 text-sm font-bold" style={{ background: '#ffffff', color: '#0f172a', maxWidth: 560 }}>{billOpening(billTarget)}</p>; } // the switches are still being read
     return <div className="p-6"><div className="rounded-xl p-4 text-sm" style={{ background: '#ffffff', border: '1px solid #e2e8f0', color: '#334155', maxWidth: 560 }}>
       {billTarget && <p className="font-bold mb-1" style={{ color: '#991b1b' }}>{noBillsAccess(billTarget)}</p>}
       <b>Accounting is locked for your account.</b> Ask an admin for <b>P1a · ClickBooks (KTC Hub) Access</b> and/or <b>P1b · Wave Hub Access</b> in Settings → 🏦 Banking & Accounting Access — every other accounting permission takes effect only with one of them.</div></div>;

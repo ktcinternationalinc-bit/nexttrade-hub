@@ -251,6 +251,11 @@ async function main() {
         await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor({ timeout: 5000 }); await page.getByText(/^\d+ bills$/).first().waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
       }
     });
+    await test('the way back to an order is not offered again after “Bills” in the menu and a visit to Wires', async () => {
+      await fresh(); await order(9102); await button(/Open bill OX-501/).click(); await sees(IDS.shared, /OX-501/, ['Edit']); await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor();
+      assert.equal(await button(/^← Back to/).count(), 0); await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor();
+      await button('← Back to Bills').click(); await page.getByRole('searchbox').waitFor(); await settled(); assert.equal(await button(/^← Back to/).count(), 0, 'the order is offered again');
+    });
     await test('the whole list stays after “Show all bills”, a visit to Wires and Back', async () => {
       await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']); await button('Show all bills').click(); await page.getByRole('searchbox').waitFor();
       await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor(); await button('← Back to Bills').click(); await page.getByRole('searchbox').waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
