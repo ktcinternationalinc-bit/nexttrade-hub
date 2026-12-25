@@ -69,7 +69,7 @@ import MyTasks from '../components/MyTasks'; // My tasks: a person's own open ta
 import AlertsMessages from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
 import { listLink, linkOf } from '../lib/ticket-reminders';
-import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
+import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup, showAlertBox } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -1111,6 +1111,16 @@ function HubApp() {
   const [unreadVoicemails, setUnreadVoicemails] = useState(0);
   const [showFAB, setShowFAB] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // v55.83-AKC — the left menu on a phone starts where the top bar ends (the bar takes two lines there), so none of its items sits under the bar
+  const topBarRef = useRef(null);
+  const [menuTop, setMenuTop] = useState(56);
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const fit = () => { if (topBarRef.current) setMenuTop(Math.max(0, Math.round(topBarRef.current.getBoundingClientRect().bottom))); };
+    fit();
+    window.addEventListener('resize', fit); window.addEventListener('scroll', fit, { passive: true });
+    return () => { window.removeEventListener('resize', fit); window.removeEventListener('scroll', fit); };
+  }, [sidebarOpen]);
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   const [lastLoginInfo, setLastLoginInfo] = useState(null);
   const [tabLoading, setTabLoading] = useState(false);
@@ -2338,7 +2348,7 @@ function HubApp() {
     let m = null; try { m = listLink('/' + window.location.search); } catch (e) { m = null; }
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete('tickets'); u.searchParams.delete('of'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
-    openTicketList(m.list, m.of);
+    boxThenOpen(linkOf(m.list, m.of));
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // the Hub was already open when the alert was tapped: the alerts program passes the link to this page (PhoneAlerts onOpenLink)
   const openHubLink = (link) => {
@@ -2366,6 +2376,10 @@ function HubApp() {
     if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?ask=' + m[1]); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
     openAskDraft(m[1]);
   };
+  // v55.83-AKC (Max 25 Dec 2026: "It should take me to the pop-up, and then I should go on to see it") — a link that opened the Hub shows the
+  // box of the alert it belongs to; only a link without an alert (an email) opens its record at once.
+  const openHubLinkNow = useRef(null); openHubLinkNow.current = openHubLink;
+  const boxThenOpen = (link) => { showAlertBox(link).then(shown => { if (!shown && openHubLinkNow.current) openHubLinkNow.current(link); }); };
   // v55.83-AIC.1 — the phone opened the Hub at a record link: write it down at once (it must survive the trip to the sign-in page)
   useEffect(() => { keepAddressTap(); }, []);
   // the Hub was closed: the alert opened it at <hub>/?ask=<order>. Once signed in, open that draft and take the link out of the address bar.
@@ -2374,7 +2388,7 @@ function HubApp() {
     let m = null; try { m = String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/); } catch (e) { m = null; }
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete('ask'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
-    openAskDraft(m[1]);
+    boxThenOpen('/?ask=' + m[1]);
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
@@ -2382,7 +2396,7 @@ function HubApp() {
     let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
-    openRecordAlert(m[1], m[2]);
+    boxThenOpen('/?' + m[1].toLowerCase() + '=' + m[2].toLowerCase());
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // the same for a task alert: <hub>/?order=<number> (also the link in the Hub's order emails) and <hub>/?work=today
   useEffect(() => {
@@ -2390,7 +2404,7 @@ function HubApp() {
     let m = null; try { m = String(window.location.search || '').match(/[?&](order|work)=([1-9][0-9]{0,9}|today)(?:&|$)/i); } catch (e) { m = null; }
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
-    openRecordAlert(m[1], m[2]);
+    boxThenOpen('/?' + m[1].toLowerCase() + '=' + m[2].toLowerCase());
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AIJ — the same for <hub>/?bills=check
   useEffect(() => {
@@ -2398,7 +2412,7 @@ function HubApp() {
     let on = false; try { on = /[?&]bills=check(?:&|$)/i.test(String(window.location.search || '')); } catch (e) { on = false; }
     if (!on) return;
     try { const u = new URL(window.location.href); u.searchParams.delete('bills'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
-    openRecordAlert('bills', 'check');
+    boxThenOpen('/?bills=check');
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredInvoices = useMemo(() => {
@@ -5892,28 +5906,30 @@ function HubApp() {
              • Accent: emerald-400 (#34d399) for positives, red-500 for negatives,
                amber-500 for warnings. NO purple/indigo/violet anywhere.
            =========================================================== */}
-      <div role="banner" aria-label="App header" className="sticky top-0 z-[101] border-b border-zinc-800"
+      <div ref={topBarRef} role="banner" aria-label="App header" className="sticky top-0 z-[101] border-b border-zinc-800"
         style={{ background: '#0a0a0a', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
         {/* Inline font import for the terminal aesthetic. Loaded once at the
             top-of-app banner, applies to descendants via fontFamily inheritance. */}
         <style>{"@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter+Tight:wght@400;500;600;700;800&display=swap');"}</style>
 
         {/* PRIMARY ROW — brand, treasury net, user, controls */}
-        <div className="px-4 py-2 flex justify-between items-center gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* v55.83-AKC — on a phone or a tablet the bar takes two lines (it was wider than the screen: every page was drawn smaller, with an empty strip beside it) */}
+        <div className="px-3 sm:px-4 py-2 flex flex-wrap lg:flex-nowrap justify-end lg:justify-between items-center gap-2 lg:gap-4">
+          <div className="flex items-center gap-3 min-w-0 mr-auto lg:mr-0">
             <button onClick={() => setSidebarOpen(!sidebarOpen)}
               className="lg:hidden text-zinc-400 hover:text-emerald-400 text-lg w-8 h-8 flex items-center justify-center border border-zinc-800 rounded-sm transition-colors"
               aria-label="Toggle sidebar">≡</button>
             <div className="flex items-baseline gap-2 min-w-0">
               {/* Brand mark — bracket prefix is a terminal callout convention. */}
-              <span className="text-emerald-400 font-mono text-xs font-bold tracking-tight" style={{ fontFamily: '"JetBrains Mono", monospace' }}>[KTC]</span>
+              <span className="text-emerald-400 font-mono text-xs font-bold tracking-tight max-[379px]:hidden" style={{ fontFamily: '"JetBrains Mono", monospace' }}>[KTC]</span>
               <h1 className="text-sm font-bold text-white tracking-tight whitespace-nowrap">NEXTTRADE HUB</h1>
               {/* v55.83-A.6.27.54 — Version label HIGH CONTRAST per repeated Max feedback.
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKB — newest build (Shipping costs: says which bill still needs its release number or its file; on AKA). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKC — newest build (alerts: the alert's own box first, then its order alone, with the point and how to finish it on top; the top bar fits a phone). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKB — (Shipping costs: says which bill still needs its release number or its file; on AKA). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKA — (Shipping costs to check: one clear line per bill; Bills and costs on the order) */}
               {/* v55.83-AJZ — (Quality: closing tickets on time, answers before the loading day, Egypt accounting, opening messages) */}
               {/* v55.83-AJY — (closed orders say if they wait for the final bill; the warehouse can ask the Hub whether that bill is there) */}
@@ -5942,7 +5958,7 @@ function HubApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="contents lg:flex lg:items-center lg:gap-2">
             {/* Treasury Net — terminal-style status block.
                 Permission gate unchanged from original. */}
             {/* v55.83-MW — Amount is masked until the eye is clicked. The two
@@ -6359,14 +6375,14 @@ function HubApp() {
       )}
 
       {/* Mobile sidebar overlay */}
-      {sidebarOpen && <div className="fixed inset-0 top-[56px] bg-black/50 z-[99] lg:hidden" onClick={() => setSidebarOpen(false)} />}
+      {sidebarOpen && <div className="fixed inset-0 bg-black/50 z-[99] lg:hidden" style={{ top: menuTop }} onClick={() => setSidebarOpen(false)} />}
 
       <div className="flex flex-1" style={{ minHeight: 'calc(100vh - 60px)' }}>
         {/* SIDEBAR — terminal navigation. Pure black with zinc-800 dividers,
             mono uppercase group labels, sharp left-border accent for active. */}
         <aside role="navigation" aria-label="Main navigation"
-          className={'fixed lg:sticky top-[56px] lg:top-[56px] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
-          style={{ width: 220, height: 'calc(100vh - 56px)', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
+          className={'fixed lg:sticky top-[var(--menu-top)] bottom-0 lg:top-[56px] lg:bottom-auto lg:h-[calc(100vh-56px)] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
+          style={{ width: 220, '--menu-top': menuTop + 'px', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
           <div className="h-6 lg:h-0"></div>
           <div className="py-2">
             {/* v55.83-AGV — the menu switch moved to the top bar, for everyone ("Back to the old menu" / "Use the new menu"). */}

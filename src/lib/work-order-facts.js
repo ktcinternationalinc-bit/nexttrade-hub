@@ -36,20 +36,34 @@ function depositValue(row) {
 // How many orange boxes are open: what is left on the page after shipping, with the boxes after loading (the T&E number, the seal, the other
 // boxes of a bonded load), without the paperwork, which has its own task, and without the end stage.
 // 'x' = the Hub cannot see all of them, so the order is not graded on this.
-export function orangeValue(open) {
-  if(!open || open.source==='hub') return 'x';
+export function orangeOpen(open) {   // the open boxes themselves, or null when the Hub cannot see all of them
+  if(!open || open.source==='hub') return null;
   const mine=i=>['preload','shipping_in_process','shipped','post_loading_documentation'].includes(i.stage) && !paperwork.includes(i.key);
-  return open.unknown?.some(mine) ? 'x' : String(open.items.filter(mine).length);
+  return open.unknown?.some(mine) ? null : open.items.filter(mine);
+}
+export function orangeValue(open) {
+  const list=orangeOpen(open);
+  return list ? String(list.length) : 'x';
 }
 
 // For the owner's own alerts (own-alerts.js): is the 7512 T&E number still open? The other boxes are counted by orangeValue. 'x' = the Hub cannot see it.
+export function teOpen(open) {
+  if(!open || open.source==='hub') return null;
+  const te=i=>i.key==='cbp_form_7501_number', list=open.items.filter(te);
+  return !list.length && open.unknown?.some(te) ? null : list;
+}
 export function teValue(open) {
-  if(!open || open.source==='hub') return 'x';
-  const te=i=>i.key==='cbp_form_7501_number';
-  return open.items.some(te) ? '1' : open.unknown?.some(te) ? 'x' : '0';
+  const list=teOpen(open);
+  return list ? (list.length ? '1' : '0') : 'x';
 }
 // Lines of this order in the Warehouse order queue. Only when the Warehouse sends the number: without it nothing is written down.
 const queueLines=o=>Number.isInteger(o.queue_lines) && o.queue_lines>=0 ? {queue:String(o.queue_lines)} : {};
+
+// v55.83-AKC — the same facts for one order on the screen: an alert about it says what is still missing (alert-point.js). null = the Hub cannot see it.
+export function alertFacts(ev,rows) {
+  const show=list=>list && list.map(i=>({label:i.label,section:i.section}));
+  return {boxes:show(orangeOpen(ev.open_by_stage)),te:show(teOpen(ev.open_by_stage)),deposit:depositValue(rows?.preload),queue:queueLines(ev.order).queue===undefined ? null : ev.order.queue_lines};
+}
 
 export function orderFacts(all) {
   const now=Date.parse(all.generated_at), feed=all.feed, out=[];

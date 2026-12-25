@@ -6,8 +6,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAccountingRefresh } from './CategoryPicker';
+import { alertWhenWords } from '../lib/alert-point';
+import { pointNow } from '../lib/order-point';
+import { whyHere } from './PhoneAlerts'; // v55.83-AKC — the words of the alert that brought the person to an order
 import OrderBillsAndCosts from './OrderBillsAndCosts'; // Max 24 Dec — the bills and costs of an order, on the order
-import { sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
+import { queueLink, sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
 
 var INK = '#14202e'; var SUB = '#5b6676'; var LINE = '#dfe3ea'; var BG = '#f6f7f9';
 var S = { done: ['#157347', '#e3f4ea'], prog: ['#1f5fbf', '#e6eefb'], wait: ['#a35a00', '#fdf1df'], blocked: ['#b42318', '#fde8e6'], na: ['#6b7380', '#eef0f3'] };
@@ -76,7 +79,7 @@ function ShipmentFollowUp(p) {
   if (!d && !s) return null;
   var answer = d && ({ yes: 'Yes · marked sent', no: 'No', na: 'N/A' }[d.value] || (d.state === 'review' ? 'Checklist answer unavailable' : 'No answer recorded'));
   return <div className="grid gap-2 text-[12px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))' }}>
-    {d && <section className="rounded-lg p-3 grid gap-1.5 content-start" style={{ border: '1px solid ' + LINE }}>
+    {d && <section className="rounded-lg p-3 grid gap-1.5 content-start" {...partOf(p.parts, 'docs', { border: '1px solid ' + LINE })}><PartWord parts={p.parts} name="docs" />
       <div className="flex flex-wrap gap-2 items-center"><b>Client documents</b><TimingPill state={d.state} /><span style={{ color: SUB }}>{'Owner · ' + (d.owner || 'Unassigned')}</span></div>
       <div><SecLink link={link} section="post_loading_documentation" /> → Customer Email and all paperwork completed</div>
       <div><b>{answer}</b>{d.value === 'yes' && ' · The checklist does not verify delivery to the client’s inbox.'}</div>
@@ -86,7 +89,7 @@ function ShipmentFollowUp(p) {
       {d.state === 'review' && <div style={{ color: S.wait[0] }}>The timing is uncertain. Review the order history before grading.</div>}
       {d.state === 'unverified' && <div style={{ color: SUB }}>The Hub cannot verify the shipment time. The 48-hour check is unscored.</div>}
     </section>}
-    {s && <section className="rounded-lg p-3 grid gap-1.5 content-start" style={{ border: '1px solid ' + LINE }}>
+    {s && <section className="rounded-lg p-3 grid gap-1.5 content-start" {...partOf(p.parts, 'ship', { border: '1px solid ' + LINE })}><PartWord parts={p.parts} name="ship" />
       <div className="flex flex-wrap gap-2 items-center"><b>Shipped update</b><TimingPill state={s.state} /><span style={{ color: SUB }}>{'Owner · ' + (s.owner || 'Unassigned')}</span></div>
       <div>Update <SecLink link={link} section="shipped" /> on the day the order is loaded.</div>
       <div>{s.date ? (s.state === 'pending' ? 'Scheduled load day · ' : 'Recorded load day · ') + nd(s.date) + ', ' + s.date.slice(0, 4) : 'Actual load day unavailable'}</div>
@@ -198,6 +201,15 @@ export default function OrderMonitorTab(props) {
   const screen = useRef(null);
   const openRep = useRef(null); openRep.current = openId && rep;
   const orderFocus = props.deepLink?.order;
+  // v55.83-AKC — Max 25 Dec 2026, on an order opened from a phone alert: "it's just confusing because the top part shows all these other
+  // orders ... it should focus on the bottom part only that's specific to that alert". An order opened from an alert, a link or the work
+  // feed is shown alone, with why the person is here; "See all orders" brings the list.
+  const [solo, setSolo] = useState(null);
+  const alone = !!solo && Number(openId) === solo;
+  const soloSeen = useRef(null);
+  const why = alone ? whyHere('/?order=' + solo) : null;
+  const point = why && rep?.report ? pointNow(why.point, rep.report) : null; // what the alert asks, as the order is now
+  const [checking, setChecking] = useState(false);
 
   function call(payload) {
     return supabase.auth.getSession().then(function (sres) {
@@ -314,18 +326,25 @@ export default function OrderMonitorTab(props) {
   useEffect(function () {
     load();
     if (orderFocus?.id) {
+      setSolo(Number(orderFocus.id));
       openOrder(Number(orderFocus.id), orderFocus);
     } else {
-      try { var m = String(window.location.search || '').match(/[?&]order=(\d+)/); if (m) { openOrder(Number(m[1])); } } catch (e) { /* no deep link */ }
+      try { var m = String(window.location.search || '').match(/[?&]order=(\d+)/); if (m) { setSolo(Number(m[1])); openOrder(Number(m[1])); } } catch (e) { /* no deep link */ }
     }
     return () => { orderRead.current++; };
   }, []); // eslint-disable-line
   useEffect(() => {
     if (orderFocus?.id && data && rep && Number(rep.report?.id) === Number(orderFocus.id)) {
       const costs = orderFocus.section === 'bills' && document.getElementById('nt-order-costs');
-      (costs || document.getElementById('nt-order-report'))?.scrollIntoView({ block: 'start' });
+      if (costs || !alone) { (costs || document.getElementById('nt-order-report'))?.scrollIntoView({ block: 'start' }); }
     }
-  }, [orderFocus, data, rep]);
+  }, [orderFocus, data, rep]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the order alone starts at the top of the page, once
+  useEffect(() => {
+    if (!alone || !data || soloSeen.current === solo) { return; }
+    soloSeen.current = solo;
+    if (orderFocus?.section !== 'bills') { try { window.scrollTo(0, 0); } catch (e) { /* it stays where it is */ } }
+  }, [alone, data, solo]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-TM (Max, Nov 17: "links should lead to something to fix it") — open an invoice in the editor / start a new one
   function openInvoice(id) { try { window.__ntOpenInvoiceEdit = id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id })); } catch (e) {} if (props.onGo) { props.onGo('invoices'); } }
   function newInvoice() { if (props.onGo) { props.onGo('invoices'); } else { toast.error('Open Accounting → Invoices → + New invoice.'); } }
@@ -470,7 +489,11 @@ export default function OrderMonitorTab(props) {
   }
 
   return <div ref={screen} className="grid grid-cols-1 gap-3" style={{ color: INK }}>
-    <div className="rounded-xl" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
+    {alone && <OrderAlone why={why} rep={rep} point={point} checking={checking} openInvoice={openInvoice} newInvoice={newInvoice}
+      onCheck={function () { setChecking(true); setErr(''); rereadReport().finally(function () { setChecking(false); }); }}
+      onShow={function () { var el = document.querySelector('[data-alert-part]'); if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }}
+      err={err} count={rows.length} onAll={function () { orderRead.current++; setSolo(null); setOpenId(null); setRep(null); }} />}
+    {!alone && <div className="rounded-xl" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
       <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid ' + LINE, background: BG }}>
         <b className="text-[14px]">🚚 Orders — stage and what is missing</b>
         <span className="text-[10px] font-bold px-2 py-0.5 rounded" style={{ background: data.source === 'nextrade-staging' ? '#fdf1df' : '#e3f4ea', color: data.source === 'nextrade-staging' ? '#a35a00' : '#157347' }}>{data.source === 'nextrade-staging' ? 'WAREHOUSE STAGING COPY' : 'LIVE WAREHOUSE'}</span>
@@ -548,10 +571,60 @@ export default function OrderMonitorTab(props) {
       </div>
       </div>}
       </div>}
-    </div>
-    <div id="nt-order-report">{openId && <OrderReport rep={rep} userId={userProfile && userProfile.id} costFocus={orderFocus} onOpenBill={props.onOpenBill} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
+    </div>}
+    <div id="nt-order-report">{openId && <OrderReport parts={point ? point.parts : null} rep={rep} userId={userProfile && userProfile.id} costFocus={orderFocus} onOpenBill={props.onOpenBill} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { if (alone && props.onReturn) { props.onReturn(); return; } orderRead.current++; setSolo(null); setOpenId(null); setRep(null); }} />}</div>
   </div>;
 }
+
+// v55.83-AKC — over an order that is shown alone. Max 25 Dec 2026: "exactly what is the point of the alert, it should be written on the
+// top" and "something to show them what they need to do to resolve it". From the alert: the problem, since when, what is still missing on
+// the order right now, and the steps, each with the button that opens the right place. The approved sharp black.
+var GOLD = '#f5b800';
+var AB = { minHeight: 44, borderRadius: 2, fontSize: 13, fontWeight: 700, padding: '0 14px', display: 'inline-flex', alignItems: 'center', cursor: 'pointer', textDecoration: 'none' };
+var AB_GOLD = Object.assign({}, AB, { background: GOLD, color: '#000000', border: 0 });
+var AB_LINE = Object.assign({}, AB, { background: '#000000', color: '#ffffff', border: '1px solid #c9d2dc' });
+function StepGo(p) {
+  var g = p.go; var link = p.link;
+  if (!g) { return null; }
+  if (g.kind === 'section') { var h = sectionLink(link, g.section); return h ? <a href={h} target="_blank" rel="noreferrer" style={AB_GOLD}>{'Open ' + (g.section === 'order_details' ? 'the order' : sectionLabel(g.section)) + ' ↗'}</a> : null; }
+  if (g.kind === 'queue') { var q = queueLink(link); return q ? <a href={q} target="_blank" rel="noreferrer" style={AB_GOLD}>Open the order queue ↗</a> : null; }
+  if (g.kind === 'invoice') { return <button type="button" onClick={function () { p.openInvoice(g.id); }} style={AB_GOLD}>{'Open invoice ' + g.number}</button>; }
+  return <button type="button" onClick={p.newInvoice} style={AB_GOLD}>Open Invoices</button>;
+}
+function OrderAlone(p) {
+  var w = p.why; var r = p.rep && p.rep.report; var pt = p.point; var when = w ? alertWhenWords(w.body) : ''; var done = !!pt && pt.state === 'done'; // finished: the headline says so, and what the alert said is told as the past
+  var many = pt && pt.still.length > 8; var still = pt ? (many ? pt.still.slice(0, 7) : pt.still) : [];
+  var small = { color: GOLD, letterSpacing: '.12em' };
+  return <div data-order-alone="bar" data-point={pt ? pt.key + ':' + pt.state : ''} className="grid gap-3 px-4 py-4" style={{ background: '#000000', color: '#ffffff', border: '1px solid ' + GOLD, borderRadius: 2 }}>
+    <div style={{ minWidth: 0 }}>
+      {w ? <div className="text-[11px] font-bold uppercase" style={small}>{'Your alert' + (pt && r && r.release_number ? ' · Order ' + r.release_number : '')}</div> : null}
+      <h2 dir="auto" data-order-alone="point" className="text-[20px] font-bold mt-1" style={{ lineHeight: 1.3, overflowWrap: 'anywhere', color: '#ffffff', margin: 0 }}>{done ? 'This alert is finished.' : pt ? pt.say : w ? w.title : 'Order ' + ((r && r.release_number) || '')}</h2>
+      {(when || done) && <div dir="auto" className="text-[14px] mt-1" style={{ color: /^It was due|\. It was due/.test(when) && !done ? '#ff8a80' : '#e8edf2', fontWeight: 600, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{(done ? 'It was: “' + pt.say + '” ' : /^It was due/.test(when) ? 'Late. ' : '') + when}</div>}
+      {!w && r && r.next_action && <div className="text-[14px] mt-1" style={{ color: '#e8edf2' }}>{'Next: ' + r.next_action}</div>}
+      {w && !r && !p.err && <div className="text-[13px] mt-2" style={{ color: '#e8edf2' }}>Looking at the order now…</div>}
+      {p.err && <div className="text-[13px] font-bold mt-1" style={{ color: '#ff5d5d' }}>{'The last refresh failed: ' + p.err}</div>}
+    </div>
+    {done && <div data-order-alone="done" className="px-3 py-3 text-[15px] font-bold" style={{ background: '#157347', color: '#ffffff', borderRadius: 2 }}>{'✓ This is done. ' + pt.note}</div>}
+    {pt && pt.state === 'unknown' && <div className="text-[14px]" style={{ color: '#e8edf2' }}>{(pt.note ? pt.note + ' ' : '') + 'The Hub cannot see here whether this is finished.'}</div>}
+    {still.length > 0 && <div data-order-alone="still"><div className="text-[11px] font-bold uppercase" style={small}>{'Still missing now' + (pt.still.length > 1 ? ' · ' + pt.still.length : '')}</div>
+      <ul className="text-[14px]" style={{ listStyle: 'none', margin: '4px 0 0', padding: 0 }}>{still.map(function (i, n) { return <li key={n} style={{ display: 'flex', alignItems: 'flex-start', padding: '3px 0', lineHeight: 1.4 }}><Mark s="missing" /><span dir="auto" style={{ overflowWrap: 'anywhere' }}>{i.label}</span></li>; })}
+        {many && <li style={{ padding: '3px 0 0 26px', color: '#e8edf2' }}>{'and ' + (pt.still.length - 7) + ' more, in the list below'}</li>}</ul></div>}
+    {pt && pt.steps.length > 0 && <div data-order-alone="steps"><div className="text-[11px] font-bold uppercase" style={small}>{pt.state === 'open' ? 'How to finish it' : 'What to do'}</div>
+      <ol style={{ listStyle: 'none', margin: '4px 0 0', padding: 0 }}>{pt.steps.map(function (x, n) { return <li key={n} className="flex flex-wrap items-center gap-2" style={{ padding: '8px 0', borderTop: n ? '1px solid #2b2b2b' : 0 }}>
+        <span aria-hidden="true" style={{ flex: '0 0 auto', width: 24, height: 24, borderRadius: 99, background: '#ffffff', color: '#000000', fontWeight: 800, fontSize: 13, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' }}>{n + 1}</span>
+        <span className="text-[14px]" style={{ flex: '1 1 210px', minWidth: 0, lineHeight: 1.45, fontWeight: 600 }}>{x.text}</span><StepGo go={x.go} link={r && r.links && r.links.nextrade} openInvoice={p.openInvoice} newInvoice={p.newInvoice} /></li>; })}</ol></div>}
+    <div className="flex flex-wrap gap-2">
+      {pt && pt.state !== 'done' && <button type="button" data-order-alone="again" disabled={p.checking} onClick={p.onCheck} style={Object.assign({}, AB_LINE, { opacity: p.checking ? 0.6 : 1 })}>{p.checking ? 'Checking…' : 'I did it: check again'}</button>}
+      {pt && pt.parts.length > 0 && <button type="button" data-order-alone="show" onClick={p.onShow} style={AB_LINE}>Show me in the order ↓</button>}
+      <button type="button" data-order-alone="all" onClick={p.onAll} style={AB_LINE}>{'See all orders' + (p.count ? ' (' + p.count + ')' : '')}</button>
+    </div>
+  </div>;
+}
+// The part of the order the alert is about: a gold frame with a word on it.
+function partOf(parts, name, style) {
+  return parts && parts.indexOf(name) >= 0 ? { 'data-alert-part': name, style: Object.assign({}, style, { outline: '4px solid ' + GOLD, outlineOffset: 2, borderRadius: 2, scrollMarginTop: 90 }) } : { style: style };
+}
+function PartWord(p) { return p.parts && p.parts.indexOf(p.name) >= 0 ? <div className="text-[11px] font-bold uppercase" style={{ background: GOLD, color: '#000000', padding: '3px 8px', letterSpacing: '.08em', justifySelf: 'start' }}>This is what the alert is about</div> : null; }
 
 function SettingsBox(p) {
   var set = p.set; var s1 = useState((set.alert_recipients || []).join('\n')); var list = s1[0]; var setList = s1[1];
@@ -629,16 +702,16 @@ function OrderReport(p) {
             <div style={{ position: 'relative', zIndex: 1, width: 32, height: 32, borderRadius: 99, display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 13, border: '3px solid ' + (done ? S.done[0] : cur ? S.prog[0] : LINE), background: done ? S.done[0] : '#ffffff', color: done ? '#ffffff' : cur ? S.prog[0] : SUB, boxShadow: cur ? '0 0 0 4px ' + S.prog[1] : 'none' }}>{done ? '✓' : i + 1}</div>
             <div className="text-[11px] font-semibold">{st[1]}</div></div>; })}
       </div></div>
-      <ShipmentFollowUp row={r} />
+      <ShipmentFollowUp row={r} parts={p.parts} />
       <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-        <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Deposit</span><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status]}</Pill>{bar(r.deposit.status === 'received' ? r.deposit.required || 1 : r.deposit.required ? Math.min(r.deposit.matched, r.deposit.required) : (r.deposit.status === 'not_required' ? 1 : 0), r.deposit.required || 1, DEP_KEY[r.deposit.status] || 'na')}<span className="text-[11px]">{r.deposit.words}</span></div>
-        <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Invoice</span><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state]}</Pill><span className="text-[11px]">{r.invoice.words}</span>{(r.invoice.items || []).map(function (i) { return <button key={i.id} type="button" onClick={function () { p.openInvoice(i.id); }} className="text-[11px] underline font-bold justify-self-start" style={{ color: '#0f5c8c', background: 'none', border: 0, padding: 0 }}>{'✏ Open invoice ' + i.number}</button>; })}{(j.report.invoice_flags || []).map(function (x) { return <span key={x} className="text-[11px]" style={{ color: S.wait[0] }}>{'⚠ ' + x}</span>; })}
+        <div className="rounded-lg p-3 grid gap-1.5" {...partOf(p.parts, 'deposit', { border: '1px solid ' + LINE })}><PartWord parts={p.parts} name="deposit" /><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Deposit</span><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status]}</Pill>{bar(r.deposit.status === 'received' ? r.deposit.required || 1 : r.deposit.required ? Math.min(r.deposit.matched, r.deposit.required) : (r.deposit.status === 'not_required' ? 1 : 0), r.deposit.required || 1, DEP_KEY[r.deposit.status] || 'na')}<span className="text-[11px]">{r.deposit.words}</span></div>
+        <div className="rounded-lg p-3 grid gap-1.5" {...partOf(p.parts, 'invoice', { border: '1px solid ' + LINE })}><PartWord parts={p.parts} name="invoice" /><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Invoice</span><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state]}</Pill><span className="text-[11px]">{r.invoice.words}</span>{(r.invoice.items || []).map(function (i) { return <button key={i.id} type="button" onClick={function () { p.openInvoice(i.id); }} className="text-[11px] underline font-bold justify-self-start" style={{ color: '#0f5c8c', background: 'none', border: 0, padding: 0 }}>{'✏ Open invoice ' + i.number}</button>; })}{(j.report.invoice_flags || []).map(function (x) { return <span key={x} className="text-[11px]" style={{ color: S.wait[0] }}>{'⚠ ' + x}</span>; })}
           <InvoiceReview review={r.invoice_review} canManage={p.canManage} busy={p.busy} onSave={function (choice, note) { return p.saveReview(r, 'main', j.source, choice, note); }} />
         </div>
         <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Shipping readiness</span><Pill k="prog">{r.groups.shipping.done + ' of ' + r.groups.shipping.total + ' applicable'}</Pill>{bar(r.groups.shipping.done, r.groups.shipping.total, 'prog')}<span className="text-[11px]" style={{ color: SUB }}>{r.groups.shipping.na + ' not applicable, not counted'}</span></div>
         <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Documents</span><Pill k="wait">{r.groups.documents.done + ' of ' + r.groups.documents.total + ' applicable'}</Pill>{bar(r.groups.documents.done, r.groups.documents.total, 'wait')}<span className="text-[11px]" style={{ color: SUB }}>{r.groups.documents.na + ' not applicable, not counted'}</span></div>
       </div>
-      <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1fr)' }}>
+      <div className="grid gap-4 grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">{/* AKC: one column on a phone, what comes next first */}
         <div className="rounded-lg overflow-hidden" style={{ border: '1px solid ' + LINE }}>
           {STAGES.filter(function (st) { return groups[st[0]]; }).map(function (st) { var g = groups[st[0]]; var ap = g.filter(function (it) { return it.applies; });
             return <div key={st[0]}><div className="flex justify-between px-3 py-1.5 text-[11px] font-bold" style={{ background: BG, borderTop: '1px solid ' + LINE }}><span>{st[1]}</span><span style={{ color: SUB }}>{ap.filter(function (it) { return it.status === 'done'; }).length + ' / ' + ap.length}</span></div>
@@ -646,9 +719,9 @@ function OrderReport(p) {
                 return <div key={it.key} title={it.status === 'untracked' ? 'This warehouse copy does not have this field yet' : undefined} className="flex justify-between gap-2 px-3 py-1.5 text-[12px]" style={{ borderTop: '1px solid ' + LINE }}><span>{it.label}{it.why && <span className="block text-[10px]" style={{ color: SUB }}>{it.why}</span>}</span>
                   <span className="flex items-center gap-1">{p.canManage && it.status === 'missing' && <button type="button" title="Mark this requirement not applicable for this order (needs a reason)" onClick={function () { setF({ na: it.key, na_label: it.label, reason: '' }); }} className="text-[10px] underline" style={{ color: SUB, background: 'none', border: 0 }}>N/A?</button>}<Pill k={key}>{STATUS_WORDS[it.status] || it.status}</Pill></span></div>; })}</div>; })}
         </div>
-        <div className="grid gap-3 content-start">
-          {r.next_move && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '2px solid ' + INK }} data-testid="order-next-move"><b className="text-[13px]">Where it is and where it goes next</b><NextMove m={r.next_move} link={r.links && r.links.nextrade} /></div>}
-          <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '2px solid ' + (missing.length ? S.blocked[0] : S.done[0]) }}><b className="text-[13px]" style={{ color: missing.length ? S.blocked[0] : S.done[0] }}>{missing.length ? 'Missing — ' + missing.length + ' item' + (missing.length === 1 ? '' : 's') : 'Nothing missing for the stages reached'}</b>
+        <div className="grid gap-3 content-start order-first md:order-none">
+          {r.next_move && <div className="rounded-lg p-3 grid gap-1 text-[12px]" {...partOf(p.parts, 'next', { border: '2px solid ' + INK })} data-testid="order-next-move"><PartWord parts={p.parts} name="next" /><b className="text-[13px]">Where it is and where it goes next</b><NextMove m={r.next_move} link={r.links && r.links.nextrade} /></div>}
+          <div className="rounded-lg p-3 grid gap-1.5" {...partOf(p.parts, 'missing', { border: '2px solid ' + (missing.length ? S.blocked[0] : S.done[0]) })}><PartWord parts={p.parts} name="missing" /><b className="text-[13px]" style={{ color: missing.length ? S.blocked[0] : S.done[0] }}>{missing.length ? 'Missing — ' + missing.length + ' item' + (missing.length === 1 ? '' : 's') : 'Nothing missing for the stages reached'}</b>
             <ol className="text-[12px] grid gap-1" style={{ margin: 0, paddingLeft: 18 }}>{missing.map(function (it) { return <li key={it.key}>{it.label}</li>; })}</ol></div>
           {r.next_action && <div className="rounded-lg p-3" style={{ background: INK, color: '#ffffff' }}><div className="text-[10px] uppercase opacity-75">Next action</div><b className="text-[13px]">{r.next_action}</b></div>}
           <div className="flex flex-wrap gap-2 text-[11px]">{j.closing_allowed === false && <span style={{ color: SUB }}>{'Closing from the Hub: off (' + (j.closing_blocked_why || '') + ')'}</span>}{r.links.nextrade && <a href={r.links.nextrade} target="_blank" rel="noreferrer" style={{ color: '#0f5c8c', border: '1px solid ' + LINE, borderRadius: 5, padding: '3px 9px' }}>Order in Nextrade ↗</a>}<a href={r.links.hub} style={{ color: '#0f5c8c', border: '1px solid ' + LINE, borderRadius: 5, padding: '3px 9px' }}>Link to this report</a></div>

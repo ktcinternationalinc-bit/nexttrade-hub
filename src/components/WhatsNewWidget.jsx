@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKC', date: '2026-12-25', label: 'Alerts: the box first, then only that order and how to finish it', items: [
+    'Tap an alert on your phone and its box opens first: what it is about and what to do. “Open it” then takes you there.',
+    'An order opened from an alert stands alone on the screen. On top you read the point of the alert, what is still missing now, and the steps to finish it, each with a button. The part it is about has a gold frame in the order below.',
+    'Finished it? Press “I did it: check again”. When nothing is missing any more, the Hub says that this is done. “See all orders” brings the full list back.',
+    'On a phone or a tablet the top bar now fits the screen, so every page shows in its full size.',
+    'اضغط على التنبيه من الموبايل: المربع بتاعه يفتح الأول ويقولك الموضوع إيه وتعمل إيه، وبعدين “افتحها” توديك للأوردر لوحده، وفوق تلاقي إيه الناقص وإزاي تخلصه خطوة بخطوة.',
+    { superAdminOnly: true, text: 'New: lib/alert-point.js (which question an alert asks), lib/order-point.js (the answer now, from the order report). Route order-monitor, action “order”, sends alert_facts, read by the same rules as the alerts. After “Open it” the other alert boxes wait 30 minutes. No SQL.' },
+  ] },
   { version: 'v55.83-AKB', date: '2026-12-25', label: 'Shipping costs: which bill still needs its release number or its file', items: [
     'Shipping costs to check: if a bill has no release number or no file, the line says so. A closed order becomes final when its bills are checked and their files are attached.',
     'Bills: when one bill covers the shipping and the trucking of an order, it is compared with both together. It no longer asks who paid an extra that is not there.',

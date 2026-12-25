@@ -29,7 +29,7 @@ var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: '
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
 var box = { call: null, ready: null, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0,
-  boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, typeIn: null, sideUp: 0, typedAt: 0, liveAt: 0 }; // v55.83-AJF: the message boxes; showing = the conversation on the screen now, typeIn = the one opened from a box: its text box gets the keyboard; sideUp = the newest message the side was opened for; typedAt, liveAt = the last key anywhere, the last thing done in a conversation
+  boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, front: null, typeIn: null, sideUp: 0, typedAt: 0, liveAt: 0 }; // front (v55.83-AKC): the conversation whose alert was tapped // v55.83-AJF: the message boxes; showing = the conversation on the screen now, typeIn = the one opened from a box: its text box gets the keyboard; sideUp = the newest message the side was opened for; typedAt, liveAt = the last key anywhere, the last thing done in a conversation
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 // Read my conversations. force = read now; otherwise an answer younger than four seconds is used again. Never throws.
 export function loadMyChats(force) {
@@ -63,6 +63,26 @@ export function openChatHere(id) {
   if (!isChatId(v)) { return; }
   box.panel = true; box.want = v; box.wantN++; tell();
 }
+// v55.83-AKC — a phone alert about a message was tapped (Max 25 Dec 2026: "I should first be able to see the box alert ... and then I should
+// go on to see it"): the box with that message comes in front of all others, also when it was put off. Answers false when there is no such
+// box (the message was read or answered already, or that conversation is on the screen): then the conversation itself is opened, as before.
+export function showMessageBox(id) {
+  var v = String(id || '').toLowerCase(); var until = Date.now() + 6000;
+  if (!isChatId(v)) { return Promise.resolve(false); }
+  var pause = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
+  var ready = function () { return box.call || Date.now() >= until ? Promise.resolve() : pause(200).then(ready); }; // the page may still be starting
+  return ready().then(function () { return Promise.race([loadMyChats(true), pause(Math.max(0, until - Date.now()))]); }).then(function () {
+    var mine = box.boxes.filter(function (b) { return b && b.chat === v && box.done[b.id] !== true; });
+    if (!mine.length || box.showing === v) { return false; }
+    mine.forEach(function (b) { delete box.later[b.id]; }); delete box.held[v]; box.off = null; box.front = v; tell();
+    return true;
+  }).catch(function () { return false; });
+}
+// is the box of the message that was tapped still waiting for an answer? Then no other alert lies over it (PhoneAlertsPopup)
+export function tappedMessageWaits() {
+  if (!box.front || !box.ready) { return false; }
+  return boxesToShow(box.boxes, { nowMs: Date.now(), later: box.later, done: box.done, held: box.held, off: box.off, showing: box.showing }).some(function (b) { return b.chat === box.front; });
+}
 export function closeChatsPanel() { box.panel = false; box.want = null; tell(); }
 // Reply to a team message from its pop-up: the Hub starts (or finds) the conversation with its sender. Answers { ok, error, id }.
 export function replyToTeamMessage(messageId, text, key) {
@@ -74,7 +94,7 @@ export function replyToTeamMessage(messageId, text, key) {
   }).catch(function () { return { ok: false, error: 'Your reply could not be sent. Check the internet connection and try again.' }; });
 }
 // for the tests, and when the person signs out: start again with nothing known
-export function forgetChats() { box.call = null; box.ready = null; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
+export function forgetChats() { box.call = null; box.ready = null; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
 // v55.83-AJF — a phone alert took the person straight to a record: no message box over it. They come back in 30 minutes, as every other box does.
 // (The Hub has just opened and the messages are not here yet: the ones of its first answer count, see loadMyChats.)
 export function putMessageBoxesOff() { box.off = { upTo: box.list === null ? null : topBox(box.boxes), until: Date.now() + CHAT_BOX_LATER_MS }; tell(); }
@@ -305,7 +325,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   var due = s.ready ? boxesToShow(box.boxes, facts) : [];
   var wait = !up.current && due.length ? CHAT_BOX_TYPING_MS - (now - box.typedAt) : 0;
   if (wait > 0) { due = []; }
-  var front = due.filter(function (b) { return b.id === frontId; })[0] || due[0] || null;
+  var front = (box.front && due.filter(function (b) { return b.chat === box.front; })[0]) || due.filter(function (b) { return b.id === frontId; })[0] || due[0] || null;
   var id = front ? front.id : null;
   up.current = !!front;
   var next = nextBoxAt(box.boxes, facts);
@@ -359,7 +379,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   return (
     <div ref={host} data-hub-chats="boxes-host">
       <MessageBoxesView front={front} behind={others} waiting={waiting} nameOf={nameOf} fmtWhen={fmtWhen} armed={armed} busy={busy} error={error}
-        onOpen={open} onAck={ack} onLater={later} onFront={function (v) { if (!busy) { setFrontId(v); setTick(function (k) { return k + 1; }); } }} />
+        onOpen={open} onAck={ack} onLater={later} onFront={function (v) { if (!busy) { box.front = null; setFrontId(v); setTick(function (k) { return k + 1; }); } }} />
     </div>
   );
 }

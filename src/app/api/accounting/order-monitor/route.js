@@ -29,7 +29,7 @@ import { observeShippingDeadlines } from '../../../../lib/work-shipping-deadline
 import { referenceBadges } from '../../../../lib/america-reference-25';
 import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
 import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-delivery-24';
-import { observeOrderFacts } from '../../../../lib/work-order-facts';
+import { alertFacts, observeOrderFacts } from '../../../../lib/work-order-facts';
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { orderPulse } from '../../../../lib/category-hub-server';
@@ -168,6 +168,7 @@ async function loadAll(db, opts) {
     // Max 11 Dec (order-stages notes 6 + 7) — what is still open, stage by stage, for the Work Feed's urgent order items: the warehouse's own
     // list (o.open_items) when this copy sends it, else the Hub's mirror; Canada domestic applied. Never blocks the list.
     try { ev.open_by_stage = openByStage(o, { rows: rows, items: ev.items, untracked: untracked, obsolete: isObs, stage_fields: stageFields }); } catch (eOI) { ev.open_by_stage = null; } // Max 10 Dec — where it is, where it goes next, what that needs (never blocks the list: the row falls back to Outstanding)
+    try { ev.alert_facts = alertFacts(ev, rows); } catch (eAF) { ev.alert_facts = null; } // v55.83-AKC — what an alert about this order asks
     ev.bills = rk ? (billsByRel[rk] || []) : []; ev.overrides = ovs; ev.deposit_links = links[o.id] || [];
     ev.invoice_release_linked = releasesOf(o.release_number).some(function (key) {
       return (invByRel[key] || []).some(activeInvoice);
@@ -565,7 +566,7 @@ export async function POST(req) {
       }
       var closeO = closingAllowed(one.cfg);
       var canReadBills = isSuper || (await assertPermission(db, userId, 'bills.view', req))?.ok === true || (await assertPermission(db, userId, 'bills.manage', req))?.ok === true;
-      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: canReadBills ? ev.bills : null, overrides: ev.overrides, deposit_links: ev.deposit_links }), extra: extra, source: one.cfg.source, as_of: asOf, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, closing_allowed: closeO.ok, closing_blocked_why: closeO.ok ? null : closeO.why, report: Object.assign(rowOf(ev, orderState[1], orderState[0].map), { items: ev.items, invoices: ev.invoice.all, invoice_flags: ev.invoice.flags, deposit: ev.deposit, deadline: ev.deadline, closure: ev.closure, groups: ev.groups, bills: canReadBills ? ev.bills : null, overrides: ev.overrides, deposit_links: ev.deposit_links, alert_facts: ev.alert_facts || null }), extra: extra, source: one.cfg.source, as_of: asOf, can_manage: canManage, api_build_marker: API_BUILD_MARKER });
     }
     if (!canManage && ['set_deposit_status', 'link_deposit', 'unlink_deposit', 'override', 'end_override', 'close_order', 'run_now', 'deposit_candidates', 'archive_row', 'unarchive_row', 'set_invoice_review'].indexOf(action) >= 0) { return bad('This needs the "Orders: Manage" permission — Settings → Module Access.', 403); }
     var cfgM = feedConfig(); if (cfgM.error) { return bad(cfgM.error, 503); }

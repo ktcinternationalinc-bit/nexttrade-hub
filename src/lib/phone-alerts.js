@@ -386,11 +386,12 @@ export function makeTapTaker(io) {
         var url = tapLink(entry, now);
         var forget = entry ? Promise.resolve().then(function () { return io.clear(); }).catch(function () { return null; }) : Promise.resolve(null);
         return forget.then(function () {
-          if (!url && typeof fromMessage === 'string') { url = tapLink({ url: fromMessage, at: now }, now); }
+          var tapped = !!url && entry.tap === true; // v55.83-AKC: written by the alerts program, so it was a tap; the page's own note can also come from an email link
+          if (!url && typeof fromMessage === 'string') { url = tapLink({ url: fromMessage, at: now }, now); tapped = !!url; }
           if (!url) { return ''; }
           if (last.url === url && now - last.at < TAP_TWICE_MS) { return ''; }
           last = { url: url, at: now };
-          io.open(url);
+          io.open(url, tapped);
           return url;
         });
       });

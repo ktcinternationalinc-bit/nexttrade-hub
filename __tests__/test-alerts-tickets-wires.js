@@ -396,10 +396,10 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('the note holds a time and nothing else, in this browser window only', box.indexOf("try { window.sessionStorage.setItem(LOGIN_NOTE, String(Date.now())); }") > 0 && box.indexOf('localStorage.setItem(LOGIN_NOTE') < 0);
   check('Sign out, or a sign-in that was lost, clears the note: the next sign-in reminds again', /export function stopAlertsHere\(call\) \{\n  var work;\n  forgetLoginNote\(\);/.test(box) && box.indexOf('if (wasSignedIn) { wasSignedIn = false; forgetLoginNote(); }') > 0 && box.indexOf('    wasSignedIn = true;\n') > 0);
   check('a page that only just loaded does not clear it (so a refresh does not repeat the reminder)', box.indexOf('var wasSignedIn = false;') > 0 && (box.match(/forgetLoginNote\(\);/g) || []).length === 2);
-  check('nothing of the last person stays: signing out empties the "again" list too', box.indexOf('alertsBox.later = {}; alertsBox.again = {}; tellAlerts(); }') > 0);
+  check('nothing of the last person stays: signing out empties the "again" list too', /export function forgetMyAlerts\(\) \{[^\n]*alertsBox\.later = \{\}; alertsBox\.again = \{\};[^\n]*alertsBox\.front = null;[^\n]*alertsBox\.why = null;[^\n]*tellAlerts\(\); \}/.test(box));
   check('Open it on a reminder: the box goes and no second "opened" line is written; a new alert is still marked opened', box.indexOf('if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }') > 0);
-  check('the box says it was opened before and what it still waits for', box.indexOf('{a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again"') > 0);
-  check('a phone that goes to one alert by itself puts the reminders off too (no box over that record)', box.indexOf('alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o2)') > 0);
+  check('the box says it was opened before and what it still waits for', box.indexOf('{!seen && a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again"') > 0);
+  check('Open it puts the reminders off too (no box over that record)', box.indexOf('alertsToPop(alertsBox.list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o)') > 0);
   check('What\'s New tells the team', news.indexOf('When you sign in: everything that still waits for you pops up') > 0 && news.indexOf('A page refresh does not repeat it.') > 0);
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed');

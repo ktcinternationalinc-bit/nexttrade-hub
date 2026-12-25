@@ -17,6 +17,12 @@ export var NEXTRADE_SECTIONS = {
 };
 export var NOT_SENT_WORDS = 'not sent to the Hub — check in Nextrade';
 
+// The order queue page of one order in Nextrade (…/admin/orders/pending-order-queue/<id>, there since the 14 Nov baseline). v55.83-AKC
+export function queueLink(orderLink) {
+  var m = String(orderLink || '').match(/^(https:\/\/[^\s#]+\/admin\/orders)\/edit-order\/(\d+)$/);
+  return m ? m[1] + '/pending-order-queue/' + m[2] : null;
+}
+
 export function sectionLabel(section) { return (NEXTRADE_SECTIONS[section] || {}).label || String(section || ''); }
 
 // The link to one section of an order's Nextrade page. orderLink = …/admin/orders/edit-order/<id>; null when the warehouse address is
