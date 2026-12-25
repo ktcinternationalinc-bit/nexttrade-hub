@@ -5931,7 +5931,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKI — newest build (invoices: a Canadian order without an America number uses its order number; on AKH). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKJ — newest build (Messages: search, a subject for every conversation, agreements, files and photos; on AKI). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKI — (invoices: a Canadian order without an America number uses its order number; on AKH). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKH — (the phone app on Home: a line on top of the work feed, and a link under Also here; on AKG). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKG — (the Hub on your phone: hub.ktcus.com/phone, and a message with the code for everybody whose phone is not connected; on AKE). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKE — (Bills: a click on a bill opens that exact bill, from every screen; on AKD) */}

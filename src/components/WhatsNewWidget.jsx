@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKJ', date: '2026-12-26', label: 'Messages: search, a subject for every conversation, and agreements', items: [
+    'Messages has a search box. Type a word, a number or a name, or pick a person or a date. Small spelling mistakes are found too. Press a result and it opens where it was written.',
+    'Every conversation has a subject, and the list shows it first. A new conversation needs one. An older one says “No subject”: press “+ Add subject”.',
+    'The same people can now have more than one open conversation, one for each subject.',
+    'Agreements: open a conversation and press “+ Agreement”, or press it on a message to start with those words. Write the exact words and tick who must agree. Each of them gets a box and answers: “I agree” or “I do not agree”.',
+    'After you send an agreement, the words are locked. An answer cannot be changed. To change something, write a new version. The older one counts until everybody agrees to the new one.',
+    'The new tab “Agreements” shows every agreement you are named in, what waits for you and what waits for others. Press one to read it, print it or save it as a PDF.',
+    'الرسائل: بقى فيها بحث بالكلمة أو الرقم أو الاسم. كل محادثة ليها موضوع بيبان الأول في القائمة. و“+ Agreement” بيكتب اتفاق بنصه، وكل واحد يدوس أوافق أو لا أوافق. النص والرد ما بيتغيروش بعد كده.',
+    { superAdminOnly: true, text: 'Needs one database script: sql/v55-83-AKF-message-search-subject-agreements.sql. Until it is run, Messages works exactly as before. The search looks only in what the person can already open. An agreement can be opened only by the people named in it. Agreements and answers are add-only, kept so by the database itself. Phone alerts still carry no typed words, no subject either. Nothing older is changed.' },
+  ] },
   { version: 'v55.83-AKI', date: '2026-12-26', label: 'Invoices for Canadian orders', items: [
     'New invoice: type the Release #. If the order is marked “Canada domestic” in the Warehouse and has no America number, the Hub fills in the order number as the Invoice # by itself. Example: order 1001-9001 gets invoice 1001-9001.',
     'If the order has an America number, nothing changes: the invoice keeps the America number.',
