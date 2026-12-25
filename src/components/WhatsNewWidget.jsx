@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJS', date: '2026-12-25', label: 'Orders: the boxes on top open their orders, columns sort, and bills open from the order', items: [
+    'Accounting → Orders: click a box on top, for example “Shipped — missing invoice”, and the list shows exactly the orders it counts. The number on the box and the list use the same rule.',
+    'Click a column title to sort the list by it. Click again to turn the order around.',
+    'In an opened order, each bill on the release is a link that opens the bill. It shows the payments recorded in the Hub. A person who may not see bills no longer sees the bills in the order.',
+    'An order that closes by itself overnight now updates an open Orders screen without a reload.',
+    'A load number typed with the word before it, like “LOAD 9900112”, is now found in the warehouse. Before, the bill showed “Bond not confirmed” and the load stayed on the Work Feed as having no trucking bill.',
+    'شاشة الأوردرات: دوس على أي مربع فوق يفتحلك الأوردرات اللي بيعدها بالظبط، ودوس على اسم العمود عشان ترتب. وجوه الأوردر كل فاتورة بقت لينك بيفتحها. ورقم اللود المكتوب قبله كلمة LOAD بقى بيتعرف عليه.',
+    { superAdminOnly: true, text: 'OrderMonitorTab: cards[] holds one predicate per box, used for the count and for the list. order-monitor report returns bills only with bills.view or bills.manage; one audit line order_closed_automatically per overnight close (not on a repeat), listed in ORDER_CHANGE_ACTIONS. weight-check normRef drops LOAD / LOAD NO before a number of 6 or more characters that is not a sale release (1002-…). No SQL. Tests: test-orders-refresh-by-itself.js, test-load-word-reference.js.' },
+  ] },
   { version: 'v55.83-AJR', date: '2026-12-24', label: 'Projected balance: the bank money is counted once, and cards are no longer added as cash', items: [
     'Books Home, “Projected balance”: the bank money it starts from was too high. It added the saved balance of every account, whatever kind of account it was. So the amount owed on the credit cards was added as if it were cash, the investment accounts were added as bank money, the cash side of a brokerage account was counted twice, and an account that had been removed from the company in Bank accounts was still added. No money was missing or moved at any bank: only this one line was wrong.',
     'Now it starts from the bank accounts, less what is owed on the cards. Investment accounts are shown beside it and are not counted. An additional card on the same card account is not subtracted a second time. An account removed from the company in Bank accounts is shown apart and not counted. One real account is counted once, even when its bank is linked more than once.',
