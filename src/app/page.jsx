@@ -5913,7 +5913,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AJX — newest build (Orders: the reason typed beside a deposit N/A in the warehouse counts; Bank: Unmatch anyway says what was not saved; on AJW). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJY — newest build (closed orders say if they wait for the final bill; the warehouse can ask the Hub whether that bill is there; on AJX). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AJX — (Orders: the reason typed beside a deposit N/A in the warehouse counts; Bank: Unmatch anyway says what was not saved) */}
               {/* v55.83-AJW — (weekly and monthly attendance reports) */}
               {/* v55.83-AJV — (an additional card's charge that also comes in with the main card counts once, after every bank pull) */}
               {/* v55.83-AJU — (Work Feed: owner and backup save at once; invoices already paid no longer show as owed) */}

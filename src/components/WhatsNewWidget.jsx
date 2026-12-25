@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJY', date: '2026-12-25', label: 'Closed orders: waiting for the final bill, or final', items: [
+    'An order can be closed in the warehouse before the trucker or the forwarder has sent the bill. The Hub is now ready to show both steps: “Closed – waiting for final bill” and “Closed – final”. The words appear as soon as the warehouse sends them. Older closed orders stay as they were.',
+    'The final step needs the real bill: validated in the Hub, not disputed, with its document, for this one order and from the vendor named on the order. A typed amount is not a bill.',
+    'Orders: the closing list no longer asks for the freight and trucker bill boxes. It asks for the customer’s final payment. Vendor bills can come after the warehouse has closed the order.',
+    'A payment in the Hub is not proof of the wire. To confirm it, match each bill to its share of the wire and to the bank line.',
+    'ممكن الأوردر يتقفل في المخزن قبل ما فاتورة النقل أو الشحن توصل. الـ Hub بقى جاهز يوضح الخطوتين: مقفول ومستني الفاتورة النهائية، أو مقفول نهائي. الخطوة النهائية محتاجة الفاتورة الحقيقية: معتمدة ومعاها المستند.',
+    { superAdminOnly: true, text: 'Codex 2e3d369f. api/hub-feed/release-costs: view=close-index (no amounts, no documents, no bank data in the answer), official and vendor_matches on each bill, wire_status and wire_verified_total. lib/order-next-move.js reads close_stage; when Nextrade sends none the old words stay. No SQL.' },
+  ] },
   { version: 'v55.83-AJX', date: '2026-12-25', label: 'Deposit not needed: the reason typed in the warehouse counts, and a safer Unmatch', items: [
     'Orders: when the warehouse marks a deposit as N/A and types the reason beside it, the Hub takes that reason. Nobody has to type it a second time. As soon as the warehouse sends the reason, the order leaves the “deposit missing” list by itself.',
     'If somebody in the Hub marked the deposit as required again, that still wins.',
