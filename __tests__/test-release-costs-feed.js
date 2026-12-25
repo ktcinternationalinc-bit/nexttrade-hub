@@ -39,7 +39,12 @@ function q(table) {
   }
   return api;
 }
-stub('@supabase/supabase-js', { createClient: function () { return { from: q, rpc: function (n) { return Promise.resolve({ data: n === 'hub_vendor_credits_installed', error: null }); } }; } });
+stub('@supabase/supabase-js', { createClient: function () { return { from: q,
+  storage: { from: function (bucket) { return { info: async function (file) {
+    if (DB.errors.storage) { return { error: { status: DB.errors.storage } }; }
+    return bucket === 'bills-private' && file === 'pv/1234567890-proof.pdf' ? { data: { size: 789 } } : { error: { status: 404 } };
+  } }; } },
+  rpc: function (n) { return Promise.resolve({ data: n === 'hub_vendor_credits_installed', error: null }); } }; } });
 
 var R = require(path.join(root, 'src/app/api/hub-feed/release-costs/route.js'));
 var logs = []; var realLog = console.log, realWarn = console.warn, realErr = console.error;
@@ -47,6 +52,8 @@ async function call(release, opts) {
   opts = opts || {};
   var h = {}; if (opts.token !== null) { h['X-Release-Costs-Token'] = opts.token === undefined ? TOKEN : opts.token; } if (opts.source !== null) { h['X-Release-Source'] = opts.source === undefined ? 'nextrade-live' : opts.source; }
   var u = 'https://hub.example.test/api/hub-feed/release-costs' + (release === null ? '' : '?release=' + encodeURIComponent(release)) + (opts.order ? '&order_id=' + opts.order : '');
+  if (opts.index) { u += '?view=close-index'; }
+  if (opts.index || opts.scope) { h['X-Close-Orders'] = Buffer.from(JSON.stringify(opts.scope || [[REL,'','Sample']])).toString('base64'); }
   console.log = function (s) { logs.push(String(s)); }; console.warn = function (s) { logs.push(String(s)); }; console.error = function (s) { logs.push(String(s)); };
   try { var r = await R.GET(new Request(u, { headers: h })); var text = await r.text(); var j = null; try { j = JSON.parse(text); } catch (e) {} return { status: r.status, text: text, j: j, cache: r.headers.get('cache-control') }; }
   finally { console.log = realLog; console.warn = realWarn; console.error = realErr; }
@@ -120,7 +127,8 @@ var REL = '1002-9148';
   check('08: one paid freight bill, exactly in the agreed shape (money as strings with 2 decimals, New York dates, the bank, the check number)', JSON.stringify(ff) === JSON.stringify({
     bill_id: 'b-ff1', vendor_name: 'Example Forwarding', bill_number: 'FF-100', bill_date: '2026-05-20', currency: 'USD', total: '1000.00', invoiced_total: '1200.00', amount_for_release: '1000.00', other_releases: [],
     validated: true, status: 'paid', paid_total: '1000.00', open_total: '0.00', hub_link: 'https://hub.example.test/?bill=b-ff1', credited_total: '0.00', credits: [],
-    payments: [{ payment_id: 'p1', paid_on: '2026-05-25', amount: '1000.00', bank: 'PNC', reference: '5521' }] }), ff);
+    payments: [{ payment_id: 'p1', paid_on: '2026-05-25', amount: '1000.00', bank: 'PNC', reference: '5521' }],
+    wire_status: 'missing_file', wire_verified_total: '0.00', official: false }), ff);
   check('09: total = what is owed after the vendor-agreed reduction; invoiced_total = what the vendor invoiced', ff && ff.total === '1000.00' && ff.invoiced_total === '1200.00' && find('trucking', 'b-tr1').invoiced_total === '450.00');
   var t1 = find('trucking', 'b-tr1');
   check('10: a part-paid trucking bill: part_paid, paid 200.00, open 250.00; its void payment is left out (never counted, never listed); Chase named',
@@ -147,7 +155,7 @@ var REL = '1002-9148';
   check('16e: bill 100, paid 80, credit 20 = paid; paid 80.00, credited 20.00, open 0.00; a void credit and a refund are not listed (same rule as the total)',
     hr && hr.status === 'paid' && hr.paid_total === '80.00' && hr.credited_total === '20.00' && hr.open_total === '0.00' && hr.credits.length === 1 && hr.credits[0].credit_id === 'hc', hr);
   check('17: no other bill data: each bill has exactly the agreed fields (no notes, attachments, categories, bank text)',
-    ['freight', 'trucking', 'unsorted'].every(function (k) { return j[k].every(function (x) { return Object.keys(x).join() === 'bill_id,vendor_name,bill_number,bill_date,currency,total,invoiced_total,amount_for_release,other_releases,validated,status,paid_total,open_total,hub_link,credited_total,credits,payments'; }); })
+    ['freight', 'trucking', 'unsorted'].every(function (k) { return j[k].every(function (x) { return Object.keys(x).join() === 'bill_id,vendor_name,bill_number,bill_date,currency,total,invoiced_total,amount_for_release,other_releases,validated,status,paid_total,open_total,hub_link,credited_total,credits,payments,wire_status,wire_verified_total,official'; }); })
     && !/SECRET TEXT|acc-pnc|acc-private/.test(a.text));
   check('18: payments and bank lines are read only for the bills on this release (the other release’s payment is not in the answer)', !/"p9"/.test(a.text));
   check('19: nothing is written anywhere', DB.writes.length === 0);
@@ -169,6 +177,150 @@ var REL = '1002-9148';
   var f4 = await call(REL);
   delete DB.errors.vendor_bills;
   check('23: the bills cannot be read → 500 with a plain error (no database message leaked)', f4.status === 500 && !/timeout/.test(f4.text));
+
+  // A single bank wire can cover several invoices. Only the allocation for
+  // this actual bill counts, even when a memo names the same invoice.
+  freshDb();
+  var vendorBill = bill({ id: 'bill-x', bill_number: 'TR-30', bill_type: 'trucking', total_amount: 1500, release_number: REL, attachment_path: 'pv/1234567890-proof.pdf' });
+  var entry = { id: 'p-x', bill_id: vendorBill.id, method: 'wire', amount: 1500, paid_date: '2026-05-22', bank_transaction_id: 'bank-x', voided: false };
+  var txn = { id: 'bank-x', date: '2026-05-22', wave_business_id: US, direction: 'out', pending: false, amount_abs: 6015, name: 'TR-30', iso_currency: 'USD' };
+  var pkg = { id: 'pkg-x', payee_kind: 'vendor', status: 'attached', bank_transaction_id: txn.id, approved_total: 6000, bank_fee: 15 };
+  var alloc = { id: 'alloc-x', bill_id: vendorBill.id, package_id: pkg.id, is_open: false, amount: 1500, payment_id: entry.id };
+  DB.vendor_bills = [vendorBill];
+  DB.vendor_bill_payments = [entry];
+  DB.bank_transactions = [txn];
+  DB.wire_packages = [pkg];
+  var other = { id: 'alloc-z', bill_id: 'bill-z', package_id: pkg.id, is_open: false, amount: 4500, payment_id: 'p-z' };
+  DB.wire_package_lines = [alloc, other];
+  async function expectWire(label, status, sum) {
+    var got = await call(REL);
+    var b = got.j && got.j.trucking && got.j.trucking[0];
+    check(label, got.status === 200 && b && b.wire_status === status && b.wire_verified_total === (sum || '0.00') &&
+      !/pkg-x|bank-x|alloc-x|proof\.pdf|attachment_path|approved_total/.test(got.text), b);
+  }
+  await expectWire('A settled multi-bill wire credits only its exact allocation, excluding fees', 'verified', '1500.00');
+  txn.wave_business_id = 'RTM_BOOKS';
+  await expectWire('Direct vendor wire paid from RTM books', 'verified', '1500.00');
+  txn.iso_currency = 'EGP';
+  await expectWire('An RTM wire cannot cross currencies', 'unmatched');
+  txn.iso_currency = 'USD';
+  txn.wave_business_id = US;
+  txn.third_party_payer = 'RTM Capital';
+  await expectWire('KTC funding cannot prove a vendor payment', 'unmatched');
+  txn.third_party_payer = null;
+  pkg.fee_amount = 10; pkg.approved_total = 6010; txn.amount_abs = 6025;
+  await expectWire('Service fee in approval and separate bank fee both excluded from cash', 'verified', '1500.00');
+  pkg.fee_amount = 0; pkg.approved_total = 6000; txn.amount_abs = 6015;
+  other.amount = 4499.99;
+  await expectWire('A one cent gap elsewhere in the wire needs reconciliation', 'unmatched');
+  other.amount = 4500;
+  for (var tuple of [
+    [vendorBill, 'attachment_path', '', 'missing_file'], [vendorBill, 'attachment_path', 'pv/lost.pdf', 'missing_file'],
+    [vendorBill, 'validation_status', 'pending', 'unvalidated'], [vendorBill, 'disputed', true, 'unvalidated'],
+    [entry, 'voided', true], [entry, 'amount', 1499.99], [entry, 'method', 'manual'], [entry, 'method', 'historical'],
+    [entry, 'bank_transaction_id', 'wrong-bank'], [txn, 'pending', true], [txn, 'direction', 'in'],
+    [entry, 'paid_date', null], [txn, 'posted_date', '2999-01-01'], [txn, 'date', null],
+    [txn, 'review_status', 'duplicate'], [txn, 'wave_business_id', 'other'], [txn, 'amount_abs', 6000],
+    [pkg, 'status', 'sent'], [pkg, 'status', 'reversed'], [pkg, 'bank_transaction_id', null],
+    [alloc, 'is_open', true], [alloc, 'payment_id', 'other-payment'], [alloc, 'amount', 1499.99],
+    [alloc, 'bill_id', 'other-bill', 'no_wire'], [DB.errors, 'storage', 503, 'unavailable'],
+    [DB.errors, 'wire_packages', 'outage', 'unavailable']
+  ]) {
+    var prev = tuple[0][tuple[1]];
+    tuple[0][tuple[1]] = tuple[2];
+    await expectWire('Not verified when ' + tuple[1] + ' = ' + tuple[2], tuple[3] || 'unmatched');
+    tuple[0][tuple[1]] = prev;
+  }
+  DB.wire_package_lines = [];
+  await expectWire('A bank reference without a wire allocation cannot verify', 'no_wire');
+  DB.vendor_bill_payments = [];
+  DB.vendor_credit_applications = [{id:'c-1',credit_id:'credit-1',kind:'bill',bill_id:vendorBill.id,amount:1500,voided:false}];
+  await expectWire('Full credit settles with zero vendor cash', 'credited');
+  DB.vendor_credit_applications[0].amount = 1499.99;
+  await expectWire('Partial credit is still waiting for a payment', 'no_wire');
+  DB.vendor_credit_applications = [];
+  DB.vendor_bill_payments = [entry];
+  vendorBill.vendor_name = 'Sample Trucking';
+  check('Validated original can finalize before payment', (await call(REL)).j.trucking[0].official === true);
+  check('Index needs the machine secret', (await call(null, { index: true, token: null })).status === 401);
+  var ci = await call(null, { index: true });
+  var sameVendor = require(path.join(root,'src/lib/release-vendor.js')).sameVendor;
+  check('Punctuated vendor abbreviations match full vendor names', sameVendor('A.M.B.', 'AMB Logistic LLC') && sameVendor('amb','AMB Logistic'));
+  check('Generic names alone or different vendors never match', !sameVendor('Logistics','Sample Logistics') && !sameVendor('ONTREK','AMB Logistic'));
+  check('Index compares the current shipping vendor', ci.j.rows[0].vendor_matches === true);
+  check('No unrelated releases leave the index', !(await call(null, {index:true, scope:[['OTHER-1','','Sample']]})).j.rows.length);
+  var spaced = ' ' + REL.toLowerCase() + ' ';
+  var normalized = await call(null, {index:true, scope:[[spaced,'','Sample']]});
+  check('Whitespace and case refer to the same scoped release', normalized.status === 200 && normalized.j.rows.length === 1 && normalized.j.rows[0].release === REL);
+  check('Duplicate normalized releases require a review', (await call(null, {index:true, scope:[[REL,'','Sample'],[spaced,'','Other']]})).status === 400);
+  check('Oversized vendor names stay unconfirmed', (await call(null, {index:true, scope:[[REL,'','x'.repeat(256)]]})).status === 400);
+  check('Single order uses the same vendor rule', (await call(REL,{scope:[[REL,'','Different']]})).j.trucking[0].vendor_matches === false);
+  check('Only document state and matching fields leave the index', ci.j.rows.length === 1 &&
+    ci.j.rows[0].release === REL && ci.j.rows[0].document === 'present' && ci.j.rows[0].role === 'trucking' &&
+    !/pkg-x|proof.pdf|bill-x|TR-30|amount|payment|bank|1500/.test(JSON.stringify(ci.j.rows)), ci.j);
+  DB.vendor_bills.push(Object.assign({}, vendorBill, { id: 'duplicate', validation_status: 'pending' }));
+  check('Multiple possible bills need review', !(await call(REL)).j.trucking[0].official && !(await call(null, { index: true })).j.rows.length);
+  DB.vendor_bills.pop();
+  DB.vendor_bills = [Object.assign({}, vendorBill, {deleted_at:'2026-12-02T09:30:00Z'})];
+  check('A removed bill cannot be used for closing even if still marked active', !(await call(null, {index:true})).j.rows.length && !(await call(REL)).j.trucking.length);
+  for (var override of [{disputed:true},{currency:'CAD'},{validation_status:'pending'},{attachment_path:''},{vendor_name:''},{total_amount:0},{release_number:REL+', 1002-9944'}]) {
+    DB.vendor_bills = [Object.assign({}, vendorBill, override)];
+    check('No automatic promotion for ' + JSON.stringify(override), !(await call(null, { index:true })).j.rows.length);
+  }
+  DB.vendor_bills = [vendorBill];
+  DB.errors.storage = 503;
+  check('Storage outage keeps bill unconfirmed', (await call(null, {index:true})).j.rows[0].document === 'unavailable' && !(await call(REL)).j.trucking[0].official);
+  DB.errors.storage = null;
+  DB.wire_package_lines = [alloc, other];
+  other.amount = 4550;
+  entry.amount = alloc.amount = 1450;
+  await expectWire('A partial wire does not verify the whole bill', 'partial', '1450.00');
+  DB.bank_transactions.push(Object.assign({}, txn, { id: 'bank-y', amount_abs: 50 }));
+  DB.wire_packages.push(Object.assign({}, pkg, { id: 'pkg-y', bank_transaction_id: 'bank-y', approved_total: 50, bank_fee: 0 }));
+  DB.vendor_bill_payments.push(Object.assign({}, entry, { id: 'p-y', bank_transaction_id: 'bank-y', amount: 50 }));
+  DB.wire_package_lines.push(Object.assign({}, alloc, { id: 'alloc-y', payment_id: 'p-y', package_id: 'pkg-y', amount: 50 }));
+  await expectWire('Two independent matched wires verify one invoice', 'verified', '1500.00');
+  DB.wire_package_lines.pop();
+  await expectWire('A second ledger payment without proof cannot fill the gap', 'partial', '1450.00');
+  DB.vendor_bill_payments.pop();
+  DB.vendor_credit_applications = [{ id: 'adjustment', credit_id: 'credit', kind: 'bill', bill_id: vendorBill.id, amount: 50, voided: false }];
+  await expectWire('A posted vendor credit covers the rest without inflating verified cash', 'verified', '1450.00');
+  var loadWires = require(path.join(root, 'src/lib/release-wire-server.js')).loadVerifiedWires;
+  var testDb = require('@supabase/supabase-js').createClient();
+  var feedStatus = (await loadWires(testDb, [vendorBill])).get(vendorBill.id);
+  check('Manager feed uses identical wire proof and separates credit', feedStatus.status === 'verified' &&
+    feedStatus.verified === '1450.00' && Number(feedStatus.credited) === 50 && feedStatus.document === 'present', feedStatus);
+  DB.errors.wire_packages = 'outage';
+  check('A wire outage leaves the document check intact', (await loadWires(testDb, [vendorBill])).get(vendorBill.id).status === 'unavailable');
+  DB.errors.wire_packages = null;
+  pkg.payee_kind = 'service_provider';
+  entry.method = 'rtm';
+  await expectWire('An intermediary transfer needs onward payment proof', 'unmatched');
+  Object.assign(alloc, { rtm_confirmed_at: '2026-05-26T13:00:00Z', rtm_paid_date: '2026-05-25', rtm_file_id: 'evidence' });
+  await expectWire('Receipt on an intermediary transfer still needs RTM debit', 'unmatched');
+  txn.third_party_payer = 'RTM Capital';
+  var debit = Object.assign({}, txn, { id:'rtm-bank', third_party_payer:null, wave_business_id:'RTM_BOOKS', date:'2026-05-25' });
+  DB.bank_transactions.push(debit);
+  var rec = { id:'rec-one', bank_transaction_id:debit.id, reversed_at:null, bank_fee:15 };
+  var link = { id:'link-x', reconciliation_id:rec.id, payment_id:entry.id, reversed_at:null };
+  var sibling = Object.assign({}, entry, {id:'rtm-other', bill_id:'bill-z',amount:4550});
+  DB.vendor_bill_payments.push(sibling);
+  DB.rtm_bank_reconciliations = [rec];
+  DB.rtm_bank_payment_links = [link, Object.assign({}, link, {id:'link-z',payment_id:sibling.id})];
+  await expectWire('Funding plus a separate posted RTM reconciliation counts only once', 'verified','1450.00');
+  DB.wire_package_lines = [];
+  await expectWire('Historical RTM match can stand alone without a newer package', 'verified','1450.00');
+  check('Shared loader uses the RTM allocation too', (await loadWires(testDb,[vendorBill])).get(vendorBill.id).verified === '1450.00');
+  for (var mutation of [[debit,'wave_business_id','other'],[debit,'amount_abs',6014.99],[debit,'pending',true],
+      [debit,'review_status','duplicate'],[debit,'transfer_group_id','a'],[debit,'direction','in'],[debit,'iso_currency','EGP'],
+      [sibling,'voided',true],[sibling,'amount',4550.01],[rec,'reversed_at','2026-05-26'],[txn,'third_party_payer',null],
+      [txn,'date','2026-06-01'],[txn,'pending',true],[link,'reversed_at','2026-05-26','no_wire']]) {
+    var previous = mutation[0][mutation[1]];
+    mutation[0][mutation[1]] = mutation[2];
+    await expectWire('RTM cannot confirm when ' + mutation[1] + ' changes', mutation[3] || 'unmatched');
+    mutation[0][mutation[1]] = previous;
+  }
+  check('Wire proof is read only', DB.writes.length === 0);
 
   // ── 4. what the token opens: only this GET ──
   check('24: the route exports only GET (and its freshness settings): the token opens nothing else', Object.keys(R).filter(function (k) { return /^[A-Z]+$/.test(k); }).join() === 'GET' && R.revalidate === 0 && R.fetchCache === 'force-no-store' && R.dynamic === 'force-dynamic');

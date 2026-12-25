@@ -125,6 +125,8 @@ check('14: obsolete goods on the order add “Obsolete Report Updated” to Post
   && stateOf(sc('post_loading_documentation'), 'obelete_report_updated') === 'absent');
 check('15: a Canada (not bonded USA) order has no “not sent” bonded details', !sc('post_loading_documentation', Object.assign({}, order, { warehouse_name: 'Canada' })).some(function (x) { return x.state === 'not_sent'; }));
 var closedM = M.nextMove(L.evaluateOrder({ order: Object.assign({}, order, { status: 'closed' }), rows: rows, invoices: [], history: [] }, Date.now()), rows, {});
+check('Warehouse close only requires customer Final Payment', sc('closed').map(function(x) { return x.key; }).join() === 'final_payment_closed');
+check('Waiting is still closed for the team', /waiting for final bill/.test(M.nextMove({order:{status:'closed', close_stage:'closed_waiting_final_bill'}}, {}, {}).note));
 var cancM = M.nextMove(L.evaluateOrder({ order: Object.assign({}, order, { status: 'cancelled' }), rows: rows, invoices: [], history: [] }, Date.now()), rows, {});
 check('16: closed and cancelled orders have no next move, only a plain note', closedM.next === null && !!closedM.note && cancM.next === null && !!cancM.note, [closedM.note, cancM.note]);
 var preM = M.nextMove(L.evaluateOrder({ order: Object.assign({}, order, { status: 'preload' }), rows: { preload: rows.preload, shipping_in_process: {} }, invoices: [], history: [] }, Date.now()), { preload: rows.preload, shipping_in_process: {} }, {});

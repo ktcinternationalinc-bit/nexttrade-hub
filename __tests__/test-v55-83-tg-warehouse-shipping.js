@@ -293,7 +293,18 @@ check('…and 107 charged vs 100 cost → exactly +7%, no flag', !exwI.flags.som
 var VC = require(path.join(root, 'src/lib/verified-caller.js'));
 function fakeReq(h) { var hh = Object.assign({ origin: 'https://hub.example', 'content-type': 'application/json' }, h || {}); return { method: 'POST', url: 'https://hub.example/api/accounting/profitability', headers: { get: function (k) { return hh[k.toLowerCase()] || null; } } }; }
 var envSave = Object.assign({}, process.env); process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://x.supabase.co'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'a'; process.env.SUPABASE_SERVICE_ROLE_KEY = 's';
-function fakeClient(uid, profile) { return function () { return { auth: { getUser: function () { return Promise.resolve(uid ? { data: { user: { id: uid } } } : { error: { message: 'bad' }, data: {} }); } }, rpc: function () { return Promise.resolve({ data: profile ? [{ profile_id: profile }] : [] }); } }; }; }
+// The accountant fence now reads the verified person's role. This is a regular staff account.
+function fakeClient(uid, profile) { return function () { return {
+  from: function (table) {
+    if (table !== 'users') throw new Error('Unexpected table');
+    return { select: function (column) {
+      if (column !== 'role') throw new Error('Expected role lookup');
+      return { eq: function (key, id) {
+        if (key !== 'id' || id !== profile) throw new Error('Unexpected profile');
+        return { maybeSingle: async function () { return { data: { role: 'staff' } }; } };
+      } };
+    } };
+  }, auth: { getUser: function () { return Promise.resolve(uid ? { data: { user: { id: uid } } } : { error: { message: 'bad' }, data: {} }); } }, rpc: function () { return Promise.resolve({ data: profile ? [{ profile_id: profile }] : [] }); } }; }; }
 var U1 = '11111111-1111-4111-8111-111111111111'; var P1 = '22222222-2222-4222-8222-222222222222'; var P2 = '33333333-3333-4333-8333-333333333333';
 var vcTests = [
   VC.verifiedCaller(fakeReq({}), { user_id: P2 }, fakeClient(U1, P1)).then(function (r) { check('no token → refused (401), forged super-admin id ignored', r.status === 401, r); }),

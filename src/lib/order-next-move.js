@@ -126,13 +126,7 @@ export function stageChecklist(stage, ctx) {
     if (cs === 'required') { field(end, 'final_document_to_cargox', 'Final Documents submitted to CargoX', 'end_stage', YES, { why: 'applies: ' + txt(o.country) }); }
     if (cs === 'missing') { add('country', 'Country', 'order_details', { state: 'missing' }, { dependency: true, why: 'decides whether CargoX applies' }); }
   } else if (stage === 'closed') {
-    field(cls, 'ff_invoivce', 'Freight Forwarder Invoice', 'closed', null);
-    field(cls, 'ff_paid', 'Freight Forwarder Paid', 'closed', YES);
-    field(cls, 'ff_date_paid', 'Freight Forwarder Date Paid', 'closed', null);
-    field(cls, 'ff_invoice', 'Trucker Invoice', 'closed', null);
-    field(cls, 'trucker_paid', 'Trucker Paid', 'closed', YES);
-    field(cls, 'trucker_date', 'Trucker Date Paid', 'closed', null);
-    field(cls, 'final_payment_closed', 'Final Payment', 'closed', ['paid', 'bank_paid']);
+    field(cls, 'final_payment_closed', 'Customer Final Payment', 'closed', ['paid', 'bank_paid']);
   }
   return out;
 }
@@ -154,7 +148,12 @@ export function nextMove(ev, rows, opts) {
   var out = { now: { stage: st || null, label: STAGE_WORDS[st] || txt(st) || 'not known' }, next: null, needs: [], blocks_later: [], earlier_open: [], hub_close: [],
     counts: { done: 0, open: 0, not_sent: 0 }, bonded_usa: bondedUsa(o), canada_domestic: canadaDomestic(o), note: null };
   if (st === 'cancelled') { out.note = 'Cancelled in Nextrade — nothing more is needed.'; return out; }
-  if (st === 'closed') { out.note = 'Closed — nothing more is needed.'; return out; }
+  if (st === 'closed') {
+    out.note = o.close_stage_unknown ? 'Warehouse work is closed. The Hub could not check the final bills. Try again.'
+      : o.close_stage === 'closed_waiting_final_bill' ? 'Closed – waiting for final bill. Accounting can finish matching the bill in the Hub.'
+      : o.close_stage === 'closed_final' ? 'Closed – final. Wire matching is separate.' : 'Warehouse work is closed. Vendor bill status is unconfirmed.';
+    return out;
+  }
   if (rank < 0) { out.note = 'Nextrade sent a stage the Hub does not know (' + (txt(st) || 'blank') + ') — check the order in Nextrade.'; return out; }
   var nextStage = STAGES[rank + 1];
   out.next = { stage: nextStage, label: STAGE_WORDS[nextStage], section: nextStage };

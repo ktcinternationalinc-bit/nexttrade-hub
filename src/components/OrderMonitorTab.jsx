@@ -113,12 +113,13 @@ export function NextMove(p) {
   return <div data-next-move={m.next.stage} style={{ color: INK }}>
     <div style={{ fontWeight: 800, fontSize: 12 }}>{'Now: ' + m.now.label}<span style={{ color: SUB }}>{' → '}</span>{'Next: ' + m.next.label}</div>
     <div style={{ color: SUB }}>{m.counts.done + ' of ' + (m.counts.done + m.counts.open) + ' done · entered in Nextrade → '}<SecLink link={link} section={own} /></div>
+    {m.next.stage === 'closed' && !m.canada_domestic && <div style={{ color: SUB }}>Checkmarks show completed Warehouse entries. This checklist does not verify bank payments.</div>}
     {m.canada_domestic && <div data-next-canada="1" style={{ fontWeight: 800, color: INK }}>Canada domestic order — only the Shipped step, “Customer Email and all paperwork completed” (Post Load) and “Final Payment” (End Stage) are needed; the rest shows as N/A.</div>}
     <ul style={{ margin: '2px 0 0', padding: 0 }}>{listed.map(function (it) { return line(it, own); })}</ul>
     {notSent.length > 0 && <div data-next-not-sent={notSent.length} style={{ display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="not_sent" /><span>{notSent.length + ' order-detail field' + (notSent.length === 1 ? '' : 's') + ' — ' + NOT_SENT_WORDS + ' ('}<SecLink link={link} section="order_details" />{'): ' + notSent.map(function (it) { return it.label; }).join(' · ')}</span></div>}
     {m.blocks_later.map(function (b) { return <div key={b.stage} data-next-blocks={b.stage}><div style={head}>{'Will block ' + b.label + ':'}</div><ul style={{ margin: 0, padding: 0 }}>{b.items.map(function (it) { return line(it, null); })}</ul></div>; })}
     {m.earlier_open.length > 0 && <div data-next-earlier={m.earlier_open.length}><div style={head}>Left open in stages already reached — the Hub will not close the order until done:</div><ul style={{ margin: 0, padding: 0 }}>{m.earlier_open.map(function (it) { return line(it, null); })}</ul></div>}
-    {m.hub_close.length > 0 && <div data-next-hub-close={m.hub_close.length}><div style={head}>The Hub’s closing check also needs:</div><ul style={{ margin: 0, padding: 0 }}>{m.hub_close.map(function (h, i) { return <li key={i} style={{ listStyle: 'none', display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="missing" /><span>{h}</span></li>; })}</ul></div>}
+    {m.hub_close.length > 0 && <div data-next-hub-close={m.hub_close.length}><div style={head}>Hub automatic close checks · Vendor bills can follow Warehouse close</div><ul style={{ margin: 0, padding: 0 }}>{m.hub_close.map(function (h, i) { return <li key={i} style={{ listStyle: 'none', display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="missing" /><span>{h}</span></li>; })}</ul></div>}
   </div>;
 }
 
@@ -658,7 +659,7 @@ function OrderReport(p) {
               return <div key={b.id}><button type="button" className="underline font-semibold" onClick={function () { p.onOpenBill({ id: b.id, bill_number: b.number, title: b.vendor }); }}>
                 {(b.bill_type === 'shipping' ? 'Forwarder' : b.bill_type === 'trucking' ? 'Trucker' : 'Other') + ' · ' + (b.vendor || '') + ' ' + (b.number || '')}
               </button>{' · $' + fmt(b.total) + ' · Recorded payments $' + fmt(b.paid)}</div>;
-            })}</div>}
+            })}{r.bills.length > 0 && <span style={{ color: SUB }}>To confirm payment, match each bill to its share of the wire and the posted bank transaction.</span>}</div>}
           {(j.extra.archive || []).length > 0 && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Archive history (Non issue / Corrected)</b>{j.extra.archive.map(function (a, i) { return <div key={i} style={{ color: SUB }}>{({ non_issue: 'Non issue', corrected: 'Corrected' })[a.choice] + ' — ' + (a.archived_by_name || 'someone') + ', ' + when(a.archived_at) + (a.note ? ': ' + a.note : '') + (a.restored_at ? ' · put back by ' + (a.restored_by_name || 'someone') + ', ' + when(a.restored_at) + (a.restore_note ? ': ' + a.restore_note : '') : ' · in the archive now')}</div>; })}</div>}
           {(j.extra.alerts || []).length > 0 && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>30-hour alerts</b>{j.extra.alerts.map(function (a, i) { return <div key={i} style={{ color: SUB }}>{(DL_WORDS[a.kind] || a.kind) + ' · ' + (a.sent_at ? 'emailed ' + when(a.sent_at) : (a.send_error ? 'NOT sent: ' + a.send_error : 'recorded (alerts off)')) + (a.resolved_at ? ' · resolved ' + when(a.resolved_at) + (a.resolved_why ? ' (' + a.resolved_why + ')' : '') : ' · open')}</div>; })}</div>}
         </div>

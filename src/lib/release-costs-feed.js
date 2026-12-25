@@ -201,13 +201,35 @@ export function billReleases(b, index) {
   return (link && link.releases) || [];
 }
 
+// Determine bill eligibility independently of any bank reads. A second active
+// candidate, even one awaiting validation, makes an automatic match unsafe.
+export function closeCandidates(bills, warehouseRows) {
+  var index = indexWarehouseShippingReferences(warehouseRows || []);
+  var candidates = new Map();
+  (bills || []).forEach(function (bill) {
+    var role = laneOf(bill);
+    if (role === 'unsorted' || bill.deleted_at || bill.record_status !== 'active' || !isUsBill(bill)) { return; }
+    var links = billReleases(bill, index);
+    links.forEach(function (link) {
+      var release = cleanRelease(link.raw);
+      if (!release) { return; }
+      var key = release + '/' + role;
+      var eligible = !candidates.has(key) && links.length === 1 && bill.id && bill.validation_status === 'validated' &&
+        !bill.disputed && bill.currency === 'USD' && cents(bill.total_amount) && String(bill.bill_number || '').trim() &&
+        String(bill.vendor_name || '').trim() && bill.attachment_path;
+      candidates.set(key, eligible ? { release: release, role: role, bill: bill } : null);
+    });
+  });
+  return Array.from(candidates.values()).filter(Boolean);
+}
+
 // the bills on this release (the same filter the answer uses; the route reads payments / credits / bank lines for these only)
 export function billsOnRelease(release, bills, warehouseRows) {
   var want = relKey(cleanRelease(release));
   if (!want) { return []; }
   var index = indexWarehouseShippingReferences(warehouseRows || []);
   return (bills || []).filter(function (b) {
-    if (!b || b.record_status !== 'active') { return false; } // void / deleted never leave the Hub
+    if (!b || b.deleted_at || b.record_status !== 'active') { return false; } // void / deleted never leave the Hub
     if (b.shipment_direction === 'inbound' || b.shipment_direction === 'operational') { return false; }
     if (!isUsBill(b)) { return false; }
     return billReleases(b, index).some(function (r) { return r.key === want; });
@@ -230,6 +252,10 @@ export function buildReleaseCosts(opts) {
   var creditApps = (opts.creditApps || []).filter(function (a) { return a && a.voided !== true && (a.kind || 'bill') === 'bill' && a.bill_id; }); // the same live bill credits the total counts (creditsByBill)
   var banks = opts.bankLines || {};
   var priv = opts.privateAccounts;
+  var today = nyDate(out.generated_at);
+  var official = new Set(closeCandidates(opts.bills, opts.warehouseRows).filter(function (c) {
+    return c.release === release && opts.files && opts.files.get(c.bill.id) === 'present';
+  }).map(function (c) { return c.bill.id; }));
   var hub = String(opts.hubUrl || '').replace(/\/+$/, '');
   billsOnRelease(release, opts.bills, opts.warehouseRows).forEach(function (b) {
     var rels = billReleases(b, index);
@@ -238,6 +264,7 @@ export function buildReleaseCosts(opts) {
     var cr = Number(credits[b.id]) || 0;
     var bal = billOpenBalance(b, mine, cr);
     var st = billStatus(b, mine, cr);
+    var wire = releaseWireStatus(b, mine, cr, opts.wireProof, today);
     var others = []; rels.forEach(function (r) { if (r.key !== want && others.indexOf(r.raw) < 0) { others.push(String(r.raw).trim().toUpperCase()); } });
     var total = Number(b.total_amount) || 0;
     var invoiced = (b.original_total_amount === null || b.original_total_amount === undefined || b.original_total_amount === '') ? total : Number(b.original_total_amount);
@@ -274,7 +301,10 @@ export function buildReleaseCosts(opts) {
       credits: creditApps.filter(function (a) { return a.bill_id === b.id; })
         .sort(function (x, y) { return String(x.applied_date || '').localeCompare(String(y.applied_date || '')) || String(x.id).localeCompare(String(y.id)); })
         .map(function (a) { return { credit_id: a.credit_id || null, applied_on: nyDate(a.applied_date), amount: money(a.amount) }; }),
-      payments: payments
+      payments: payments,
+      wire_status: wire.wire_status,
+      wire_verified_total: wire.wire_verified_total,
+      official: official.has(b.id)
     });
   });
   ['freight', 'trucking', 'unsorted'].forEach(function (k) {
