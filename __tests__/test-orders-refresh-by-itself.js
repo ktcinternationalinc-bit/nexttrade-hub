@@ -15,13 +15,13 @@ function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } con
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://test'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'test'; process.env.CRON_SECRET = 'cron-secret-for-tests';
 process.env.NEXTRADE_FEED_URL = 'https://nextradeindustries.com/api/hub-feed/shipping'; process.env.NEXTRADE_FEED_TOKEN = 'feed-token'; process.env.NEXTRADE_FEED_ALLOW_LIVE = 'yes';
-var DB = null;
+var DB = null, denyBills = false, refuseClose = false, openedBill = null;
 function stub(rel, exportsObj) { var p = require.resolve(path.join(root, rel)); require.cache[p] = { id: p, filename: p, loaded: true, exports: exportsObj }; }
 function BVE(msg, status) { var e = new Error(msg); e.status = status; return e; }
 stub('src/lib/verified-caller.js', { verifiedCaller: function () { return Promise.resolve({ userId: 'u1' }); } });
 stub('src/lib/bank-visibility.js', { BankVisibilityError: BVE, bankSuperAdminIds: function () { return ['auth1']; }, authorizeBankIdentity: function () { return Promise.resolve({ db: DB, profileId: 'u1', authUserId: 'auth1' }); },
   bankVisibilityErrorResponse: function (e) { return new Response(JSON.stringify({ ok: false, error: String(e && e.message) }), { status: (e && e.status) || 500 }); }, readBankJson: function (req) { return req.json(); } });
-stub('src/lib/server-permissions.js', { assertPermission: function () { return Promise.resolve({ ok: true, ctx: { isSuperAdmin: true } }); }, loadUserPermissions: function () { return Promise.resolve({ isSuperAdmin: true, mp: {} }); }, userHasPermission: function () { return true; }, SENSITIVE_PERMS: {} });
+stub('src/lib/server-permissions.js', { assertPermission: function (db, user, key) { return Promise.resolve({ ok: !(denyBills && key.startsWith('bills.')), ctx: { isSuperAdmin: !denyBills } }); }, loadUserPermissions: function () { return Promise.resolve({ isSuperAdmin: true, mp: {} }); }, userHasPermission: function () { return true; }, SENSITIVE_PERMS: {} });
 stub('src/lib/notify-server.js', { sendAlertEmail: function () { throw new Error('no mail in tests'); } });
 stub('src/lib/supabase.js', { supabase: { auth: { getSession: function () { return Promise.resolve({ data: { session: { access_token: 't' } } }); } } } });
 var supa = require.resolve('@supabase/supabase-js', { paths: [root] });
@@ -64,7 +64,7 @@ function ask(route, body) { return route.POST(new Request('http://x/api', { meth
 var asked = [], hold = null, offline = false;
 global.fetch = function (url, init) {
   url = String(url);
-  if (url.indexOf('/hub-feed/close-order') >= 0) { var shut = JSON.parse(init.body).order_id; FEED.orders.forEach(function (o) { if (o.id === shut) { o.status = 'closed'; } }); return Promise.resolve(new Response('{"ok":true}', { status: 200 })); }
+  if (url.indexOf('/hub-feed/close-order') >= 0) { if (refuseClose) return Promise.resolve(new Response('{"ok":false}', { status: 409 })); var shut = JSON.parse(init.body).order_id; FEED.orders.forEach(function (o) { if (o.id === shut) { o.status = 'closed'; } }); return Promise.resolve(new Response('{"ok":true}', { status: 200 })); }
   if (url.indexOf('hub-feed') >= 0) { var text = JSON.stringify(FEED); return Promise.resolve(new Response(text, { status: 200, headers: { 'content-type': 'application/json' } })); }
   var body = JSON.parse(init.body); asked.push(body.action);
   if (url.indexOf('/api/accounting/categories') >= 0) { return ask(SIGNAL, body).then(function (j) { return { status: 200, json: function () { return Promise.resolve(j); } }; }); }
@@ -82,7 +82,7 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
 (async function () {
   DB = seed();
   var toasts = [];
-  var ui = mount(React.createElement(Tab, { userProfile: { id: 'u1', name: 'Owner' }, toast: { success: function (m) { toasts.push(m); }, error: function (m) { toasts.push('ERROR ' + m); } } }));
+  var ui = mount(React.createElement(Tab, { onOpenBill: function (b) { openedBill = b; }, userProfile: { id: 'u1', name: 'Owner' }, toast: { success: function (m) { toasts.push(m); }, error: function (m) { toasts.push('ERROR ' + m); } } }));
   async function later(seconds) { for (var s = 0; s < seconds; s += 5) { mock.timers.tick(5000); await ui.settle(12); } await ui.settle(); }
   function row(id) { return ui.all(function (n) { return n.type === 'tr' && ui.text(n).indexOf('order ' + id) >= 0; })[0]; }
   function box(id) { return ui.all(function (n) { return n.type === 'input' && n.props.id === id; })[0]; }
@@ -98,6 +98,21 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   await later(120);
   check('02: nothing changed anywhere → the list is not read again (the live warehouse is left alone)', reads('report') === calm && reads('pulse') >= 3, [reads('report'), reads('pulse')]);
 
+  console.log('The five counts open exactly the orders counted. Sorting keeps each order intact.');
+  var cards = ui.all(function (n) { return n.type === 'button' && n.props['aria-pressed'] !== undefined && /^\d+ /.test(ui.text(n)); });
+  check('five summary buttons', cards.length === 5, cards.map(ui.text));
+  cards.forEach(function (card) {
+    ui.press(card);
+    var total = parseInt(ui.text(card), 10);
+    var listed = [9301, 9302].filter(row).length;
+    check('count equals rows for ' + ui.text(card), listed === total, [listed, total]);
+  });
+  ui.press(ui.button('All open'));
+  function releaseOrder() { return ui.all(function (n) { return n.type === 'tr' && /order 930[12]/.test(ui.text(n)); }).map(function (n) { return ui.text(n).match(/order (930[12])/)[1]; }).join(','); }
+  ui.press(ui.button(/Release · order/));
+  check('ascending releases', releaseOrder() === '9301,9302', releaseOrder());
+  ui.press(ui.button(/Release · order/));
+  check('descending releases', releaseOrder() === '9302,9301', releaseOrder());
   console.log('A payment matched on the Bank screen');
   ui.press(ui.button('Deposit'));
   ui.press(ui.button('Open report', row(9301))); await ui.settle();
@@ -275,6 +290,28 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   held = both('Received'); DB.t.accounting_invoice_payments[0].voided = true;
   DB.t.hub_audit_log.push({ id: 'cash2', at: new Date().toISOString(), action: 'cash_undo' }); await later(65);
   check('43: a cash payment is undone in Cash on Hand → the list and the open order stop saying Received', held && both('Not received'), [held, ui.text(row(9301)), ui.text(report()).substring(0, 300)]);
+  // Run the real lifecycle endpoint, replacing only the stored procedure with an in-memory row update.
+  var life = require(path.join(root, 'src/app/api/accounting/invoice-lifecycle/route.js'));
+  var inv = DB.t.accounting_invoices[0], priorId = inv.id, oldRpc = DB.rpc;
+  inv.id = '00000000-0000-4000-8000-000000009301';
+  DB.rpc = async function (name, args) {
+    var p = args.p;
+    if (name !== 'hub_invoice_lifecycle' || p.id !== inv.id || !['archive', 'restore'].includes(p.action)) throw Error('unexpected lifecycle call');
+    var from = inv.record_status;
+    inv.record_status = p.action === 'archive' ? 'archived' : 'active';
+    return { data: { ok: true, name: inv.invoice_number, from: from } };
+  };
+  var archivedInvoice = await ask(life, { action: 'archive', id: inv.id });
+  await later(125);
+  var archivedRow = ui.text(row(9301)), archivedReport = ui.text(report());
+  l0 = reads('report'); o0 = reads('order');
+  var restoredInvoice = await ask(life, { action: 'restore', id: inv.id });
+  await later(125);
+  check('Restoring an invoice brings it back on both open views without a manual reload',
+    archivedInvoice.ok && restoredInvoice.ok && inv.record_status === 'active' && reads('report') === l0 + 1 && reads('order') === o0 + 1 &&
+    ui.text(row(9301)) !== archivedRow && ui.text(report()) !== archivedReport && /Open invoice T-1/.test(ui.text(report())),
+    [archivedInvoice, restoredInvoice, archivedRow, ui.text(row(9301))]);
+  DB.rpc = oldRpc; inv.id = priorId;
   var source = function (f) { return require('fs').readFileSync(path.join(root, f), 'utf8'); };
   var cashSql = source('sql/v55-83-YF-cash-on-hand.sql'), lifecycle = source('src/app/api/accounting/invoice-lifecycle/route.js'), monitor = source('src/app/api/accounting/order-monitor/route.js');
   var written = {
@@ -312,6 +349,12 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   DB.t.vendor_bill_payments = [];
   DB.t.vendor_bills = [['trucking', 'B-TRUCK'], ['shipping', 'B-SHIP']].map(function (b) { return { id: b[1], bill_number: b[1], vendor_name: 'Example', release_number: '1002-9301', bill_type: b[0], shipment_direction: 'outbound', record_status: 'active', total_amount: 500 }; });
   ui.press(ui.button('↻ Refresh')); await ui.settle(); await later(65);
+  ui.press(ui.button(/Forwarder .*B-SHIP/, report()));
+  check('Bill links use the exact record ID', openedBill && openedBill.id === 'B-SHIP', openedBill);
+  denyBills = true;
+  var limited = await ask(ORDERS, { action: 'order', order_id: 9301 });
+  denyBills = false;
+  check('An Orders-only account cannot read the bill list', limited.ok && limited.report.bills === null, limited.error);
   var before = closing(); l0 = reads('report'); o0 = reads('order');
   paidInCash('B-TRUCK'); await later(65);
   check('46: a trucker bill is paid in cash → the open order and its closing checklist show it, read once', /trucker bill B-TRUCK not paid/.test(before) && /forwarder \(freight\) bill B-SHIP not paid/.test(closing()) && !/B-TRUCK/.test(closing()) && reads('report') === l0 + 1 && reads('order') === o0 + 1, [before, closing()]);
@@ -320,6 +363,21 @@ mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.pars
   check('46b: a freight bill is paid in cash while Orders is hidden → not read then, and right when the person comes back', quiet && /^Ready — closes/.test(closing()), [quiet, closing()]);
 
   process.env.NEXTRADE_CLOSE_TOKEN = 'close-token'; process.env.NEXTRADE_CLOSE_ALLOW_LIVE = 'yes'; await later(65);
+  DB.t.order_monitor_settings = [{ key: 'auto_close_enabled', value: true }];
+  function autoEvents() { return DB.t.hub_audit_log.filter(function (a) { return a.action === 'order_closed_automatically'; }); }
+  refuseClose = true; l0 = reads('report');
+  var refused = await ask(ORDERS, { action: 'run_now', job: 'nightly' });
+  await later(125);
+  check('Overnight failure keeps the order visible and sends no close notification',
+    refused.ok && refused.summary.close_failures.length === 1 && autoEvents().length === 0 && !!row(9301) && reads('report') === l0, refused);
+  refuseClose = false;
+  var overnight = await ask(ORDERS, { action: 'run_now', job: 'nightly' });
+  await later(125);
+  check('A successful overnight closure removes only the closed order and refreshes its detail',
+    overnight.ok && overnight.summary.closed.length === 1 && autoEvents().length === 1 && !row(9301) && !!row(9302) && /Stage Closed/.test(ui.text(report())), overnight);
+  DB.t.order_monitor_settings = []; DB.t.order_closures = [];
+  FEED.orders[0].status = 'end_stage';
+  ui.press(ui.button('↻ Refresh')); await ui.settle(); await later(65);
   held = !!row(9302) && !!row(9301);
   var shut = await closeOrder(9302); await later(65);
   check('47: an order closed by hand leaves the other person’s open list, the other order stays', held && shut.ok === true && !row(9302) && !!row(9301), [held, shut, !!row(9302)]);
