@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJP', date: '2026-12-24', label: 'Bills: one clean line per bill, one row of boxes above the list', items: [
+    'Accounting → Bills: every bill is now one line with straight columns: vendor, bill number, date, release or reference, amount, paid, still open, status. The line has one main button, the next step for that bill (Validate, Pay or Resolve), and View.',
+    'View opens the bill with every other button in one bar. Void and Delete stand apart from the rest. The buttons do the same as before, and each person sees the same ones as before.',
+    'Search, Filters, Group and Sort are on one line. Tools, Mailbox, What do we owe, Advances and funds, Shipping to review and Who paid the extra are boxes you open when you need them. A link from another screen still opens the right one.',
+    'On a phone or a tablet each bill is a card, and nothing scrolls sideways. The boxes you type in under a bill are white again.',
+    'شاشة الفواتير: كل فاتورة في سطر واحد، وعليه زرار واحد للخطوة الجاية وزرار View. كل الزراير التانية جوه View، وبتعمل نفس اللي كانت بتعمله. وعلى الموبايل كل فاتورة في كارت لوحدها.',
+    { superAdminOnly: true, text: 'lib/bill-row.js: billActions (what may be done with a bill, the same conditions as before), mainAction and barActions, statusBlock, validationLine, priceLine, dueLine, vendorFacts. The load number typed in Release # shows on the line for an inbound bill and for a bill with no direction (shownReference, build AJO). No SQL, no server change, no change of rights. Test: test-bills-clean-line.js.' },
+  ] },
   { version: 'v55.83-AJO', date: '2026-12-24', label: 'Inbound bills match loads that came in, outbound bills match orders going out', items: [
     'A bill for a load that came IN is now matched only to what came in: the warehouse receipt and other inbound bills. A bill for goods going OUT is matched only to Warehouse orders and other outbound bills.',
     '“🔎 Check warehouse” follows this too. If only the other side has the number, that is not a match: the Hub says so, and you correct the number or the direction.',

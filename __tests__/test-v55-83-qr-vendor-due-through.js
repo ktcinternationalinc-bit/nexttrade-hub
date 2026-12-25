@@ -24,7 +24,7 @@ ok('2: the answer splits ALREADY OVERDUE vs COMING DUE by the date, and each bil
 ok('3: UI — vendor dropdown (all active vendors, or all) beside the date; results show the bill-by-bill table with overdue flags; CSV named for the vendor',
   /<option value="">— all vendors —<\/option>/.test(bt) &&
   /api\(\{ action: 'due_through', through: thruDate, vendor: thruVendor \|\| undefined \}\)/.test(bt) &&
-  /' ⚠ overdue'/.test(bt) && /'bills-due' \+ \(dueThru\.vendor \?/.test(bt));
+  /\{niceDate\(b3\.due_date\)\}\{late3 \? ', overdue' : ''\}/.test(bt) && /late3 \? '#b91c1c'/.test(bt) && /'bills-due' \+ \(dueThru\.vendor \?/.test(bt));
 console.log('');
 console.log('QR: ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) process.exit(1);

@@ -116,7 +116,7 @@
 .list summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; font-size: 15px; font-weight: 800; color: #0a0a0a; cursor: pointer; }
 .list summary span { font-size: 14px; font-weight: 500; color: #404040; }
 .rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid #000000; }
-.rows li { display: grid; grid-template-columns: minmax(150px, 1.5fr) minmax(80px, 1fr) 96px 105px 105px 100px 90px; gap: 10px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #d9d9d9; font-size: 14px; color: #0a0a0a; }
+.rows li { display: grid; grid-template-columns: minmax(130px, 1.5fr) minmax(80px, 1fr) 96px 98px 98px 94px 84px; gap: 10px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #d9d9d9; font-size: 14px; color: #0a0a0a; }
 .rows li:last-child { border-bottom: 0; }
 .rows li[data-head='true'] { padding-block: 7px; background: #f6f6f4; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #595959; }
 .rows .num { text-align: right; font-variant-numeric: tabular-nums; }

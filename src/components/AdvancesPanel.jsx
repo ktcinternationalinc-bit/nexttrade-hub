@@ -34,6 +34,7 @@ export default function AdvancesPanel(props) {
   }
   function load() { call({ action: 'summary' }).then(function (j) { if (j && j.ok) { setData(j); setErr(j.sql_missing || ''); } else { setErr((j && j.error) || ''); } }); }
   useEffect(function () { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { if (props.onSummary) { props.onSummary(data, err); } }, [data, err]); // eslint-disable-line react-hooks/exhaustive-deps -- the box "Advances and funds" on the Bills screen shows the total
   useEffect(function () { // v55.83-UD: "Pay ▸" on a Nextrade bill
     function onPay(ev) { var d = (ev && ev.detail) || {}; setOpen(true); setWant({ party: d.party, bill_id: d.bill_id, bill_number: d.bill_number }); load(); }
     if (typeof window !== 'undefined') { window.addEventListener('hub-pay-party', onPay); return function () { window.removeEventListener('hub-pay-party', onPay); }; }

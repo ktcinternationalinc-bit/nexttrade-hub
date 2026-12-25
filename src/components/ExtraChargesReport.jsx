@@ -16,9 +16,7 @@ export function waitingForAnswer(bills) {
 export function ExtraAnswersList(p) {
   var rows = p.ready ? waitingForAnswer(p.bills) : [];
   if (!rows.length) { return null; }
-  var sum = rows.reduce(function (a, b) { return a + b.extra.extraCents; }, 0);
-  return <details open={rows.length <= 5} className={css.list} data-testid="extra-list">
-    <summary>{'Who paid the extra? ' + rows.length + (rows.length === 1 ? ' bill' : ' bills') + ' to answer'}<span>{centsText(sum) + ' above the estimates'}</span></summary>
+  return <div className={css.list} data-testid="extra-list">
     <ul className={css.rows}>
       <li data-head="true"><span>Vendor and bill</span><span>Release</span><span>Bill date</span><span className={css.num}>Estimate</span><span className={css.num}>Bill</span><span className={css.num}>Extra</span><span /></li>
       {rows.map(function (b) {
@@ -27,7 +25,7 @@ export function ExtraAnswersList(p) {
           <button type="button" className={css.button} onClick={function () { p.onOpen(b); setTimeout(function () { var el = document.querySelector('[data-testid="bill-card"]'); if (el && el.scrollIntoView) { el.scrollIntoView({ block: 'start' }); } }, 500); }}>{p.canManage ? 'Answer' : 'Open'}</button></li>;
       })}
     </ul>
-  </details>;
+  </div>;
 }
 
 // props: from, to (the dates of the report on screen, '' = no limit); loaded = the report's own data: each time the report is read again

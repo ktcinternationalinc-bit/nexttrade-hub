@@ -86,7 +86,7 @@ ok('11: "1,250.00" is read as 1250; anything unreadable is refused with the bill
 // gap 12 — release numbers visible and correctable
 ok('12: 💸 Bills loads and shows the release #, and opens it when editing; a draft wire can change it', B.indexOf("dispute_reason, paid_via, release_number')") > 0 &&
   R('src/components/BillsTab.jsx').indexOf("release_number: b.release_number || ''") > 0 && /* re-pointed (v55.83-ACG 4144f035): the release # moved from a “REL …” tag into its own Shipment column (an outbound bill shows its release) */
-  (R('src/components/BillsTab.jsx').indexOf('REL {b.release_number}') > 0 || (R('src/components/BillsTab.jsx').indexOf("const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;") > 0 && R('src/components/BillsTab.jsx').indexOf('<td className={tableStyles.shipmentCell}>{release ?') > 0)) && U.indexOf('>change</button>') > 0);
+  (R('src/components/BillsTab.jsx').indexOf('REL {b.release_number}') > 0 || (R('src/components/BillsTab.jsx').indexOf("const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;") > 0 && R('src/components/BillsTab.jsx').indexOf('<td data-label="Release or reference">{release ?') > 0)) && U.indexOf('>change</button>') > 0);
 // gap 13 — a failed lookup never looks like "not paid"
 ok('13: lookups throw instead of returning nothing (a paid bill can never look open)', L.indexOf("if (r.error) { throw new Error('Could not read ' + table + ': ' + r.error.message); }") > 0);
 // gap 14 — the owner can accept a bank fee difference

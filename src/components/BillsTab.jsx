@@ -26,7 +26,7 @@ import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
 import NextradeBillsPanel from './NextradeBillsPanel'; // v55.83-TW
 import { splitKtcNextrade, groupNextradeSection, payableIds, waitingValidation } from '../lib/nextrade-bill-sections'; // 3 Dec — KTC / NexTrade sections, Category → Vendor
-import { NEXTRADE_OPEN_WIRE_EVENT } from '../lib/nextrade-bill-groups';
+import { NEXTRADE_OPEN_WIRE_EVENT, NEXTRADE_PAY_OPENING_EVENT } from '../lib/nextrade-bill-groups';
 import AdvancesPanel from './AdvancesPanel'; // v55.83-TX
 import FundsHeldPanel from './FundsHeldPanel'; // v55.83-WF — funds with RTM / NextTrade, transfer by transfer
 import BillDocViewer, { BillDocToggle } from './BillDocViewer'; // v55.83-SN — the actual bill, on the screen
@@ -48,14 +48,15 @@ import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bi
 import tableStyles from './BillsTable.module.css';
 import BillCard, { Fold } from './BillCard'; // v55.83-AJH — the opened bill on one readable card
 import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQuestion'; // v55.83-AJH — "Who paid the extra?"
-import { ExtraAnswersList } from './ExtraChargesReport';
+import { ExtraAnswersList, waitingForAnswer } from './ExtraChargesReport';
 import cardStyles from './BillCard.module.css';
 import { billExtra, afterCheck, centsText, needsFile, vendorKey } from '../lib/bill-extra';
 import { directionWhileTyping, warehouseMatch } from '../lib/inbound-load-entry'; // Max 24 Dec — a warehouse load number never picks Outbound by itself
 import { billShipmentDirection, shownReference } from '../lib/bill-shipment-details';
+import { billActions, mainAction, barActions, statusBlock, wireLine, validationLine, priceLine, dueLine, vendorFacts, heldLine, plainWord } from '../lib/bill-row'; // Max 24 Dec — one bill on one line, its next step on the line, every other button in one bar
 
-const SHIPMENT_COLUMN_COUNT = 3;
-const BILL_COLUMN_COUNT = 11 + SHIPMENT_COLUMN_COUNT;
+// Vendor | Bill # | Bill date, due | Release or reference | Amount | Paid | Still open | Status, validation | the main button and View
+const BILL_COLUMN_COUNT = 9;
 
 function BillGroupLabel({ label, expanded, onToggle, title }) {
   if (!onToggle) return <span className={tableStyles.groupLabel} title={title}>{label}</span>;
@@ -82,6 +83,7 @@ function BillsTableViewport({ children, full, onToggleFull }) {
       const overflow = tableViewport.scrollWidth - tableViewport.clientWidth;
       topSpacer.style.width = Math.max(0, overflow + topBar.clientWidth) + 'px';
       tableViewport.style.setProperty('--bills-view', tableViewport.clientWidth + 'px'); // v55.83-AJH: the bill card is as wide as what is visible, not as the table
+      tableViewport.setAttribute('data-size', tableViewport.clientWidth < 860 ? 'cards' : tableViewport.clientWidth >= 1240 ? 'wide' : 'normal'); // phone and tablet: every bill is a card; nothing scrolls sideways
       setOverflows(overflow > 0);
       syncScroll(tableViewport, topBar);
     }
@@ -221,6 +223,19 @@ export default function BillsTab(props) {
   function runBillSearch() { var q0 = String(billQ || '').trim(); if (q0 !== billQ) { setBillQ(q0); } setTimeout(function () { var el = document.getElementById('nt-bills-results'); if (el && el.scrollIntoView) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 60); }
   var [maxed, setMaxed] = useState(false);
   useEffect(function () { if (!maxed) { return undefined; } function onKeyMax(e) { if (e.key === 'Escape') { setMaxed(false); } } window.addEventListener('keydown', onKeyMax); return function () { window.removeEventListener('keydown', onKeyMax); }; }, [maxed]);
+  // Max 24 Dec ("This part, more than anything, needs to be cleaned up"): the strips above the list are one row of boxes; each opens below, one at a time
+  var [box, setBox] = useState(''); // '' | tools | mailbox | owe | funds | review | extra
+  var [filtersOpen, setFiltersOpen] = useState(false);
+  var [held, setHeld] = useState({ data: null, err: '' }); // what the Advances panel read, for the box "Advances and funds"
+  // "Pay ▸" on a NexTrade bill and the P&L funds box open the advances / funds panels from elsewhere: their box opens by itself, then the page goes there
+  useEffect(function () {
+    function showIn(id) { setBox('funds'); setTimeout(function () { var el = document.getElementById(id); if (el && el.scrollIntoView) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 60); }
+    function onAdvance() { showIn('nt-advances'); }
+    function onFunds() { showIn('nt-funds-held'); }
+    window.addEventListener('hub-pay-party', onAdvance); window.addEventListener(NEXTRADE_PAY_OPENING_EVENT, onFunds);
+    if (props.fundsTarget && props.fundsTarget.n) { onFunds(); }
+    return function () { window.removeEventListener('hub-pay-party', onAdvance); window.removeEventListener(NEXTRADE_PAY_OPENING_EVENT, onFunds); };
+  }, [props.fundsTarget && props.fundsTarget.n]); // eslint-disable-line react-hooks/exhaustive-deps
   var importPanelId = useId();
   var importButtonRef = useRef(null);
 
@@ -537,7 +552,6 @@ export default function BillsTab(props) {
     return true;
   });
   // v55.83-VU — search, then sort (one tested place: src/lib/bill-groups.js), then group by vendor
-  var beforeSearch = shown.length;
   shown = sortBills(searchBills(shown, billQ, catLabelOf), sortBy, sortDir);
   // 3 Dec (Max: "I need the next trade bills to be separated from all the other bills ... you'll have the KTC, and then there'll be a separate
   // section for the next trade") — once the Hub has any NexTrade bill (server mark nextrade_bill), the list is two sections: KTC bills
@@ -551,20 +565,26 @@ export default function BillsTab(props) {
   var byStatus = listView === 'payment' || listView === 'validation';
   function vendorOpen(g) { return searching || vendorGroups.length === 1 || openVendors[g.key] === true; }
   function toggleVendor(g) { var o = Object.assign({}, openVendors); if (o[g.key]) { delete o[g.key]; } else { o[g.key] = true; } setOpenVendors(o); }
+  // a heading line of the list: name and counts | amount | paid | still open | what can be done with the whole group. The same columns as a bill.
+  function headLine(key, className, expanded, name, sums, side) {
+    return <tr key={key} className={className} data-expanded={expanded} data-line="head">
+      <td colSpan={4}>{name}</td>
+      <td className={tableStyles.num} data-label="Amount">{'$' + fmt(sums[0])}</td><td className={tableStyles.num} data-label="Paid">{'$' + fmt(sums[1])}</td><td className={tableStyles.openAmount} data-label="Still open">{'$' + fmt(sums[2])}</td>
+      <td colSpan={2}>{side ? <div className={tableStyles.groupSide}>{side}</div> : null}</td>
+    </tr>;
+  }
+  function dollars(g) { return [g.total_cents / 100, g.paid_cents / 100, g.open_cents / 100]; }
   function vendorHead(g) {
     var isO = vendorOpen(g);
-    return <tr key={'vg:' + g.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
-        <BillGroupLabel label={g.vendor} expanded={isO} onToggle={searching || vendorGroups.length === 1 ? null : function () { toggleVendor(g); }} />
-        <span>{g.count + (g.count === 1 ? ' bill' : ' bills')}</span>
-        {g.payroll && <span className={tableStyles.tag} title="Payroll details are restricted to super admins">Super admin only</span>}
-        {g.late > 0 && <span className={tableStyles.lateTag}>{g.late + ' late'}</span>}
-        {g.duplicates > 0 && <span className={tableStyles.duplicateCount}>{g.duplicates + (g.duplicates === 1 ? ' possible duplicate' : ' possible duplicates')}</span>}
-        {g.earliest_due && <span>{'Next due ' + g.earliest_due}</span>}
-      </div></td>
-      <td className="text-right">{'$' + fmt(g.total_cents / 100)}</td><td className="text-right">{'$' + fmt(g.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(g.open_cents / 100)}</td>
-      <td colSpan={4} />
-    </tr>;
+    return headLine('vg:' + g.key, tableStyles.group, isO, <div className={tableStyles.groupMeta}>
+      <BillGroupLabel label={g.vendor} expanded={isO} onToggle={searching || vendorGroups.length === 1 ? null : function () { toggleVendor(g); }} />
+      <span>{g.count + (g.count === 1 ? ' bill' : ' bills')}</span>
+      {g.late > 0 && <span className={tableStyles.lateTag}>{g.late + ' late'}</span>}
+      {g.earliest_due && <span>{(g.earliest_due < TODAY ? 'Due since ' : 'Next due ') + niceDate(g.earliest_due)}</span>}
+    </div>, dollars(g), g.duplicates > 0 || g.payroll ? <>
+      {g.duplicates > 0 && <span className={tableStyles.duplicateCount}>{g.duplicates + (g.duplicates === 1 ? ' possible duplicate' : ' possible duplicates')}</span>}
+      {g.payroll && <span className={tableStyles.tag} title="Payroll details are restricted to super admins">Super admin only</span>}
+    </> : null);
   }
   // ── NexTrade section (3 Dec) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   // "Pay ▸" on a group: ONE new wire to NextTrade Industries (Accounting → Wires) with each open bill of the group ticked for what is still
@@ -584,72 +604,51 @@ export default function BillsTab(props) {
     if (!ids.length && !waiting) { return null; }
     var byId = {}; ids.forEach(function (id) { byId[id] = true; });
     var c = 0; (list || []).forEach(function (b) { if (byId[b.id]) { c += Math.round((Number(b.open) || 0) * 100); } });
-    var wait = waiting ? <span className={tableStyles.waitTag} title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING).">{waiting + ' awaiting validation'}</span> : null;
-    return <span className={tableStyles.groupActions}>{ids.length > 0 && <button onClick={function () { payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
+    var wait = waiting ? <span className={tableStyles.waitTag} title="Open bills that are not validated yet. They cannot go on a wire until they are validated.">{waiting + ' awaiting validation'}</span> : null;
+    return <span className={tableStyles.groupPay}>{ids.length > 0 && <button type="button" onClick={function () { payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
       className={tableStyles.payButton}>{'Pay ' + ids.length + ' · $' + fmt(c / 100)}</button>}{wait}</span>;
   }
   function secOpen(k) { return searching || shutSec[k] !== true; }
   function toggleSec(k) { var o = Object.assign(Object.create(null), shutSec); if (o[k] === true) { delete o[k]; } else { o[k] = true; } setShutSec(o); }
   function sumOf(list, f) { var c = 0; (list || []).forEach(function (b) { if (b.record_status === 'active') { c += Math.round((Number(b[f]) || 0) * 100); } }); return c / 100; }
-  function sectionHead(k, title, list, extra) {
+  function sectionHead(k, title, list, extra, side) {
     var isO = secOpen(k);
-    return <tr key={'sec:' + k} className={tableStyles.sectionRow}>
-      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
-        <BillGroupLabel label={title} expanded={isO} onToggle={searching ? null : function () { toggleSec(k); }} />
-        <span>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}
-      </div></td>
-      <td className="text-right">{'$' + fmt(sumOf(list, 'total_amount'))}</td><td className="text-right">{'$' + fmt(sumOf(list, 'paid'))}</td><td className={tableStyles.openAmount}>{'$' + fmt(sumOf(list, 'open'))}</td>
-      <td colSpan={4} />
-    </tr>;
+    return headLine('sec:' + k, tableStyles.sectionRow, isO, <div className={tableStyles.groupMeta}>
+      <BillGroupLabel label={title} expanded={isO} onToggle={searching ? null : function () { toggleSec(k); }} />
+      <span>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}
+    </div>, [sumOf(list, 'total_amount'), sumOf(list, 'paid'), sumOf(list, 'open')], side);
   }
   function ntIsOpen(key, onlyOne) { return searching || onlyOne || openNt[key] === true; }
   function toggleNt(key) { var o = Object.assign(Object.create(null), openNt); if (o[key] === true) { delete o[key]; } else { o[key] = true; } setOpenNt(o); } // own true only (Codex 3 Dec finding 5)
   function ntCatHead(c) {
     var isO = ntIsOpen(c.key, ntCats.length === 1);
-    return <tr key={'ntc:' + c.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
-        <BillGroupLabel label={c.label} expanded={isO} onToggle={searching || ntCats.length === 1 ? null : function () { toggleNt(c.key); }} />
-        <span>{c.count + (c.count === 1 ? ' bill' : ' bills')}</span>
-        <span>{c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
-        {c.payroll && <span className={tableStyles.tag}>Super admin only</span>}
-        {c.late > 0 && <span className={tableStyles.lateTag}>{c.late + ' late'}</span>}
-        {payNtButton(c.bills, c.label)}
-      </div></td>
-      <td className="text-right">{'$' + fmt(c.total_cents / 100)}</td><td className="text-right">{'$' + fmt(c.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(c.open_cents / 100)}</td>
-      <td colSpan={4} />
-    </tr>;
+    return headLine('ntc:' + c.key, tableStyles.group, isO, <div className={tableStyles.groupMeta}>
+      <BillGroupLabel label={c.label} expanded={isO} onToggle={searching || ntCats.length === 1 ? null : function () { toggleNt(c.key); }} />
+      <span>{c.count + (c.count === 1 ? ' bill' : ' bills')}</span>
+      <span>{c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
+      {c.late > 0 && <span className={tableStyles.lateTag}>{c.late + ' late'}</span>}
+    </div>, dollars(c), <>{payNtButton(c.bills, c.label)}{c.payroll && <span className={tableStyles.tag}>Super admin only</span>}</>);
   }
   function ntVendorHead(c, v) {
     var isO = ntIsOpen(v.key, c.vendors.length === 1);
     var more = v.names.length > 1 ? v.names.length + ' names on the bills: ' + v.names.join(' · ') : '';
-    return <tr key={'ntv:' + v.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta + ' ' + tableStyles.nested}>
-        <BillGroupLabel label={v.label} title={more || undefined} expanded={isO} onToggle={searching || c.vendors.length === 1 ? null : function () { toggleNt(v.key); }} />
-        <span>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
-        {v.names.length > 1 && <span title={more}>{v.names.length} names</span>}
-        {v.late > 0 && <span className={tableStyles.lateTag}>{v.late + ' late'}</span>}
-        {c.vendors.length > 1 ? payNtButton(v.bills, c.label + ' → ' + v.label) : null}
-      </div></td>
-      <td className="text-right">{'$' + fmt(v.total_cents / 100)}</td><td className="text-right">{'$' + fmt(v.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(v.open_cents / 100)}</td>
-      <td colSpan={4} />
-    </tr>;
+    return headLine('ntv:' + v.key, tableStyles.group, isO, <div className={tableStyles.groupMeta + ' ' + tableStyles.nested}>
+      <BillGroupLabel label={v.label} title={more || undefined} expanded={isO} onToggle={searching || c.vendors.length === 1 ? null : function () { toggleNt(v.key); }} />
+      <span>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
+      {v.names.length > 1 && <span title={more}>{v.names.length} names</span>}
+      {v.late > 0 && <span className={tableStyles.lateTag}>{v.late + ' late'}</span>}
+    </div>, dollars(v), c.vendors.length > 1 ? payNtButton(v.bills, c.label + ' → ' + v.label) : null);
   }
   function renderStatusGroups(rows, section, billRow) {
     return groupBillsByStatus(rows, listView, sortBy === listView && sortDir === 'desc').flatMap(function (group) {
       var key = section + '|' + listView + '|' + group.label;
       var open = searching || !closedStatusGroups[key];
-      var head = <tr key={key} style={{ background: '#e2e8f0', color: '#0f172a' }}>
-        <td colSpan={4 + SHIPMENT_COLUMN_COUNT} className="px-2 py-2">
-          <button type="button" className="font-extrabold" aria-expanded={open} onClick={function () {
-            setClosedStatusGroups(function (groups) { return Object.assign({}, groups, { [key]: !groups[key] }); });
-          }}>{(open ? '▾ ' : '▸ ') + group.label + ' · ' + group.bills.length}</button>
-          {section === 'nt' && payNtButton(group.bills, group.label)}
-        </td>
-        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'total_amount'))}</td>
-        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'paid'))}</td>
-        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'open'))}</td>
-        <td colSpan={4}></td>
-      </tr>;
+      var head = headLine(key, tableStyles.group, open, <div className={tableStyles.groupMeta}>
+        <BillGroupLabel label={group.label} expanded={open} onToggle={function () {
+          setClosedStatusGroups(function (groups) { return Object.assign({}, groups, { [key]: !groups[key] }); });
+        }} />
+        <span>{group.bills.length + (group.bills.length === 1 ? ' bill' : ' bills')}</span>
+      </div>, [sumOf(group.bills, 'total_amount'), sumOf(group.bills, 'paid'), sumOf(group.bills, 'open')], section === 'nt' ? payNtButton(group.bills, group.label) : null);
       return open ? [head, ...group.bills.map(billRow)] : [head];
     });
   }
@@ -660,15 +659,14 @@ export default function BillsTab(props) {
       var out0 = []; vendorGroups.forEach(function (g) { out0.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b0) { out0.push(billRow(b0)); }); } }); return out0;
     }
     var out = [];
-    out.push(sectionHead('ktc', 'KTC bills', splitNt.ktc, null));
+    out.push(sectionHead('ktc', 'KTC bills', splitNt.ktc, null, null));
     if (secOpen('ktc')) {
       if (byStatus) { out.push(...renderStatusGroups(splitNt.ktc, 'ktc', billRow)); }
       else if (listView === 'all') { splitNt.ktc.forEach(function (b1) { out.push(billRow(b1)); }); }
       else { vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b2) { out.push(billRow(b2)); }); } }); }
     }
-    var ntOpenAll = <div className={tableStyles.groupActions}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
-      {listView === 'grouped' && ntCats.length > 0 && <span className={tableStyles.groupActions}><button onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); var sh = Object.assign(Object.create(null), shutSec); delete sh.nt; setShutSec(sh); }} className={tableStyles.textButton}>Expand all</button><button onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span>}</div>;
-    out.push(sectionHead('nt', 'NexTrade bills', splitNt.nextrade, ntOpenAll));
+    var ntOpenAll = listView === 'grouped' && ntCats.length > 0 ? <span className={tableStyles.groupActions}><button type="button" onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); var sh = Object.assign(Object.create(null), shutSec); delete sh.nt; setShutSec(sh); }} className={tableStyles.textButton}>Expand all</button><button type="button" onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span> : null;
+    out.push(sectionHead('nt', 'NexTrade bills', splitNt.nextrade, ntOpenAll, payNtButton(splitNt.nextrade, 'all NexTrade bills shown')));
     if (secOpen('nt')) {
       if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
       else if (byStatus) { out.push(...renderStatusGroups(splitNt.nextrade, 'nt', billRow)); }
@@ -683,27 +681,27 @@ export default function BillsTab(props) {
     }
     return out;
   }
-  function th(label, key, right) { var on = sortBy === key; return <th scope="col" aria-sort={on ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className={right ? 'text-right' : undefined}><button onClick={function () { sortOn(key); }} title={'Sort by ' + label.toLowerCase() + (on ? ' — click again to reverse' : '')} className={tableStyles.sortHead} data-active={on}>{label + (on ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')}</button></th>; }
+  // a column heading; two sorts can share one heading (Bill date over Due, Status over Validation)
+  function th(sorts, right) {
+    var on = sorts.filter(function (x) { return x[1] === sortBy; })[0];
+    return <th scope="col" aria-sort={on ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className={right ? tableStyles.num : undefined}>{sorts.map(function (x) {
+      return <button type="button" key={x[1]} onClick={function () { sortOn(x[1]); }} title={'Sort by ' + x[0].toLowerCase() + (sortBy === x[1] ? ' — click again to reverse' : '')} className={tableStyles.sortHead} data-active={sortBy === x[1]}>{x[0] + (sortBy === x[1] ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')}</button>;
+    })}</th>;
+  }
   function paysOf(id) { return payments.filter(function (p) { return p.bill_id === id; }); }
   // v55.83-RZ (Max 00:17: "it goes from OPEN to READY ... and then ... the status of the bills become PAID") — a bill on a wire shows
   // where the wire is: OPEN (being signed) → READY (both signatures) → SENT (waiting for the bank line) → PAID (matched)
   // v55.83-SU — the wire(s) / request(s) that PAID this bill: click to open it (bills, signatures, history)
-  function paidByChips(b) {
-    if (!b.paid_by_wires || !b.paid_by_wires.length) { return null; }
-    return <div className="mt-0.5 flex gap-1 flex-wrap">{b.paid_by_wires.map(function (w, i) {
-      return <button key={w.id + '-' + i} onClick={function (e) { e.stopPropagation(); setWireQuick(w); }} title={'Open ' + w.label + ' — the ' + (w.request ? 'request to ' : 'wire to ') + (w.payee || '') + ' that paid $' + fmt(w.amount) + ' of this bill'}
-        className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#4338ca', color: '#ffffff' }}>{'📤 ' + w.label}</button>; })}</div>;
+  function paidByLinks(b) {
+    return (b.paid_by_wires || []).map(function (w, i) {
+      return <div key={w.id + '-' + i}><button type="button" onClick={function (e) { e.stopPropagation(); setWireQuick(w); }} title={'Open ' + w.label + ' — the ' + (w.request ? 'request to ' : 'wire to ') + (w.payee || '') + ' that paid $' + fmt(w.amount) + ' of this bill'}
+        className={tableStyles.quietLink}>{w.label}</button></div>; });
   }
-  function wireChip(b) {
-    if (!b.wire_state || (b.status !== 'OPEN' && b.status !== 'PARTIAL')) { return null; }
-    var w = b.wire_state; var c = w.state === 'ready' ? ['#dbeafe', '#1e3a8a'] : w.state === 'sent' ? ['#e0e7ff', '#3730a3'] : ['#f1f5f9', '#334155'];
-    return <div className="mt-0.5"><span className="px-2 py-0.5 rounded text-[10px] font-extrabold" title={b.wire_state_words || ''} style={{ background: c[0], color: c[1] }}>{w.label + ' · ' + w.wire}</span>
-      <div className="text-[10px] font-bold" style={{ color: '#475569', maxWidth: 220 }}>{w.state === 'ready' ? 'approved → ' + (w.payee || '?') : w.state === 'sent' ? 'sent' + (w.sent_date ? ' ' + w.sent_date : '') + ' — waiting for the bank line' : 'on a pre-wire (can still change)'}{w.amount < (Number(b.open) || 0) - 0.005 ? ' · part: $' + fmt(w.amount) + ' of $' + fmt(b.open) : ''}</div></div>;
-  }
-  function chip(st) {
-    var map = { OPEN: ['#fee2e2', '#7f1d1d'], PARTIAL: ['#ffedd5', '#431407'], PAID: ['#d1fae5', '#065f46'], VOID: ['#e2e8f0', '#334155'], DISPUTED: ['#ede9fe', '#5b21b6'] };
-    var c = map[st] || map.VOID;
-    return <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: c[0], color: c[1] }}>{st}</span>;
+  // the wire this bill is on now: Being prepared (can still change) → Ready (both signatures) → Sent (waiting for the bank line); press its number to open it
+  function wireUnder(b) {
+    var w = wireLine(b, fmt); if (!w) { return null; }
+    var id = b.wire_state.package_id;
+    return <div className={tableStyles.sub} title={b.wire_state_words || undefined}>{w.step + ', '}{id ? <button type="button" className={tableStyles.quietLink} onClick={function () { setWireQuick({ kind: 'package', id: id, label: w.wire }); }}>{w.wire}</button> : w.wire}{w.part ? <div>{w.part}</div> : null}</div>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
   function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, extra_answer: (dr.extra_answer && typeof dr.extra_answer === 'object') ? dr.extra_answer : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, dirSuggest: b.shipment_direction ? '' : (b.suggested_direction || ''), btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
@@ -723,14 +721,35 @@ export default function BillsTab(props) {
       return api({ action: 'price_check', id: b.id, warehouse_reference: wref }).then(function (r) { if (r && r.ok && r.price_check) { applyValidationPriceCheck(b.id, r); } });
     }).catch(function () { /* the panel still works; the compare button is there */ }).finally(function () { mark(false); });
   }
-  function valChip(b) {
-    if (b.validation_status === 'validated') {
-      return <span><span className="px-2 py-0.5 rounded text-[10px] font-extrabold" title={'Validated ' + (b.validated_at ? String(b.validated_at).substring(0, 10) : '') + (b.validation_notes ? ' — ' + b.validation_notes : '')} style={{ background: '#d1fae5', color: '#065f46' }}>{isPayrollAutoValidated(b) ? '✓ VALIDATED · auto (payroll rule)' : '✓ VALIDATED'}</span>{canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setRowAsk({ kind: 'reopen', bill: b, text: '' }); }} title="Reopen the validation to fix this bill (it must be validated again before it can be wired)" className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>↩ Reopen</button>}</span>;
-    }
-    return <button onClick={function () { if (canManage) { openValidationFor(b); } }}
-      className="px-2 py-0.5 rounded text-[10px] font-extrabold" title="Click to run the validation checks"
-      style={{ background: '#ffedd5', color: '#431407', border: '1px dashed #fdba74' }}>{b.validation_draft && b.validation_draft.at ? 'PENDING · started' : 'PENDING'}</button>;
+  function validTitle(b) {
+    if (b.validation_status !== 'validated') { return 'This bill still needs the validation checks'; }
+    return 'Validated ' + (b.validated_at ? niceDate(String(b.validated_at).substring(0, 10)) : '') + (b.validation_notes ? ' — ' + b.validation_notes : '') + (b.price_check_status === 'ok' ? ' · Prices OK' : '');
   }
+  // What each button is called, says and does — one place for the button on the line and the ones in the bar. Which ones a bill HAS: src/lib/bill-row.js.
+  function billAction(key, b) {
+    if (key === 'resolve') { return { label: 'Resolve', title: 'Close this dispute and write how it was resolved', go: function () { closePanels(); setRowAsk({ kind: 'resolve', bill: b, text: '' }); } }; }
+    if (key === 'validate') { return { label: 'Validate', title: 'Open the validation checks of this bill', go: function () { openValidationFor(b); } }; }
+    if (key === 'pay') { return { label: 'Pay from a bank line', short: 'Pay', title: 'Pay from a bank line — pick the money-out bank transaction, then the bills it paid', go: function () { closePanels(); var pp = { bill: b, picks: [b], amounts: {}, line: null, lines: null }; setPaying(pp); findLines(pp, '', ''); } }; }
+    if (key === 'pay_nt') { return { label: 'Pay through NextTrade', short: 'Pay', title: 'Opens Wires → ＋ New wire to NextTrade Industries with this bill ticked. Nothing is paid by opening it.', go: function () { payNtGroup([b], (b.vendor_name || '') + ' ' + (b.bill_number || '')); } }; }
+    if (key === 'edit') { return { label: 'Edit', title: 'Change the bill', go: function () { closePanels(); setEditing(Object.assign({}, b)); } }; }
+    // v55.83-QZ (Max, Nov 8 11:51): duplicate a bill, then edit anything — a NEW pending-validation bill;
+    // bill number left blank (never a duplicate), today's date with the same terms, no payments/document/validation copied
+    if (key === 'duplicate') { return { label: 'Duplicate', title: 'Duplicate — opens a NEW bill prefilled from this one; edit anything before saving', go: function () {
+      var span0 = (b.bill_date && b.due_date) ? Math.round((Date.parse(b.due_date) - Date.parse(b.bill_date)) / 86400000) : null;
+      setEditing({ vendor_name: b.vendor_name, bill_number: '', bill_date: TODAY,
+        due_date: (span0 != null && span0 >= 0) ? new Date(Date.parse(TODAY) + span0 * 86400000).toISOString().substring(0, 10) : '',
+        total_amount: b.total_amount, category: b.category || '', notes: notesWithServiceDate(b.notes, null), paid_via: b.paid_via || null, currency: b.currency || 'USD', release_number: b.release_number || '', other_reference: b.other_reference || '', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || '', bill_type_source: b.bill_type_source || null }); // v55.83-RJ/RL/RP — the release shows when editing (it used to open blank)
+      toast.success('Copy opened as a NEW bill — give it its own bill number, change anything, then Save.');
+      setTimeout(function () { try { var ed2 = document.getElementById('nt-bill-editor'); if (ed2) { ed2.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (eS2) {} }, 60);
+    } }; }
+    if (key === 'dispute') { return { label: 'Dispute', title: 'Dispute this bill — a High ticket with a follow-up date is made', go: function () { closePanels(); setDisputing({ bill: b }); } }; }
+    if (key === 'reopen') { return { label: 'Reopen validation', title: 'Reopen the validation to fix this bill (it must be validated again before it can be wired)', go: function () { closePanels(); setRowAsk({ kind: 'reopen', bill: b, text: '' }); } }; }
+    if (key === 'undo_pay') { return { label: 'Undo payment', title: 'Undo a payment on this bill — it is kept on record as undone, the bill opens again and its bank line is free again', go: function () { closePanels(); setRowAsk({ kind: 'undo_pay', bill: b, text: '', payment: null }); } }; }
+    if (key === 'history') { return { label: 'History', title: 'Everything that happened to this bill, in plain words', go: function () { if (history && history.bill.id === b.id) { setHistory(null); } else { openHistory(b); } } }; }
+    if (key === 'void') { return { label: 'Void', title: 'Void — for a real bill that was cancelled. It stays visible as Void.', go: function () { closePanels(); setRowAsk({ kind: 'void_bill', bill: b }); } }; }
+    return { label: 'Delete', title: 'Delete — for a bill that should never have been in the Hub (e.g. imported twice). Its history is kept.', go: function () { closePanels(); setRowAsk({ kind: 'delete', bill: b, text: '' }); } };
+  }
+  function actionButton(key, b, className, short) { var a = billAction(key, b); return <button type="button" key={key} className={className} title={a.title} data-action={key} onClick={a.go}>{(short && a.short) || a.label}</button>; }
   // v55.83-WT — "Show it in the Bills list" from the statement check: every filter cleared, that bill number searched, the bill
   // opened (View bill), and the row scrolled to. Only what is SHOWN changes — the bill itself is not touched.
   function showBillInList(f) {
@@ -899,7 +918,32 @@ export default function BillsTab(props) {
     api({ action: 'bill_history', id: b.id }).then(function (j) { setHistory(function (h) { return h && h.bill.id === b.id ? Object.assign({}, h, { rows: (j && j.ok) ? j.rows : [], err: (j && j.ok) ? '' : ((j && j.error) || 'Could not load the history.') }) : h; }); });
   }
 
-  var inp = 'px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white nt-light';
+  function resetFilters() { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }
+  const filtersOn = [typeF, dirF, priceF, valF].filter(Boolean).length;
+  const tools = [
+    ['reports', 'Reports', true],
+    ['payments', 'Payments', canView],
+    ['repeating', 'Repeating bills', true],
+    ['nextrade', 'NexTrade bills', true],
+    ['vcredits', 'Vendor credits', canView],
+    ['statement', 'Check a vendor statement', canView],
+    ['duplicates', 'Duplicates to resolve', canView],
+    ['weightcheck', 'Warehouse check', canWeightCheck],
+    ['rules', 'Price rules', true],
+    ['catrules', 'Category rules', canView],
+  ].filter(function (tool) { return tool[2]; });
+  const openTool = tools.filter(function (tool) { return tool[0] === panel; })[0];
+  const extraWaiting = data && data.extras_ready ? waitingForAnswer(bills) : [];
+  // the boxes above the list: what each one is and, in a few words, what is in it now. A yellow edge = somebody still has to answer.
+  const boxes = [
+    { key: 'tools', label: 'Tools', line: openTool ? openTool[1] + ' is open' : 'Reports, checks, rules' },
+    canManage && { key: 'mailbox', label: 'Mailbox', line: reading ? 'Reading…' : 'Scan for new bills' },
+    { key: 'owe', label: 'What do we owe?', line: 'By vendor and date' },
+    { key: 'funds', label: 'Advances and funds', line: heldLine(held.data, held.err, fmt) },
+    shippingReviewBills.length > 0 && { key: 'review', label: 'Shipping to review', line: shippingReviewBills.length + (shippingReviewBills.length === 1 ? ' bill' : ' bills') + ' to check', ask: true },
+    extraWaiting.length > 0 && { key: 'extra', label: 'Who paid the extra?', line: extraWaiting.length + (extraWaiting.length === 1 ? ' bill, ' : ' bills, ') + centsText(extraWaiting.reduce(function (a, b0) { return a + b0.extra.extraCents; }, 0)), ask: true },
+  ].filter(function (x) { return x && (panel !== 'weightcheck' || x.key === 'tools' || x.key === 'mailbox'); }); // AEV: with Warehouse check open, only that check
+  var inp = 'px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 nt-light';
   return <div data-maximized={maxed ? 'true' : 'false'} style={maxed ? { position: 'fixed', inset: 0, zIndex: 300, overflow: 'auto', background: '#ffffff', padding: 12 } : undefined}><section className={'nt-paper ' + tableStyles.screen} aria-label="Bills">
     {wireQuick && <WireQuickView wire={wireQuick} userProfile={userProfile} onClose={function () { setWireQuick(null); }} />}
     {peekBill && <div onClick={function () { setPeekBill(null); }} style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}>
@@ -964,89 +1008,133 @@ export default function BillsTab(props) {
         })}
       </div>
     </div>
-    <div className={tableStyles.tools} role="group" aria-label="Bill tools">
-      {[
-        ['reports', 'Reports', true],
-        ['payments', 'Payments', canView],
-        ['repeating', 'Repeating bills', true],
-        ['nextrade', 'NexTrade bills', true],
-        ['vcredits', 'Vendor credits', canView],
-        ['statement', 'Check a vendor statement', canView],
-        ['duplicates', 'Duplicates to resolve', canView],
-        ['weightcheck', 'Warehouse check', canWeightCheck],
-        ['rules', 'Price rules', true],
-        ['catrules', 'Category rules', canView],
-      ].filter(function (tool) { return tool[2]; }).map(function ([key, label]) {
-        return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
-          data-testid={key === 'payments' ? 'payments-tab' : undefined} onClick={function () {
-            setPanel(panel === key ? null : key);
-          }}>{label}</button>;
-      })}
-      {canManage && <div className={tableStyles.mailbox} role="group" aria-label="Bills mailbox">
-        <select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className={tableStyles.control + ' nt-light'} aria-label="Mailbox scan period">
-          <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
-        </select>
-        <button type="button" onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox for invoices and import new ones for validation."
-          className={tableStyles.control}>Scan mailbox now</button>
-        <button type="button" onClick={diagnoseMailbox} disabled={reading || busy} title="Check mailbox sign-in and search settings."
-          className={tableStyles.control}>Test mailbox connection</button>
-      </div>}
-    </div>
     {/* AEV (Max 8 Dec: "when he clicks on warehouse check, it should just show him the things to review ... and that's it") — with Warehouse check open,
         the Bills page around it (search, filters, advances, funds, the due-by lookup and the bills list) is hidden. Close it to get the list back. */}
     {panel !== 'weightcheck' && <>
     <div className={tableStyles.searchBar}>
       <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} onKeyDown={function (e) { if (e.key === 'Enter') { e.preventDefault(); runBillSearch(); } }} placeholder="Search vendor, bill #, release, reference or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
-      <button type="button" className={tableStyles.primary} onClick={runBillSearch} data-testid="bill-search-button">🔍 Search</button>{billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
-      <select className={tableStyles.control + ' nt-light'} value={listView} aria-label="Group bills by" onChange={function (event) {
+      <button type="button" className={tableStyles.primary} onClick={runBillSearch} data-testid="bill-search-button">Search</button>
+      <button type="button" className={tableStyles.control} aria-expanded={filtersOpen} aria-controls="nt-bills-filters" data-on={filtersOn > 0 ? 'true' : undefined} onClick={function () { setFiltersOpen(!filtersOpen); }}>{'Filters' + (filtersOn ? ' (' + filtersOn + ' on)' : '')}<span className={tableStyles.arrow} aria-hidden="true">{filtersOpen ? '▲' : '▼'}</span></button>
+      <label className={tableStyles.pick}><span>Group:</span><select className="nt-light" value={listView} aria-label="Group bills by" onChange={function (event) {
         var view = event.target.value;
         setListView(view);
         if (view === 'payment' || view === 'validation') { setFilter('all'); }
       }}>
         <option value="grouped">Category / vendor</option><option value="payment">Payment status</option><option value="validation">Validation status</option><option value="all">No grouping</option>
-      </select>
-      {listView === 'grouped' && !searching && vendorGroups.length > 1 && <span className={tableStyles.groupActions}>
-        <button type="button" className={tableStyles.textButton} onClick={function () { var next = {}; vendorGroups.forEach(function (group) { next[group.key] = true; }); setOpenVendors(next); }}>Expand vendors</button>
-        <button type="button" className={tableStyles.textButton} onClick={function () { setOpenVendors({}); }}>Collapse vendors</button>
-      </span>}
-      <button type="button" className={tableStyles.textButton} aria-pressed={fullList} onClick={toggleFullList} title={fullList ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{fullList ? 'Fit list to screen' : 'Show full list'}</button>
-      <span className={tableStyles.resultCount} role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
+      </select></label>
+      <label className={tableStyles.pick}><span>Sort:</span><select className="nt-light" value={sortBy} onChange={function (e) { statusSortView(e.target.value); setSortBy(e.target.value); }} aria-label="Sort by">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label.charAt(0).toUpperCase() + o.label.slice(1)}</option>; })}</select></label>
+      <button type="button" onClick={function () { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }} className={tableStyles.control} aria-label={sortDir === 'asc' ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending'} title={sortDir === 'asc' ? 'Ascending' : 'Descending'}>{sortDir === 'asc' ? '↑' : '↓'}</button>
     </div>
-    {searching && <div role="status" data-testid="bill-search-result" className="rounded-lg px-3 py-2 mb-2 text-[13px] font-extrabold flex gap-2 items-center flex-wrap" style={shown.length ? { background: '#14532d', color: '#ffffff' } : { background: '#991b1b', color: '#ffffff' }}>
-      <span>{shown.length ? 'Found ' + shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' for “' + String(billQ).trim() + '”, looking in every tab' + (shippingReviewBills.length ? ' (' + shippingReviewBills.length + ' of them also in Shipping bills to review)' : '') : 'No bill matches “' + String(billQ).trim() + '” in any tab. Check the number, or press Reset to clear the other filters.'}</span>
-      {shown.length > 0 && <button type="button" onClick={runBillSearch} className="px-2 py-0.5 rounded text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#14532d' }}>Show them ↓</button>}
-    </div>}
-    <div className={tableStyles.filterBar} role="group" aria-label="Filters and sort">
+    {filtersOpen && <div className={tableStyles.filterBar} id="nt-bills-filters" role="group" aria-label="Filters">
       <select className={tableStyles.control + ' nt-light'} value={typeF} onChange={function (e) { setTypeF(e.target.value); }} aria-label="Bill type">
-        <option value="">All bill types</option>{BILL_TYPES.map(function (t) { return <option key={t} value={t}>{BILL_TYPE_LABEL[t]}</option>; })}<option value="none">❔ type not set</option></select>
+        <option value="">All bill types</option>{BILL_TYPES.map(function (t) { return <option key={t} value={t}>{plainWord(BILL_TYPE_LABEL[t])}</option>; })}<option value="none">Type not set</option></select>
       <select className={tableStyles.control + ' nt-light'} value={dirF} onChange={function (e) { setDirF(e.target.value); }} aria-label="Direction">
-        <option value="">All directions</option>{BILL_DIRECTIONS.map(function (k) { return <option key={k} value={k}>{BILL_DIRECTION_LABEL[k]}</option>; })}<option value="none">❔ direction not set</option></select>
+        <option value="">All directions</option>{BILL_DIRECTIONS.map(function (k) { return <option key={k} value={k}>{plainWord(BILL_DIRECTION_LABEL[k])}</option>; })}<option value="none">Direction not set</option></select>
       <select className={tableStyles.control + ' nt-light'} value={priceF} onChange={function (e) { setPriceF(e.target.value); }} aria-label="Price check">
-        <option value="">Any price check</option><option value="flagged">⚠ price flagged</option><option value="ok">✅ prices OK</option><option value="no_rules">— no rule</option><option value="not_checked">not checked</option></select>
+        <option value="">Any price check</option><option value="flagged">Price flagged</option><option value="ok">Prices OK</option><option value="no_rules">No price rule</option><option value="not_checked">Not checked</option></select>
       <select className={tableStyles.control + ' nt-light'} value={valF} onChange={function (e) { setValF(e.target.value); }} aria-label="Validation">
-        <option value="">Any validation</option><option value="validated">✓ Validated</option><option value="not_validated">Not validated</option></select>
-      <div className={tableStyles.sort}>
-        <span>Sort by</span>
-        <select className={tableStyles.control + ' nt-light'} value={sortBy} onChange={function (e) { statusSortView(e.target.value); setSortBy(e.target.value); }} aria-label="Sort by">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label}</option>; })}</select>
-        <button type="button" onClick={function () { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }} className={tableStyles.control} aria-label={sortDir === 'asc' ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending'} title={sortDir === 'asc' ? 'Ascending' : 'Descending'}>{sortDir === 'asc' ? '↑' : '↓'}</button>
-      </div>
-      {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={function () { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }} className={tableStyles.textButton}>Reset filters</button>}
-    </div>
+        <option value="">Any validation</option><option value="validated">Validated</option><option value="not_validated">Not validated</option></select>
+      {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={resetFilters} className={tableStyles.textButton}>Reset filters</button>}
+    </div>}
     </>}
-    {canView && panel !== 'weightcheck' && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} />}{/* v55.83-TX — advance balances, always visible */}
-    {canView && panel !== 'weightcheck' && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
+    <div className={tableStyles.boxes} role="group" aria-label="More on this screen">
+      {boxes.map(function (x) { var on = box === x.key;
+        return <button type="button" key={x.key} aria-expanded={on} aria-controls={'nt-bills-box-' + x.key} data-box={x.key} data-ask={x.ask ? 'true' : undefined} onClick={function () { setBox(on ? '' : x.key); }}>
+          <b>{x.label}</b><span>{x.line}</span><i aria-hidden="true">{on ? '▲' : '▼'}</i></button>; })}
+    </div>
+    <div className={tableStyles.drawer + ' ' + tableStyles.tools} id="nt-bills-box-tools" hidden={box !== 'tools'} role="group" aria-label="Bill tools">
+      {tools.map(function ([key, label]) {
+        return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
+          data-testid={key === 'payments' ? 'payments-tab' : undefined} onClick={function () {
+            setPanel(panel === key ? null : key);
+          }}>{label}</button>;
+      })}
+    </div>
+    {canManage && <div className={tableStyles.drawer + ' ' + tableStyles.mailbox} id="nt-bills-box-mailbox" hidden={box !== 'mailbox'} role="group" aria-label="Bills mailbox">
+      <label className={tableStyles.pick}><span>Look back:</span><select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className="nt-light" aria-label="Mailbox scan period">
+        <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
+      </select></label>
+      <button type="button" onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox for invoices and import new ones for validation."
+        className={tableStyles.primary}>Scan mailbox now</button>
+      <button type="button" onClick={diagnoseMailbox} disabled={reading || busy} title="Check mailbox sign-in and search settings."
+        className={tableStyles.control}>Test mailbox connection</button>
+    </div>}
+    {/* v55.83-PE — "If I ask how much we owe through <date>, I should immediately
+        receive a complete and accurate list, by vendor, with the total." */}
+    {panel !== 'weightcheck' && <div className={tableStyles.drawer + ' ' + tableStyles.dueLookup} id="nt-bills-box-owe" hidden={box !== 'owe'}>
+      <div className="flex gap-2 items-center flex-wrap">
+        <span className="font-semibold">What do we owe</span>
+        {/* v55.83-QR (Max): one vendor, or all — up to a chosen date */}
+        <select value={thruVendor} onChange={function (e) { setThruVendor(e.target.value); setDueThru(null); }} className={tableStyles.control + ' nt-light'} aria-label="Vendor for balance lookup">
+          <option value="">— all vendors —</option>
+          {(function () { var seen = {}; var list = []; bills.forEach(function (b0) { var v0 = String(b0.vendor_name || '').trim(); if (v0 && b0.record_status === 'active' && !seen[v0.toLowerCase()]) { seen[v0.toLowerCase()] = true; list.push(v0); } }); return list.sort(function (a, b) { return a.localeCompare(b); }).map(function (v1) { return <option key={v1} value={v1}>{v1}</option>; }); })()}
+        </select>
+        <span className="text-xs font-extrabold" style={{ color: '#0f172a' }}>through</span>
+        <input type="date" aria-label="Due through date" className={tableStyles.control + ' nt-light'} value={thruDate} onChange={function (e) { setThruDate(e.target.value); }} />
+        <button onClick={function () { if (!thruDate) { toast.error('Pick a date.'); return; } setBusy(true); api({ action: 'due_through', through: thruDate, vendor: thruVendor || undefined }).then(function (j) { if (j && j.ok) { setDueThru(j); } else { toast.error((j && j.error) || 'Failed.'); } }).finally(function () { setBusy(false); }); }}
+          disabled={busy} className={tableStyles.control}>Show balance</button>
+        {dueThru && <button onClick={function () {
+          var L2 = ['vendor,bill_number,due_date,open_balance,validation'];
+          (dueThru.bills || []).forEach(function (b2) { L2.push(['"' + String(b2.vendor).replace(/"/g, '""') + '"', '"' + String(b2.bill_number || '').replace(/"/g, '""') + '"', b2.due_date, b2.open.toFixed(2), b2.validation].join(',')); });
+          L2.push(''); L2.push('TOTAL OWED through ' + dueThru.through + ',,,' + dueThru.total_owed.toFixed(2) + ',');
+          var blob = new Blob([L2.join('\n')], { type: 'text/csv' }); var a2 = document.createElement('a');
+          a2.href = URL.createObjectURL(blob); a2.download = 'bills-due' + (dueThru.vendor ? '-' + String(dueThru.vendor).replace(/[^a-zA-Z0-9]+/g, '_').substring(0, 30) : '') + '-through-' + dueThru.through + '.csv'; a2.click();
+        }} className={tableStyles.control}>⬇ CSV</button>}
+      </div>
+      {dueThru && <div className="mt-2">
+        <dl className={tableStyles.oweFigures}>
+          <div><dt>{(dueThru.vendor ? dueThru.vendor + ', total through ' : 'Total through ') + niceDate(dueThru.through)}</dt><dd>${fmt(dueThru.total_owed)}<span>{dueThru.bill_count + (Number(dueThru.bill_count) === 1 ? ' bill' : ' bills')}</span></dd></div>
+          <div><dt>Already overdue</dt><dd data-overdue={Number(dueThru.overdue_now) > 0}>${fmt(dueThru.overdue_now)}</dd></div>
+          <div><dt>Coming due</dt><dd>${fmt(dueThru.not_yet_due)}</dd></div>
+          <div><dt>Validated</dt><dd>${fmt(dueThru.validated_open)}</dd></div>
+          <div><dt>Not validated</dt><dd>${fmt(dueThru.pending_validation_open)}</dd></div>
+        </dl>
+        {(dueThru.disputed_excluded || []).length > 0 && <div className="text-[12px] font-bold mt-1" style={{ color: '#b91c1c' }}>{dueThru.disputed_excluded.length + (dueThru.disputed_excluded.length === 1 ? ' disputed bill is' : ' disputed bills are') + ' not in the total'}</div>}
+        {!dueThru.vendor && <div className="text-[11px] mt-1" style={{ color: '#334155' }}>
+          <b>By vendor:</b> {(dueThru.by_vendor || []).map(function (v) { return v.vendor + ' $' + fmt(v.open) + ' (' + v.count + ')'; }).join(' · ') || 'nothing due'}
+        </div>}
+        {/* v55.83-QR — the bills behind the number, one line each */}
+        {(dueThru.bills || []).length > 0 && <table className={tableStyles.oweTable}>
+          <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
+            {(dueThru.vendor ? [] : ['Vendor']).concat(['Bill #', 'Bill date', 'Due', 'Total', 'Paid', 'Owed', 'Validation']).map(function (h) { return <th key={h} className={'py-1 pr-2 font-semibold ' + (['Total', 'Paid', 'Owed'].indexOf(h) >= 0 ? 'text-right' : 'text-left')}>{h}</th>; })}
+          </tr></thead>
+          <tbody style={{ color: '#0f172a' }}>
+            {dueThru.bills.map(function (b3) {
+              var late3 = String(b3.due_date) < TODAY;
+              return <tr key={b3.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                {!dueThru.vendor && <td className="py-1 pr-2 font-semibold">{b3.vendor}</td>}
+                <td className="py-1 pr-2">{b3.bill_number || '—'}</td>
+                <td className="py-1 pr-2">{b3.bill_date ? niceDate(b3.bill_date) : '—'}</td>
+                <td className="py-1 pr-2" style={{ color: late3 ? '#b91c1c' : '#0f172a', fontWeight: late3 ? 700 : 400 }}>{niceDate(b3.due_date)}{late3 ? ', overdue' : ''}</td>
+                <td className="py-1 pr-2 text-right tabular-nums">${fmt(b3.total)}</td>
+                <td className="py-1 pr-2 text-right tabular-nums">${fmt(b3.paid)}</td>
+                <td className="py-1 pr-2 text-right tabular-nums font-extrabold">${fmt(b3.open)}</td>
+                <td className="py-1 pr-2">{b3.validation === 'validated' ? 'Validated' : 'Not validated'}</td>
+              </tr>;
+            })}
+          </tbody>
+        </table>}
+        {(dueThru.bills || []).length === 0 && <div className="text-[11px] mt-1" style={{ color: '#065f46' }}>Nothing owed{dueThru.vendor ? ' to ' + dueThru.vendor : ''} through {niceDate(dueThru.through)}.</div>}
+      </div>}
+    </div>}
+    {/* both stay loaded while the box is folded: "Pay ▸" and the P&L funds box open them from elsewhere */}
+    <div className={tableStyles.drawer} id="nt-bills-box-funds" hidden={box !== 'funds' || panel === 'weightcheck'}>
+      {canView && panel !== 'weightcheck' && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} onSummary={function (d, er) { setHeld({ data: d, err: er }); }} />}{/* v55.83-TX — advance balances */}
+      {canView && panel !== 'weightcheck' && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
+    </div>
     {/* Max 8 Dec 2026 ("would probably look better on the bills validation page") — moved here from Warehouse check: trucking bills not validated yet
         whose amount differs from the warehouse / Hub estimate. Each one opens its validation, where the difference is answered ✓ Validated or ✗ Disputed.
         Light box with dark text set inline: the dark skin turns bg-white / text-slate-* grey (light-box-contrast rule). */}
-    {canView && !panel && shippingReviewBills.length > 0 && <details open data-testid="shipping-review" className="nt-paper hub-light mb-3 rounded-lg p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1' }}>
-      <summary className="cursor-pointer text-sm font-extrabold" style={{ color: '#0f172a' }}>{'🚚 Shipping bills to review (' + shippingReviewBills.length + ')'}<span className="ml-2 text-xs font-normal" style={{ color: '#475569' }}>trucking billed different from the estimate — validate or dispute each one</span></summary>
+    {canView && panel !== 'weightcheck' && shippingReviewBills.length > 0 && <div data-testid="shipping-review" className={tableStyles.drawer + ' hub-light'} id="nt-bills-box-review" hidden={box !== 'review'} style={{ background: '#ffffff', color: '#0f172a' }}>
+      <div className="text-xs" style={{ color: '#404040' }}>Trucking billed different from the estimate. Validate or dispute each one.</div>
       {shippingReviewBills.map(bill => <div key={bill.id} className="mt-2 pt-2 text-xs" style={{ borderTop: '1px solid #e2e8f0', color: '#0f172a' }}>
-        <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time style={{ color: '#475569' }}>{bill.bill_date}</time>
-          <button type="button" className="font-bold underline" style={{ color: '#1d4ed8' }} onClick={() => { setPanel(null); showBillInList(bill); if (canManage) openValidationFor(bill); }}>{canManage ? 'Open validation' : 'Open bill'}</button></div>
+        <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time style={{ color: '#475569' }}>{niceDate(bill.bill_date)}</time>
+          <button type="button" className={tableStyles.textButton} onClick={() => { setPanel(null); showBillInList(bill); if (canManage) openValidationFor(bill); }}>{canManage ? 'Open validation' : 'Open bill'}</button></div>
         <ul className="mt-1 list-disc pl-4" style={{ color: '#1e293b' }}>{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_') && !flag.code.startsWith('shipment_inbound_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
       </div>)}
-    </details>}
-    {canView && !panel && <ExtraAnswersList bills={bills} ready={!!(data && data.extras_ready)} canManage={canManage} onOpen={function (b) { showBillInList(b); }} />}{/* v55.83-AJH */}
+    </div>}
+    {canView && panel !== 'weightcheck' && extraWaiting.length > 0 && <div className={tableStyles.drawerFlush} id="nt-bills-box-extra" hidden={box !== 'extra'}>
+      <ExtraAnswersList bills={bills} ready={!!(data && data.extras_ready)} canManage={canManage} onOpen={function (b) { showBillInList(b); }} /></div>}{/* v55.83-AJH */}
     {panel === 'nextrade' && <NextradeBillsPanel userProfile={userProfile} isSuperAdmin={isSuperAdmin} cats={cats} onClose={function () { setPanel(null); }} />}{/* v55.83-XX — grouped by the Bills categories; Pay ▸ chooser */}
     {panel === 'repeating' && <RepeatingBillsPanel userProfile={userProfile} canManage={canManage} cats={cats} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
     {panel === 'rules' && <PriceRulesPanel api={api} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
@@ -1075,65 +1163,6 @@ export default function BillsTab(props) {
         {!reading && <button onClick={function () { setImportNotes([]); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#e0f2fe', color: '#0c4a6e' }}>✕ clear</button>}
       </div>
       {importNotes.map(function (ln, li) { return <div key={li} className="text-[11px] py-0.5" style={{ color: '#0f172a', whiteSpace: 'pre-wrap' }}>{ln}</div>; })}
-    </div>}
-
-    {/* v55.83-PE — "If I ask how much we owe through <date>, I should immediately
-        receive a complete and accurate list, by vendor, with the total." */}
-    {panel !== 'weightcheck' && <div className={tableStyles.dueLookup}>
-      <div className="flex gap-2 items-center flex-wrap">
-        <span className="font-semibold">What do we owe</span>
-        {/* v55.83-QR (Max): one vendor, or all — up to a chosen date */}
-        <select value={thruVendor} onChange={function (e) { setThruVendor(e.target.value); setDueThru(null); }} className={tableStyles.control + ' nt-light'} aria-label="Vendor for balance lookup">
-          <option value="">— all vendors —</option>
-          {(function () { var seen = {}; var list = []; bills.forEach(function (b0) { var v0 = String(b0.vendor_name || '').trim(); if (v0 && b0.record_status === 'active' && !seen[v0.toLowerCase()]) { seen[v0.toLowerCase()] = true; list.push(v0); } }); return list.sort(function (a, b) { return a.localeCompare(b); }).map(function (v1) { return <option key={v1} value={v1}>{v1}</option>; }); })()}
-        </select>
-        <span className="text-xs font-extrabold" style={{ color: '#0f172a' }}>through</span>
-        <input type="date" aria-label="Due through date" className={tableStyles.control + ' nt-light'} value={thruDate} onChange={function (e) { setThruDate(e.target.value); }} />
-        <button onClick={function () { if (!thruDate) { toast.error('Pick a date.'); return; } setBusy(true); api({ action: 'due_through', through: thruDate, vendor: thruVendor || undefined }).then(function (j) { if (j && j.ok) { setDueThru(j); } else { toast.error((j && j.error) || 'Failed.'); } }).finally(function () { setBusy(false); }); }}
-          disabled={busy} className={tableStyles.control}>Show balance</button>
-        {dueThru && <button onClick={function () {
-          var L2 = ['vendor,bill_number,due_date,open_balance,validation'];
-          (dueThru.bills || []).forEach(function (b2) { L2.push(['"' + String(b2.vendor).replace(/"/g, '""') + '"', '"' + String(b2.bill_number || '').replace(/"/g, '""') + '"', b2.due_date, b2.open.toFixed(2), b2.validation].join(',')); });
-          L2.push(''); L2.push('TOTAL OWED through ' + dueThru.through + ',,,' + dueThru.total_owed.toFixed(2) + ',');
-          var blob = new Blob([L2.join('\n')], { type: 'text/csv' }); var a2 = document.createElement('a');
-          a2.href = URL.createObjectURL(blob); a2.download = 'bills-due' + (dueThru.vendor ? '-' + String(dueThru.vendor).replace(/[^a-zA-Z0-9]+/g, '_').substring(0, 30) : '') + '-through-' + dueThru.through + '.csv'; a2.click();
-        }} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>⬇ CSV</button>}
-      </div>
-      {dueThru && <div className="mt-2">
-        <div className="flex gap-2 flex-wrap text-[11px] font-extrabold">
-          <span className="px-2 py-1 rounded-lg" style={{ background: '#fee2e2', color: '#7f1d1d' }}>{dueThru.vendor ? dueThru.vendor + ' — ' : ''}TOTAL through {dueThru.through}: ${fmt(dueThru.total_owed)} ({dueThru.bill_count} bills)</span>
-          <span className="px-2 py-1 rounded-lg" style={{ background: '#ffedd5', color: '#431407' }}>already overdue: ${fmt(dueThru.overdue_now)}</span>
-          <span className="px-2 py-1 rounded-lg" style={{ background: '#e0f2fe', color: '#0c4a6e' }}>coming due by {dueThru.through}: ${fmt(dueThru.not_yet_due)}</span>
-          <span className="px-2 py-1 rounded-lg" style={{ background: '#d1fae5', color: '#065f46' }}>validated: ${fmt(dueThru.validated_open)}</span>
-          <span className="px-2 py-1 rounded-lg" style={{ background: '#ffedd5', color: '#431407' }}>pending validation: ${fmt(dueThru.pending_validation_open)}</span>
-          {(dueThru.disputed_excluded || []).length > 0 && <span className="px-2 py-1 rounded-lg" style={{ background: '#ede9fe', color: '#5b21b6' }}>{dueThru.disputed_excluded.length} disputed bill(s) EXCLUDED from the total</span>}
-        </div>
-        {!dueThru.vendor && <div className="text-[11px] mt-1" style={{ color: '#334155' }}>
-          <b>By vendor:</b> {(dueThru.by_vendor || []).map(function (v) { return v.vendor + ' $' + fmt(v.open) + ' (' + v.count + ')'; }).join(' · ') || 'nothing due'}
-        </div>}
-        {/* v55.83-QR — the bills behind the number, one line each */}
-        {(dueThru.bills || []).length > 0 && <table className="w-full text-[11px] mt-2">
-          <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
-            {(dueThru.vendor ? [] : ['Vendor']).concat(['Bill #', 'Bill date', 'Due', 'Total', 'Paid', 'Owed', 'Validation']).map(function (h) { return <th key={h} className={'py-1 pr-2 font-semibold ' + (['Total', 'Paid', 'Owed'].indexOf(h) >= 0 ? 'text-right' : 'text-left')}>{h}</th>; })}
-          </tr></thead>
-          <tbody style={{ color: '#0f172a' }}>
-            {dueThru.bills.map(function (b3) {
-              var late3 = String(b3.due_date) < TODAY;
-              return <tr key={b3.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                {!dueThru.vendor && <td className="py-1 pr-2 font-semibold">{b3.vendor}</td>}
-                <td className="py-1 pr-2">{b3.bill_number || '—'}</td>
-                <td className="py-1 pr-2">{b3.bill_date || '—'}</td>
-                <td className="py-1 pr-2" style={{ color: late3 ? '#9a3412' : '#0f172a', fontWeight: late3 ? 700 : 400 }}>{b3.due_date}{late3 ? ' ⚠ overdue' : ''}</td>
-                <td className="py-1 pr-2 text-right tabular-nums">${fmt(b3.total)}</td>
-                <td className="py-1 pr-2 text-right tabular-nums">${fmt(b3.paid)}</td>
-                <td className="py-1 pr-2 text-right tabular-nums font-extrabold">${fmt(b3.open)}</td>
-                <td className="py-1 pr-2">{b3.validation === 'validated' ? '✅ validated' : '⏳ pending'}</td>
-              </tr>;
-            })}
-          </tbody>
-        </table>}
-        {(dueThru.bills || []).length === 0 && <div className="text-[11px] mt-1" style={{ color: '#065f46' }}>Nothing owed{dueThru.vendor ? ' to ' + dueThru.vendor : ''} through {dueThru.through}.</div>}
-      </div>}
     </div>}
 
 
@@ -1204,92 +1233,88 @@ export default function BillsTab(props) {
 
 
     <div id="nt-bills-results" style={{ scrollMarginTop: 72 }} />
+    {panel !== 'weightcheck' && <div className={tableStyles.listLine}>
+      {searching ? <span role="status" data-testid="bill-search-result" className={tableStyles.resultCount} data-none={shown.length ? undefined : 'true'}>
+        {shown.length ? <><b>{shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' found for “' + String(billQ).trim() + '”'}</b>{', looking in every tab' + (shippingReviewBills.length ? ' (' + shippingReviewBills.length + ' of them also in Shipping to review)' : '')}</>
+          : <><b>{'No bill matches “' + String(billQ).trim() + '” in any tab.'}</b>{' Check the number' + (filtersOn ? ', or press Reset filters to clear the other filters.' : '.')}</>}
+      </span> : <span role="status" className={tableStyles.resultCount}><b>{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</b></span>}
+      {filtersOn > 0 && <span className={tableStyles.resultCount}>{filtersOn + (filtersOn === 1 ? ' filter is on' : ' filters are on')}</span>}
+      {billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
+      {filtersOn > 0 && <button type="button" className={tableStyles.textButton} onClick={resetFilters}>Reset filters</button>}
+      <span className={tableStyles.listSwitches}>
+        {listView === 'grouped' && !searching && vendorGroups.length > 1 && <>
+          <button type="button" className={tableStyles.textButton} onClick={function () { var next = {}; vendorGroups.forEach(function (group) { next[group.key] = true; }); setOpenVendors(next); }}>Expand vendors</button>
+          <button type="button" className={tableStyles.textButton} onClick={function () { setOpenVendors({}); }}>Collapse vendors</button>
+        </>}
+        <button type="button" className={tableStyles.textButton} aria-pressed={fullList} onClick={toggleFullList} title={fullList ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{fullList ? 'Fit list to screen' : 'Show full list'}</button>
+      </span>
+    </div>}
     {panel !== 'weightcheck' && <BillsTableViewport full={fullList} onToggleFull={toggleFullList}>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
+        <colgroup><col /><col className={tableStyles.colBill} /><col className={tableStyles.colDate} /><col className={tableStyles.colRef} /><col className={tableStyles.colAmount} /><col className={tableStyles.colPaid} /><col className={tableStyles.colOpen} /><col className={tableStyles.colStatus} /><col className={tableStyles.colGo} /></colgroup>
         <thead><tr>
-          {th('Vendor', 'vendor')}{th('Bill #', 'bill_number')}
-          {th('Bill date', 'bill_date')}{th('Due', 'due')}
-          <th scope="col">Release #</th><th scope="col">Reference #</th><th scope="col">Bonded</th>
-          {th('Amount', 'amount', true)}<th className="py-2 pr-2 font-semibold text-right">Paid</th>
-          {th('Open', 'open', true)}<th className="py-2 pr-2 font-semibold">Category</th>
-          {th('Status', 'payment')}{th('Validation', 'validation')}<th className="py-2 font-semibold"><span className="sr-only">Actions</span></th></tr></thead>
+          {th([['Vendor', 'vendor']])}{th([['Bill #', 'bill_number']])}{th([['Bill date', 'bill_date'], ['Due', 'due']])}
+          <th scope="col">Release or reference</th>{th([['Amount', 'amount']], true)}<th scope="col" className={tableStyles.num}>Paid</th>{th([['Still open', 'open']], true)}
+          {th([['Status', 'payment'], ['Validation', 'validation']])}<th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {renderBillList(function (b) {
             const direction = billShipmentDirection(b);
             const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;
             const reference = shownReference(b);
             const suggestion = releaseSuggestion?.billId === b.id && releaseSuggestion.path === b.attachment_path ? releaseSuggestion : null;
-            var late = b.record_status === 'active' && b.open > 0.005 && b.due_date && b.due_date < TODAY;
+            const canCheckInvoice = !release && direction === 'outbound' && canManage && b.record_status === 'active' && !!b.attachment_path;
+            const otherRef = direction !== 'inbound' ? b.other_reference : null; // any other number on the bill
+            const actions = billActions(b, { canManage: canManage, payNt: b.nextrade_bill === true && payableIds([b]).length > 0, hasPayment: paysOf(b.id).some(function (p0) { return !p0.voided; }) });
+            const main = mainAction(b, actions); const bar = barActions(actions, main);
+            const due = dueLine(b, TODAY); const block = statusBlock(b); const valid = validationLine(b, isPayrollAutoValidated(b)); const price = priceLine(b);
+            const facts = vendorFacts(b, { category: b.category ? (catLabelOf[b.category] || b.category) : '', categoryTitle: b.category_source === 'rule' ? 'Category set by a bill category rule (Bills → Tools → Category rules). Change it on the bill and it becomes yours.' : 'Category',
+              type: plainWord(BILL_TYPE_LABEL[b.bill_type]), typeTitle: SRC_WORDS[b.bill_type_source] || 'Type of bill', direction: direction === 'inbound' ? 'Inbound' : direction === 'outbound' ? 'Outbound' : direction ? 'Operational' : '', directionTitle: SRC_WORDS[b.direction_source] || '' });
             var dupOn = b.record_status === 'active' && !!b.dup_flag; var dupStrong = dupOn && b.dup_flag.level === 'strong'; // v55.83-SV
             const dupUnlikely = dupOn && b.dup_flag.level === 'unlikely';
             const dupBackground = dupUnlikely ? '#fef9c3' : (dupStrong ? '#e9d5ff' : '#f3e8ff');
             const dupColor = dupUnlikely ? '#713f12' : '#3b0764';
             const dupBorder = dupUnlikely ? '#a16207' : '#7e22ce';
-            const dupLabel = dupUnlikely ? 'UNLIKELY DUPLICATE' : (dupStrong ? 'LIKELY DUPLICATE' : 'POSSIBLE DUPLICATE');
+            const dupLabel = dupUnlikely ? 'Unlikely duplicate' : (dupStrong ? 'Likely duplicate' : 'Possible duplicate');
             const warehouseEvidence = shipmentEvidenceText(b);
             const serviceDate = billServiceDate(b);
             return <React.Fragment key={b.id}>
-              <tr id={'bill-row-' + b.id} style={dupOn ? { background: dupBackground, color: dupColor, borderBottom: '1px solid ' + dupBorder, boxShadow: 'inset 4px 0 0 ' + dupBorder } : late ? { background: '#ffedd5', color: '#431407', borderBottom: '1px solid #e2e8f0' } : { background: '#ffffff', color: '#0f172a', borderBottom: '1px solid #e2e8f0' }}>
-                <td className="py-1.5 pr-2 font-semibold">{b.vendor_name}{Array.isArray(b.payroll_reasons) && b.payroll_reasons.length > 0 && <div className="text-[9px] font-bold" style={{ color: '#7f1d1d' }}>{'🔒 Payroll: ' + b.payroll_reasons.join(' · ')}</div>}{dupOn && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={b.dup_flag.reasons.join('\n')} style={{ background: dupBorder, color: '#ffffff' }}>{'⚠ ' + dupLabel}</span>}{b.paid_via && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Another company pays this — it stays out of what-we-owe and cash forecasts; link it to the payment you send that company (All Transactions → 🔗 → 🏢)" style={{ background: '#fce7f3', color: '#9d174d' }}>🏢 via {b.paid_via}</span>}{direction && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.direction_source] || ''} style={{ background: '#f1f5f9', color: '#334155' }}>{direction === 'inbound' ? 'Inbound' : (direction === 'outbound' ? 'Outbound' : 'Operational')}</span>}{b.bill_type ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.bill_type_source] || ''} style={{ background: '#fef3c7', color: '#7c2d12' }}>{BILL_TYPE_LABEL[b.bill_type]}</span> : (b.validation_status !== 'validated' && b.record_status === 'active' ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Type not known yet — picked at validation" style={{ background: '#fee2e2', color: '#7f1d1d' }}>type?</span> : null)}{direction !== 'inbound' && b.other_reference && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Other reference" style={{ background: '#ecfeff', color: '#155e75' }}>REF {b.other_reference}</span>}</td>
-                <td className="py-1.5 pr-2">{b.bill_number || '—'}</td>
-                <td className="py-1.5 pr-2">{b.bill_date}</td>
-                <td className="py-1.5 pr-2">{b.due_date || '—'}{late ? ' ⚠' : ''}</td>
-                <td className={tableStyles.shipmentCell}>{release ? (b.attachment_path ?
+              <tr id={'bill-row-' + b.id} className={tableStyles.billLine} data-line="bill" data-opened={expanded === b.id ? 'true' : undefined}>
+                <td><bdi className={tableStyles.vendorName}>{b.vendor_name}</bdi>
+                  <div className={tableStyles.sub}>{facts.map(function (f, i) { return <span key={i} title={f.title || undefined} data-tone={f.tone}>{(i ? ' · ' : '') + f.text}</span>; })}</div>
+                  {Array.isArray(b.payroll_reasons) && b.payroll_reasons.length > 0 && <div className={tableStyles.sub} data-tone="bad">{'Payroll: ' + b.payroll_reasons.join(' · ')}</div>}</td>
+                <td data-label="Bill #">{b.bill_number || '—'}</td>
+                <td data-label="Bill date">{b.bill_date ? niceDate(b.bill_date) : '—'}<div className={tableStyles.sub} data-tone={due.late ? 'bad' : undefined}>{due.text}{due.late && <div>{due.late}</div>}</div></td>
+                <td data-label="Release or reference">{release ? (b.attachment_path ?
                   <button type="button" className={tableStyles.invoiceLink} onClick={function () { openDoc(b.attachment_path); }}
                     title={(b.shipment_release_source || 'Bill') + ' · Open this invoice'} aria-label={'Open invoice for release ' + release}>{release}</button> :
                   <span title="No invoice attached">{release}</span>) :
-                  direction === 'outbound' && canManage && b.record_status === 'active' && b.attachment_path ?
+                  canCheckInvoice ?
                     <button type="button" className={tableStyles.textButton} disabled={!!checkingRelease || busy || reading || !!editing}
-                      title={suggestion ? suggestion.source + ' · ' + suggestion.number : undefined} onClick={function () {
+                      title={suggestion ? suggestion.source + ' · ' + suggestion.number : 'Look for the release number in the attached invoice'} onClick={function () {
                         if (!suggestion) { checkAttachedRelease(b); return; }
                         closePanels();
                         setExpanded(b.id);
                         setEditing({ ...b, release_number: suggestion.number });
-                      }}>{suggestion ? 'Review release' : checkingRelease === b.id ? 'Checking…' : 'Check invoice'}</button> : '—'}</td>
-                <td className={tableStyles.shipmentCell}>{reference || '—'}</td>
-                <td className={tableStyles.shipmentCell} title={typeof b.shipment_bonded === 'boolean' ? 'Confirmed by the NT Warehouse receipt' : undefined}>{direction !== 'inbound' ? '—' :
-                  b.shipment_bonded === true ? 'Yes' : b.shipment_bonded === false ? 'No' : 'Unconfirmed'}</td>
-                <td className="py-1.5 pr-2 text-right">${fmt(b.total_amount)}{data && data.extras_ready && b.extra && b.record_status === 'active' ? <div className="text-[10px] font-bold" style={{ color: b.extra.answer ? '#404040' : '#b91c1c' }} title={'The estimate was ' + centsText(b.extra.estimateCents)}>{'+' + centsText(b.extra.extraCents) + (b.extra.answer ? (b.extra.answer.answer === 'customer' ? ' · customer' : ' · KTC paid') : ' · who paid?')}</div> : null}</td>
-                <td className="py-1.5 pr-2 text-right">${fmt(b.paid)}</td>
-                <td className={tableStyles.openAmount}>${fmt(b.open)}</td>
-                <td className="py-1.5 pr-2">{b.category ? (catLabelOf[b.category] || b.category) : '—'}{/* v55.83-ZP (Max 26 Nov: "if we find a charge for 45250 that is a bill for partner fee. should be placed in the correct column") — said, never set by itself */}
-{pfLike[b.id] ? <div className="mt-0.5 text-[10px] font-bold rounded px-1 py-0.5" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>
-  {'⚠ Looks like the monthly partner fee: same vendor and amount as bill #' + (pfLike[b.id].bill_number || '?') + ', which is a partner fee. This one has no category, so it is not in the partner-fee column.'}
-  {canManage ? <button onClick={function () { var lk = pfLike[b.id]; closePanels(); setEditing(Object.assign({}, b, { category: lk.category, category_rule_id: null })); toast.success('Category set to “' + (catLabelOf[lk.category] || lk.category) + '” in the editor — check it and press Save.'); setTimeout(function () { try { var ed3 = document.getElementById('nt-bill-editor'); if (ed3) { ed3.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (eS3) {} }, 60); }} className="ml-1 px-1.5 rounded text-[10px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>Set as partner fee…</button> : null}
-  {canView ? <button onClick={function () { var lk = pfLike[b.id]; setRulePrefill({ name: (b.vendor_name || 'Vendor') + ' monthly partner fee', vendor_match: b.vendor_name || '', amount_exact: Number(b.total_amount) || null, category: lk.category, n: Date.now() }); setPanel('catrules'); }} title="Opens 🏷 Category rules with this vendor, this exact amount and the partner-fee category filled in — nothing is saved until you press Save rule" className="ml-1 px-1.5 rounded text-[10px] font-bold" style={{ background: '#e0e7ff', color: '#312e81' }}>Make it a rule…</button> : null}
-</div> : null}{b.category && b.category_source === 'rule' ? <span title="Set by a bill category rule (Bills → 🏷 Category rules). Change it on the bill and it becomes yours." className="ml-1 px-1 rounded text-[9px] font-extrabold" style={{ background: '#e0e7ff', color: '#312e81' }}>rule</span> : null}{!b.category && b.category_source === 'rule_conflict' ? <span title="Bill category rules disagree for this bill (or the rule would count it twice) — pick the category by hand" className="ml-1 px-1 rounded text-[9px] font-extrabold" style={{ background: '#fef2f2', color: '#991b1b' }}>rules disagree</span> : null}</td>
-                <td className="py-1.5 pr-2">{b.wire_state && b.status === 'OPEN' && b.wire_state.state !== 'on_wire' ? null : chip(b.status)}{wireChip(b)}{paidByChips(b)}</td>
-                <td className="py-1.5 pr-2">{b.record_status === 'active' ? valChip(b) : '—'}{b.price_check_status === 'flagged' ? <div title={((b.price_check && b.price_check.flags) || []).map(function (f) { return f.text; }).join('\n')} className="mt-0.5 text-[9px] font-extrabold" style={{ color: b.price_resolved_note ? '#065f46' : '#b91c1c' }}>{b.price_resolved_note ? '✓ price issue resolved' : '⚠ price check'}</div> : b.price_check_status === 'ok' ? <div className="mt-0.5 text-[9px] font-extrabold" style={{ color: '#065f46' }}>✅ prices OK</div> : null}</td>
-                <td className={tableStyles.rowActions}>
-                  <button onClick={function () { setExpanded(expanded === b.id ? null : b.id); }} title={b.attachment_path ? 'Show the actual bill next to what the Hub read from it' : 'Show the bill details — no file is attached yet'} className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={b.attachment_path ? { background: '#1e293b', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{expanded === b.id ? 'Hide' : (b.attachment_path ? '📄 View bill' : 'View · no file')}</button>
-                  {canManage && b.bank_payment_eligible && b.record_status === 'active' && b.open > 0.005 && <button onClick={function () { closePanels(); var pp = { bill: b, picks: [b], amounts: {}, line: null, lines: null }; setPaying(pp); findLines(pp, '', ''); }} title="Pay from a bank line — pick the money-out bank transaction, then the bills it paid" className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#047857', color: '#ffffff' }}>Pay</button>}{canManage && b.bank_payment_needs_validation && b.record_status === 'active' && b.open > 0.005 && <span title="Only validated bills can be paid, from a bank line the same as on a wire (Max, 10 Dec). Validate this bill first." className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#e2e8f0', color: '#334155' }}>Pay: validate first</span>}
-                  {b.nextrade_bill === true && payableIds([b]).length > 0 && <button onClick={function () { payNtGroup([b], (b.vendor_name || '') + ' ' + (b.bill_number || '')); }} title="Opens Wires → ＋ New wire to NextTrade Industries with this bill ticked. Nothing is paid by opening it." className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#1d4ed8', color: '#ffffff' }}>Pay ▸ NextTrade</button>}
-                  {canManage && paysOf(b.id).some(function (p0) { return !p0.voided; }) && <button onClick={function () { closePanels(); setRowAsk({ kind: 'undo_pay', bill: b, text: '', payment: null }); }} title="Undo a payment on this bill — it is kept on record as undone, the bill opens again and its bank line is free again" className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>↩ Undo payment</button>}
-                  <button onClick={function () { if (history && history.bill.id === b.id) { setHistory(null); } else { openHistory(b); } }} title="Everything that happened to this bill, in plain words" className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#f1f5f9', color: '#334155' }}>🕘 History</button>
-                  {canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setEditing(Object.assign({}, b)); }} className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#f1f5f9', color: '#334155' }}>Edit</button>}
-                  {/* v55.83-QZ (Max, Nov 8 11:51): duplicate a bill, then edit anything — a NEW pending-validation bill;
-                      bill number left blank (never a duplicate), today's date with the same terms, no payments/document/validation copied */}
-                  {canManage && <button onClick={function () {
-                    var span0 = (b.bill_date && b.due_date) ? Math.round((Date.parse(b.due_date) - Date.parse(b.bill_date)) / 86400000) : null;
-                    setEditing({ vendor_name: b.vendor_name, bill_number: '', bill_date: TODAY,
-                      due_date: (span0 != null && span0 >= 0) ? new Date(Date.parse(TODAY) + span0 * 86400000).toISOString().substring(0, 10) : '',
-                      total_amount: b.total_amount, category: b.category || '', notes: notesWithServiceDate(b.notes, null), paid_via: b.paid_via || null, currency: b.currency || 'USD', release_number: b.release_number || '', other_reference: b.other_reference || '', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || '', bill_type_source: b.bill_type_source || null }); // v55.83-RJ/RL/RP — the release shows when editing (it used to open blank)
-                    toast.success('Copy opened as a NEW bill — give it its own bill number, change anything, then Save.');
-                    setTimeout(function () { try { var ed2 = document.getElementById('nt-bill-editor'); if (ed2) { ed2.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (eS2) {} }, 60);
-                  }} title="Duplicate — opens a NEW bill prefilled from this one; edit anything before saving" className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#ccfbf1', color: '#115e59' }}>⧉ Duplicate</button>}
-                  {canManage && b.record_status === 'active' && b.disputed !== true && <button onClick={function () { closePanels(); setDisputing({ bill: b }); }} className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#ede9fe', color: '#5b21b6' }}>Dispute</button>}
-                  {canManage && b.disputed === true && <button onClick={function () { closePanels(); setRowAsk({ kind: 'resolve', bill: b, text: '' }); }} className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#d1fae5', color: '#065f46' }}>Resolve</button>}
-                  {canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setRowAsk({ kind: 'void_bill', bill: b }); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#fee2e2', color: '#7f1d1d' }}>Void</button>}
-                  {canManage && b.record_status !== 'deleted' && <button onClick={function () { closePanels(); setRowAsk({ kind: 'delete', bill: b, text: '' }); }} title="Delete — for a bill that should never have been in the Hub (e.g. imported twice). Its history is kept." className="ml-1 px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#7f1d1d', color: '#ffffff' }}>🗑 Delete</button>}
-                </td>
+                      }}>{suggestion ? 'Review release' : checkingRelease === b.id ? 'Checking…' : 'Check invoice'}</button> :
+                    direction === 'inbound' ? <span title="Load number or reference">{reference || '—'}</span> : <span title={reference ? 'Load number or reference' : otherRef ? 'Other reference' : undefined}>{reference || otherRef || '—'}</span>}
+                  {(release || canCheckInvoice) && otherRef && <div className={tableStyles.sub} title="Other reference">{otherRef}</div>}
+                  {direction === 'inbound' && <div className={tableStyles.sub} title={typeof b.shipment_bonded === 'boolean' ? 'Confirmed by the NT Warehouse receipt' : 'No warehouse receipt says it yet'}>{b.shipment_bonded === true ? 'Bonded' : b.shipment_bonded === false ? 'Not bonded' : 'Bond not confirmed'}</div>}</td>
+                <td className={tableStyles.num} data-label="Amount">${fmt(b.total_amount)}{data && data.extras_ready && b.extra && b.record_status === 'active' ? <div className={tableStyles.sub} data-tone={b.extra.answer ? undefined : 'bad'} title={'The estimate was ' + centsText(b.extra.estimateCents)}>{'+' + centsText(b.extra.extraCents)}<div>{b.extra.answer ? (b.extra.answer.answer === 'customer' ? 'customer paid' : 'KTC paid') : 'who paid it?'}</div></div> : null}</td>
+                <td className={tableStyles.num} data-label="Paid">${fmt(b.paid)}{paidByLinks(b)}</td>
+                <td className={tableStyles.openAmount} data-label="Still open">${fmt(b.open)}</td>
+                <td className={tableStyles.statusCell}><span className={tableStyles.block} data-tone={block.tone}>{block.text}</span>{wireUnder(b)}
+                  {valid && <div className={tableStyles.sub} data-tone={valid.tone} title={validTitle(b)}>{valid.text}</div>}
+                  {price && <div className={tableStyles.sub} data-tone={price.tone} title={((b.price_check && b.price_check.flags) || []).map(function (f) { return f.text; }).join('\n') || undefined}>{price.text}</div>}</td>
+                <td className={tableStyles.rowActions}><div className={tableStyles.go}>
+                  {main && actionButton(main, b, tableStyles.rowMain, true)}
+                  <button type="button" className={tableStyles.rowView} aria-expanded={expanded === b.id} onClick={function () { setExpanded(expanded === b.id ? null : b.id); }} title={b.attachment_path ? 'Open the bill: the actual document, what the Hub read from it, and every other button' : 'Open the bill and every other button — no file is attached yet'}>{expanded === b.id ? 'Close' : 'View'}</button>
+                </div></td>
               </tr>
               {/* v55.83-RV (Max 22:47: "the validation section should go BELOW the actual bill ... so we are not scrolling all the way up")
                   — validate / pay / dispute / edit / void open right under the bill they are for */}
-              {dupOn && <tr><td colSpan={BILL_COLUMN_COUNT} className="px-3 py-1.5" style={{ background: dupBackground, color: dupColor, borderBottom: '2px solid ' + dupBorder, boxShadow: 'inset 4px 0 0 ' + dupBorder }}>
-                <div className="text-[11px] font-extrabold">{'⚠ ' + dupLabel + ' — check before paying'}</div>
-                {(warehouseEvidence || serviceDate) && <div className="text-[11px] font-semibold">{['Date of service ' + (serviceDate || 'unrecorded'), warehouseEvidence].filter(Boolean).join(' · ')}</div>}
-                {b.dup_flag.reasons.map(function (r, i) { return <div key={i} className="text-[11px]">{'• ' + r}</div>; })}
-                {canManage && (dupAsk && dupAsk.id === b.id ? <div className="mt-1 flex items-center gap-1 flex-wrap">
+              {dupOn && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.warnLine} style={{ background: dupBackground, color: dupColor, boxShadow: 'inset 4px 0 0 ' + dupBorder }}><div>
+                <span><b>{dupLabel + ', check before paying.'}</b>{' ' + b.dup_flag.reasons.join(' ')}{(warehouseEvidence || serviceDate) && <span>{' ' + ['Date of service ' + (serviceDate ? niceDate(serviceDate) : 'not recorded') + '.', warehouseEvidence].filter(Boolean).join(' ')}</span>}</span>
+                {canManage && (dupAsk && dupAsk.id === b.id ? <span className={tableStyles.warnForm}>
                   {b.dup_flag.others.length > 1 && <select aria-label="Bill to compare" value={dupAsk.otherId} onChange={e => setDupAsk({ ...dupAsk, otherId: e.target.value })} className={inp}>
                     <option value="">Choose the other bill</option>
                     {b.dup_flag.others.map(id => {
@@ -1297,11 +1322,25 @@ export default function BillsTab(props) {
                       return <option key={id} value={id}>{other ? [other.vendor_name, other.bill_number, other.bill_date, other.other_reference].filter(Boolean).join(' · ') : id}</option>;
                     })}
                   </select>}
-                  <input value={dupAsk.reason} onChange={e => setDupAsk({ ...dupAsk, reason: e.target.value })} placeholder="Why are these different bills? (required — it is kept on record)" className="nt-light px-2 py-1 rounded-lg text-[11px]" style={{ minWidth: 320, flex: 1, background: '#ffffff', color: '#0f172a', border: '1px solid ' + dupBorder }} />
-                  <button onClick={function () { dismissDup(b); }} disabled={busy || !dupAsk.otherId} className="px-3 py-1 rounded-lg text-[11px] font-extrabold disabled:opacity-50" style={{ background: dupBorder, color: '#ffffff' }}>Record: not a duplicate</button>
-                  <button onClick={function () { setDupAsk(null); }} className="px-3 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>Cancel</button>
-                </div> : <button onClick={function () { setDupAsk({ id: b.id, otherId: b.dup_flag.others.length === 1 ? b.dup_flag.others[0] : '', reason: '' }); }} className="mt-1 px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#ffffff', color: dupColor, border: '1px solid ' + dupBorder }}>These are different bills…</button>)}
-              </td></tr>}
+                  <input value={dupAsk.reason} onChange={e => setDupAsk({ ...dupAsk, reason: e.target.value })} placeholder="Why are these different bills? (required — it is kept on record)" className="nt-light px-2 py-1 rounded-lg text-[12px]" style={{ minWidth: 'min(20rem, 100%)', flex: 1, background: '#ffffff', color: '#0f172a', border: '1px solid ' + dupBorder }} />
+                  <button type="button" onClick={function () { dismissDup(b); }} disabled={busy || !dupAsk.otherId} className={tableStyles.primary}>Record: not a duplicate</button>
+                  <button type="button" onClick={function () { setDupAsk(null); }} className={tableStyles.control}>Cancel</button>
+                </span> : <button type="button" onClick={function () { setDupAsk({ id: b.id, otherId: b.dup_flag.others.length === 1 ? b.dup_flag.others[0] : '', reason: '' }); }} className={tableStyles.control}>These are different bills</button>)}
+              </div></td></tr>}
+              {/* v55.83-ZP (Max 26 Nov: "if we find a charge for 45250 that is a bill for partner fee. should be placed in the correct column") — said, never set by itself */}
+              {pfLike[b.id] && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.warnLine} style={{ background: '#fff7ed', color: '#7c2d12', boxShadow: 'inset 4px 0 0 #c2410c' }}><div>
+                <span><b>Looks like the monthly partner fee.</b>{' Same vendor and amount as bill #' + (pfLike[b.id].bill_number || '?') + ', which is a partner fee. This one has no category, so it is not in the partner-fee column.'}</span>
+                <span className={tableStyles.warnForm}>
+                  {canManage ? <button type="button" onClick={function () { var lk = pfLike[b.id]; closePanels(); setEditing(Object.assign({}, b, { category: lk.category, category_rule_id: null })); toast.success('Category set to “' + (catLabelOf[lk.category] || lk.category) + '” in the editor — check it and press Save.'); setTimeout(function () { try { var ed3 = document.getElementById('nt-bill-editor'); if (ed3) { ed3.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (eS3) {} }, 60); }} className={tableStyles.control}>Set as partner fee</button> : null}
+                  {canView ? <button type="button" onClick={function () { var lk = pfLike[b.id]; setRulePrefill({ name: (b.vendor_name || 'Vendor') + ' monthly partner fee', vendor_match: b.vendor_name || '', amount_exact: Number(b.total_amount) || null, category: lk.category, n: Date.now() }); setPanel('catrules'); }} title="Opens Category rules with this vendor, this exact amount and the partner-fee category filled in — nothing is saved until you press Save rule" className={tableStyles.control}>Make it a rule</button> : null}
+                </span>
+              </div></td></tr>}
+              {/* View opens the bill and, right under its line, every other button it has: in one row, Void and Delete apart */}
+              {expanded === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.barCell}><div className={tableStyles.actionBar} role="group" aria-label={'Bill ' + (b.bill_number || '') + ' actions'} data-testid="bill-actions">
+                {canManage && b.bank_payment_needs_validation && b.record_status === 'active' && b.open > 0.005 && <span title="Only validated bills can be paid, from a bank line the same as on a wire (Max, 10 Dec). Validate this bill first.">Pay: validate first</span>}
+                {bar.left.map(function (k) { return actionButton(k, b, tableStyles.control); })}
+                <div className={tableStyles.apart}>{bar.right.map(function (k) { return actionButton(k, b, tableStyles.danger); })}</div>
+              </div></td></tr>}
               {validating && validating.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
 <div className="hub-light rounded-xl p-4 mb-3" style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#0f172a' }}>
       {/* v55.83-AEL (Max 7 Dec: "I really need this easier on the eyes, more user friendly") — a light, calm box: white, dark text, clear
@@ -1436,7 +1475,7 @@ export default function BillsTab(props) {
               if (j && j.ok) { toast.success('✓ Validated — recorded on the audit trail with your name' + (vIssueOpen ? ', with your answer on each issue' : '') + '.' + (j.agreed ? ' Amount lowered to $' + Number(j.agreed.to).toFixed(2) + ' (invoiced $' + Number(j.agreed.from).toFixed(2) + ').' : '') + ' It can now go on a wire.'); vRef.current = null; setVSaved(''); setValidating(null); load(); }
               else { if (j && j.extra_needed && j.price_check) { applyValidationPriceCheck(validating.bill.id, { price_check: j.price_check }); } setValidating(function (v0) { return v0 ? Object.assign({}, v0, { err: (j && j.error) || 'Validation refused.', flags: (j && j.price_flags) || v0.flags }) : v0; }); toast.error((j && j.error) || 'Validation refused.'); }
             }).finally(function () { setBusy(false); });
-          }} disabled={busy} title={missing ? 'Still needed: ' + missing : 'Record the validation'} className="px-4 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>✓ Mark validated</button>;
+          }} disabled={busy} title={missing ? 'Still needed: ' + missing : 'Record the validation'} className="px-4 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: missing ? '#e2e8f0' : '#047857', color: missing ? '#1e293b' : '#ffffff' }}>✓ Mark validated</button>;
         })()}
         <button onClick={closeV} title="What you entered is kept — finish it later" className="px-3 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>Close — finish later</button>
         {vSaved && <span className="text-[11px] font-bold" style={{ color: /^⛔/.test(vSaved) ? '#b91c1c' : '#065f46' }}>{vSaved}</span>}
@@ -1613,7 +1652,7 @@ export default function BillsTab(props) {
               {expanded === b.id && !(validating && validating.bill.id === b.id) && <tr><td colSpan={BILL_COLUMN_COUNT} className={tableStyles.cardCell}>{/* AET — while validating, the bill is shown inside the validate panel */}
                 {/* v55.83-AJH — one readable card (it replaces the two loose columns of v55.83-SN; everything they had is on it) */}
                 <div className={cardStyles.dock}><div className={cardStyles.frame}>
-                <BillCard key={b.id} bill={b} payments={paysOf(b.id)} api={api} toast={toast} canManage={canManage} extrasReady={!!(data && data.extras_ready)} category={b.category ? (catLabelOf[b.category] || b.category) : ''}
+                <BillCard key={b.id} bill={b} payments={paysOf(b.id)} api={api} toast={toast} canManage={canManage} extrasReady={!!(data && data.extras_ready)} category={b.category ? (catLabelOf[b.category] || b.category) + (b.category_source === 'rule' ? ' (set by a rule)' : '') : ''}
                   onChanged={load} onClose={function () { setExpanded(null); }} onValidate={canManage && b.record_status === 'active' && b.validation_status !== 'validated' ? function () { openValidationFor(b); } : null}
                   recheck={b.record_status === 'active' && b.validation_status !== 'validated' && !(b.price_check_status === 'flagged' && !b.price_resolved_note)} onChecked={openedCheck}
                   file={<BillDocViewer plain bill={b} api={api} toast={toast} canManage={canManage} onChanged={load}

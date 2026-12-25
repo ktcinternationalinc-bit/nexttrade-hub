@@ -118,8 +118,8 @@ console.log('RP — bill type + direction on import; both required to validate')
     BT.indexOf('Type of bill:') > 0 && BT.indexOf("bill_type: validating.btype") > 0 && BT.indexOf("'pick the TYPE of bill'") > 0 && BT.indexOf("' — pre-picked: ' + SRC_WORDS[validating.bill.bill_type_source]") > 0);
   check('6b: 📷 Import fills type / release / reference / direction and says plainly what it found or left blank',
     BT.indexOf("bill_type: (j.sorted && j.sorted.bill_type) || ''") > 0 && BT.indexOf('Type: could not tell from the bill — left blank, it is picked at validation.') > 0 && BT.indexOf('Direction: no release # on the bill — left blank, it is marked at validation.') > 0);
-  check('6c: the bill form has the type; typing a release # ticks Outbound when nothing is ticked; the list shows the type (or "type?")',
-    BT.indexOf('<option value="">type of bill…</option>') > 0 && BT.indexOf('directionWhileTyping(editing, rv)') > 0 /* superseded (Max 24 Dec 2026): a sale release still ticks Outbound, a warehouse load number does not — see test-inbound-load-found.js */ && X.autoDirection('1003-900') === 'outbound' && X.autoDirection('70100001') === null && BT.indexOf('>type?</span>') > 0);
+  check('6c: the bill form has the type; typing a release # ticks Outbound when nothing is ticked; the list shows the type (or "Type not set")',
+    BT.indexOf('<option value="">type of bill…</option>') > 0 && BT.indexOf('directionWhileTyping(editing, rv)') > 0 /* superseded (Max 24 Dec 2026): a sale release still ticks Outbound, a warehouse load number does not — see test-inbound-load-found.js */ && X.autoDirection('1003-900') === 'outbound' && X.autoDirection('70100001') === null && R('src/lib/bill-row.js').indexOf("'Type not set'") > 0 && BT.indexOf('vendorFacts(b, {') > 0);
   check('6d: validating from the wire screen asks the type too; the wire and the quick view show it',
     U.indexOf("shipment_direction: dir, bill_type: btype, price_resolution: res") > 0 /* superseded (RV, review #3) */ && U.indexOf("'pick the TYPE of bill'") > 0 && R('src/components/WireQuickView.jsx').indexOf("BILL_TYPE_LABEL[b.bill_type] || '—'") > 0);
   // ── 7. SQL

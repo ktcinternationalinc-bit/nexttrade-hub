@@ -37,8 +37,8 @@ ok('1d: audit trail is append-only in the database — authenticated can only SE
   /GRANT SELECT ON public\.vendor_bill_events TO authenticated/.test(sql) &&
   /GRANT SELECT, INSERT ON public\.vendor_bill_events TO service_role/.test(sql) &&
   !/UPDATE ON public\.vendor_bill_events/.test(sql) && !/DELETE ON public\.vendor_bill_events/.test(sql));
-ok('1e: UI shows a Validation column (✓ VALIDATED with who/when on hover, PENDING otherwise) and the three mandatory checkboxes',
-  /✓ VALIDATED/.test(bt) && /PENDING/.test(bt) && /goods or services were actually received/.test(bt) &&
+ok('1e: UI shows the validation on every line (✓ Validated with the date and note on hover, Not validated otherwise) and the three mandatory checkboxes',
+  /'✓ Validated'/.test(R('src/lib/bill-row.js')) && /'Not validated'/.test(R('src/lib/bill-row.js')) && /title=\{validTitle\(b\)\}>\{valid\.text\}/.test(bt) && /'Validated ' \+ \(b\.validated_at \? niceDate/.test(bt) && /goods or services were actually received/.test(bt) &&
   /charges are accurate and legitimate/.test(bt));
 
 // ── 2. Disputes: no ticket, no dispute
@@ -51,7 +51,7 @@ ok('2b: disputed bills leave payable totals everywhere (totals, cashflow, foreca
 ok('2c: resolving requires a written resolution, reopens payability, closes the ticket, and logs the trail',
   /resNote\.length < 10/.test(br) && /kind: 'dispute_resolved'/.test(br) && /status: 'Resolved'/.test(br));
 ok('2d: UI: Dispute button with reason+follow-up, DISPUTED chip, disputed filter, Resolve flow',
-  /Dispute \+ ticket/.test(bt) && /DISPUTED: \['#ede9fe', '#5b21b6'\]/.test(bt) && /\['disputed', 'Disputed'\]/.test(bt));
+  /Dispute \+ ticket/.test(bt) && /DISPUTED: \['bad', 'Disputed'\]/.test(R('src/lib/bill-row.js')) && /key === 'resolve'\) \{ return \{ label: 'Resolve'/.test(bt) && /\['disputed', 'Disputed'\]/.test(bt));
 
 // ── 3. "What do we owe through <date>" — instant, complete, no double-counting
 ok('3a: due_through returns total, per-vendor breakdown, per-bill rows with validation status, and the disputed list separately',
@@ -60,7 +60,7 @@ ok('3a: due_through returns total, per-vendor breakdown, per-bill rows with vali
 ok('3b: cumulative by construction — one filtered set (due_date <= through), each bill counted once, open = amount − non-void payments',
   /\(b\.due_date \|\| b\.bill_date\) <= thru/.test(br));
 ok('3c (QR added a vendor pick between "What do we owe" and "through"): UI answer bar: pick a date → total + validated/pending split + by-vendor + CSV',
-  /What do we owe<\/span>/.test(bt) && />through<\/span>/.test(bt) && /TOTAL through \{dueThru\.through\}/.test(bt) && /-through-' \+ dueThru\.through \+ '\.csv'/.test(bt));
+  /What do we owe<\/span>/.test(bt) && />through<\/span>/.test(bt) && /'Total through '\) \+ niceDate\(dueThru\.through\)/.test(bt) && /dueThru\.validated_open/.test(bt) && /dueThru\.pending_validation_open/.test(bt) && /-through-' \+ dueThru\.through \+ '\.csv'/.test(bt));
 
 // ── 4. Agent friendly: Nadia can answer it
 ok('4: bills_due_through tool registered in the AI assistant with executor (disputed excluded, totals in DB terms)',

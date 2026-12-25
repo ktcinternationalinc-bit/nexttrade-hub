@@ -91,7 +91,7 @@ console.log('RU — validation progress is saved as you go; the price check says
   var BT = R('src/components/BillsTab.jsx');
   check('3a: in the validation panel a click (type, direction, a tick) saves at once, typing saves after a moment and on leaving the box; “Close — finish later” keeps everything; it says “✓ Saved hh:mm”',
     BT.indexOf("onClick={function () { setV({ btype: t }, true); }}") > 0 && BT.indexOf("onClick={function () { setV({ dir: o[0] }, true); }}") > 0 && BT.indexOf('setV({ checks: ch }, true)') > 0 && BT.indexOf("onChange={function (e) { setV({ notes: e.target.value }); }} onBlur={flushV}") > 0 &&
-    BT.indexOf('Close — finish later') > 0 && BT.indexOf("'✓ Saved '") > 0 && BT.indexOf("'Picked up where '") > 0 && BT.indexOf("'PENDING · started'") > 0);
+    BT.indexOf('Close — finish later') > 0 && BT.indexOf("'✓ Saved '") > 0 && BT.indexOf("'Picked up where '") > 0 && R('src/lib/bill-row.js').indexOf("'Validation started'") > 0);
   check('3b: 📷 Import shows the price check box before Save; Save says the result; bulk import and the mailbox scan list each flag',
     BT.indexOf('{editing._imported && pricePreview && <PriceCheckBox check={pricePreview}') > 0 && BT.indexOf("'Bill saved — ⚠ PRICE CHECK FLAGGED: '") > 0 && BT.indexOf("(jq.price_flags || []).forEach(function (ft) { notesQ.push('      ⚠ ' + ft); });") > 0 && BT.indexOf("(b0.price_flags || []).forEach(function (ft) { lines.push('      ⚠ ' + ft); });") > 0);
   check('3c: the email inbox and scanner also return what was flagged', R('src/app/api/accounting/bills/inbound/route.js').indexOf('price_flags: ins.price_flags || []') > 0 && R('src/app/api/accounting/bills/email-scan/route.js').indexOf('price_flags: ins.price_flags || []') > 0);

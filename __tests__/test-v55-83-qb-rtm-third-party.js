@@ -98,7 +98,7 @@ ok('4c (QY→RB): the switches apply to the spending table AND the income statem
 var bt = R('src/components/BillsTab.jsx');
 ok('5 (QY: checkbox became a company dropdown): Bills — 🏢 Paid via in the editor + via-company badge on the row',
   /paid_via: e\.target\.value \|\| null/.test(bt) &&
-  /🏢 via \{b\.paid_via\}/.test(bt));
+  /text: 'via ' \+ b\.paid_via/.test(R('src/lib/bill-row.js')) && /vendorFacts\(b, \{/.test(bt));
 
 // ── connections permission (Max 11:45) ──
 ok('6a: new catalog key bank.connections — connect/reconnect, deep re-pull, archive, move-to-silo; super admins always pass',

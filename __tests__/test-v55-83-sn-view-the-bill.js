@@ -39,8 +39,8 @@ var VS = R('src/components/BillDocViewer.jsx'), TAB = R('src/components/BillsTab
 check('10: private link only (1 hour) — the viewer never asks for a public link', VS.indexOf('createSignedUrl(path, 3600)') > 0 && VS.indexOf('getPublicUrl') < 0);
 check('11: readable in the dark skin — explicit dark text on white, the file input carries nt-light, no browser pop-ups',
   VS.indexOf("background: '#ffffff', color: '#0f172a'") > 0 && VS.indexOf('className="nt-light"') > 0 && !/window\.(alert|confirm|prompt)\(/.test(VS));
-check('12: Bills list — a clear "📄 View bill" button on the row (the tiny paperclip is gone); a bill without a file reads "View · no file"',
-  TAB.indexOf("'📄 View bill' : 'View · no file'") > 0 && TAB.indexOf('>📎</button>') < 0);
+check('12: Bills list — a clear View button on every row (the tiny paperclip is gone); a bill without a file says "No file"',
+  TAB.indexOf("{expanded === b.id ? 'Close' : 'View'}</button>") > 0 && fs.readFileSync(path.join(__dirname, '..', 'src/lib/bill-row.js'), 'utf8').indexOf("if (!b.attachment_path) { out.push({ text: 'No file' }); }") > 0 && TAB.indexOf('>📎</button>') < 0);
 check('13: the open bill shows the document on its card (v55.83-AJH: under the validation and the charges) and beside the charges in the validation panel',
   TAB.indexOf('grid grid-cols-1 lg:grid-cols-2') > 0 && TAB.indexOf('file={<BillDocViewer plain bill={b}') > 0 && TAB.indexOf('<BillDocViewer bill={validating.bill}') > 0 /* v55.83-AET (Max 8 Dec): the bill is now shown open inside the validation panel, beside its charges, instead of behind a toggle */);
 var seg = RT.substring(RT.indexOf("if (action === 'attach_bill_file')"), RT.indexOf("if (action === 'advance_flag')"));

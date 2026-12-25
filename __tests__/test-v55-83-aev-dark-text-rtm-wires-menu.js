@@ -27,12 +27,12 @@ var rw = R('src/components/RtmWirePlans.jsx');
 ok(/aria-label="RTM wires set up before the bank line" className="hub-light /.test(rw), 'RTM wires section is a .hub-light white panel');
 
 var bills = R('src/components/BillsTab.jsx');
-ok(bills.indexOf('{canView && !panel && shippingReviewBills.length > 0 && <details open data-testid="shipping-review"') >= 0, 'Shipping bills to review only on the plain Bills list (not on Warehouse check)');
+ok(bills.indexOf('{canView && ' + "panel !== 'weightcheck'" + ' && shippingReviewBills.length > 0 && <div data-testid="shipping-review"') >= 0 /* moved by the one-line bill (24 Dec 2026) */, 'Shipping bills to review only on the plain Bills list (not on Warehouse check)');
 
 var F = "panel !== 'weightcheck'";
 ok(bills.indexOf('{' + F + ' && <>') >= 0 && bills.indexOf('<div className={tableStyles.searchBar}>') > bills.indexOf('{' + F + ' && <>'), 'Warehouse check open: search + filter bars hidden');
 ok(bills.indexOf('{canView && ' + F + ' && <AdvancesPanel') >= 0 && bills.indexOf('{canView && ' + F + ' && <FundsHeldPanel') >= 0, 'Warehouse check open: Advances held + Funds with RTM / NexTrade hidden');
-ok(bills.indexOf('{' + F + ' && <div className={tableStyles.dueLookup}>') >= 0, 'Warehouse check open: due-by lookup hidden');
+ok(bills.indexOf('{' + F + ' && <div className={tableStyles.drawer + ' + "' '" + ' + tableStyles.dueLookup} id="nt-bills-box-owe"') >= 0 && bills.indexOf("(panel !== 'weightcheck' || x.key === 'tools' || x.key === 'mailbox')") >= 0 /* moved by the one-line bill (24 Dec 2026) */, 'Warehouse check open: due-by lookup hidden');
 ok(bills.indexOf('{' + F + ' && <BillsTableViewport') >= 0 && bills.indexOf('</BillsTableViewport>}') >= 0, 'Warehouse check open: the bills list hidden');
 ok(bills.indexOf("{panel === 'weightcheck' && canWeightCheck && <>") >= 0, 'the Warehouse check itself still opens');
 var page = R('src/app/page.jsx');

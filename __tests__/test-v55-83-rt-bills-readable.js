@@ -17,7 +17,7 @@ function ok(name, cond, extra) { if (cond) { pass++; console.log('  ✓ ' + name
 console.log('RT — Bills readable in the dark skin; exact rate check');
 var B = R('src/components/BillsTab.jsx');
 ok('1a: the Bills page uses the white .nt-paper panel in the dark skin', B.includes("<section className={'nt-paper ' + tableStyles.screen} aria-label=\"Bills\">") && !/className="bg-white rounded/.test(B));
-ok('1b: every bill row paints its own background — white (not overdue) or orange (overdue) — with dark text', B.indexOf("{ background: '#ffedd5', color: '#431407', borderBottom: '1px solid #e2e8f0' } : { background: '#ffffff', color: '#0f172a', borderBottom: '1px solid #e2e8f0' }") > 0);
+ok('1b: every bill line is white with dark text; a late one says so in red words (24 Dec 2026: one calm line)', /\.billLine \{[^}]*background: #fff;[^}]*color: var\(--bills-ink\);/.test(R('src/components/BillsTable.module.css')) && B.indexOf('className={tableStyles.billLine} data-line="bill"') > 0 && B.indexOf("data-tone={due.late ? 'bad' : undefined}") > 0 && /\[data-tone='bad'\][^{]*\{ color: var\(--bills-red\);/.test(R('src/components/BillsTable.module.css')));
 ok('1c: the new panels are white panels too (the opened bill card, price rules, reports)', R('src/components/PriceRulesPanel.jsx').indexOf('nt-paper') > 0 && R('src/components/BillReportsPanel.jsx').indexOf('nt-paper') > 0 && B.indexOf('<BillCard key={b.id}') > 0 && /\.card \{[^}]*background: #ffffff; color: var\(--ink\)/.test(R('src/components/BillCard.module.css')));
 var CSS = R('src/app/globals.css');
 ok('1d: .nt-paper wins over the dark skin (white background, dark text, !important)', CSS.indexOf('.nt-paper, .nt-paper.bg-white {') > 0 && CSS.indexOf('background: #ffffff !important;') > 0);

@@ -34,23 +34,26 @@ var gridRule = (css.match(/\.group \.groupMeta \{[^}]*\}/) || [''])[0];
 var cols = (gridRule.match(/grid-template-columns:\s*([^;]+);/) || [])[1] || '';
 var firstFour = cols.split(/\s+/).slice(0, 4);
 ok('vendor line is a grid', /display:\s*grid/.test(gridRule));
-ok('vendor line: name, bills, late and next-due columns are FIXED widths (no minmax / auto / fr)', firstFour.length === 4 && firstFour.every(function (c) { return /^[0-9.]+rem$/.test(c); }), cols);
+// one-line bill (24 Dec 2026): the cell is equally wide on every line (fixed table), so the name takes what is left and the rest are fixed
+var parts = cols.replace(/minmax\(0,\s*1fr\)/, 'REST').split(/\s+/);
+ok('vendor line: the name takes what is left; bills, late and next-due columns are FIXED widths', parts.length === 4 && parts[0] === 'REST' && parts.slice(1).every(function (c) { return /^[0-9.]+rem$/.test(c); }), cols);
+ok('vendor line: its cell is equally wide on every line (fixed table, the same four columns)', /\.table \{[^}]*table-layout: fixed;/.test(css) && /function headLine\([\s\S]{0,260}<td colSpan=\{4\}>\{name\}<\/td>/.test(jsx));
 var nestedCols = ((css.match(/\.group \.groupMeta\.nested \{[^}]*grid-template-columns:\s*([^;]+);/) || [])[1] || '').split(/\s+/);
 var indent = parseFloat((css.match(/\.nested \{ padding-left:\s*([0-9.]+)rem/) || [])[1]);
-ok('indented vendor line: its name column is narrower by exactly the indent, so the boxes still line up',
-  nestedCols.length >= 4 && Math.abs(parseFloat(firstFour[0]) - parseFloat(nestedCols[0]) - indent) < 0.001 && nestedCols.slice(1, 4).join(' ') === firstFour.slice(1).join(' '), nestedCols.join(' '));
+ok('indented vendor line: only the name gives way to the indent, so the boxes still line up',
+  indent > 0 && nestedCols.join('') === '' && /justify-content: start;/.test(gridRule), nestedCols.join(' '));
 ok('every item on a vendor line stays on one row', /\.group \.groupMeta > \* \{ grid-row: 1; \}/.test(css));
 ok('late box has its own column', /\.group \.groupMeta > \.lateTag \{ grid-column: 3;/.test(css));
 ok('bill count has its own column', /\.group \.groupMeta > span:not\(\[class\]\):nth-child\(2\) \{ grid-column: 2; \}/.test(css));
 ok('next due / names has its own column', /\.group \.groupMeta > span:not\(\[class\]\):nth-child\(n \+ 3\) \{ grid-column: 4; \}/.test(css));
-ok('duplicates box has its own column', /\.group \.groupMeta > \.duplicateCount \{ grid-column: 5; \}/.test(css));
+ok('duplicates box stands under Status on every vendor line', /<\/div>, dollars\(g\), g\.duplicates > 0 \|\| g\.payroll \? <>/.test(jsx) && /<td colSpan=\{2\}>\{side \? <div className=\{tableStyles\.groupSide\}>/.test(jsx));
 ok('NexTrade category line: bills and vendors are two items (count column + next column)',
   jsx.indexOf("<span>{c.count + (c.count === 1 ? ' bill' : ' bills')}</span>") > 0 && jsx.indexOf("<span>{c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>") > 0);
 
 // 3. the full-list switch
 ok('full list: style removes the inner scroll box', /\.viewport\[data-full='true'\] \{ max-height: none; \}/.test(css));
 ok('full list: the table gets the switch state', jsx.indexOf('<BillsTableViewport full={fullList} onToggleFull={toggleFullList}>') > 0 && jsx.indexOf("data-full={full ? 'true' : 'false'}") > 0);
-ok('full list: a switch under the table and one in the Find row', jsx.indexOf('className={tableStyles.fullToggle}') > 0 && jsx.indexOf("{fullList ? 'Fit list to screen' : 'Show full list'}") > 0);
+ok('full list: a switch under the table and one on the line above it', jsx.indexOf('className={tableStyles.fullToggle}') > 0 && jsx.indexOf("{fullList ? 'Fit list to screen' : 'Show full list'}") > 0);
 ok('full list: the choice is kept on that computer', jsx.indexOf("window.localStorage.setItem('hub_bills_full_list'") > 0 && jsx.indexOf("window.localStorage.getItem('hub_bills_full_list') === '1'") > 0);
 ok('full list: useEffect / useState are imported', /import React, \{[^}]*useEffect[^}]*\} from 'react'/.test(jsx) && /import React, \{[^}]*useState[^}]*\} from 'react'/.test(jsx));
 
@@ -66,9 +69,11 @@ ok('Advances strip still mounted, with its button', jsx.indexOf('<AdvancesPanel 
 ok('Funds strip still mounted, opens the same panel', jsx.indexOf('<FundsHeldPanel ') > 0 && funds.indexOf('id="nt-funds-held"') > 0 && funds.indexOf("'Funds with RTM / NextTrade'") > 0);
 
 // 5. the look: labelled rows, square edges, solid tags with readable text
-['Status', 'Tools', 'Mailbox', 'Find', 'Filter'].forEach(function (label) {
-  ok('row label: ' + label, css.indexOf("::before { content: '" + label + "'; }") > 0);
+// the five labelled strips became one search line and one row of named boxes (24 Dec 2026)
+[['tools', 'Tools'], ['mailbox', 'Mailbox'], ['owe', 'What do we owe?'], ['funds', 'Advances and funds'], ['review', 'Shipping to review'], ['extra', 'Who paid the extra?']].forEach(function (b) {
+  ok('box: ' + b[1] + ', with the part it opens', jsx.indexOf("key: '" + b[0] + "', label: '" + b[1] + "'") > 0 && jsx.indexOf('id="nt-bills-box-' + b[0] + '"') > 0);
 });
+ok('the status, search and filter lines are named for a screen reader', ['Bill status', 'Search bills', 'Filters', 'Group bills by', 'Sort by'].every(function (l) { return jsx.indexOf('aria-label="' + l + '"') > 0; }));
 ok('square corners inside the Bills screen', /\.screen :global\(\[class\*='rounded'\]\) \{ border-radius: 2px !important; \}/.test(css));
 ok('late = solid red, white text; awaiting validation = solid amber, black text; duplicates = solid purple',
   /\.lateTag \{ background: var\(--bills-red\); \}/.test(css) && /\.waitTag \{ background: #f59e0b; color: #0a0a0a; \}/.test(css) && /\.duplicateCount \{ background: #6b21a8; \}/.test(css) && /\.duplicateCount, \.lateTag, \.waitTag, \.tag \{[^}]*color: #fff;/.test(css));

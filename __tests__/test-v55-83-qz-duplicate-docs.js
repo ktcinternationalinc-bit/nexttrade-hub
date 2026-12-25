@@ -25,7 +25,7 @@ ok('3: bills — ⧉ Duplicate opens a NEW bill (no id) prefilled from vendor, a
   /setEditing\(\{ vendor_name: b\.vendor_name, bill_number: '', bill_date: TODAY,/.test(bt) &&
   // runner-clean: v55.83-ACG (4144f035) copies the notes minus the old "Date of service" line (notesWithServiceDate(b.notes, null)).
   /total_amount: b\.total_amount, category: b\.category \|\| '', notes: (?:b\.notes \|\| ''|notesWithServiceDate\(b\.notes, null\)), paid_via: b\.paid_via \|\| null/.test(bt) &&
-  /⧉ Duplicate<\/button>/.test(bt));
+  /key === 'duplicate'\) \{ return \{ label: 'Duplicate'/.test(bt));
 console.log('');
 console.log('QZ: ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) process.exit(1);

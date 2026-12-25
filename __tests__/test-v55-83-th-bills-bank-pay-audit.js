@@ -45,7 +45,7 @@ check('several bills from one line are written in ONE insert (all or nothing)', 
 check('the new actions need Bills: Manage', /pay_bills_from_bank: 1, bank_lines_for_bills: 1/.test(route));
 var tab = fs.readFileSync(path.join(root, 'src/components/BillsTab.jsx'), 'utf8');
 check('the bills screen no longer offers "No bank link (cash/other)"', tab.indexOf('No bank link (cash/other)') < 0);
-check('the bills screen has ↩ Undo payment and 🕘 History on each row', tab.indexOf('↩ Undo payment') > 0 && tab.indexOf('🕘 History') > 0);
+check('every bill has History, and Undo payment when a payment can be undone', tab.indexOf("key === 'undo_pay') { return { label: 'Undo payment'") > 0 && tab.indexOf("key === 'history') { return { label: 'History'") > 0 && /if \(m && x\.hasPayment\) \{ out\.push\('undo_pay'\); \}\s+out\.push\('history'\);/.test(fs.readFileSync(path.join(root, 'src/lib/bill-row.js'), 'utf8')));
 
 console.log('audit in plain words');
 var d1 = A.describeAudit({ action: 'bill_payment_recorded', subject: 'NexPac Corporation bill 14481', details: { amount: 2831, paid_date: '2026-06-02', bank_transaction_id: 'x', partial: false }, refs: { bank: 'Jun 3, 2026 · $20,000.00 · WIRE OUT' } });
