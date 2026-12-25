@@ -17,7 +17,7 @@ export function moneyText(cents) {
 export var GROUPS = [
   { id: 'unchecked', title: 'The bill is here, nobody checked it', hint: 'Open the bill and check it' },
   { id: 'charged', title: 'The company charged a different amount', hint: 'Say who paid the extra' },
-  { id: 'typed', title: 'Wrong amount typed in the warehouse', hint: 'Fix the number' },
+  { id: 'typed', title: 'Wrong amount typed in the warehouse', hint: 'The bill counts, not this number' },
   { id: 'missing', title: 'No bill in the Hub yet', hint: 'Ask the company for it' },
   { id: 'name', title: 'Wrong company name on the order', hint: 'Fix the name' },
   { id: 'look', title: 'Something else does not match', hint: 'Open the order and look' }

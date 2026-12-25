@@ -62,18 +62,18 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
     'typed 1002-9108 freight null', 'typed 1002-9107 trucking 5000', 'missing 1002-9109 freight null', 'name 1002-9110 trucking 0']);
   var shared = lineOf(j, '1002-9101', 'freight');
   same('20: two orders on one bill are ONE line: the full bill against both orders', [shared.expectedCents, shared.typedCents, shared.billedCents, shared.differenceCents, shared.items.length, shared.bills.map(function (x) { return x.number; })], [600000, 372500, 602500, 2500, 2, ['OX-501']]);
-  same('21: it says which typed number is wrong and what it should be', shared.todo.map(function (t) { return t.label + ' | ' + t.how; }), [
-    'Open bill OX-501 | Check it: $6,025.00 billed, $6,000.00 expected. At “This bill is for” press Outbound.',
-    'Fix 700 in the warehouse | Order 1002-9102: Closed → FF Wire Amount → change 700 to 3000 → Submit.']);
+  same('21: it opens the bill to check; nobody is sent to the warehouse to change a typed number (that box is gone since 25 Dec 2026)', shared.todo.map(function (t) { return t.label + ' | ' + t.how; }), [
+    'Open bill OX-501 | Check it: $6,025.00 billed, $6,000.00 expected. At “This bill is for” press Outbound.']);
+  check('21a: it says which typed number is wrong and what happens to it', /\$700\.00 typed on order 1002-9102 is wrong\. The typed number is only a note\. The checked bill replaces it\.$/.test(shared.sentence), shared.sentence);
   same('22: the button opens exactly that bill', shared.todo[0].bill, { id: billOf('OX-501').id, number: 'OX-501', vendor: 'Oceanex Logistics Inc.' });
   var both = lineOf(j, '1002-9111', 'trucking');
   same('23: one bill for the shipping and the trucking of an order is compared with both', [both.name, both.expectedCents, both.typedCents, both.billedCents, both.typedWrong], ['Shipping and trucking', 259100, 252400, 252400, false]);
   check('24: nothing in it is typed wrong, so nothing is to be fixed in the warehouse', both.todo.every(function (t) { return t.kind !== 'fix_warehouse'; }), both.todo);
   var mis = lineOf(j, '1002-9107', 'trucking');
-  same('25: a dropped decimal point is named with the right number', [mis.sentence, mis.todo.map(function (t) { return t.label + ' | ' + t.how; })], ['Checked. The warehouse says $18,500.00, the bill says $1,850.00.',
-    ['Open bill RO-13 | Say there who paid the extra $50.00.', 'Fix 18500 in the warehouse | Closed → Trucker Wire Amount → change 18500 to 1850 → Submit.']]);
+  same('25: a dropped decimal point is named with the right number', [mis.sentence, mis.todo.map(function (t) { return t.label + ' | ' + t.how; })], ['Checked. The warehouse says $18,500.00, the bill says $1,850.00. The bill counts, not the typed number.',
+    ['Open bill RO-13 | Say there who paid the extra $50.00.']]);
   var box = lineOf(j, '1002-9108', 'freight');
-  check('26: the trucking bill typed in the shipping box is recognised', box.sentence === 'No bill in the Hub yet. $1,650.00 is the trucking bill, typed in the shipping box.' && box.typedWrong === true, box);
+  check('26: the trucking bill typed in the shipping box is recognised', box.sentence === 'No bill in the Hub yet. $1,650.00 is the trucking bill, typed in the shipping box. The typed number is only a note. The checked bill replaces it.' && box.typedWrong === true, box);
   check('27: then the box shows no difference: 150 more would be a difference with the wrong bill', W.differenceTag(box) === null, W.differenceTag(box));
   var none = lineOf(j, '1002-9109', 'freight');
   same('28: no bill yet: said in words, with what to do, and no bill button', [none.billedCents, none.billedWords, none.bills, none.todo], [null, 'Not received yet', [], [{ kind: 'ask_company', label: 'Ask NORTHSEA for the bill', how: 'Give them release 1002-9109. When it comes: Accounting → Bills → + Add bill → Release number 1002-9109 → Save.' }]]);
@@ -96,14 +96,15 @@ function numbers(m, row, lane) { var x = m.get(row.id); return x ? x[lane].map(f
   p = await page(9101);
   same('39b: what is recorded as paid on each bill, without the voided payment', [p.lanes[1].bills[0].paidCents, p.others[0].paidCents, p.lanes[0].bills[0].paidCents], [150000, 200050, 0]);
   same('40: an order that is not there', (await page(123456)).status, 404);
-  rowOf(9107).status = 'closed';
-  check('41: on a closed order the text says to press Reopen', /if the box is locked, press Reopen first/.test((await page(9107)).lanes[1].todo[1].how));
+  rowOf(9110).status = 'closed';
+  check('41: on a closed order the text says to press Reopen', /if the box is locked, press Reopen first/.test(JSON.stringify((await page(9110)).lanes.map(function (l) { return l.todo.filter(function (t) { return t.kind === 'fix_warehouse'; }); }))));
   rowOf(9101).ship_date = rowOf(9101).shipped_date = '2026-02-02'; rowOf(9101).booking_number = null; rowOf(9101).freight_invoice = 'OX-501';
   check('42: the order page works for an order from before June too', (await page(9101)).lanes[0].bills.length === 1);
 
   console.log('After somebody checked the bill');
   fresh(); Object.assign(billOf('OX-501'), { validation_status: 'validated', shipment_direction: 'outbound' }); delete billOf('OX-501').lines_total; j = await list(); shared = lineOf(j, '1002-9101', 'freight');
-  same('42a: still both orders, still the full bill (not the unpaid rest of 1,000), and the wrong 700 is what is left', [shared.group, shared.releases, shared.billedCents, shared.differenceCents, shared.todo.map(function (t) { return t.label; })], ['typed', ['1002-9101', '1002-9102'], 602500, 2500, ['Fix 700 in the warehouse']]);
+  same('42a: still both orders, still the full bill (not the unpaid rest of 1,000), and the wrong 700 is what is left', [shared.group, shared.releases, shared.billedCents, shared.differenceCents, shared.todo.map(function (t) { return t.label; })], ['typed', ['1002-9101', '1002-9102'], 602500, 2500, []]);
+  check('42c: and the line says how it ends', /The bill counts, not the typed number: press “Leave it as it is”\.$/.test(shared.sentence), shared.sentence);
   rowOf(9102).freight_final = 3000; j = await list(); shared = lineOf(j, '1002-9101', 'freight');
   check('42b: with the 700 corrected only the extra is left. Bills knows this bill by its rest, so the answer is written on the order, not there', !shared || (shared.group === 'charged' && !shared.todo.some(function (t) { return t.kind === 'who_paid'; }) && /Say why with “Leave it as it is”/.test(shared.sentence)), shared);
   Object.assign(billOf('OX-502'), { validation_status: 'validated', shipment_direction: 'outbound', shipment_releases: [{ key: '10029103', raw: '1002-9103' }] }); rowOf(9103).freight_final = 3700; j = await list();

@@ -16,7 +16,6 @@ import { LANE_NAME, moneyText, toCents } from './shipping-cost-words';
 export var LANES = ['freight', 'trucking'];
 var BILL_LANE = { shipping: 'freight', trucking: 'trucking' };
 // the boxes in the warehouse, exactly as they are named there
-export var WIRE_BOX = { freight: 'FF Wire Amount', trucking: 'Trucker Wire Amount' };
 export var NAME_BOX = { freight: 'Freight Forwarder', trucking: 'Trucker Name' };
 var REOPEN = ' This order is closed: if the box is locked, press Reopen first.';
 // A container or a booking number is used again after some months, so the bill has to be near the ship date. 60 days hid real matches.
@@ -265,6 +264,8 @@ export function costLine(row, part, ctx, opts) {
     if (!f.otherBox && f.rightCents !== null && releases.length === 1 && group === 'typed') { words.push('The warehouse says ' + moneyText(f.typedCents) + ', the bill says ' + moneyText(f.rightCents) + '.'); }
     if (f.otherBox) { words.push(moneyText(f.typedCents) + ' is the ' + LANE_NAME[otherLane(f.part)].toLowerCase() + ' bill, typed in the ' + LANE_NAME[f.part].toLowerCase() + ' box' + (releases.length > 1 ? ' of ' + f.release : '') + '.'); }
   });
+  if (fixes.length && g.bills.length && releases.length > 1) { words.push(fixes.map(function (f) { return moneyText(f.typedCents) + ' typed on order ' + f.release; }).join(' and ') + (fixes.length > 1 ? ' are' : ' is') + ' wrong.'); }
+  if (fixes.length) { words.push(group === 'typed' && g.bills.length ? 'The bill counts, not the typed number' + (extra && !answer && askThere ? '.' : ': press “Leave it as it is”.') : 'The typed number is only a note. The checked bill replaces it.'); }
   if (!g.bills.length && !fixes.length && typed !== null && expected !== null && typed !== expected) { words.push('Typed in the warehouse: ' + moneyText(typed - expected) + (typed > expected ? ' more' : ' less') + ' than expected.'); }
   if (figures.some(function (f) { return f.typedShared; }) && !g.bills.length) { words.push('The same amount and date is typed on another order too: it may be one payment for several orders.'); }
   if (o.paid === 'unmatched') { words.push('The payment does not match the bill. Check it in Wires.'); }
@@ -284,10 +285,7 @@ export function costLine(row, part, ctx, opts) {
     var written = String((part === 'freight' ? row.trucker_name : row.freight_forwarder) || '').trim(); var rightName = written && sameVendor(written, vendor) ? written : dot(vendor);
     todo.push({ kind: 'fix_warehouse', link: row.source_link || null, label: 'Fix the name in the warehouse', how: 'Shipping In Process → ' + NAME_BOX[part] + ' → change ' + own.company + ' to ' + rightName + ' → Submit.' + (row.status === 'closed' ? REOPEN : '') });
   }
-  fixes.forEach(function (f) {
-    todo.push({ kind: 'fix_warehouse', link: f.link, label: 'Fix ' + plainAmount(f.typedCents) + ' in the warehouse',
-      how: (releases.length > 1 ? 'Order ' + f.release + ': ' : '') + 'Closed → ' + WIRE_BOX[f.part] + ' → change ' + plainAmount(f.typedCents) + (f.rightCents !== null ? ' to ' + plainAmount(f.rightCents) : f.otherBox && !g.bills.length ? ' to the amount of the ' + LANE_NAME[f.part].toLowerCase() + ' bill, or leave it empty until the bill is here' : ' to this order’s share of the bill') + ' → Submit.' + (f.closed ? REOPEN : '') });
-  });
+  // The amount typed in the warehouse is only a note since the order can close before its bill (25 Dec 2026): nobody can or has to change it there.
   if (!g.bills.length && !own.customer && !o.stale) {
     todo.push({ kind: 'ask_company', label: 'Ask ' + asked + ' for the bill', how: 'Give them release ' + releases[0] + '. When it comes: Accounting → Bills → + Add bill → Release number ' + releases[0] + ' → Save.' });
   }

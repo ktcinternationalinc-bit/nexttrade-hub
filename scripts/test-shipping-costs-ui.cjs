@@ -128,8 +128,8 @@ async function main() {
         await inView(); assert(await fits(), 'the order page is wider than the screen');
         await costs().getByText('On the bill the extra $25.00 is “Amend fee”.').waitFor();
         await shot(size + '-order');
-        const link = costs().getByRole('link', { name: /Fix 700 in the warehouse/ });
-        assert.deepEqual([await link.getAttribute('href'), await link.getAttribute('target')], ['https://warehouse.example.test/edit-order/9102', '_blank']);
+        assert.equal(await costs().getByText(/in the warehouse ↗/).count(), 0); // the typed number is only a note: nobody is sent to change it
+        await costs().getByText(/The typed number is only a note/).first().waitFor();
         await costs().getByRole('button', { name: /Open bill OX-501/ }).click();
         assert.deepEqual(await opened(), { id: 'b-OX-501-1000', bill_number: 'OX-501', title: 'Oceanex Logistics Inc.', section: 'bill_validate' });
         assert.equal(await page.getByText('Bills on this release').count(), 0); // the older list never stands beside the new one
