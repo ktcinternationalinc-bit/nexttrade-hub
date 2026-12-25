@@ -30,6 +30,10 @@ export var YD_PER_M = 1.0936133;
 export function normRef(s) {
   var t = String(s == null ? '' : s).toUpperCase().trim();
   t = t.replace(/^(NO\.?|NUMBER|REF\.?|#)\s*[:#]?\s*/, '');
+  // a person may write the word before the number ("LOAD 9900112"): the number alone is the reference. Only when at least 6 letters
+  // or digits follow, the first is a digit, and it is not one of our own sale releases (1002-…); bill and receipt are read the same way.
+  var load = t.match(/^LOAD[^A-Z0-9]*(?:(?:NO|NUMBER|REF)[^A-Z0-9]*)?(\d.*)$/);
+  if (load && load[1].replace(/[^A-Z0-9]/g, '').length >= 6 && !/^100\d[^A-Z0-9]+\d/.test(load[1])) { t = load[1]; }
   return t.replace(/[\s#.\-\/_]+/g, '');
 }
 function vendorKey(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\b(inc|corp|corporation|ltd|llc|co|company|the)\b/g, ' ').replace(/\s+/g, ' ').trim(); }
