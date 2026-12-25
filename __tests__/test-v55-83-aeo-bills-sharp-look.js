@@ -52,7 +52,7 @@ ok('NexTrade category line: bills and vendors are two items (count column + next
 
 // 3. the full-list switch
 ok('full list: style removes the inner scroll box', /\.viewport\[data-full='true'\] \{ max-height: none; \}/.test(css));
-ok('full list: the table gets the switch state', jsx.indexOf('<BillsTableViewport full={fullList} onToggleFull={toggleFullList}>') > 0 && jsx.indexOf("data-full={full ? 'true' : 'false'}") > 0);
+ok('full list: the table gets the switch state', jsx.indexOf('<BillsTableViewport full={fullList || !!oneBill} onToggleFull={oneBill ? null : toggleFullList}>') > 0 /* AKE: a bill opened alone is always in full height, without the switch */ && jsx.indexOf("data-full={full ? 'true' : 'false'}") > 0);
 ok('full list: a switch under the table and one on the line above it', jsx.indexOf('className={tableStyles.fullToggle}') > 0 && jsx.indexOf("{fullList ? 'Fit list to screen' : 'Show full list'}") > 0);
 ok('full list: the choice is kept on that computer', jsx.indexOf("window.localStorage.setItem('hub_bills_full_list'") > 0 && jsx.indexOf("window.localStorage.getItem('hub_bills_full_list') === '1'") > 0);
 ok('full list: useEffect / useState are imported', /import React, \{[^}]*useEffect[^}]*\} from 'react'/.test(jsx) && /import React, \{[^}]*useState[^}]*\} from 'react'/.test(jsx));

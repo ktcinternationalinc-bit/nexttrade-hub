@@ -33,7 +33,7 @@ var F = "panel !== 'weightcheck'";
 ok(bills.indexOf('{' + F + ' && <>') >= 0 && bills.indexOf('<div className={tableStyles.searchBar}>') > bills.indexOf('{' + F + ' && <>'), 'Warehouse check open: search + filter bars hidden');
 ok(bills.indexOf('{canView && ' + F + ' && <AdvancesPanel') >= 0 && bills.indexOf('{canView && ' + F + ' && <FundsHeldPanel') >= 0, 'Warehouse check open: Advances held + Funds with RTM / NexTrade hidden');
 ok(bills.indexOf('{' + F + ' && <div className={tableStyles.drawer + ' + "' '" + ' + tableStyles.dueLookup} id="nt-bills-box-owe"') >= 0 && bills.indexOf("(panel !== 'weightcheck' || x.key === 'tools' || x.key === 'mailbox')") >= 0 /* moved by the one-line bill (24 Dec 2026) */, 'Warehouse check open: due-by lookup hidden');
-ok(bills.indexOf('{' + F + ' && <BillsTableViewport') >= 0 && bills.indexOf('</BillsTableViewport>}') >= 0, 'Warehouse check open: the bills list hidden');
+ok(bills.indexOf('{' + F + ' && (!oneBill || oneRow) && <BillsTableViewport') >= 0 /* AKE: also not shown while the one bill that was pressed is still being read */ && bills.indexOf('</BillsTableViewport>}') >= 0, 'Warehouse check open: the bills list hidden');
 ok(bills.indexOf("{panel === 'weightcheck' && canWeightCheck && <>") >= 0, 'the Warehouse check itself still opens');
 var page = R('src/app/page.jsx');
 ok(/>v55\.83-A(E[V-Z]|[F-Z][A-Z])</.test(page), 'badge AEV or later');
