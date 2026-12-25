@@ -94,7 +94,7 @@ var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API, ORIGINAL_AP
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
 var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|taxPackIdentity|authorizeMonthlyStatementAccount|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
 // only a machine with a secret / signature / scheduler token gets in (never a person's sign-in)
-var MACHINE_ONLY = ['/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
+var MACHINE_ONLY = ['/api/phone-receipt', '/api/ticket-notifications', '/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
   '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/hub-feed/release-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
   '/api/phone/outbound', '/api/phone/recording-callback', '/api/phone/transcribe-async', '/api/phone/transcribe-cron', '/api/phone/voicemail-record', '/api/releases/worker',
   '/api/wave/sync-pull', '/api/whatsapp/webhook',
@@ -200,7 +200,12 @@ var OPEN_NO_SIGN_IN = [];
     var cls = { fenced: [], machine: [], open: [], unknown: [] };
     FILES.forEach(function (f, k) {
       var p = PATHS[k]; var s = fs.readFileSync(f, 'utf8');
-      if (p === TAX_PACK_API || FENCED_RE.test(s)) { cls.fenced.push(p); } else if (MACHINE_ONLY.indexOf(p) >= 0) { cls.machine.push(p); } else if (OPEN_NO_SIGN_IN.indexOf(p) >= 0) { cls.open.push(p); } else { cls.unknown.push(p); }
+      // These handlers verify the Hub token directly. Warehouse session activity also accepts a signed request.
+      var direct = (p === '/api/meeting-checkin' && s.includes('await db.auth.getUser(token)') && s.includes('if(error || !data?.user) return denied()') && s.includes("claims.hub_role==='accountant'")) ||
+        (p === '/api/session-activity' && s.includes('await db.auth.getUser(token)') && s.includes('await verifyHubUser(request, db)') && s.includes('if (!auth) return reply') && s.includes('if (signedTime === null) return reply') && s.includes('timingSafeEqual('));
+      if (p === '/api/phone-receipt') check('device receipt requires its token before recording', s.includes('receiptTokenOk(b.t, process.env) && worthTrying') && s.indexOf('recordReceipt(') > s.indexOf('receiptTokenOk('));
+      if (p === '/api/ticket-notifications') check('ticket mail worker requires scheduler authorization', s.includes('if (!isCronCall(req, env)) return reply({ok:false},401)'));
+      if (direct || p === TAX_PACK_API || FENCED_RE.test(s)) { cls.fenced.push(p); } else if (MACHINE_ONLY.indexOf(p) >= 0) { cls.machine.push(p); } else if (OPEN_NO_SIGN_IN.indexOf(p) >= 0) { cls.open.push(p); } else { cls.unknown.push(p); }
     });
     check('no route is unclassified (a new route must use the sign-in check, or be added to a list here on purpose)', cls.unknown.length === 0, cls.unknown);
     check('no Hub route is open with no sign-in at all (the 22 closed 5 Dec)', cls.open.length === 0 && OPEN_NO_SIGN_IN.length === 0, cls.open);
@@ -220,7 +225,8 @@ var OPEN_NO_SIGN_IN = [];
     // CHANGED ON PURPOSE (Codex 07:12Z scoped navigation): the buttons are the companies the chosen spot opens (sectionCompanies: the server's
     // Tax pack scope for reports, the accountant scope per area for the Data spots) — still never the full list
     check('page: company buttons come from the server (scope), not the full list', /\{secCos\.map\(function \(k\)/.test(page) && /var secCos = ready \? sectionCompanies\(section, menuCtx\) : \(allowed \|\| \[\]\)/.test(page) && page.indexOf('Object.keys(TP_COMPANIES).map(') < 0 && /fetchReport\('', 'scope'/.test(page));
-    check('page: reports + whole-year Excel are off until the chosen company is allowed', (page.match(/disabled=\{!!busy \|\| !mayOpen\}/g) || []).length === 2);
+    check('page: report loading and display require access to the selected company', page.includes('if (reportKey && mayOpen &&') && page.includes('res && mayOpen && res.company === company') && page.includes('ready && mayOpen && openHere'));
+    check('page: whole-year Excel is gated by company access', page.includes('mayOpen && <button type="button" disabled={!!busy || !mayOpen} onClick={wholeYear}'));
 
     console.log('7. Settings + guard SQL');
     var st = read('src/components/SettingsTab.jsx');
