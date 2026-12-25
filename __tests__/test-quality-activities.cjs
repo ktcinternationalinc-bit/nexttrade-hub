@@ -82,6 +82,13 @@ for(const what of ['wire_sign_1','wire_sign_2']){
 for(const row of [ask,{...ask,answered_by:BEN,answered_at:et(mon,'10:30')}]){
   assert.equal(run([draft,received(draft)],{lines:[],asks:[row]}).size,0,'no draft penalty for a bystander');
 }
+// Opening a batch ends that turn even if the recipient never writes back.
+const nextBatch=[...lines.slice(0,2),line(3,BEN,'10:00'),line(4,BEN,'10:02')];
+const nextOpen={...mark,id:500,from_line:'2',line:'4',at:et(mon,'10:30')};
+assert.deepEqual(run([mark,nextOpen],{lines:nextBatch}).get(ADA).map(r=>r.minutes),[10,30]);
+const waiting=run([mark],{lines:nextBatch}).get(ADA);
+assert.equal(waiting.at(-1).pending,true);
+assert.deepEqual([...new Set(waiting.map(r=>r.line))],['read|1','read|3']);
 const separate=[1,2].map(id=>({...mark,id,kind:'chat_acked',line:id}));
 assert.equal(run(separate,{lines:lines.slice(0,2)}).get(ADA).length,1,'one result even when two consecutive messages are acknowledged separately');
 assert.deepEqual(response.map(r=>[r.label,r.minutes]),[['Message opened or acknowledged',10],['Draft question answered',90]]);

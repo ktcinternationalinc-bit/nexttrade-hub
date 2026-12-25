@@ -57,18 +57,18 @@ export function responseFacts({events,lines,members,asks=[],acks=[]},{now,works,
       const recipient=pair.find(m=>m.person_id!==l.person_id);
       if(!recipient) continue;
       const person=recipient.person_id, id=Number(l.id), start=at(l);
-      if(previous===l.person_id) continue;
+      if(previous?.sender===l.person_id && start<=previous.until) continue;
       const receipts=marks.get(person+'/CHAT:'+chat)||[];
       const seen=receipts.find(e=>at(e)>=start && (
         (e.kind==='chat_opened' && Number(e.from_line)<id && Number(e.line)>=id) ||
         (e.kind==='chat_acked' && Number(e.line)===id)));
       const read=Number(recipient.read_line_id??0);
       // A later read pointer alone cannot tell when an earlier line was read.
-      if(!seen && read>id) continue;
+      if(!seen && read>id) { previous=null; continue; }
       const opened=seen ? at(seen) : read===id ? Date.parse(recipient.read_at) : null;
       if(opened!=null && !Number.isFinite(opened)) continue;
       add(person,'messages','read|'+id,'Message opened or acknowledged',start,opened);
-      previous=l.person_id;
+      previous={sender:l.person_id,until:opened??Infinity};
     }
   }
 
