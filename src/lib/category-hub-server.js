@@ -640,7 +640,7 @@ export async function categoryDecisions(db, o) {
   return { ok: true, sync: s.sync, from: from, to: to, compared: vis.length, labels: labels,
     rows: rows.map(function (r) {
       return { type: r.type, hub_id: r.hub.id, date: lineDate(r.hub), amount: Number(r.hub.amount_abs) || 0, direction: r.hub.direction, text: r.hub.merchant_name || r.hub.name || '',
-        account_id: r.hub.account_id, bank: r.wave.account_name || bankName(r.hub.account_id), hub_key: r.hub_key, hub_label: r.hub_label, hub_account: r.hub_account, wave_ref: waveId(r.wave), wave_date: String(r.wave.posted_date || '').substring(0, 10),
+        mask: (acc.byAccount[r.hub.account_id] || {}).mask || null, account_id: r.hub.account_id, bank: r.wave.account_name || bankName(r.hub.account_id), hub_key: r.hub_key, hub_label: r.hub_label, hub_account: r.hub_account, wave_ref: waveId(r.wave), wave_date: String(r.wave.posted_date || '').substring(0, 10),
         wave_account: r.wave_account, wave_bank: r.wave.account_name, wave_categories: r.wave_categories, wave_accounts: r.side && r.side.accounts ? r.side.accounts : undefined,
         wave_text: [r.wave.vendor || r.wave.customer || '', r.wave.description || r.wave.line_description || ''].filter(Boolean).join(' · ').substring(0, 120) };
     }),
@@ -661,6 +661,15 @@ export async function decideCategory(db, o) {
   var m = await matchKtcLines(db, [line], acc); if (m.error) { return { error: 'The tax record could not be read in full. Nothing was changed.', status: 503 }; }
   var hit = m.byHub[String(line.id)];
   if (!hit || waveId(hit.wave) !== String(o.wave_ref || '')) { return { error: 'The Hub line and the tax record no longer match the way the list showed. Refresh the list. Nothing was changed.', status: 409 }; }
+  // A matched bank reference can stay the same while another reviewer changes the category or its tax mapping.
+  var shown = o.expected; var tiedNow = line.classification && s.ties[line.classification];
+  if (!shown || shown.account_id !== line.account_id || shown.date !== lineDate(line) || shown.direction !== line.direction ||
+      shown.amount !== Number(line.amount_abs) || shown.hub_key !== (line.classification || null) ||
+      shown.hub_account !== ((tiedNow && tiedNow.account_name) || null) || shown.wave_account !== (hit.side.kind === "one" ? hit.side.account : null) ||
+      shown.wave_date !== String(hit.wave.posted_date || "").substring(0, 10) || hit.side.kind !== "one" ||
+      (o.floor && shown.wave_date < o.floor) || (o.allowPayroll !== true && (payrollName(hit.side.account) || payrollName(line.classification) || payrollName(line.name)))) {
+    return { error: "Read the list again. The original comparison could not be verified. Nothing was changed.", status: 409 };
+  }
   var c = await db.from('expense_categories').select('key, label, kind, active');
   if (c.error) { return { error: 'The categories could not be read. Nothing was changed.', status: 503 }; }
   var byKey = {}; (c.data || []).forEach(function (x) { byKey[x.key] = x; });

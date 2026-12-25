@@ -28,6 +28,7 @@ export default function CategoryDecisions(props) {
   var [from, setFrom] = useState('2024-12-01'); var [to, setTo] = useState('2026-10-31');
   var [dec, setDec] = useState(null); var [decErr, setDecErr] = useState(''); var [decBusy, setDecBusy] = useState(false);
   var [type, setType] = useState(''); var [limit, setLimit] = useState(PAGE);
+  var [mask, setMask] = useState(''); var [amount, setAmount] = useState('');
   var [rowBusy, setRowBusy] = useState(''); var [pickFor, setPickFor] = useState({}); var [msg, setMsg] = useState('');
 
   function loadTies() {
@@ -39,7 +40,7 @@ export default function CategoryDecisions(props) {
   useEffect(function () { loadTies(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function saveTie(key, accountKey) {
-    setTieBusy(key); setMsg('');
+    setDec(null); setTieBusy(key); setMsg('');
     Promise.resolve(api.saveTie(key, accountKey || null)).then(function (j) {
       setTieBusy('');
       if (j && j.ok) {
@@ -58,22 +59,31 @@ export default function CategoryDecisions(props) {
       if (j && j.ok) { setSyncState(j.sync || { on: on }); setMsg(on ? 'The two-way link is ON.' : 'The two-way link is OFF.'); } else { setMsg((j && j.error) || 'Not changed.'); }
     });
   }
-  function loadDecisions() {
-    setDecBusy(true); setDecErr(''); setMsg(''); setLimit(PAGE);
-    Promise.resolve(api.decisions(from, to)).then(function (j) {
-      setDecBusy(false);
+  async function loadDecisions(note) {
+    setDecBusy(true); setDecErr(''); setMsg(typeof note === 'string' ? note : ''); setLimit(PAGE); setPickFor({});
+    try {
+      var j = await api.decisions(from, to);
       if (j && j.ok) { setDec(j); } else { setDec(null); setDecErr((j && j.error) || 'The list could not be read.'); }
-    });
+    } catch (e) { setDec(null); setDecErr('Could not check the list. Read it again before making another change.'); }
+    finally { setDecBusy(false); }
   }
-  function decide(r, use, key) {
+  async function decide(r, use, key) {
+    if (rowBusy || decBusy || !canChange) { return; }
+    var where = (r.mask ? 'Account •' + r.mask + '   ' : '') + r.date + '   ' + money(r.amount) + (r.direction === 'in' ? ' received' : ' out');
+    var change = use === 'hub' ? 'Change the tax record for ' + r.wave_date + ' from ' + r.wave_account + ' to ' + r.hub_account + '?' :
+      'Change the Hub category from ' + (r.hub_label || 'blank') + ' to ' + labelOf(key) + '?';
+    if (!window.confirm(where + '\n\n' + change + '\n\nThis changes one entry. Any matching return needs its own review.')) { return; }
+    var expected = { account_id: r.account_id, date: r.date, direction: r.direction, amount: r.amount, hub_key: r.hub_key,
+      hub_account: r.hub_account, wave_account: r.wave_account, wave_date: r.wave_date };
     setRowBusy(r.hub_id); setMsg('');
-    Promise.resolve(api.decide({ hub_id: r.hub_id, wave_ref: r.wave_ref, use: use, category_key: key || undefined })).then(function (j) {
-      setRowBusy('');
+    try {
+      var j = await api.decide({ hub_id: r.hub_id, wave_ref: r.wave_ref, use: use, category_key: key || undefined, expected: expected });
       if (j && j.ok) {
-        setDec(function (cur) { return cur ? Object.assign({}, cur, { rows: cur.rows.filter(function (x) { return x.hub_id !== r.hub_id; }) }) : cur; });
-        setMsg(r.date + ' ' + money(r.amount) + ': ' + (j.unchanged ? 'already the same — nothing changed.' : use === 'hub' ? 'the tax record moved to ' + (j.account || 'the tied account') + '.' : 'the Hub line is now ' + labelOf(j.category_key) + '.'));
-      } else { setMsg((j && j.error) || 'Not changed.'); }
-    });
+        if (props.onChanged) { props.onChanged(); }
+        await loadDecisions(where + (j.unchanged ? ' already agreed.' : use === 'hub' ? ' moved to ' + j.account + ' in the tax record.' : ' saved as ' + labelOf(j.category_key) + ' in the Hub.'));
+      } else { setMsg((j && j.error) || 'Could not confirm the save. Read the list again.'); setDec(null); }
+    } catch (e) { setMsg('The connection dropped. Read the list again to check if the change was saved.'); setDec(null); }
+    finally { setRowBusy(''); }
   }
   function labelOf(k) { var hit = null; ((ties && ties.rows) || []).forEach(function (r) { if (r.key === k) { hit = r.label; } }); return hit || (dec && dec.labels && dec.labels[k]) || k || ''; }
 
@@ -85,6 +95,13 @@ export default function CategoryDecisions(props) {
   var tiedN = ((ties && ties.rows) || []).filter(function (r) { return r.tie; }).length;
   var rows = (dec && dec.rows) || [];
   var shown = type ? rows.filter(function (r) { return r.type === type; }) : rows;
+  var digits = amount.trim().replace(/^\$/, '');
+  var validAmount = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(digits);
+  var cents = Math.round(Number(digits.replace(/,/g, '')) * 100);
+  var filtering = !!(mask || amount.trim());
+  if (filtering) { shown = shown.filter(function (r) {
+    return (!mask || r.mask === mask) && (!amount.trim() || (validAmount && Math.round(Number(r.amount) * 100) === cents));
+  }); }
   var counts = {}; rows.forEach(function (r) { counts[r.type] = (counts[r.type] || 0) + 1; });
   var pnlCats = ((ties && ties.rows) || []);
 
@@ -93,7 +110,7 @@ export default function CategoryDecisions(props) {
       <strong style={{ fontSize: 14 }}>KTC — Hub categories and the tax record (up to 31 Oct 2026)</strong>
       {props.onClose && <button type="button" onClick={props.onClose} style={Object.assign({}, ctl, { marginLeft: 'auto' })}>Close</button>}
     </div>
-    <div style={{ fontSize: 12, marginBottom: 8, color: C.dim }}>Up to 31 Oct 2026 KTC’s taxes are read from the tax record (the Wave record). From 1 Nov 2026 the Hub bank feed is KTC’s book, so there is nothing to tie.</div>
+    <div style={{ fontSize: 12, marginBottom: 8, color: C.dim }}>Compare KTC bank entries with the history saved in the Hub through October 31, 2026. Both sides are in the Hub. From November 1, 2026 the reports use the Hub bank feed directly.</div>
 
     <div style={{ background: C.panel, border: '1px solid ' + C.line, padding: 8, marginBottom: 10, fontSize: 12 }}>
       <strong>Two-way link: </strong>
@@ -113,25 +130,29 @@ export default function CategoryDecisions(props) {
           return <tr key={r.key}>
             <td style={cell}>{r.label}</td>
             <td style={Object.assign({}, cell, { color: C.dim })}>{String(r.kind || '').replace(/_/g, ' ')}</td>
-            <td style={cell}>{canChange ? <select value={r.tie ? r.tie.account_key : ''} disabled={tieBusy === r.key} onChange={function (e) { saveTie(r.key, e.target.value); }} style={Object.assign({}, ctl, { maxWidth: 300 })} aria-label={'Tax account for ' + r.label}>
+            <td style={cell}>{canChange ? <select value={r.tie ? r.tie.account_key : ''} disabled={!!tieBusy || !!rowBusy || decBusy} onChange={function (e) { saveTie(r.key, e.target.value); }} style={Object.assign({}, ctl, { maxWidth: 300 })} aria-label={'Tax account for ' + r.label}>
               <option value="">— not tied —</option>
               {targets.map(function (t) { return <option key={t.key} value={t.key}>{t.label}{t.group ? ' · ' + t.group : ''}</option>; })}
             </select> : (r.tie ? r.tie.account_name : <span style={{ color: C.dim }}>not tied</span>)}</td>
-            <td style={cell}>{canChange && !r.tie && r.suggest && <button type="button" disabled={tieBusy === r.key} onClick={function () { saveTie(r.key, r.suggest.account_key); }} style={btn('#1d4ed8')}>Use “{r.suggest.account_name}”</button>}</td>
+            <td style={cell}>{canChange && !r.tie && r.suggest && <button type="button" disabled={!!tieBusy || !!rowBusy || decBusy} onClick={function () { saveTie(r.key, r.suggest.account_key); }} style={btn('#1d4ed8')}>Use “{r.suggest.account_name}”</button>}</td>
           </tr>;
         })}</tbody></table>
     </div>}
 
     <div style={{ fontWeight: 800, fontSize: 13, margin: '6px 0' }}>2. Where the Hub and the tax record disagree today — nothing changes until a person decides a line</div>
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6, fontSize: 12 }}>
-      <span>From</span><input type="date" value={from} max="2026-10-31" onChange={function (e) { setFrom(e.target.value); }} style={ctl} aria-label="From" />
-      <span>to</span><input type="date" value={to} max="2026-10-31" onChange={function (e) { setTo(e.target.value); }} style={ctl} aria-label="To" />
-      <button type="button" disabled={decBusy} onClick={loadDecisions} style={Object.assign(btn('#0f766e'), { opacity: decBusy ? 0.5 : 1 })}>{decBusy ? 'Reading…' : dec ? 'Read the list again' : 'Read the list'}</button>
+      <span>From</span><input type="date" disabled={decBusy || !!rowBusy} value={from} max="2026-10-31" onChange={function (e) { setDec(null); setFrom(e.target.value); }} style={ctl} aria-label="From" />
+      <span>to</span><input type="date" disabled={decBusy || !!rowBusy} value={to} max="2026-10-31" onChange={function (e) { setDec(null); setTo(e.target.value); }} style={ctl} aria-label="To" />
+      <button type="button" disabled={decBusy || !!rowBusy || !!tieBusy} onClick={loadDecisions} style={Object.assign(btn('#0f766e'), { opacity: decBusy ? 0.5 : 1 })}>{decBusy ? 'Reading…' : dec ? 'Read the list again' : 'Read the list'}</button>
+      <label>Last 4 digits <input aria-label="Last 4 digits" value={mask} maxLength={4} inputMode="numeric" placeholder="All" style={Object.assign({}, ctl, { width: 60 })} onChange={function (e) { setMask(e.target.value.replace(/\D/g, "")); setLimit(PAGE); }} /></label>
+      <label>Exact amount <input aria-label="Exact amount" value={amount} inputMode="decimal" placeholder="Both directions" style={Object.assign({}, ctl, { width: 124 })} onChange={function (e) { setAmount(e.target.value); setLimit(PAGE); }} /></label>
+      {(filtering || type) && <button type="button" style={ctl} onClick={function () { setMask(""); setAmount(""); setType(""); setLimit(PAGE); }}>Clear filters</button>}
       {dec && <select value={type} onChange={function (e) { setType(e.target.value); setLimit(PAGE); }} style={ctl} aria-label="Which kind">
         <option value="">All kinds ({rows.length})</option>
         {TYPES.filter(function (t) { return counts[t]; }).map(function (t) { return <option key={t} value={t}>{DECISION_WORDS[t]} ({counts[t]})</option>; })}
       </select>}
     </div>
+    {dec && (filtering || type) && <div role="status" style={{ fontSize: 12, marginBottom: 5 }}>{amount.trim() && !validAmount ? "Enter a positive amount with up to two decimal places." : mask && mask.length !== 4 ? "Enter all four account digits." : shown.length + (shown.length === 1 ? " difference" : " differences") + " shown. This list only includes matched records that disagree. Equal amounts alone do not prove a reversal."}</div>}
     {decErr && <div style={{ color: '#fca5a5', fontSize: 12 }}>{decErr}</div>}
     {dec && <div style={{ fontSize: 12, color: C.dim, marginBottom: 4 }}>{dec.compared.toLocaleString('en-US')} Hub lines tied one to one to a tax-record line ({dec.from} to {dec.to}); {rows.length.toLocaleString('en-US')} to decide.</div>}
     {dec && rows.length > 0 && <div style={{ maxHeight: 420, overflowY: 'auto', border: '1px solid ' + C.line, marginBottom: 10 }}>
@@ -140,11 +161,11 @@ export default function CategoryDecisions(props) {
           var hubOk = (r.type === 'disagree' || r.type === 'wave_blank') && !!r.hub_account;
           var waveOne = r.wave_categories && r.wave_categories.length === 1 ? r.wave_categories[0] : null;
           var waveOk = r.type === 'disagree' || r.type === 'hub_blank' || r.type === 'hub_not_pnl' || r.type === 'hub_not_tied';
-          var busy = rowBusy === r.hub_id;
+          var busy = !!rowBusy || decBusy || !!tieBusy || syncBusy;
           return <tr key={r.hub_id + r.wave_ref}>
             <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{r.date}{r.wave_date && r.wave_date !== r.date ? <div style={{ color: C.dim }}>tax: {r.wave_date}</div> : null}</td>
             <td style={Object.assign({}, cell, { whiteSpace: 'nowrap', textAlign: 'right' })}>{r.direction === 'in' ? '+' : '−'}{money(r.amount)}</td>
-            <td style={cell}>{r.bank}</td>
+            <td style={cell}>{r.mask && <strong>•{r.mask} </strong>}{r.bank}</td>
             <td style={cell}>{r.text}{r.wave_text ? <div style={{ color: C.dim }}>{r.wave_text}</div> : null}</td>
             <td style={cell}>{DECISION_WORDS[r.type] || r.type}</td>
             <td style={cell}>{r.hub_label || <span style={{ color: C.dim }}>none</span>}{r.hub_account ? <div style={{ color: C.dim }}>→ {r.hub_account}</div> : null}</td>
@@ -164,7 +185,7 @@ export default function CategoryDecisions(props) {
         })}</tbody></table>
       {shown.length > limit && <button type="button" onClick={function () { setLimit(limit + PAGE); }} style={Object.assign({}, ctl, { margin: 6 })}>Show {Math.min(PAGE, shown.length - limit)} more of {shown.length - limit}</button>}
     </div>}
-    {dec && !rows.length && <div style={{ fontSize: 12, marginBottom: 10 }}>Nothing to decide in this period.</div>}
+    {dec && !rows.length && <div style={{ fontSize: 12, marginBottom: 10 }}>No category differences found among the matched lines in this period.</div>}
 
     {dec && <div>
       <div style={{ fontWeight: 800, fontSize: 13, margin: '6px 0' }}>3. KTC lines marked Transfer with no other side ({dec.lone.length})</div>

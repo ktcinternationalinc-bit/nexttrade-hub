@@ -246,7 +246,7 @@ export async function POST(req) {
       return ok(dz);
     }
     if (action === 'decide') {
-      var dc = await decideCategory(db, { by: userId, hub_id: body.hub_id, wave_ref: body.wave_ref, use: body.use, category_key: body.category_key || null, visible: visible, floor: floor,
+      var dc = await decideCategory(db, { by: userId, hub_id: body.hub_id, wave_ref: body.wave_ref, expected: body.expected, use: body.use, category_key: body.category_key || null, visible: visible, floor: floor,
         allowPayroll: payZD.isSuper === true, superAdmin: superAdmin });
       if (dc.error) { return fail(dc.error, dc.status); }
       return ok(dc);

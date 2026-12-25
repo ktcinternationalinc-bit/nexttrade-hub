@@ -512,7 +512,7 @@ export async function POST(req) {
       }
       if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
       if (action === 'category_decide') {
-        var cA = await decideCategory(pvD.db, { by: who.profileId, hub_id: body.hub_id, wave_ref: body.wave_ref, use: body.use, category_key: body.category_key || null, visible: visD, floor: flD,
+        var cA = await decideCategory(pvD.db, { by: who.profileId, hub_id: body.hub_id, wave_ref: body.wave_ref, expected: body.expected, use: body.use, category_key: body.category_key || null, visible: visD, floor: flD,
           allowPayroll: who.superAdmin === true, superAdmin: who.superAdmin === true });
         if (cA.error) { return fail(cA.error, cA.status); }
         return ok(cA);

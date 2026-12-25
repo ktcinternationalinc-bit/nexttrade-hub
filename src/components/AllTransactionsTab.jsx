@@ -640,7 +640,7 @@ export default function AllTransactionsTab(props) {
       {/* v55.83-AHI — KTC up to 31 Oct 2026: the Hub's categories next to KTC's tax record; ties, the list to decide, the two-way link (super admin) */}
       {isSuperAdmin && <div className="mb-2"><button type="button" onClick={function () { setDecideOpen(!decideOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
         style={{ background: decideOpen ? '#0f172a' : '#ffffff', color: decideOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>⚖ Hub ↔ tax record (KTC up to 31 Oct 2026)</button></div>}
-      {isSuperAdmin && decideOpen && <CategoryDecisions api={hubDecisionsApi(catHub.call)} canChange={true} onClose={function () { setDecideOpen(false); }} />}
+      {isSuperAdmin && decideOpen && <CategoryDecisions onChanged={pulseReload} api={hubDecisionsApi(catHub.call)} canChange={true} onClose={function () { setDecideOpen(false); }} />}
       <div className="mb-2"><button type="button" onClick={function () { setTransfersOpen(!transfersOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
         style={{ background: transfersOpen ? '#0f172a' : '#ffffff', color: transfersOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>↔ Transfers check — every transfer, both sides</button></div>
       {transfersOpen && <TransferCheckPanel companies={isSuperAdmin ? ['all', 'ktc', 'nextrade', 'rtm'] : ['ktc']} company={isSuperAdmin ? 'all' : 'ktc'} onClose={function () { setTransfersOpen(false); }} />}

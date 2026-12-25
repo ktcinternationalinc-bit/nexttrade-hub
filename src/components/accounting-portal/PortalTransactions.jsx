@@ -555,7 +555,7 @@ export default function PortalTransactions(props) {
     {mayTransfers && transfersOpen && <TransferCheckPanel key={'tc-' + company} dark={true} companies={[company]} company={company} onClose={function () { setTransfersOpen(false); }} />}
     {sidePick && <TransferSidePicker company={company} dark={true} line={{ id: sidePick.id, date: sidePick.date, amount: sidePick.amount, direction: sidePick.direction, account: sidePick.account || null, text: sidePick.description || sidePick.merchant || '' }}
       onClose={function () { setSidePick(null); }} onDone={function (r) { setSidePick(null); setSaved(r.message || 'Saved.'); quietReload(); }} />}
-    {company === 'ktc' && mayReadCats && decideOpen && <CategoryDecisions dark={true} api={portalDecisionsApi(portalCall)} canChange={mayEdit && flags.reports === true} onClose={function () { setDecideOpen(false); }} />}
+    {company === 'ktc' && mayReadCats && decideOpen && <CategoryDecisions dark={true} onChanged={refresh.changed} api={portalDecisionsApi(portalCall)} canChange={mayEdit && flags.reports === true} onClose={function () { setDecideOpen(false); }} />}
     <div style={S.bar}>
       <input style={Object.assign({}, S.ctl, { minWidth: 220 })} value={find} onChange={function (e) { setFind(e.target.value); }} placeholder="Search description, merchant, category, account" aria-label="Search the bank lines" />
       <select style={S.ctl} value={acct} onChange={function (e) { setAcct(e.target.value); }} aria-label="Account">
