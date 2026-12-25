@@ -16,8 +16,10 @@ const Score=({n})=>n==null?<span style={muted}>—</span>:<b style={{color:tone(
 const reasons={invoice_reopened:'Invoice reopened, our mistake',bill_reopened:'Validated bill reopened',check_failed:'Check not passed',ticket_reopened:'Closed ticket reopened'};
 
 export function qualityWords(q) {
-  if(!q || q.score==null) return 'Nothing to check yet';
-  return Object.keys(qualityParts).filter(k=>q.parts[k]!=null).map(k=>partNames[k]+' '+rounded(q.parts[k])).join(' · ');
+  if(q?.waiting) return 'Not signed in yet today';
+  if(q?.score==null) return 'Nothing to check yet';
+  if(q.base==null && q.missed) return 'No login';
+  return Object.keys(qualityParts).filter(k=>q.parts[k]!=null).map(k=>partNames[k]+' '+rounded(q.parts[k])).join(' · ')+(q.missed ? ' · No login −'+rounded(q.base-q.score) : '');
 }
 function lateWords(item) {
   if(item.due==null) return item.score===100 ? 'Done' : 'Missed';
@@ -62,13 +64,14 @@ export default function QualityGrade({p,excuse}) {
   };
   const late=q.examples.filter(e=>e.score<100).sort((a,b)=>a.score-b.score || a.label.localeCompare(b.label)), shown=all?late:late.slice(0,8);
   return <section aria-label={'Quality breakdown for '+p.name} style={{background:'#101f33',padding:14,color:'#e2edf9',fontSize:13,lineHeight:1.6,whiteSpace:'normal',textAlign:'left'}}>
-    <b style={{fontSize:16}}>{p.name} · Quality {q.score==null?'has nothing to check yet':rounded(q.score)+' out of 100'}</b>
+    <b style={{fontSize:16}}>{p.name} · Quality {q.waiting?'counts after the first login of today':q.score==null?'has nothing to check yet':rounded(q.score)+' out of 100'}</b>
     <span style={muted}> · {p.weights.quality}% of the work grade · Counted from {date(qualityStart)}</span>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,190px),1fr))',gap:10,margin:'10px 0'}}>
       {Object.entries(qualityParts).map(([key,w])=><div key={key} style={{background:'#192d44',borderRadius:6,padding:12}}>
         <b>{partNames[key]} · {w}%</b><div style={{fontSize:20,fontWeight:750,color:q.parts[key]==null?'#c2d2e6':tone(q.parts[key])}}>{q.parts[key]==null?'Left out':rounded(q.parts[key])}</div>
         <div style={muted}>{words[key]}</div></div>)}
     </div>
+    {q.missed>0 && <div style={{color:'#ffb1a8',marginBottom:10}}><b>No login on {q.missed} of {plural(q.scheduled,'workday')}.</b> Each one takes a full day off Quality{q.base==null?'.':': '+rounded(q.base)+' becomes '+rounded(q.score)+'.'}</div>}
     {q.lines.length>0 && <div style={{overflowX:'auto'}}><table style={table} aria-label="Responsibilities"><thead style={{background:'#192d44'}}><tr>
       {['Responsibility','Items','On time','Team score','Own share','Own score'].map((h,i)=><th key={h} style={i?cell:left}>{h}</th>)}</tr></thead>
       <tbody>{q.lines.map(l=><tr key={l.task}><td style={left}>{l.name}</td><td style={cell}>{l.items}</td><td style={cell}>{l.onTime}</td><td style={cell}><Score n={l.team}/></td>
@@ -89,8 +92,8 @@ export default function QualityGrade({p,excuse}) {
 
 export function QualityRules() {
   return <>
-    <p><b>Quality · {qualityWeights.quality}%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. Periods that end before that date keep the earlier grades.</p>
-    <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
+    <p><b>Quality · {qualityWeights.quality}%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. A workday without a login takes one full day off Quality. Periods that end before that date keep the earlier grades.</p>
+    <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. A late ticket with no update for more than two workdays gets 0. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. The built-in ticket is left out on a day when every ticket is late and not updated. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
     <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out, and so is a day when nobody who answers for the work was there. The first time counts: a later correction does not make on-time work late. A ticket that asks for a shipping rate or a booking needs a line in Shipping within 48 hours, beside its own update. For work the Hub cannot see, the person presses Done and a second person confirms it. The owner can take a line off with a reason. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
     <p><b>Mistakes</b> Good work is a validated bill, an approved invoice, a closed ticket or a passed check. One mistake costs as much as {mistakeCost.bill_reopened} good pieces of work. A reopened invoice costs {mistakeCost.invoice_reopened}, only when it was our mistake, and only for the person who made it. At least {minimumChecks} pieces are needed.</p>
     <p><b>Manager’s score</b> The owner can give a day a score from 0 to 10. No score, or 5, changes nothing. Each step below 5 takes up to 25 points off that day’s whole grade and each step above adds up to 25, spread over the workdays of a longer period. It is counted after Attendance and activity, Productivity and Quality, so none of them changes. The grade stays between 0 and 100, so a step can move less there. A manager’s team part does not use these scores.</p>

@@ -115,6 +115,9 @@ export function resultDays({due,done,now,sunday=false,rate,rateAfter,here=everyD
 
 export function average(list) { return list.length ? list.reduce((a,b)=>a+b,0)/list.length : null; }
 export function withOkay(list) { return list.length ? (list.reduce((a,b)=>a+b,0)+okayScore)/(list.length+1) : null; }
+// The built-in ticket of a day. It is left out when every ticket of that day is late and untouched: doing nothing earns nothing.
+export const freeTicket=list=>list.length>0 && !list.every(untouched);
+export function ticketDay(list) { return freeTicket(list) ? withOkay(list.map(t=>t.score)) : average(list.map(t=>t.score)); }
 function weighted(parts,weights) {
   let sum=0, weight=0;
   for(const [key,w] of Object.entries(weights)) {
@@ -126,7 +129,10 @@ function weighted(parts,weights) {
 }
 
 // ── tickets ──
+// Late, and no update for more than the two workdays allowed: nobody touched it, so it earns nothing.
+export const untouched=t=>t.late>0 && t.silent>2;
 export function ticketScore({updated,silent,late}) {
+  if(untouched({silent,late})) return 0;
   const base=updated ? 100 : silent<=2 ? 85 : Math.max(0,85-25*(silent-2));
   return Math.max(0,base-20*late);
 }

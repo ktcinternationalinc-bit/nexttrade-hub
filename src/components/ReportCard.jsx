@@ -72,6 +72,7 @@ export default function ReportCard({card,note='',version=1,disagree,children}) {
           <span style={{display:'inline-block',minWidth:26,textAlign:'center',background:tones[card.letter],color:'#fff',fontSize:24,fontWeight:750,padding:'3px 9px',borderRadius:2}}>{card.letter}</span></>}<div style={{color:quiet}}>out of 100</div></div>
       </header>
       <h3 style={head}>Your grade</h3>
+      {card.why && <p style={{margin:'0 0 8px'}}>{card.why}</p>}
       <table style={{borderCollapse:'collapse',width:'100%'}}><thead><tr>{['Part','Score','Letter','Points you earned'].map((h,i)=><th key={h} style={{...(i?cell:first),background:'#fff'}}><span style={{color:quiet,fontWeight:650}}>{h}</span></th>)}</tr></thead>
         <tbody>{card.parts.map(x=><tr key={x.key}><td style={first}><b>{x.name}</b></td><td style={cell}>{points(x.score)}</td><td style={{...cell,color:tones[grade(x.score)],fontWeight:750}}>{grade(x.score)}</td><td style={cell}>{points(x.earned)} of {Number.isInteger(x.weight)?x.weight:points(x.weight)}</td></tr>)}</tbody></table>
       {card.team && <p style={{margin:'8px 0 0'}}>Your own work is {points(card.team.own)} and counts for 80%. The results of the team you manage are {points(card.team.score)} and count for 20%.</p>}

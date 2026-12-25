@@ -1,4 +1,4 @@
-import { shift, excusedDay, dayOff } from './supervisor-time';
+import { shift, excusedDay, dayOff, rolloutDate } from './supervisor-time';
 import { qualityPeriod, qualityWeights } from './work-quality';
 
 // Periods that end before December 14, 2026. Efficiency was 20 here and never had a score: it needed days from December 15.
@@ -192,6 +192,30 @@ function scheduledDays(member,from,to) {
   return count;
 }
 
+// From December 15, 2026 no work earns no points. A finished workday without a login is worth 0 in Attendance and in Productivity and
+// takes one full day off Quality. A day signed in for an hour or more without any recorded work is worth 0 in Productivity.
+// Never counted: vacation, a day off, a day nobody was tracked, a day before the person started and a day that is not over.
+// Recorded work always counts as work. When a source could not be read the day is "not known", never 0.
+// person = the attendance of the period. worked(date) = there is recorded work on that date.
+export function idleDays(person,worked,complete) {
+  const out={scheduled:[],missed:[],quiet:[],unread:[]};
+  for(const d of person.days||[]) {
+    if(d.off || d.excused || d.partial || d.date<rolloutDate) continue;
+    const missed=!!d.score?.missed;
+    if(!missed && !d.row) continue;
+    out.scheduled.push(d.date);
+    if(worked(d.date) || !(missed || d.row.logged>=3600)) continue;
+    out[!complete ? 'unread' : missed ? 'missed' : 'quiet'].push(d.date);
+  }
+  return out;
+}
+// One missed day of eight takes 12.5 points off Quality, one of 26 takes 3.8. It stops at 0.
+export function qualityWithout(quality,missed,scheduled) {
+  if(!quality || !missed) return quality;
+  const base=quality.score;
+  return {...quality,base,missed,scheduled,score:base==null ? (missed===scheduled ? 0 : null) : Math.max(0,base-100*missed/scheduled)};
+}
+
 export function workReport(member,person,rows,from,to,today,complete=true,benchmarks=[],settings={}) {
   const days=new Map();
   function day(date) {
@@ -209,6 +233,9 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
       d.counts[r.kind]=(d.counts[r.kind]||0)+r.n;
     }
   }
+  const idle=idleDays(person,date=>{ const d=days.get(date); return !!d && d.hub+d.warehouse>0; },complete);
+  const nothing=new Map([...idle.missed.map(d=>[d,'missed']),...idle.quiet.map(d=>[d,'quiet'])]);
+  for(const date of nothing.keys()) day(date);
   const workloadHistory=[], selected=[], counts={}, checks={};
   const comparisons=new Map(benchmarks.filter(b=>b.person===member.id).map(b=>[b.date+'/'+b.kind,b]));
   let hub=0,warehouse=0;
@@ -243,7 +270,8 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
     const peer=weight && comparable*2>=d.steps ? points/weight : null;
     const daily=dayProductivity(d,workloadHistory,settings.means?.[d.date],peer,complete);
     d.metrics.productivity={...daily,n:matches.length,comparable,
-      estimated:daily.estimated || (peer!=null && matches.some(m=>m.estimated))};
+      estimated:daily.estimated || (peer!=null && matches.some(m=>m.estimated)),
+      ...(nothing.has(d.date) ? {points:0,weight:100,nothing:nothing.get(d.date)} : {})};
     remember();
     selected.push(d);
     hub+=d.hub; warehouse+=d.warehouse;
@@ -253,9 +281,9 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   const scores={attendance:person.score.points??null}, sample={};
   // A specialist receives the full available weight even without comparable peers.
   // Every day with verified work contributes, including a day still in progress.
-  const work=selected.filter(d=>d.metrics.productivity.points!=null);
+  const work=selected.filter(d=>d.metrics.productivity.points!=null && !d.metrics.productivity.nothing);
   const metrics=work.map(d=>d.metrics.productivity);
-  scores.productivity=mean(metrics.map(m=>m.points));
+  scores.productivity=mean([...metrics.map(m=>m.points),...[...nothing.keys()].map(()=>0)]);
   sample.productivity={
     n:work.length,current:work.some(d=>d.partial),estimated:metrics.some(m=>m.estimated),
     credits:selected.reduce((n,d)=>n+d.credits,0),
@@ -270,7 +298,10 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   scoreChecks(checks,complete,scores,sample);
   // From December 14, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep their own grades.
   const since=person.start || from || selected[0]?.date || to;
-  const quality=qualityPeriod(settings.quality,from,to,scheduledDays(member,from && from>since ? from : since,to));
+  const checked=qualityPeriod(settings.quality,from,to,scheduledDays(member,from && from>since ? from : since,to));
+  // Nobody has signed in yet today: the day is not known, so the open work alone is no grade.
+  const waiting=from===to && to===today && !!person.days?.length && !person.days[0].row && !person.days[0].off;
+  const quality=checked && (waiting ? {...checked,score:null,waiting} : qualityWithout(checked,idle.missed.length,idle.scheduled.length));
   if(quality) {
     delete scores.timely;
     scores.quality=quality.score;
@@ -279,6 +310,6 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   const result=scoredGrade(scores,quality);
   return {id:member.id,name:member.name,hub,warehouse,total:hub+warehouse,counts,checks,sample,scores,
     ...(quality ? {weights:qualityWeights,quality:settings.quality} : {}),
-    complete, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || (!quality && sample.timely.n>0 && sample.timely.n<5) ||
+    complete, idle, ...result, days:selected.reverse(), provisional:to===today || person.score.provisional || idle.unread.length>0 || (!quality && sample.timely.n>0 && sample.timely.n<5) ||
       (scores.productivity!=null && (!complete || sample.productivity.current || sample.productivity.estimated || sample.productivity.limited))};
 }

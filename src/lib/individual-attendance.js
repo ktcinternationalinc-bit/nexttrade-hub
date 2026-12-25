@@ -1,4 +1,4 @@
-import { labels, rounded, scoreChecks, scoredGrade } from './work-grades';
+import { labels, qualityWithout, rounded, scoreChecks, scoredGrade } from './work-grades';
 import { qualityPeriod, qualityStart } from './work-quality';
 import { activityShares, minuteET, percentage, targetSeconds } from './supervisor-time';
 
@@ -28,7 +28,8 @@ export function dailyLines(person,work,today) {
     const quality=date>=qualityStart ? qualityPeriod(work?.quality,date,date,1) : null;
     if(quality) {
       delete scores.timely;
-      scores.quality=quality.score;
+      // The same rules as the grade of a period: a missed workday is 0, and today counts only after the first login.
+      scores.quality=date===today && !present && !day.off ? null : qualityWithout(quality,work?.idle?.missed.includes(date)?1:0,1).score;
     }
     const {coverage,overall}=scoredGrade(scores,quality);
     const shares=activityShares(r?.active,r?.idle);

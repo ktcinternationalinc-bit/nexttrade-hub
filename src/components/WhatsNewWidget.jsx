@@ -32,13 +32,20 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-AJQ', date: '2026-12-24', label: 'Work grades: 40% attendance and activity, 30% productivity, 30% quality', items: [
+  { version: 'v55.83-AJT', date: '2026-12-25', label: 'Work grades: three parts, no login earns nothing, idle time counts once', items: [
     'Your work grade now has three parts. Attendance and activity is 40%, Productivity is 30% and Quality is 30%. Efficiency is no longer part of the grade and is no longer shown.',
     'This counts for every period that ends on or after December 14, 2026. The grade of an earlier period stays as it was.',
-    'Nothing else changes. The score from 0 to 10 still moves the whole grade, a manager’s grade is still 80% own work and 20% the team, and a part with no record still stays without a grade.',
+    'A workday without a login earns nothing. It is 0 in Attendance and activity and 0 in Productivity, and it takes one full day off Quality: 12.5 points when a period has 8 workdays, 3.8 when it has 26. This counts from December 15, 2026. Signing in to the Warehouse is a login too.',
+    'A day signed in for an hour or more with no recorded work, in the Hub or in the Warehouse, is 0 in Productivity.',
+    'A late ticket with no update for more than two workdays earns 0 that day.',
+    'Idle time counts once. An active hour earns 7.5 points, up to 8 hours a day. An idle hour earns none, and nothing more is taken off. Staying longer never lowers the score.',
+    'Never counted as 0: vacation, the weekly day off, a day before a person started, and today until the day is over. Mark a day away in Weekly days off & vacation. When the work records cannot be read, the day is left out.',
+    'Under each name one line now says what lowered the grade most, with the points. The report card has the same line.',
+    'The score from 0 to 10 still moves the whole grade, and a manager’s grade is still 80% own work and 20% the team.',
     'Report cards and the attendance download show the same three parts and the same shares.',
     'تقييم الشغل بقى 3 أجزاء: الحضور والنشاط 40%، الإنتاجية 30%، الجودة 30%. الكفاءة (Efficiency) اتشالت من التقييم. ده من 14 ديسمبر.',
-    { superAdminOnly: true, text: 'work-quality.js qualityWeights 40/30/30 for a period that ends on or after 2026-12-14. The Efficiency calculation, its column, its panel and its four download columns are gone from the code; no stored data is deleted and there is no SQL. A day of an hour or more signed in with no recorded work got 0 in Efficiency; now it only counts in Attendance and activity, because Productivity leaves such a day out. The team part of a manager keeps its own shares (40 attendance, 35 productivity, 25 quality).' },
+    'من 15 ديسمبر: يوم الشغل من غير تسجيل دخول بصفر في الحضور والإنتاجية، وبيخصم يوم كامل من الجودة. الإجازات واليوم الأسبوعي مش محسوبين. ووقت الخمول بيتحسب مرة واحدة بس.',
+    { superAdminOnly: true, text: 'work-quality.js qualityWeights 40/30/30 for a period that ends on or after 2026-12-14. The Efficiency calculation, its column, its panel and its four download columns are gone from the code; no stored data is deleted and there is no SQL. The team part of a manager keeps its own shares (40 attendance, 35 productivity, 25 quality), and the zeros of the team are in it. supervisor-time.js: an account made before 2026-12-15 answers for every tracked workday from that date, a newer one from the day after its first login; dailyScore activity = 60 × min(1, active ÷ 8 h) and no idle deduction from that date. work-grades.js idleDays (missed, quiet, unread) and qualityWithout (Quality − 100 × missed ÷ scheduled, never below 0). Recorded work on a day without a login still counts as work. work-quality.js untouched, freeTicket, ticketDay: the built-in 85 is left out on a day when every ticket is late and not updated. grade-why.js: the reason line. The days somebody was tracked come from the server for a manager, and the missed days come from the server for My tasks, so every screen shows the same figure. Test: test-no-login-no-points-33.cjs.' },
   ] },
   { version: 'v55.83-AJS', date: '2026-12-25', label: 'Orders: the boxes on top open their orders, columns sort, and bills open from the order', items: [
     'Accounting → Orders: click a box on top, for example “Shipped — missing invoice”, and the list shows exactly the orders it counts. The number on the box and the list use the same rule.',

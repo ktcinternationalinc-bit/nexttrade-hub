@@ -13,10 +13,11 @@ const early=times('13:30:00','21:30:00');
 assert.equal(score(onTime).points,100);
 const full=score(onTime);
 assert.deepEqual([full.signIn,full.punctuality,full.login,full.activity],[10,10,20,60]);
-for(const [minutes,points] of [[0,100],[12,97.5],[30,93.75],[60,87.5],[480,0]]) {
+// Idle time counts once: 7.5 active points an hour are not earned, and nothing more is taken off.
+for(const [minutes,points] of [[0,100],[12,98.5],[30,96.25],[60,92.5],[480,40]]) {
   const idle=minutes*60;
   const result=dailyScore({...measured,times:onTime,idle,active:28800-idle});
-  assert.equal(result.deduction,minutes/12);
+  assert.equal(result.deduction,0);
   assert.equal(result.points,points);
 }
 const half=dailyScore({...measured,logged:14400,active:14400,times:{...onTime,open:true,today:true,asOfMinute:780}});

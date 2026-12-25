@@ -3,6 +3,7 @@
 import WorkGrades from './WorkGrades';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
 import { qualityStart } from '../lib/work-quality';
+import { gradeWhy } from '../lib/grade-why';
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
@@ -78,8 +79,8 @@ function DayAudit({ member, date, row, score }) {
         <strong>How this day adds up · {score.points}/100</strong>
         <div>Showing up +{score.signIn} · Schedule +{pts(score.punctuality)} {score.checks.missing?'(provisional)':score.checks.end==null?'(finish pending)':'(first login and final logout above)'}</div>
         <div>Logged {duration(row.logged)} · 2.5 points per hour up to 8 hours = {pts(score.login)} points</div>
-        <div>Active {duration(row.active)} / {duration(Math.max(targetSeconds,row.logged))} × 60 = {pts(score.activity)} points</div>
-        <div>Idle {duration(row.idle)} × 5 points per hour = {pts(score.deduction)} points deducted</div>
+        <div>Active {duration(row.active)} · 7.5 points per active hour up to 8 hours = {pts(score.activity)} points</div>
+        <div>Idle {duration(row.idle)} · earns no active points, nothing else is taken off</div>
         {score.bonus>0 && <div>Active overtime {duration(row.overtime_active)} · +{pts(score.bonus)} after the daily bonus limit</div>}
       </div>}
     <strong>Meeting check-ins · Eastern time</strong>
@@ -109,11 +110,10 @@ function shortTime(seconds) {
   return Math.floor(seconds/3600)+'h '+Math.floor(seconds/60%60)+'m';
 }
 function pts(value) { return Number(value.toFixed(2)); }
-function deduction(value) { return value>0 ? '−'+pts(value)+' pts' : '0 pts'; }
+function deduction(value) { return '−'+pts(value)+' pts'; }
+// Days before December 15, 2026 only. Since then idle time earns no active points and nothing more is taken off.
 function IdleBreakdown({ score }) {
-  return <span style={{...small,display:'block',color:'#fcd34d',marginTop:4}}>
-    {score.idleSharePoints>0 ? 'Includes earlier idle rules' : 'Idle deduction · 5 points per recorded idle hour'}
-  </span>;
+  return score.deduction>0 && <span style={{...small,display:'block',color:'#fcd34d',marginTop:4}}>Includes earlier idle rules</span>;
 }
 function Grade({ score, live=false, flexible=false }) {
   if (score?.points == null) return <span style={small}>—</span>;
@@ -224,7 +224,7 @@ function Days({ person }) {
     </div>
     {person.score.count>0 && <p style={{margin:'8px 0',fontSize:14,fontWeight:650}}>
       Average points · {pts(person.score.signIn)} sign-in + {pts(person.score.punctuality)} schedule + {pts(person.score.login)} hours + {pts(person.score.activity)} active
-      <span style={{color:'#fca5a5'}}> − {pts(person.score.deduction)} idle</span>
+      {person.score.deduction>0 && <span style={{color:'#fca5a5'}}> − {pts(person.score.deduction)} idle</span>}
       <span style={{color:'#6ee7b7'}}> + {pts(person.score.bonus)} overtime</span> ≈ {person.score.points}/100
       <IdleBreakdown score={person.score}/>
     </p>}
@@ -242,7 +242,7 @@ function Days({ person }) {
             {flexMissed>0 && <div style={{...small,color:'#fcd34d'}}>Week short by {flexMissed} · {flexMissed} × 0 pts</div>}</td>
           <td style={td}><Grade score={score} live={date===todayET()}/></td>
           <td style={{...td,fontSize:12}}>{score?.missed?'No login':score ?
-            <>{score.signIn} sign-in {score.checks && <>+ {pts(score.punctuality)} schedule{score.checks.missing?' (provisional)':''} </>}+ {pts(score.login)} time + {pts(score.activity)} active <span style={{color:'#fcd34d'}}>− {pts(score.deduction)} idle</span>{score.bonus>0 && <span style={{color:"#6ee7b7"}}> + {pts(score.bonus)} overtime</span>}
+            <>{score.signIn} sign-in {score.checks && <>+ {pts(score.punctuality)} schedule{score.checks.missing?' (provisional)':''} </>}+ {pts(score.login)} time + {pts(score.activity)} active{score.deduction>0 && <span style={{color:'#fcd34d'}}> − {pts(score.deduction)} idle</span>}{score.bonus>0 && <span style={{color:"#6ee7b7"}}> + {pts(score.bonus)} overtime</span>}
               {score.checks?.capped && <div style={small}>Schedule deduction capped at 5 points</div>}
               <IdleBreakdown score={score}/></> : excused?'Excused':'—'}</td>
           <td style={td}>{(flexible || !off) && row?.logged!=null && <div><b>{pct(percentage(Math.min(row.logged,targetSeconds),targetSeconds))}</b> of 8h</div>}{row?.logged != null && row.idle == null ? '≈ ' : ''}{duration(row?.logged)}</td>
@@ -282,7 +282,8 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
       {lines.length>0 && <button type="button" style={button} onClick={download}>Download CSV</button>}
     </div>
     {!person ? <p style={small}>Choose a person to see one row per day for the dates above.</p> : <>
-      <div style={{margin:'9px 0'}}>{person.name} · {from||person.start} to {to} ET · {person.attended} of {person.expected} scheduled days attended · {person.score.missed} missed · Attendance {person.score.points??'—'}</div>
+      <div style={{margin:'9px 0'}}>{person.name} · {from||person.start} to {to} ET · {person.attended} of {person.expected} scheduled days attended · {person.score.missed} missed · Attendance {person.score.points??'—'}{work ? ' · Work grade '+(work.overall??'—') : ''}</div>
+      {work && <div style={{fontSize:13,marginBottom:6}}>{gradeWhy(work,person)}</div>}
       <div style={{...small,fontSize:12,marginBottom:8}}>Select a row for recorded times and calculations. Scroll right for all columns. Durations use hours, minutes and seconds. Grades use available evidence. Today and unverified times are provisional. Daily personal grades exclude management adjustments.</div>
       {!work?.complete && <div style={{color:'#fcd34d'}}>Work data is incomplete. Attendance is shown separately.</div>}
       {!lines.length ? 'No dates in this period after tracking began.' :
@@ -330,7 +331,8 @@ export default function SupervisorTime({ snapshot }) {
   const work = useReport('work=1',false,retry);
   const [selected,setSelected]=useState('');
   const report = result?.members, failed = result?.failed;
-  const coverage = trackedDates(report || []);
+  // A manager sees only their own reports. The days somebody in the company was tracked come from the server, so both see the same grade.
+  const coverage = new Set([...trackedDates(report || []),...(work?.tracked || [])]);
   const members = (to && report || []).map(p => memberTime(p,period,today,coverage));
   return <section aria-label="Supervisor attendance" style={{ color:'#e7effb', background:'#101c2c', border:'1px solid #36475f', padding:16, borderRadius:9 }}>
     <div style={{ display:'flex', alignItems:'baseline', flexWrap:'wrap', gap:10 }}>
@@ -371,12 +373,12 @@ export default function SupervisorTime({ snapshot }) {
     <details style={{fontSize:13,marginBottom:12,background:'#091421',padding:'9px 12px',lineHeight:1.65}}>
       <summary style={{cursor:'pointer',fontWeight:700,color:'#93c5fd'}}>How the activity grade works · 8-hour target</summary>
       <p>Starting December 15, 2026, earn 10 points for showing up, 10 for the 9 AM to 5 PM Eastern schedule, up to 20 for logged hours and up to 60 for active time. A confirmed no-show earns zero for the day.</p>
-      <p>Each of the first 8 logged hours earns 2.5 points. Each active hour earns another 7.5 points during those 8 hours. For longer days, multiply 60 by the active share of the whole day.</p>
-      <p><b>Idle deduction · 5 points per idle hour.</b> Each 12 minutes of recorded idle time costs 1 point, prorated to the second. Time in a checked-in meeting counts as active while signed in, until you leave or the selected duration ends.</p>
-      <p>For example, a 9 AM to 5 PM day with 7 active hours and 1 idle hour earns 10 + 10 + 20 + 52.5 − 5 = 87.5/100.</p>
+      <p>Each of the first 8 logged hours earns 2.5 points. Each active hour earns another 7.5 points, up to 60 points for 8 active hours. The active hours of a longer day all count, so staying longer never lowers the score.</p>
+      <p><b>Idle time counts once.</b> An idle hour earns no active points. Nothing more is taken off. Time in a checked-in meeting counts as active while signed in, until you leave or the selected duration ends.</p>
+      <p>For example, a 9 AM to 5 PM day with 7 active hours and 1 idle hour earns 10 + 10 + 20 + 52.5 = 92.5/100.</p>
       <p>We use the first login and final logout across Hub and Warehouse. The start and finish are worth 5 points each. An 8:30 AM start adds 0.5. A 9:30 AM start or 4:30 PM finish costs 1.5 points each. Both together leave 7 of the 10 schedule points. The finish stays pending until 5 PM. After that, an open session earns credit through the latest refresh. An automatic timeout uses the recorded logout time. If a login is recorded but the times cannot be verified, the 10 schedule points are provisional.</p>
       <p>After 8 logged hours, each additional active hour earns 2.5 bonus points, up to 5. Breaks while logged out and overlapping sessions do not add time. Schedule and overtime bonuses together add at most 5 points. The highest attendance score is 105. A starts at 90, B at 80, C at 70 and D at 60. Below 60 is F.</p>
-      <p>Daily scores have a minimum of zero. The activity score averages daily scores before rounding. Partial days show points earned toward the full eight-hour target without assigning a letter grade. On the standard schedule, missing scheduled logins count as zero after tracking starts for that person when the team report contains activity that day. Days without tracking, vacation and scheduled days off are excluded from attendance grades. Today is provisional and shown separately when complete days exist.</p>
+      <p>Daily scores have a minimum of zero. The activity score averages daily scores before rounding. Partial days show points earned toward the full eight-hour target without assigning a letter grade. A scheduled workday without a login counts as zero from December 15, 2026, also for somebody who never signed in. For an account made after that date it counts from the day after the first login. Days nobody was tracked, vacation and scheduled days off are excluded from attendance grades. Today is provisional and shown separately when complete days exist.</p>
       {members.some(p=>p.weeklyTarget===2) && <p>On the flexible schedule, each counted day has an 8-hour target. In each calendar week, we use up to two of the highest measured daily scores in the selected range. A missing day adds a zero only when the range includes the closed Sunday, tracking covered at least two dates, the person was eligible all week and there are no unmeasured logins that week. Week progress includes earlier days in that week, even outside this range.</p>}
       <p>Attendance counts scheduled days with a login. Target hours count up to 8 hours per scheduled day. Active and idle percentages divide the measured login time, including activity on days off. Estimated login time is excluded from these two percentages. This measures Hub and Warehouse activity. Calls and offline work without a meeting check-in can appear idle.</p>
     </details>
@@ -384,7 +386,7 @@ export default function SupervisorTime({ snapshot }) {
     {failed ? <p role="alert">Supervisor report unavailable. Check your access or press Refresh.</p> : !report ? <p role="status">Loading attendance…</p> :
       <div style={{ overflowX:'auto' }}><table style={table}>
         <thead style={{ background:'#1d2b3d',color:'#c5d6ec' }}><tr>
-          {['Team member',...(single?['First login','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle deduction','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>
+          {['Team member',...(single?['First login','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>
             <th key={title} scope="col" style={{ ...th, textAlign:i?'right':'left' }}>{title}</th>)}
         </tr></thead>
         {members.map(p => {
@@ -409,8 +411,9 @@ export default function SupervisorTime({ snapshot }) {
               <td style={td}><b>{p.estimated && p.targetPct!=null?'≈ ':''}{pct(p.targetPct)}</b>
                 <div style={small}>{p.target ? shortTime(p.credited)+' / '+p.target/3600+'h' : 'No target'}</div></td>
               <td style={{...td,color:'#6ee7b7'}}><b>{pct(p.activePct)}</b><div style={small}>{duration(p.active)}</div></td>
-              <td style={{...td,color:p.score.deduction>0?'#fca5a5':'#e2e8f0'}}><b>{p.score.count ? deduction(p.score.deduction)+(p.score.count>1?' / day':'') : '—'}</b>
-                <div style={small}>{p.measured ? pct(p.idlePct)+' idle · '+minutes(p.idle) : p.logins ? 'Not tracked' : 'No login'}</div>
+              <td style={{...td,color:'#fcd34d'}}><b>{p.measured ? pct(p.idlePct) : p.logins ? 'Not tracked' : 'No login'}</b>
+                {p.measured>0 && <div style={small}>{minutes(p.idle)}</div>}
+                {p.score.deduction>0 && <div style={small}>{deduction(p.score.deduction)+(p.score.count>1?' / day':'')} · earlier rules</div>}
                 {period!=='today' && p.logins>0 && <div style={small}>{p.measured} of {p.logins} login days measured</div>}
               </td>
               <td style={td}>{approx}{duration(p.logged)}<div style={small}>{p.logins} login {p.logins===1?'day':'days'}{p.sundays?' incl. '+p.sundays+' on days off':''}</div></td>

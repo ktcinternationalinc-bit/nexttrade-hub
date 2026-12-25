@@ -1,6 +1,6 @@
 // Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 14, 2026.
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
-import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords, isDayPoints } from './work-quality';
+import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, ticketDay, isSunday, dayEnd, startWords, isDayPoints } from './work-quality';
 import { startingHistory, taskList, ruleOn, checkRule, newTaskKey, warehouseKind } from './work-tasks';
 import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
@@ -493,7 +493,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   }
   for(const list of perDay.values()) {
     const {person,date}=list[0];
-    out[person]?.tickets.push([date,withOkay(list.map(d=>d.score)),
+    out[person]?.tickets.push([date,ticketDay(list),
       list.map(({ticket,score,updated,silent,late,due,closed})=>({ticket,score,updated,silent,late,due,closed}))]);
   }
   for(const p of Object.values(out)) p.tickets.sort((a,b)=>a[0].localeCompare(b[0]));

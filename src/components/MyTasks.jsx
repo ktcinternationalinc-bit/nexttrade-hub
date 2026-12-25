@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { dueShown, qualityPeriod, qualityStart, qualityWeights } from '../lib/work-quality';
 import { monday, shift } from '../lib/supervisor-time';
+import { qualityWithout } from '../lib/work-grades';
 import QualityGrade, { QualityRules } from './QualityGrade';
 import ReportCard, { cardButton } from './ReportCard';
 
@@ -93,7 +94,8 @@ export default function MyTasks({onOpen=()=>{}}) {
   if(!data) return <div style={{background:'#000',color:C.text,padding:18}}>{error ? <><div role="alert" style={{color:C.red,marginBottom:10}}>{error}</div><button type="button" style={button} onClick={load}>Try again</button></> : <span role="status">Loading…</span>}</div>;
   const {today}=data, week=monday(today);
   const range={week:[week,today],last:[shift(week,-7),shift(week,-1)],month:[today.slice(0,8)+'01',today]}[period].map(d=>d<qualityStart?qualityStart:d);
-  const quality=data.quality && range[1]>=range[0] ? qualityPeriod(data.quality,range[0],range[1]) : null;
+  const within=days=>(days||[]).filter(d=>d>=range[0] && d<=range[1]).length;
+  const quality=data.quality && range[1]>=range[0] ? qualityWithout(qualityPeriod(data.quality,range[0],range[1]),within(data.quality.missed),within(data.quality.scheduled)) : null;
   const late=data.open.filter(i=>i.late).length;
   const list={listStyle:'none',margin:0,padding:0};
   return <div className="nt-my-tasks" style={{background:'#000',color:C.text,fontSize:14,lineHeight:1.5,padding:'4px 0'}}>

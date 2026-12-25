@@ -7,7 +7,8 @@ import { canGet } from './alert-rules-server';
 import { loadUserPermissions } from './server-permissions';
 import { cardLines, cardPeriods, cleanCard } from './work-cards';
 import { qualityRows } from './work-grade-server';
-import { shift } from './supervisor-time';
+import { memberTime, shift, trackedDates } from './supervisor-time';
+import { idleDays, labels } from './work-grades';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const busy='This was changed in another window. Refresh and try again.';
@@ -153,10 +154,13 @@ export async function ownPage(db,person,now=Date.now()) {
   const facts=settings.ownView ? await qualityFacts(db,summary.data,counts,now,blind) : null;
   const work=facts ?? await openWork(db,summary.data,counts,now);
   const own=facts?.people[person];
+  // The workdays without a login, with the same rule as the grade screen, so the person reads the same Quality number.
+  const member=own && summary.data.find(m=>m.id===person), worked=new Set(counts.filter(r=>r.person===person && Object.hasOwn(labels,r.kind)).map(r=>r.date));
+  const idle=member && idleDays(memberTime(member,{from:qualityStart,to:today},today,trackedDates(summary.data)),d=>worked.has(d),!blind.has(person));
   return {status:200,today,ownView:settings.ownView,
     open:(work?.open||[]).filter(i=>i.people.includes(person) && (settings.ownView || i.done==='pressed'))
       .map(({task,label,name,done,by,state,version,url,late})=>({task,label,name,done,by,state,version,url:canGet(doorOf(url),rights) ? url : undefined,late})),
     confirm:(work?.waiting||[]).filter(w=>w.checker===person && w.person!==person).map(({task,day,version,note,name})=>({task,day,version,note,name})),
     cards:withReplies(cards,await repliesOf(db,cards.map(c=>c.id))).map(({person:_,...c})=>c),
-    quality:own ? {...own,ratings:[]} : null};
+    quality:own ? {...own,ratings:[],...(idle ? {missed:idle.missed,scheduled:idle.scheduled} : {})} : null};
 }

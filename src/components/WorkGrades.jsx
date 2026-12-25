@@ -6,6 +6,7 @@ import ActivityDifficulty from './ActivityDifficulty';
 import WorkTasks, { saveWork } from './WorkTasks';
 import QualityGrade, { QualityRules, qualityWords } from './QualityGrade';
 import { qualityStart, qualityWeights } from '../lib/work-quality';
+import { gradeWhy } from '../lib/grade-why';
 import { teamMeans, teamActivities, productivityWeights, weights, names, labels, grade, rounded, workReport, evidenceKeys } from '../lib/work-grades';
 
 const secondary={color:'#c2d2e6',fontSize:12,fontWeight:400,lineHeight:1.5};
@@ -47,7 +48,7 @@ function description(p,k) {
   if(k==='attendance' && p.days.length===1 && p.days[0].excused) return p.days[0].excused;
   if(k==='attendance') return p.scores[k]==null?'No measured days':'Activity grade below';
   if(k==='productivity') {
-    if(!p.total) return p.complete?'No recorded steps':'Incomplete source';
+    if(!p.total) return !p.complete?'Incomplete source':p.idle.missed.length+p.idle.quiet.length?'No recorded work':'No recorded steps';
     return s.credits+' difficulty points · '+(!p.complete?'partial counts':!s.parts.peers.days && !s.parts.workload.days?'completed work only':s.n+' scored '+(s.n===1?'day':'days'));
   }
   if(p.hubAvailable===false || (k==='quality' && !p.complete)) return 'Incomplete source';
@@ -56,10 +57,14 @@ function description(p,k) {
 }
 const partsLabel={output:'Completed work',workload:'Usual workload',peers:'Similar coworkers'};
 function Productivity({p}) {
-  const s=p.sample.productivity;
-  if(!s.n) return <div style={secondary}>No recorded work to grade in this period.</div>;
+  const s=p.sample.productivity, {missed,quiet,unread}=p.idle, days=n=>n+(n===1?' day':' days');
+  const nothing=<>
+    {missed.length>0 && <div style={{color:'#ffb1a8'}}>{days(missed.length)} without a login · each counts as 0</div>}
+    {quiet.length>0 && <div style={{color:'#ffb1a8'}}>{days(quiet.length)} signed in for an hour or more with no recorded work · each counts as 0</div>}
+    {unread.length>0 && <div style={{color:'#ffda7d'}}>{days(unread.length)} not known yet, because the work records could not be read · not counted</div>}</>;
+  if(!s.n) return <div style={secondary}>No recorded work in this period.{nothing}</div>;
   return <div style={{background:'#101f33',padding:12,margin:'10px 0',borderRadius:7}}>
-    <b>Productivity · {rounded(p.scores.productivity)}/100</b> · {s.credits} difficulty points · {s.n} {s.n===1?'day':'days'} with work
+    <b>Productivity · {rounded(p.scores.productivity)}/100</b> · {s.credits} difficulty points · {s.n} {s.n===1?'day':'days'} with work{nothing}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(185px,1fr))',gap:10,margin:'8px 0'}}>
       {Object.entries(s.parts).map(([key,v])=><div key={key} style={{borderLeft:'3px solid '+(v.days?'#7dd3fc':'#64748b'),paddingLeft:10}}>
         <b>{partsLabel[key]} · {productivityWeights[key]}%</b>
@@ -73,6 +78,7 @@ function Productivity({p}) {
 }
 function DayCalculation({day:d}) {
   const m=d.metrics.productivity;
+  if(m.nothing) return <div style={{...secondary,color:'#ffb1a8',whiteSpace:'normal',marginTop:8}}>{m.nothing==='missed'?'No login on this workday. It counts as 0.':'Signed in for an hour or more with no recorded work. It counts as 0.'}</div>;
   if(m.points==null) return null;
   return <div style={{...secondary,whiteSpace:'normal',maxWidth:390,marginTop:8}}>
     <div>{d.credits} difficulty points · {rounded(m.direct)} direct credit{m.team!=null?' averaged with '+rounded(m.team)+' for contribution (team average '+rounded(m.meanCredit)+' points)':' · direct work only'}</div>
@@ -265,6 +271,7 @@ export default function WorkGrades({data:fresh,report,members,from,to,today,atte
             <Mark value={p.scores[k]} partial={p.provisional}/></button>
           <div style={secondary}>{description(p,k)}</div></td>)}
       </tr>
+      <tr><td colSpan={3+keys.length} style={{padding:'0 11px 11px',borderBottom:'1px solid #2e4259',color:'#e2edf9',fontSize:13,lineHeight:1.5,whiteSpace:'normal'}}><div style={{position:'sticky',left:11,width:'fit-content',maxWidth:'min(100%, calc(100vw - 80px))'}}>{gradeWhy(p,members.find(m=>m.id===p.id))}</div></td></tr>
       {open==='attendance-'+p.id && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}>{attendanceDetail?.(p.id)}</td></tr>}
       {current && open==='quality-'+p.id && <tr><td colSpan={3+keys.length}><QualityGrade p={p} excuse={excuse}/></td></tr>}
       {p.id===open && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}><Breakdown p={p} excuse={excuse}/></td></tr>}</tbody>)}
@@ -275,7 +282,8 @@ export default function WorkGrades({data:fresh,report,members,from,to,today,atte
       <p>Public ticket creation and closure count separately. Substantive comments and changes count once per person, ticket and day. CRM edits and notes count once per customer per person per day. An original calendar entry or a date or time change counts once per event, person and day. Each attendee earns one check-in per meeting, regardless of duration. Notes without check-in are scored separately. Invitations alone earn no credit. A confirmed Warehouse match counts once under matching.</p>
       <p>Saving a freight rate, creating a quote and creating a pro forma invoice (PI) are separate steps. Edits count once per person, record and day. Each successful rate import counts once. Linking or converting a PI counts once per invoice pair, including the invoice created automatically by conversion.</p>
       <p>For Egypt, we count manual sales and treasury entries and edits once per record and person each day. Bank matches and checks are separate. Automated balance changes and accounting mirrors are excluded. A manual wire link takes precedence over a simultaneous bank-generated send confirmation. Invoice freight costs require a saved change to the shipping cost field. No lateness is inferred from an invoice date, a payment date or an empty matching queue.</p>
-      <p><b>Productivity</b> averages the scores of days with recorded work. Missing parts drop out for that day. For example, without a peer comparison, completed work counts for 50/85 and usual workload for 35/85. With neither comparison, completed work counts for 100%. A day with no recorded work has no productivity score.</p>
+      <p><b>Productivity</b> averages the scores of days with recorded work. Missing parts drop out for that day. For example, without a peer comparison, completed work counts for 50/85 and usual workload for 35/85. With neither comparison, completed work counts for 100%.</p>
+      <p><b>No work earns no points · from December 15, 2026</b> A workday without a login is 0 in Attendance and activity and 0 in Productivity, and takes one full day off Quality: 12.5 points when the period has 8 workdays, 3.8 when it has 26. Quality stops at 0. A day signed in for an hour or more with no recorded work in the Hub or the Warehouse is 0 in Productivity. Signing in to the Warehouse counts as a login. Vacation, the weekly day off, days before a person started and days nobody was tracked never count. Today counts when it is over. When the work records cannot be read, the day is left out and is not a 0.</p>
       <p><b>Completed work · 50%</b> Each step earns its difficulty rating from 1 to 10. Unrated activities earn 5. For P difficulty points, direct credit is 100 × P ÷ (P + 10). Ten points earn 50, and 50 earn 83.3. Each extra point adds credit. With at least four contributors across any jobs that day, we average direct credit with the score for that person’s volume against the team’s average difficulty points, including the person being scored. Otherwise we use direct credit alone.</p>
       <p><b>Usual workload · 35%</b> We use the person’s median difficulty points on at least five previous days with recorded work during the last 60 days. Both days need one logged hour or more, with logged time within 25% of the day being scored. Each comparison uses that day’s difficulty ratings for both sets of tasks. This estimates a typical workload without assigning a quota. Ratings apply starting on the Eastern date they are saved. Past dates retain their ratings.</p>
       <p><b>Similar coworkers · 15%</b> We compare the same tasks across the whole team over the previous 60 days. The same hours rule applies and the number of different tasks must be within one. We require three coworkers and five qualifying days between them. We take each coworker’s median count, then the median across coworkers. At least half the day’s steps must match. Each matched task is weighted by difficulty times the square root of its typical count.</p>

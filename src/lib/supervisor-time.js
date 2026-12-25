@@ -54,10 +54,11 @@ export function dailyScore(row) {
   const ratio = Math.min(1,row.active / row.logged);
   const checks=scheduleChecks(row);
   const login = (checks ? 20 : 25) * fraction;
-  const activity = 60 * fraction * ratio;
-  // From Dec 15 the database removes checked-in meetings from idle intervals.
+  // From Dec 15 idle time counts once: only the active hours earn points, against 8 hours. Staying longer never lowers a day.
+  // The database already removes checked-in meetings from the idle time of these days.
+  const activity = 60 * (checks ? Math.min(1,row.active / targetSeconds) : fraction * ratio);
   const idleSharePoints = checks ? 0 : 18 * Math.min(1,row.idle / row.logged);
-  const idleTimePoints = checks ? 5 * row.idle / 3600 : 12 * Math.min(1,row.idle / targetSeconds);
+  const idleTimePoints = checks ? 0 : 12 * Math.min(1,row.idle / targetSeconds);
   const deduction = idleSharePoints + idleTimePoints;
   const extraSeconds = Math.max(0, Math.min(row.active, row.logged-targetSeconds, row.overtime_active ?? 0));
   // Preserve pre-rollout results. Missing times keep provisional base credit.
@@ -207,9 +208,12 @@ export function memberTime(member, period, today, coverage=trackedDates([member]
     timeouts += row.timeouts || 0;
   }
   const flexible=!member.calendar && member.weeklyTarget===2;
-  const firstMeasured = member.days.reduce((first,d)=>(!flexible || d.date>=rolloutDate) && dailyScore(d) && (!first || d.date<first) ? d.date : first,null);
+  const firstLogin = member.days.reduce((first,d)=>(!flexible || d.date>=rolloutDate) && dailyScore(d) && (!first || d.date<first) ? d.date : first,null);
+  // An account made before tracking began answers for every workday from Dec 15, also when nobody ever signed in with it.
+  // A newer account answers from the day after its first login: the days before somebody started are never a zero.
+  const firstMeasured = member.since<rolloutDate && !(firstLogin && firstLogin<rolloutDate) ? shift(rolloutDate,-1) : firstLogin;
   const logins = attended + sundays;
-  const flex=flexible ? flexibleDays(days,today,coverage,lookup,member.weeklySince||firstMeasured,member.weeklyTarget) : null;
+  const flex=flexible ? flexibleDays(days,today,coverage,lookup,member.weeklySince||firstLogin,member.weeklyTarget) : null;
   if(flex) { expected=flex.expected; attended=flex.attended; }
   const target = expected * targetSeconds;
   const credited = flex ? flex.credited : days.reduce((sum,d)=>sum+(d.off ? 0 : Math.min(targetSeconds,d.row?.logged || 0)),0);

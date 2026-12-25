@@ -1,8 +1,9 @@
 // One person's report card for a month or a quarter: the grade, what helped, what lowered it with every example, and what each one cost.
 // Pure: no database, no current time. The numbers are the ones of the grade screen. Nothing here calculates a second grade.
 import { grade, names, rounded, weights } from './work-grades';
-import { dueShown, mistakeCost, qualityParts, qualityStart } from './work-quality';
+import { dueShown, freeTicket, mistakeCost, qualityParts, qualityStart } from './work-quality';
 import { minuteET, shift } from './supervisor-time';
+import { gradeWhy } from './grade-why';
 
 const months=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -64,10 +65,10 @@ function dayLines(p,key,cost) {
   const days=p.days.filter(d=>!d.partial && Number.isFinite(d.metrics[key]?.points));
   const lost=days.reduce((sum,d)=>sum+Math.max(0,100-d.metrics[key].points),0);
   return days.filter(d=>d.metrics[key].points<100).sort((a,b)=>a.metrics[key].points-b.metrics[key].points).slice(0,8)
-    .map(d=>({text:dayWords(d.date)+': '+rounded(d.metrics[key].points)+' out of 100',cost:cost*(100-d.metrics[key].points)/lost}));
+    .map(d=>({text:dayWords(d.date)+': '+({missed:'no login on a workday',quiet:'signed in, but no recorded work'}[d.metrics[key].nothing] ?? rounded(d.metrics[key].points)+' out of 100'),cost:cost*(100-d.metrics[key].points)/lost}));
 }
 
-function qualityLines(q,cost) {
+function qualityLines(q,cost,missedDays) {
   const out=[], part=key=>cost*(qualityParts[key]/q.weight)*(100-q.parts[key])/(100-q.score);
   if(q.parts.duties!=null) {
     const total=q.lines.reduce((sum,l)=>sum+l.share*(100-l.score),0);
@@ -81,11 +82,11 @@ function qualityLines(q,cost) {
   if(q.parts.tickets!=null) {
     const byTicket=new Map(); let lost=0;
     for(const [,,list] of q.ticketDaysList) for(const t of list) {
-      const share=(100-t.score)/(list.length+1);
+      const share=(100-t.score)/(list.length+(freeTicket(list)?1:0));
       byTicket.set(t.ticket,(byTicket.get(t.ticket)||0)+share);
       lost+=share;
     }
-    lost+=q.ticketDaysList.reduce((sum,[,,list])=>sum+15/(list.length+1),0);
+    lost+=q.ticketDaysList.reduce((sum,[,,list])=>sum+(freeTicket(list) ? 15/(list.length+1) : 0),0);
     const examples=q.ticketList.filter(t=>t.average<85).map(t=>({line:'ticket|'+t.ticket,text:t.ticket+': '+ticketState(t),cost:part('tickets')*byTicket.get(t.ticket)/lost}));
     if(examples.length) out.push({area:'Tickets',note:'An update at least every 2 workdays, and closed on time',cost:part('tickets'),examples:examples.sort((a,b)=>b.cost-a.cost)});
   }
@@ -93,6 +94,11 @@ function qualityLines(q,cost) {
     const sum=q.bad.reduce((n,b)=>n+(mistakeCost[b.kind]??5),0);
     out.push({area:'Mistakes',note:plural(q.good,'good piece')+' of work and '+plural(q.bad.length,'mistake'),cost:part('mistakes'),
       examples:q.bad.map(b=>({line:b.key ? 'mistake|'+b.key : undefined,text:dayWords(b.date)+': '+b.label+', '+reasons[b.kind],cost:part('mistakes')*(mistakeCost[b.kind]??5)/sum}))});
+  }
+  if(q.missed) {
+    const each=cost*((q.base??100)-q.score)/(100-q.score);
+    out.push({area:'Workdays without a login',note:q.missed+' of '+plural(q.scheduled,'workday')+'. Each one takes a full day off Quality',cost:each,
+      examples:missedDays.map(d=>({text:dayWords(d)+': no login',cost:each/missedDays.length}))});
   }
   return out;
 }
@@ -126,10 +132,10 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
   });
   const lost=k=>{ const x=parts.find(i=>i.key===k); return x ? Math.max(0,100*shares[k]/total*(100-p.scores[k])/100) : 0; };
   const lowered=[], add=(area,note,cost,examples)=>{ if(cost>=.05) lowered.push({area,note,cost,examples}); };
-  add(names.attendance,'Showing up, 9 AM to 5 PM, 8 hours, and little idle time',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
-  add('Productivity','Days with less finished work than usual, or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
+  add(names.attendance,'Showing up, 9 AM to 5 PM, and 8 active hours',lost('attendance'),lost('attendance') ? attendanceLines(person,lost('attendance')) : []);
+  add('Productivity','Days without finished work, or with less than usual or less than the others',lost('productivity'),lost('productivity') ? dayLines(p,'productivity',lost('productivity')) : []);
   if(q?.score!=null && lost('quality')>=.05) {
-    const lines=qualityLines({...q,ticketDaysList:(p.quality?.tickets||[]).filter(([d])=>d>=period.from && d<=period.to)},lost('quality')).filter(l=>l.cost>=.05);
+    const lines=qualityLines({...q,ticketDaysList:(p.quality?.tickets||[]).filter(([d])=>d>=period.from && d<=period.to)},lost('quality'),p.idle.missed).filter(l=>l.cost>=.05);
     lowered.push(...lines);
     // Work that was on time still leaves a little: said here, so the list adds up to the grade.
     add('Quality, smaller amounts','A ticket updated every second day counts 85, and every task starts with one result of 85. More work done on time makes this smaller.',lost('quality')-lines.reduce((sum,l)=>sum+l.cost,0),[]);
@@ -152,10 +158,11 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     const task=tasks.find(t=>t.rule.name===l.area);
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
     else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
+    else if(l.area==='Workdays without a login') next.push('Sign in on every workday. If you are away, ask for the day to be marked as vacation in the weekly calendar.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');
   }
   const ratings=showRating ? (q?.ratings||[]).map(r=>({date:r.date,points:r.points})) : [];
-  return cleanCard({person:p.id,name:p.name,kind:period.kind,title:period.name,from:period.from,to:period.to,grade:final,parts,lowered,helped,next,
+  return cleanCard({person:p.id,name:p.name,kind:period.kind,title:period.name,from:period.from,to:period.to,grade:final,parts,lowered,helped,next,why:gradeWhy(p,person,{rating:showRating}),
     team:team==null || own==null ? null : {score:team,own:rounded(own)},ratings,rated:ratings.length && final!=null && p.beforeRating!=null ? rounded(final-mixed(p.beforeRating)) : 0});
 }
 
@@ -182,7 +189,7 @@ export function cleanCard(raw) {
     lowered:apart(list(raw.lowered,40).map(l=>({area:words(l?.area,90),note:words(l?.note,160),cost:number(l?.cost),
       examples:apart(list(l?.examples,80).map(e=>({...(words(e?.line,160) ? {line:words(e.line,160)} : {}),text:words(e?.text,240),cost:number(e?.cost)})),'text')})),'area'),
     helped:list(raw.helped,20).map(t=>words(t,200)).filter(Boolean),next:list(raw.next,8).map(t=>words(t,300)).filter(Boolean),
-    team:raw.team ? {score:number(raw.team.score),own:number(raw.team.own)} : null,
+    why:words(raw.why,400),team:raw.team ? {score:number(raw.team.score),own:number(raw.team.own)} : null,
     ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-25,25)})),rated:number(raw.rated,-100,100)??0};
   return card.name && card.title && card.parts.length ? card : null;
 }
