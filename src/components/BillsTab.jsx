@@ -255,12 +255,12 @@ export default function BillsTab(props) {
       })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
-  var sRd = useState(0); var reading = sRd[0] > 0; var setReading = sRd[1]; // the list is being read (busy ends with whatever was saved)
+  var sRd = useState(0); var listReading = sRd[0] > 0; var setListReading = sRd[1]; // the LIST is being read (`reading` = a document or the mailbox; busy ends with whatever was saved)
   function load() {
-    setBusy(true); setReading(function (n) { return n + 1; });
+    setBusy(true); setListReading(function (n) { return n + 1; });
     api({ action: 'list' }).then(function (j) {
       if (j && j.ok) { setData(j); setLoadErr(''); } else { setLoadErr((j && j.error) || 'Could not load bills.'); toast.error((j && j.error) || 'Could not load bills.'); }
-    }).finally(function () { setBusy(false); setReading(function (n) { return n - 1; }); });
+    }).finally(function () { setBusy(false); setListReading(function (n) { return n - 1; }); });
   }
   // v55.83-XL (Max, Nov 23) + AKE (Max 25 Dec: "it just takes me to the generic billing page..instead of the exact bill") — a bill pressed anywhere
   // in the Hub: ONLY that bill is on the screen, open, with its buttons; nothing of the list around it until "Show all bills". When it still needs
@@ -269,8 +269,12 @@ export default function BillsTab(props) {
   var sXl = useState(props.openBillTarget && props.openBillTarget.id ? props.openBillTarget : null); var oneBill = sXl[0]; var setOneBill = sXl[1]; // { id, bill_number, title, note } | null = the whole list
   var oneRow = oneBill ? ((data && data.bills) || []).filter(function (x) { return x.id === oneBill.id; })[0] || null : null;
   var xlN = props.openBillTarget ? props.openBillTarget.n : 0;
-  // another bill, or "Bills" chosen in the menu (the whole list). A jump from here to Wires and back keeps the bill.
-  useEffect(function () { if (xlN) { setOneBill(props.openBillTarget); } else if (props.active !== false) { setOneBill(null); } }, [xlN]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another bill was pressed: that bill alone, without a tool, box or full screen left open from before. A jump from here to Wires and back brings
+  // the same number again: what was on the screen stays (this bill, its copy, or the list after "Show all bills").
+  var xlSeen = useRef(xlN);
+  useEffect(function () { if (!xlN || xlN === xlSeen.current) { return; } xlSeen.current = xlN; setPanel(null); setBox(''); setMaxed(false); setOneBill(props.openBillTarget); }, [xlN]); // eslint-disable-line react-hooks/exhaustive-deps
+  var askSeen = useRef(props.wholeListAsk); // "Bills" chosen in the menu, or a jump to Bills that is not about one bill
+  useEffect(function () { if (props.wholeListAsk === askSeen.current) { return; } askSeen.current = props.wholeListAsk; setOneBill(null); }, [props.wholeListAsk]);
   useEffect(function () {
     var t = props.openBillTarget;
     if (!t || !oneRow || oneRow.id !== t.id || xlDone.current === t.n) { return; }
@@ -946,7 +950,7 @@ export default function BillsTab(props) {
   const openTool = tools.filter(function (tool) { return tool[0] === panel; })[0];
   const extraWaiting = data && data.extras_ready ? waitingForAnswer(bills) : [];
   // the boxes above the list: what each one is and, in a few words, what is in it now. A yellow edge = somebody still has to answer.
-  const oneLine = oneBill ? oneBillLine(oneBill, { bill: oneRow, read: !!data && !reading && !loadErr, failed: !!loadErr && !reading, from: props.openedFromLabel }) : null; // while the list is read again, a new copy is not in it yet
+  const oneLine = oneBill ? oneBillLine(oneBill, { bill: oneRow, read: !!data && !listReading && !loadErr, failed: !!loadErr && !listReading, from: props.openedFromLabel }) : null; // while the list is read again, a new copy is not in it yet
   const boxes = [
     { key: 'tools', label: 'Tools', line: openTool ? openTool[1] + ' is open' : 'Reports, checks, rules' },
     canManage && { key: 'mailbox', label: 'Mailbox', line: reading ? 'Reading…' : 'Scan for new bills' },

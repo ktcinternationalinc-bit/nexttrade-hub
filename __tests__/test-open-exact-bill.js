@@ -16,7 +16,8 @@ function same(label, a, b) { check(label, JSON.stringify(a) === JSON.stringify(b
 function read(f) { return fs.readFileSync(path.join(root, f), 'utf8').split('\r\n').join('\n'); }
 
 console.log('Part 1: the real Accounting screen');
-global.window = { scrollY: 640, scrollTo: function () {}, addEventListener: function () {}, removeEventListener: function () {}, dispatchEvent: function () {} };
+var heard = {}; // the jumps other screens ask for (window events)
+global.window = { scrollY: 640, scrollTo: function () {}, addEventListener: function (t, f) { heard[t] = f; }, removeEventListener: function (t, f) { if (heard[t] === f) { delete heard[t]; } }, dispatchEvent: function () {} };
 global.CustomEvent = function (type, o) { this.type = type; this.detail = o && o.detail; };
 var screens = {}; // name → what Accounting gave that screen the last time it was drawn
 function standIn(name) { var f = function (p) { screens[name] = p; return null; }; Object.defineProperty(f, 'name', { value: name }); return f; }
@@ -74,6 +75,18 @@ var DOORS = [['orders', 'OrderMonitorTab'], ['waiting', 'WaitingTab'], ['profita
   page = open({ isSuperAdmin: false, userProfile: { id: 'u3', role: 'viewer' }, modulePerms: {}, deepLink: { sub: 'bills', bill: { id: 'bill-1', bill_number: 'OX-1', fromLink: true } } });
   check('6b: also a person without Accounting at all', page.text().indexOf(why) === 0 && page.text().indexOf('Accounting is locked for your account.') > 0, page.text()); page.close();
 
+  page = open({ permsReady: false, isSuperAdmin: false, userProfile: { id: 'u3', role: 'viewer' }, modulePerms: {}, deepLink: { sub: 'bills', bill: { id: 'bill-1', bill_number: 'OX-1', fromLink: true } } });
+  same('6c: while the switches of this person are still being read: opening, not "no access"', page.text(), 'Bill OX-1 is opening…'); page.close();
+  // the bill is paid through Wires: Back is that bill, then the screen it was opened from
+  page = open({ deepLink: { sub: 'orders' } }); bills = await press(page, 'OrderMonitorTab', [{ id: 'bill-1', bill_number: 'OX-1', from: 'order 1002-9101' }]);
+  var asked = bills.wholeListAsk, number = bills.openBillTarget.n;
+  async function pay() { heard['hub-open-nextrade-wire']({ detail: { bill_ids: ['bill-1'] } }); await page.settle(3); }
+  await pay(); check('6d: in Wires the bill and the order stay loaded behind it', !!screens.WiresTab && screens.BillsTab.active === false && !!screens.OrderMonitorTab);
+  page.press(page.button(/^← Back to/)); await page.settle(3);
+  same('6e: Back: the same press of the same bill, and its own way back', [screens.BillsTab.active, screens.BillsTab.openBillTarget && screens.BillsTab.openBillTarget.n === number, screens.BillsTab.wholeListAsk === asked, screens.BillsTab.openedFromLabel, !!page.button(/^← Back to\s+order 1002-9101$/)], [true, true, true, 'order 1002-9101', true]);
+  await pay(); heard['hub-open-warehouse-check']({ detail: { wire_id: 'w1' } }); await page.settle(3);
+  same('6f: from Wires, a jump to Bills that is not about one bill asks for the whole list', [screens.BillsTab.openBillTarget, screens.BillsTab.wholeListAsk > asked], [null, true]); page.close();
+
   console.log('Part 2: the line above the bill');
   var O = require(path.join(root, 'src/lib/one-bill.js'));
   var T = { id: 'bill-1', bill_number: 'OX-1', title: 'Sample vendor · bill OX-1' };
@@ -81,7 +94,7 @@ var DOORS = [['orders', 'OrderMonitorTab'], ['waiting', 'WaitingTab'], ['profita
   same('8: deleted, or not for this person', O.oneBillLine(T, { bill: null, read: true }), { tone: 'bad', text: 'Bill OX-1 cannot be shown. It was deleted, or you do not have access to it.' });
   same('9: void', O.oneBillLine(T, { bill: { bill_number: 'OX-1', record_status: 'void' }, read: true }), { tone: 'bad', text: 'Bill OX-1 is void. It is kept for the record only.' });
   same('10: still reading; reading failed', [O.oneBillLine(T, { read: false }).text, O.oneBillLine(T, { read: false, failed: true }).text], ['Bill OX-1 is opening…', 'Bill OX-1 is not open yet. Press “Try again”.']);
-  same('11: a bill without a number is called by its vendor, also when the title of the list says so', [O.billName({ title: 'Sample vendor · bill —' }), O.billName({ title: 'Sample vendor' }), O.billName({}), O.billName(null)], ['The bill of Sample vendor', 'The bill of Sample vendor', 'This bill', 'This bill']);
+  same('11: a bill without a number is called by its vendor, also when the title of the list says so', [O.billName({ title: 'Sample vendor · bill —' }), O.billName({ title: 'Sample vendor' }), O.billName({}), O.billName(null), O.billName({ title: 'Bill without number' }), O.billName({ title: 'Bill' })], ['The bill of Sample vendor', 'The bill of Sample vendor', 'This bill', 'This bill', 'This bill', 'This bill']);
   same('12: a link carries no number: the line takes it from the bill', O.oneBillLine({ id: 'bill-1', bill_number: '', title: '' }, { bill: { bill_number: 'OX-1', record_status: 'active' }, read: true, from: 'a link from the warehouse' }).text, 'Bill OX-1, opened from a link from the warehouse. Only this bill is shown.');
 
   console.log('Part 3: Bills shows that bill alone');
@@ -89,6 +102,11 @@ var DOORS = [['orders', 'OrderMonitorTab'], ['waiting', 'WaitingTab'], ['profita
   check('13: the list is that one bill, found by its id: no search, filter, group or section decides', BT.indexOf('if (oneBill) { return oneRow ? [billRow(oneRow)] : []; }') > 0 && BT.indexOf('return x.id === oneBill.id;') > 0);
   check('14: the general page (balances, tabs, search, boxes, list line) is not around it, also while the bills are still being read', BT.indexOf('{!oneBill && <>\n    <header className={tableStyles.header}>') > 0 && BT.indexOf('{(!oneBill || box) && <div className={tableStyles.boxes}') > 0
     && BT.indexOf("{panel !== 'weightcheck' && !oneBill && <div className={tableStyles.listLine}>") > 0 && BT.indexOf("{panel !== 'weightcheck' && (!oneBill || oneRow) && <BillsTableViewport") > 0 && BT.indexOf('useState(props.openBillTarget && props.openBillTarget.id ? props.openBillTarget : null)') > 0);
+  // two things may not carry one name in this screen: the later one silently wins (the list being read was taken for a document being read)
+  var top = BT.slice(BT.indexOf('export default function BillsTab')).split('\n').filter(function (l) { return /^  (var|const|let) /.test(l); }).join('\n'), names = {};
+  top.replace(/(?:var|const|let|;)\s+(?:\[\s*(\w+)\s*,\s*(\w+)\s*\]|(\w+))\s*=/g, function (all, a, b, c) { [a, b, c].forEach(function (n) { if (n) { names[n] = (names[n] || 0) + 1; } }); return all; });
+  same('14a: no name is declared twice in Bills', [names.reading, names.setReading, names.listReading, Object.keys(names).filter(function (n) { return names[n] > 1; })], [1, 1, 1, []]);
+  check('14d: another bill closes a tool, a box or the full screen left open; the menu brings the whole list also when the bill was hidden behind Wires', BT.indexOf("xlSeen.current = xlN; setPanel(null); setBox(''); setMaxed(false); setOneBill(props.openBillTarget); }, [xlN]);") > 0 && BT.indexOf('askSeen.current = props.wholeListAsk; setOneBill(null); }, [props.wholeListAsk]);') > 0);
   var PT = read('src/components/ProfitabilityTab.jsx');
   check('14b: Profitability: the pop-up of one bill opens that bill (it said "Go to Bills" and went to the general page)', PT.indexOf("goBillsLabel={props.onOpenBill && billPeek.row.bill_id ? 'Open this bill' : ''}") > 0 && PT.indexOf("props.onOpenBill({ id: r.bill_id, bill_number: r.bill_number || '', title: r.vendor || '' });") > 0);
   check('14c: a jump inside Bills to another bill leaves the one-bill screen first', /function showBillInList\(f\) \{\s*closePanels\(\);[^\n]*setOneBill\(null\); setListView\('all'\);/.test(BT));

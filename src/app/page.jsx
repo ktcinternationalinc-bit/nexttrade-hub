@@ -629,6 +629,7 @@ function HubApp() {
     setTab('accounting');
   }, [userProfile?.id]);
   const [modulePerms, setModulePerms] = useState({});
+  const [permsReady, setPermsReady] = useState(false); // the switches were read once: until then nobody is told "no access" to the bill they pressed (AKE)
   // Document Vault (Max 6 Dec 2026) — the Vault shows in the menu for the super admin and for people given a vault or folder. The server
   // decides from the verified sign-in (/api/vault 'me'); a failed check simply leaves the Vault out of the menu (it gives nobody a file).
   const [vaultAccess, setVaultAccess] = useState(false);
@@ -1915,6 +1916,7 @@ function HubApp() {
           }
         }
       } catch(e) { console.warn('Users table not ready'); }
+      setPermsReady(true);
       if (invLoadOk) { setInvoices(inv); } setInvoicesStatus({ ok: invLoadOk, n: Date.now() }); // rev4: a failed load keeps the last good list (never blanks it) // v55.83-AAA rev3 — same moment as the list: a failed load (empty list) is never read as resolved
       if (egGate.known) { setTreasury(tres); setChecks(chk); setDebts(dbt); } // person not read → the last good lists stay
       setCustomers(cust);
@@ -15347,7 +15349,7 @@ function HubApp() {
 
         {tab === 'accounting' && (
           <SafeSection label="Accounting">
-            <AccountingTab key={'acct-' + acctAlertN /* v55.83-AIG: changes only when an alert opens a wire while Accounting shows */} toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : askFrameSub} onSubChange={setAcctSub} />
+            <AccountingTab key={'acct-' + acctAlertN /* v55.83-AIG: changes only when an alert opens a wire while Accounting shows */} toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} permsReady={permsReady} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : askFrameSub} onSubChange={setAcctSub} />
           </SafeSection>
         )}
 

@@ -68,12 +68,12 @@ function bundle(entry) {
     const ask=new URLSearchParams(location.search), door=ask.get('door')||'orders', boss=!ask.has('switches');
     const perms=Object.fromEntries((ask.get('switches')||'').split(',').filter(Boolean).map(k=>[k,true]));
     function App(){
-      const [away,setAway]=React.useState(false);const [pick,setPick]=React.useState(null);
+      const [away,setAway]=React.useState(false);const [pick,setPick]=React.useState(null);const [late,setLate]=React.useState(ask.has('late'));window.switchesRead=()=>setLate(false);
       if(away)return React.createElement('p',{id:'home',style:{color:'#fff'}},'The home page');
       const link=ask.get('bill');
       const deep=link?{sub:'bills',bill:{id:IDS[link],bill_number:window.numbers[link]||'',title:'',fromLink:door==='link'}}:door==='feed-order'?{sub:'orders',order:{id:9102,source:'nextrade-live',release:'1002-9102',section:'bills',part:'freight'}}:{sub:door};
       const feed=door==='feed'||door==='feed-order';
-      return React.createElement(React.Fragment,null,React.createElement('button',{id:'menu-bills',style:{color:'#fff'},onClick:()=>setPick({k:'bills',n:Date.now()})},'Menu: Bills'),React.createElement(Accounting,{frameSub:pick,toast:{success:m=>window.told.push(m),error:m=>window.told.push(m)},user:null,userProfile:{id:'manager',name:'Reviewer',role:boss?'super_admin':'manager'},isSuperAdmin:boss,modulePerms:perms,
+      return React.createElement(React.Fragment,null,React.createElement('button',{id:'menu-bills',style:{color:'#fff'},onClick:()=>setPick({k:'bills',n:Date.now()})},'Menu: Bills'),React.createElement(Accounting,{frameSub:pick,toast:{success:m=>window.told.push(m),error:m=>window.told.push(m)},user:null,userProfile:{id:'manager',name:'Reviewer',role:boss?'super_admin':'manager'},isSuperAdmin:boss,modulePerms:late?{}:perms,permsReady:!late,
         deepLink:deep,onReturn:feed?()=>setAway(true):null,returnLabel:feed?'your work feed':'',returnNote:feed?'Check this bill.':'',frameNav:true}));}
     ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));` };
 }
@@ -149,7 +149,7 @@ async function main() {
     for (const [size, width, height] of [['computer', 1280, 900], ['phone', 390, 844]]) {
       await page.setViewportSize({ width, height });
       await test(size + ': a bill of two orders, without a release number: that bill, Edit and Validate in the window, the next step above it', async () => {
-        await fresh(); await order(9102); await button(/Open bill OX-501/).scrollIntoViewIfNeeded(); const from = await page.evaluate(() => scrollY);
+        await fresh(); await order(9102); await button(/Open bill OX-501/).scrollIntoViewIfNeeded(); await settled(); const from = await page.evaluate(() => scrollY);
         await shot(size + '-1-order'); await button(/Open bill OX-501/).click();
         await sees(IDS.shared, /Oceanex Logistics[\s\S]*OX-501/, ['Edit', 'Validate', 'Close']); await shot(size + '-2-bill');
         assert.equal(await line(), 'Bill OX-501, opened from order 1002-9102. Only this bill is shown.');
@@ -196,6 +196,7 @@ async function main() {
       await test(size + ': while the bills are read, and when reading them fails: the bill is named, never the general page', async () => {
         await fresh(); await order(9102); let go; state.wait = new Promise(r => { go = r; }); await button(/Open bill OX-501/).click();
         await page.getByText('Bill OX-501 is opening…').waitFor(); await shot(size + '-8-opening'); assert.equal(await page.getByRole('searchbox').count() + await page.locator('table:visible').count(), 0);
+        assert.equal(await page.getByText(/Working…|Reading…/).count(), 0, 'it says a document is being read, and only the list is');
         state.fail = 'vendor_bills'; go(); await page.getByText('Bill OX-501 is not open yet. Press “Try again”.').waitFor(); await shot(size + '-9-failed'); assert.equal(await page.locator('table:visible').count(), 0);
         state.fail = null; await button('Try again').click(); await sees(IDS.shared, /OX-501/, ['Edit', 'Validate']);
       });
@@ -229,6 +230,46 @@ async function main() {
       await page.getByPlaceholder('Bill # *').first().fill('OX-777'); await button('Save').first().click(); await page.getByText('Bill OX-777', { exact: false }).first().waitFor(); await settled();
       assert.equal(await rows().count(), 1); assert.match(await rows().first().innerText(), /OX-777/); await shot('copy');
       assert.deepEqual((await page.evaluate(() => window.said)).filter(x => /cannot be shown|is not open yet/.test(x)), [], 'the new copy was called deleted while the list was read again');
+    });
+    const toWires = (event, detail) => page.evaluate(([e, d]) => window.dispatchEvent(new CustomEvent(e, { detail: d })), [event, detail]);
+    const wire = { payee: 'NextTrade Industries', bill_ids: [IDS.shared] };
+    await test('the whole list says nothing about reading a document while the list is read', async () => {
+      await fresh('?door=waiting'); let go; state.wait = new Promise(r => { go = r; }); await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor(); await settled();
+      assert.equal(await page.getByText(/Working…|Reading…/).count(), 0); go(); await page.getByText(/^\d+ bills$/).first().waitFor();
+    });
+    await test('the bill, then Wires to pay it: Back is that bill, Back again is the order, as it was left', async () => {
+      await fresh(); await order(9102); await button(/Open bill OX-501/).click(); await sees(IDS.shared, /OX-501/, ['Edit']);
+      await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor();
+      await button('← Back to Bills').click(); await sees(IDS.shared, /OX-501/, ['Edit']); assert.equal(await line(), 'Bill OX-501, opened from order 1002-9102. Only this bill is shown.');
+      await button('← Back to order 1002-9102').click(); await page.getByTestId('order-costs').waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
+    });
+    await test('the whole list again: “Bills” in the menu after a visit to Wires, straight from Wires and after Back', async () => {
+      for (const back of [false, true]) {
+        await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']);
+        await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor();
+        if (back) { await button('← Back to Bills').click(); await sees(IDS.shared, /OX-501/, ['Edit']); }
+        await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor({ timeout: 5000 }); await page.getByText(/^\d+ bills$/).first().waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
+      }
+    });
+    await test('the whole list stays after “Show all bills”, a visit to Wires and Back', async () => {
+      await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']); await button('Show all bills').click(); await page.getByRole('searchbox').waitFor();
+      await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor(); await button('← Back to Bills').click(); await page.getByRole('searchbox').waitFor(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
+    });
+    await test('the warehouse check of a wire is not under one bill', async () => {
+      await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']);
+      await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor();
+      await toWires('hub-open-warehouse-check', { wire_id: 'w1', seq: 7 }); await button('← Back to this wire').waitFor(); await settled(); assert.equal(await page.locator('#nt-one-bill').count(), 0);
+    });
+    await test('the bill is alone and Back can be pressed, also when Bills was full screen with a tool open', async () => {
+      await fresh('?door=waiting'); await page.locator('#menu-bills').click(); await page.getByRole('searchbox').waitFor(); await page.locator('[data-box=tools]').click(); await page.getByRole('button', { name: /^Rules|price rules/i }).first().click(); await button(/Full screen/).click();
+      await toWires('hub-open-nextrade-wire', wire); await page.locator('[data-screen=WiresTab]').waitFor(); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Edit']);
+      assert.equal(await page.locator('[data-box]').count(), 0, 'the boxes stand above the bill'); assert.equal(await page.locator('[data-maximized=true]').count(), 0); await button('← Back to Wires').click(); await page.locator('[data-screen=WiresTab]:visible').waitFor();
+    });
+    await test('the switches of this person are still being read: “is opening…”, never “no access”', async () => {
+      for (const switches of ['accounting.view,accounting.clickbooks.access,bills.view,bills.manage', 'accounting.view']) {
+        await fresh('?door=link&bill=shared&late=1&switches=' + switches); await page.getByText('Bill OX-501 is opening…').waitFor({ timeout: 5000 }); assert.equal(await page.getByText(/do not have access|is locked/).count(), 0);
+        await page.evaluate(() => window.switchesRead()); if (switches.includes('bills.view')) { await sees(IDS.shared, /OX-501/); } else { await page.getByText('Bill OX-501 cannot be shown: you do not have access to Bills.').waitFor(); }
+      }
     });
     await test('a bill deleted from its own screen: the sentence, not the general page', async () => {
       await fresh('?door=waiting'); await page.locator('#door-shared').click(); await sees(IDS.shared, /OX-501/, ['Delete']); await button('Delete').click();

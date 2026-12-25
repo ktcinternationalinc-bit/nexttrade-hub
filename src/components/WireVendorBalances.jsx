@@ -96,7 +96,7 @@ export default function WireVendorBalances({ rtmOnly = false, onOpenBill, initia
                 const title = bill.number || 'Bill without number';
                 return <tr key={bill.id} className="border-b border-slate-100 align-top">
                   <td className="p-2">{onOpenBill ? <button type="button" className="font-semibold text-blue-800 underline" onClick={() => onOpenBill(
-                    { id: bill.id, bill_number: bill.number, title },
+                    { id: bill.id, bill_number: bill.number, title: bill.number || group.vendor },
                     { ...request, vendor: group.key, metric },
                   )}>{title}</button> : title}{bill.release && <div>{bill.release}</div>}</td>
                   <td className="whitespace-nowrap p-2">{bill.date || '—'}</td>
