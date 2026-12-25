@@ -151,7 +151,9 @@ export function nextMove(ev, rows, opts) {
   if (st === 'closed') {
     out.note = o.close_stage_unknown ? 'Warehouse work is closed. The Hub could not check the final bills. Try again.'
       : o.close_stage === 'closed_waiting_final_bill' ? 'Closed – waiting for final bill. Accounting can finish matching the bill in the Hub.'
-      : o.close_stage === 'closed_final' ? 'Closed – final. Wire matching is separate.' : 'Warehouse work is closed. Vendor bill status is unconfirmed.';
+      : o.close_stage === 'closed_final' ? 'Closed – final. Wire matching is separate.'
+      : txt(o.close_stage) ? 'Warehouse work is closed. Vendor bill status is unconfirmed.'
+      : 'Closed — nothing more is needed.'; // Nextrade does not send the new state for this order (all of them before that release): the old words stay
     return out;
   }
   if (rank < 0) { out.note = 'Nextrade sent a stage the Hub does not know (' + (txt(st) || 'blank') + ') — check the order in Nextrade.'; return out; }
