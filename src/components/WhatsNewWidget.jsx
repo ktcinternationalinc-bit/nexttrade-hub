@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AJX', date: '2026-12-25', label: 'Deposit not needed: the reason typed in the warehouse counts, and a safer Unmatch', items: [
+    'Orders: when the warehouse marks a deposit as N/A and types the reason beside it, the Hub takes that reason. Nobody has to type it a second time. As soon as the warehouse sends the reason, the order leaves the “deposit missing” list by itself.',
+    'If somebody in the Hub marked the deposit as required again, that still wins.',
+    'Bank Review, “Unmatch anyway”: the Hub now checks every step. If one part could not be saved, the message names it. Press the button again and the Hub finishes the rest. Nothing is reversed twice.',
+    'لو المخزن كتب إن الديبوزت مش مطلوب وكتب السبب جنبه، الـ Hub بياخد السبب ده ومحدش محتاج يكتبه تاني. وفي مراجعة البنك، زرار “Unmatch anyway” بقى يقول بالظبط لو في حاجة ما اتحفظتش، وتقدر تضغط عليه تاني من غير ما حاجة تتلغي مرتين.',
+    { superAdminOnly: true, text: 'lib/order-lifecycle.js depositState reads deposit_na_comment (5 characters or more, only with N/A). A feed without that field behaves as before. api/accounting/bank-write, action force_unmatch_wave: every write is checked and every invoice this deposit ever paid is worked out again, also on a second press. No SQL.' },
+  ] },
   { version: 'v55.83-AJW', date: '2026-12-25', label: 'Weekly and monthly attendance reports', items: [
     'In Admin → Logins, compare your team for a week or a calendar month. Choose Daily log to see first login, last recorded activity when available and final logout together. An automatic timeout has its own label.',
     'Quality also shows ticket updates, alerts and message replies. Missed workdays still count.',

@@ -1,4 +1,5 @@
-const {PGlite} = require('@electric-sql/pglite');
+// The real PostgreSQL engine is not part of the Hub's packages: it stands in the test tools folder (or in PGLITE_DIR).
+const {PGlite} = require('node:module').createRequire(require('node:path').join(process.env.PGLITE_DIR || 'D:/GITHUB/_test-tools/pglite', 'package.json'))('@electric-sql/pglite');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const id = n => "'00000000-0000-4000-8000-" + String(n).padStart(12,'0') + "'";
