@@ -99,7 +99,7 @@ function makeDb() {
   var L5 = { id: 5, kind: 'text', person_id: DANA, at: iso(T0) };
   check('acknowledged and not opened is "acknowledged"', same(CH.personFate(L5, mem(SAM), marks, []), { person_id: SAM, state: 'acked', at: iso(T0), why: '' }));
   check('an acknowledgement counts for THAT message only', CH.personFate({ id: 6 }, mem(SAM), marks, []).state === 'none');
-  check('opened, with the time it was opened', same(CH.personFate(L5, mem(LEE, { read_line_id: 9, read_at: iso(T0 + 60000) }), marks, []), { person_id: LEE, state: 'opened', at: iso(T0 + 60000), why: '' }));
+  check('opened, with the time it was opened', same(CH.personFate(L5, mem(LEE, { read_line_id: 9, read_at: iso(T0 + 60000) }), marks, []), { person_id: LEE, state: 'opened', at: iso(T0 + 60000), why: '', acked: false })); // acked: v55.83-AKM, opened AND acknowledged
   check('acknowledged first and opened later is "opened"', CH.personFate(L5, mem(SAM, { read_line_id: 7 }), marks, []).state === 'opened');
   check('opened before this build: still opened, the time only when it is certain', CH.personFate(L5, mem(KIM, { read_line_id: 9, read_at: iso(T0) }), marks, []).at === null && CH.personFate(L5, mem(KIM, { read_line_id: 5, read_at: iso(T0) }), marks, []).at === iso(T0));
   var rep = [L5, { id: 7, kind: 'text', person_id: SAM, at: iso(T0 + 1000) }, { id: 8, kind: 'text', person_id: SAM, at: iso(T0 + 2000) }, { id: 9, kind: 'closed', person_id: LEE, at: iso(T0) }];
