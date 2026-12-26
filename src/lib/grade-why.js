@@ -32,7 +32,9 @@ export function gradeReasons(p,person,{rating=true}={}) {
     const worst=[...q.lines].sort((a,b)=>b.share*(100-b.score)-a.share*(100-a.score))[0];
     add(piece('duties'),worst ? worst.name+' '+worst.onTime+' of '+worst.items+' on time'+(q.lines.length>1 ? ', and other tasks' : '') : 'tasks');
     add(piece('mistakes'),plural(q.bad.length,'mistake'));
+    add(weight('quality')*(q.problemLoss||0),'a problem the owner had to write about');
   } else if(!q) for(const k of ['quality','timely']) add(lost(k),k==='timely' ? 'work that was late' : 'checks not passed');
+  add(q?.wholeLoss||0,'a problem the owner had to write about');
   if(rating && p.beforeRating!=null) add(p.beforeRating-(p.management?.personal??p.overall),'the manager’s scores of the day');
   if(p.management?.adjustment<0) add(-p.management.adjustment,'the results of the team');
   return out.sort((a,b)=>b.first-a.first || b.cost-a.cost);

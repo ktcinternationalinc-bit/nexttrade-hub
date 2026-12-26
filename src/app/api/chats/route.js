@@ -26,13 +26,15 @@
 // start also takes subject.
 //   POST { action: 'file', name, size }                   -> { ok, bucket, path, token }        v55.83-AKK: a place to upload one file to
 // say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
+//   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved'
+// start also takes problem: the person who is responsible (super admin only). open / look then say problem, list says it per row, and boss.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
-import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore } from '../../../lib/chats-server';
+import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore, markProblem } from '../../../lib/chats-server';
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
 import { startFile, takeFiles } from '../../../lib/chat-files-server';
 import { FILE_WORDS } from '../../../lib/chat-files';
@@ -80,6 +82,10 @@ var WHY = {
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
   agree_done: ['Everybody agreed already, so it cannot be undone. Write a new version instead.', 409],
+  problem_boss: ['Only the owner can do that.', 403],
+  problem_who: ['Pick the person who is responsible: somebody else in this conversation who is active in the Hub.', 400],
+  problem_none: ['This conversation is not about a problem any more.', 409],
+  problem_open: ['This is about a problem that is not solved yet. Press "It is solved" first, then close it.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   file_name: [FILE_WORDS.file_name, 400], file_kind: [FILE_WORDS.file_kind, 400], file_empty: [FILE_WORDS.file_empty, 400], file_big: [FILE_WORDS.file_big, 413],
@@ -108,13 +114,14 @@ export async function POST(req) {
   var action = String(body.action || 'list');
   var db = who.db;
   var me = who.userId;
+  var boss = who.role === 'super_admin'; // v55.83-AKO: only a super admin says that a conversation is about a problem
 
   if (action === 'list') {
     var asked = body.asks === true ? agreementsForMe(db, me) : []; // v55.83-AKF: a page from before it does not know them
     var both = await Promise.all([myChats(db, me, body.fates === true, Date.now(), asked), asked]);
     var l = both[0];
     if (!l.ok) { return refused({ why: 'read' }); }
-    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], now: Date.now() });
+    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], boss: boss, now: Date.now() });
   }
   if (action === 'ack') {
     var ak = await ackLine(db, me, body.id, body.line);
@@ -124,12 +131,12 @@ export async function POST(req) {
   if (action === 'open') {
     var o = await openChat(db, me, body.id, body.before);
     if (!o.ok) { return refused(o); }
-    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, now: Date.now() });
+    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, problem: o.problem, now: Date.now() });
   }
   if (action === 'look') {
     var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
     if (!k.ok) { return refused(k); }
-    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, now: Date.now() });
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, now: Date.now() });
   }
   if (action === 'leave') {
     var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());
@@ -154,7 +161,8 @@ export async function POST(req) {
   if (action === 'start') {
     var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files });
     if (!st.ok) { return refused(st); }
-    return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang });
+    var pr = body.problem && boss ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now()) : null; // the message is sent either way
+    return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang, problem_failed: !!pr && !pr.ok });
   }
   if (action === 'reply') {
     var rp = await replyToMessage(db, me, body.message, body.text, process.env, Date.now(), body.key);
@@ -162,9 +170,14 @@ export async function POST(req) {
     return answer({ ok: true, id: rp.id, line: rp.line, existed: rp.existed, rang: rp.rang });
   }
   if (action === 'close') {
-    var c = await closeChat(db, me, body.id, Date.now());
+    var c = await closeChat(db, me, body.id, Date.now(), boss);
     if (!c.ok) { return refused(c); }
     return answer({ ok: true, already: c.already === true });
+  }
+  if (action === 'problem') {
+    var pb = await markProblem(db, me, boss, body.id, body.what, body.person, process.env, Date.now(), { seen: body.seen });
+    if (!pb.ok) { return refused(pb); }
+    return answer({ ok: true, already: pb.already, problem: pb.problem || null, line: pb.line });
   }
   if (action === 'find') {
     var f = await findMessages(db, me, body);

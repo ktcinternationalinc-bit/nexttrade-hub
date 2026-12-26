@@ -30,9 +30,10 @@ import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFile
 import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './ChatFiles';
 import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementLine } from './HubAgreements';
 import { removedLine, lineName, waitsForMe } from '../lib/agreements';
+import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; // v55.83-AKO
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
-var box = { call: null, ready: null, more: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
+var box = { call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
   boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, front: null, typeIn: null, sideUp: 0, typedAt: 0, liveAt: 0,
   asks: [], askLater: {}, askDone: {}, askFront: null, askUp: null, agreeN: 0 }; // v55.83-AKF: the agreements that wait for my answer, and mine that ended (ended) until I saw it; askUp = the one on the screen; agreeN goes up when one was made or answered here
 // // front (v55.83-AKC): the conversation whose alert was tapped // v55.83-AJF: the message boxes; showing = the conversation on the screen now, typeIn = the one opened from a box: its text box gets the keyboard; sideUp = the newest message the side was opened for; typedAt, liveAt = the last key anywhere, the last thing done in a conversation
@@ -49,7 +50,7 @@ export function loadMyChats(force) {
   box.busy = Promise.resolve().then(function () { return c(box.panel ? { action: 'list', fates: true, asks: true } : { action: 'list', asks: true }); }).then(function (j) {
     if (box.call !== c || box.seq !== mine) { return null; } // somebody else is signed in now: this answer is not theirs
     if (j && j.ok && j.ready === false) { box.ready = false; box.list = []; box.at = Date.now(); tell(); return box.list; }
-    if (j && j.ok && Array.isArray(j.list)) { box.ready = true; box.more = j.more === true; box.list = j.list; if (Array.isArray(j.boxes)) { box.boxes = j.boxes; box.waiting = Number(j.waiting) || 0; if (box.off && box.off.upTo === null) { box.off.upTo = topBox(j.boxes); } } if (Array.isArray(j.asks)) { box.asks = keepShown(j.asks); } box.at = Date.now(); tell(); }
+    if (j && j.ok && Array.isArray(j.list)) { box.ready = true; box.more = j.more === true; box.boss = j.boss === true; box.list = j.list; if (Array.isArray(j.boxes)) { box.boxes = j.boxes; box.waiting = Number(j.waiting) || 0; if (box.off && box.off.upTo === null) { box.off.upTo = topBox(j.boxes); } } if (Array.isArray(j.asks)) { box.asks = keepShown(j.asks); } box.at = Date.now(); tell(); }
     return box.list;
   }).catch(function () { return box.call === c && box.seq === mine ? box.list : null; }).then(function (v) {
     if (box.seq !== mine) { return v; }
@@ -153,7 +154,7 @@ export function useChats() {
     box.listeners.push(fn);
     return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
-  return { ready: box.ready === true, more: box.ready === true && box.more, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN, waiting: box.waiting, at: box.at };
+  return { ready: box.ready === true, more: box.ready === true && box.more, boss: box.ready === true && box.boss, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN, waiting: box.waiting, at: box.at };
 }
 
 // an iPhone or iPad (an iPad says it is a Mac, but it is touched)
@@ -223,6 +224,7 @@ function ListRow({ row, me, nameOf, fmtWhen, onOpen, onName }) {
           {top ? <span dir="auto" data-hub-chats="row-people" style={Object.assign({}, cutLine, { font: '600 13px/1.4 ' + SANS, color: C.sub, marginTop: 1 })}>{people}</span> : null}
           <span dir="auto" style={Object.assign({}, cutLine, { font: '400 12.5px/1.4 ' + SANS, color: C.sub, marginTop: 2 })}>{preview}{when ? ' · ' + when : ''}</span>
         </span>
+        {row.problem ? <Block color={C.red} mark="row-problem">Problem</Block> : null}
         {row.fresh > 0 ? <Block color={C.red} mark="row-new" blink={!!row.news}>{row.fresh > 99 ? '99+' : row.fresh} new</Block> : row.open && fate ? <Block color={TONE[fate.tone]} mark="row-fate">{fate.label}</Block> : row.open ? <Block color={C.green} mark="row-open">Open</Block> : <Block color={top ? C.mute : C.line2} mark="row-closed">Closed</Block>}
       </button>
       {onName && !row.subject ? <span style={{ flex: '0 0 auto', paddingRight: 14, display: 'flex', alignItems: 'center' }}><MiniBtn mark="row-add-subject" gold onClick={function () { onName(row.id); }}>+ Add subject</MiniBtn></span> : null}
@@ -267,9 +269,9 @@ export function LineWords({ text, onOrder }) {
 // New conversation: tick the people, write the first line.
 // v55.83-AKF: onSubject = the subject is typed too, and no conversation starts without one.
 // v55.83-AKK: files = what goes with the first message; canFiles = false while one is still on its way or did not go up.
-export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile }) {
-  var n = Object.keys(picked || {}).filter(function (k) { return picked[k]; }).length;
-  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy;
+export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem }) {
+  var ticked = Object.keys(picked || {}).filter(function (k) { return picked[k]; }); var n = ticked.length;
+  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!onProblem || !problem.on || !!whoIsResponsible(ticked, problem.person)); // v55.83-AKO: a problem has somebody who is responsible
   return (
     <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={Object.assign({}, LBL, { color: C.gold, padding: '10px 14px 6px' })}>Who is it for? Tick one person or several</div>
@@ -297,6 +299,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
           onPaste={onAddFiles ? function (e) { var got = pastedFiles(e); if (got) { onAddFiles(got); } } : undefined}
           style={{ width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'vertical' }} />
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
+        {onProblem ? <ProblemChoice on={problem.on} person={problem.person} people={(people || []).filter(function (x) { return ticked.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
@@ -366,6 +369,7 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
         <div data-hub-chats="box-front" data-line={front.id} style={{ position: 'relative', background: C.bg, border: '1px solid ' + C.gold, borderRadius: 2, boxShadow: '0 24px 80px rgba(0,0,0,0.9)', color: C.text }}>
           <div style={Object.assign({}, bar, { background: C.gold, color: '#000000' })}>{head(front)}</div>
           <div style={{ padding: '16px 16px 14px' }}>
+            {front.problem ? <div data-hub-chats="box-problem" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}><Block color={C.red}>Problem</Block>{front.problem === 'mine' ? <span style={{ font: '700 13.5px/1.4 ' + SANS, color: C.text }}>You are responsible <span dir="rtl" lang="ar" style={{ font: '600 13px ' + AR }}>إنت المسؤول</span></span> : null}</div> : null}
             {front.subject ? <div data-hub-chats="box-subject" dir="auto" style={{ font: '700 13.5px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>SUBJECT: {front.subject}</div> : null}
             <div id="chat-box-title" data-hub-chats="box-start" dir="auto" style={{ font: '700 19px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{front.start}</div>
             <div data-hub-chats="box-waiting" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.gold, margin: '8px 0 14px' }}>{waiting > 1 ? waiting + ' messages waiting for you' : '1 message waiting for you'}</div>
@@ -460,7 +464,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder }) {
   lines = shownLines(lines); // v55.83-AKL: an agreement that was removed is only a note
   var group = isGroup(chat);
   var subject = String(chat.subject || '') || (onName ? 'No subject' : ''); // v55.83-AKF: the subject always on top, the people under it; onName = it can be added or changed
@@ -486,6 +490,7 @@ export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, mark
           {onAgree ? <MiniBtn mark="agree-new" gold onClick={function () { onAgree(null); }}>+ Agreement</MiniBtn> : null}
         </div>
       ) : null)}
+      {problemBox || null}
       <div data-hub-chats="lines" style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: '12px 14px' }}>
         {more ? <div style={{ textAlign: 'center', marginBottom: 10 }}><button type="button" data-hub-chats="earlier" onClick={onEarlier} style={{ background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '6px 12px', font: '700 11px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>EARLIER LINES</button></div> : null}
         {about ? (
@@ -570,22 +575,23 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [slot, setSlot] = useState('new');
   var slotRef = useRef('new'); var otherNew = useRef({}); var auto = useRef({});
   var [acking, setAcking] = useState(false);
+  var [prob, setProb] = useState({ on: false, person: null }); var [marking, setMarking] = useState(false); // v55.83-AKO: is the new conversation about a problem, and who is responsible
   function goSlot(next, fill) {
-    var here = { picked: picked, text: newText, subject: newSubject };
-    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '' };
+    var here = { picked: picked, text: newText, subject: newSubject, prob: prob };
+    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: /^order:/.test(next), person: null } }; // about an order: a problem, until it is unticked
     if (next !== slotRef.current) { otherNew.current[slotRef.current] = here; delete otherNew.current[next]; }
     if (fill) {
       var was = auto.current[next] || { text: '', subject: '' };
-      kept = { picked: kept.picked, text: kept.text && kept.text !== was.text ? kept.text : fill.text, subject: kept.subject && kept.subject !== was.subject ? kept.subject : fill.subject };
+      kept = { picked: kept.picked, prob: kept.prob, text: kept.text && kept.text !== was.text ? kept.text : fill.text, subject: kept.subject && kept.subject !== was.subject ? kept.subject : fill.subject };
       auto.current[next] = { text: fill.text, subject: fill.subject };
     }
-    slotRef.current = next; setSlot(next); setPicked(kept.picked); setNewText(kept.text); setNewSubject(kept.subject);
+    slotRef.current = next; setSlot(next); setPicked(kept.picked); setNewText(kept.text); setNewSubject(kept.subject); setProb(kept.prob || { on: false, person: null });
   }
   function slotSent(which) { // it was sent: its fields are empty again, and the + button's own conversation comes back
     delete auto.current[which];
     if (slotRef.current !== which) { delete otherNew.current[which]; return; }
     var back = which === 'new' ? null : otherNew.current.new; delete otherNew.current.new;
-    slotRef.current = 'new'; setSlot('new'); setPicked((back && back.picked) || {}); setNewText((back && back.text) || ''); setNewSubject((back && back.subject) || '');
+    slotRef.current = 'new'; setSlot('new'); setPicked((back && back.picked) || {}); setNewText((back && back.text) || ''); setNewSubject((back && back.subject) || ''); setProb((back && back.prob) || { on: false, person: null });
   }
   function isNew(id) { return id === 'new' || /^order:|^other$/.test(String(id || '')); }
   var [naming, setNaming] = useState(null);       // the conversation whose subject is being typed
@@ -642,7 +648,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     person.current = signedIn && myId ? myId : null;
     if (!signedIn || !myId || (before && before !== myId)) {
       stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();
-      setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setSlot('new'); slotRef.current = 'new'; otherNew.current = {}; auto.current = {}; setAcking(false); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false); setCopying(null);
+      setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setSlot('new'); slotRef.current = 'new'; otherNew.current = {}; auto.current = {}; setAcking(false); setProb({ on: false, person: null }); setMarking(false); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false); setCopying(null);
       carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {}; tray.forget();
     }
     if (!signedIn || !myId) { return undefined; }
@@ -707,7 +713,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       var base = old && old.id === id ? old : { id: id, chat: null, members: [], lines: [], about: null, more: false };
       var lines = full ? keepLinks(base.lines, j.lines, now) : mergeLines(base.lines, keepLinks(base.lines, j.lines, now));
       if (newestLine(lines) > newestLine(base.lines)) { live.current.lastNew = now; }
-      return { id: id, chat: j.chat || base.chat, members: j.members || base.members, marks: j.marks || base.marks || [], lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
+      return { id: id, chat: j.chat || base.chat, members: j.members || base.members, marks: j.marks || base.marks || [], problem: j.problem !== undefined ? j.problem : base.problem, lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
     });
   }
   function theirNewest(lines) { return newestLine((lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() !== String(myId || '').toLowerCase(); })); }
@@ -959,7 +965,10 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     setBusy(true); setError('');
     Promise.resolve().then(function () { return callRef.current({ action: 'close', id: id }); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok) { if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); } loadMyChats(true); return; }
+      if (j && j.ok) {
+        if (box.boss) { setThread(function (old) { return old && old.id === id && old.problem && !old.problem.solved ? Object.assign({}, old, { problem: Object.assign({}, old.problem, { solved: { at: new Date().toISOString(), by: String(myId).toLowerCase() } }) }) : old; }); } // v55.83-AKO: the owner closing it = solved
+        if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); } loadMyChats(true); return;
+      }
       if (live.current.id === id) { setError((j && j.error) || 'The conversation could not be closed. Try again.'); }
     }).catch(function () { working.current = false; setBusy(false); if (live.current.id === id) { setError('The conversation could not be closed. Check the internet connection and try again.'); } });
   };
@@ -978,12 +987,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     working.current = true;
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
+    var resp = s.boss && prob.on ? whoIsResponsible(ids, prob.person) : null; if (s.boss && prob.on && !resp) { working.current = false; return; }
     var onNewView = function () { return box.panel && viewRef.current === 'new' && slotRef.current === mySlot; };
     var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent(mySlot, { text: body, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
-    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, resp ? { problem: resp } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok && j.id) { startTry.current = null; tray.sent(mySlot, with_.map(function (x) { return x.path; })); tray.move(mySlot, String(j.id).toLowerCase()); /* pasted while it was starting: it belongs to this conversation, not to the next new one */ var shows = onNewView(); slotSent(mySlot); loadMyChats(true); if (shows) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
+      if (j && j.ok && j.id) { if (j.problem_failed && onNewView()) { carry.current = { text: '', note: 'Your message was sent, but it is not marked as a problem yet. Press "This is a problem" on top.' }; } startTry.current = null; tray.sent(mySlot, with_.map(function (x) { return x.path; })); tray.move(mySlot, String(j.id).toLowerCase()); /* pasted while it was starting: it belongs to this conversation, not to the next new one */ var shows = onNewView(); slotSent(mySlot); loadMyChats(true); if (shows) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
       notStarted((j && j.error) || 'The conversation could not be started. Try again.');
     }).catch(function () { working.current = false; setBusy(false); notStarted('The conversation could not be started. Check the internet connection and try again.'); });
   };
@@ -997,6 +1007,19 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       if (!j || !j.ok) { failed(j && j.error); return; }
       setAcking(false);
       setThread(function (old) { return old && old.id === at ? Object.assign({}, old, { marks: (old.marks || []).concat([{ chat_id: at, person_id: String(myId).toLowerCase(), kind: 'acked', line: Number(line.id), from: 0, at: new Date().toISOString() }]) }) : old; });
+      loadMyChats(true);
+    }).catch(function () { failed(''); });
+  };
+  // v55.83-AKO — it is a problem, it is solved, it is not: the Hub writes it down and the strip on top follows
+  var markProblem = function (what, person) {
+    var at = live.current.id; if (!at || marking) { return; }
+    setMarking(true); setError('');
+    var failed = function (why) { setMarking(false); if (live.current.id === at) { setError(why || 'This could not be saved. Check the internet connection and press it again.'); } };
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'problem', id: at, what: what, seen: seenUpTo() }, person ? { person: person } : {})); }).then(function (j) {
+      if (!j || !j.ok) { failed(j && j.error); return; }
+      setMarking(false);
+      setThread(function (old) { return old && old.id === at ? Object.assign({}, old, { problem: j.problem }, j.line ? { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, { closed_at: null, closed_by: null }) : old.chat } : {}) : old; });
+      if (live.current.id === at && live.current.looking !== live.current.token) { look(at, live.current.token); }
       loadMyChats(true);
     }).catch(function () { failed(''); });
   };
@@ -1065,7 +1088,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   if (s.panel) {
     var bodyView;
     if (view === 'new') {
-      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error}
+      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={s.boss ? setProb : null}
         onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
     } else if (view === 'agree' && writing) {
@@ -1086,7 +1109,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           </div>
         );
       } else {
-        bodyView = <ChatThreadView chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
+        var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }); });
+        bodyView = <ChatThreadView problemBox={thread.problem || (s.boss && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
           onOrder={onOrder ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onOrder(v); } : null}

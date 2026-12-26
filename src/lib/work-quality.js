@@ -13,6 +13,12 @@ export const responseShares={alerts:10,messages:5};
 // For messages sent from this day (Eastern) on; earlier ones keep the rule they were sent under, so nobody loses for a rule that did not exist.
 export const answersStart='2026-12-28';
 export const answersShare=15;
+// Max, 26 December 2026: "if I have to send a message because of issue with order or bill or whatever, it is a negative to the owner and
+// slightly affects the manager". Points off Quality on the day of the message, and again on each further workday once a full workday of eight
+// work hours has passed, until it is solved. The manager loses his share of the same points.
+export const problemsStart='2026-12-28';
+export const problemCost=50;
+export const problemManager=0.25;
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.
 export const okayScore=85;
@@ -484,8 +490,13 @@ export function qualityPeriod(q,from,to,workdays=0) {
     return {...list.at(-1),days:list.length,average:average(list.map(t=>t.score)),deadline:average(results),outcomes:results.length};
   })
     .sort((a,b)=>a.average-b.average);
+  // Problems the owner had to write about only ever take points away. Like his score for a day, they are spread over the workdays of the period.
+  // Without any other result of Quality the same points come off the whole grade, at the weight of Quality.
+  const problems=(q.problems||[]).filter(r=>inside(r.date,from,to)), hit=new Map();
+  for(const r of problems) hit.set(r.date,Math.min(100,(hit.get(r.date)||0)+r.cost));
+  const problemLoss=hit.size ? [...hit.values()].reduce((a,b)=>a+b,0)/Math.max(hit.size,workdays) : 0;
   const ratings=(q.ratings||[]).filter(r=>r.points && inside(r.date,from,to));
   const total=ratings.reduce((sum,r)=>sum+r.points,0);
-  return {score:core ? points : null,weight,parts,shares,responses,responseFailed:q.responseFailed,daily,deadline,lines,examples,good,bad,ticketDays:tickets.length,ticketList,
+  return {score:core ? Math.max(0,points-problemLoss) : null,problems,problemLoss:core ? Math.min(points,problemLoss) : 0,wholeLoss:core ? 0 : problemLoss*qualityWeights.quality/100,weight,parts,shares,responses,responseFailed:q.responseFailed,daily,deadline,lines,examples,good,bad,ticketDays:tickets.length,ticketList,
     ratings,adjustment:ratings.length ? gradeMove(total)/Math.max(ratings.length,workdays) : 0};
 }

@@ -17,6 +17,7 @@ import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from '
 import { AGREE_ANSWERS } from './agreements';
 import { bodyWithFiles } from './chat-files'; // v55.83-AKK
 import { keepFiles, withFiles } from './chat-files-server';
+import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf } from './chat-problem'; // v55.83-AKO
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
@@ -95,6 +96,13 @@ function markRow(kind, chatId, me, lineId, from) {
   if (from !== undefined) { data.from = from; }
   return { subject: 'CHAT:' + String(chatId).toLowerCase(), kind: kind, actor_id: me, person_id: me, token_hash: markOnce(kind, chatId, lineId, me), data: data };
 }
+// v55.83-AKO — the lines of the record about a problem, as chat-problem.js wants them; and those of these conversations (null = not known now).
+function problemLines(rows) { return (rows || []).filter(function (r) { return r && PROBLEM_KINDS.indexOf(r.kind) !== -1; }).map(function (r) { return { id: r.id, subject: r.subject, kind: r.kind, person_id: r.person_id, at: r.at, person: r.data && r.data.person }; }); }
+async function problemsOf(db, chatIds) {
+  if (!chatIds.length) { return []; }
+  var r = await ask(db.from(ALERT_RECORD).select('id, subject, kind, person_id, data, at').in('subject', chatIds.map(function (id) { return 'CHAT:' + String(id).toLowerCase(); })).in('kind', PROBLEM_KINDS).order('id', { ascending: false }).limit(MARKS_MAX));
+  return r.error ? null : problemLines(r.data);
+}
 // The marks of these conversations. person = only this one's. Answers null when they could not be read (then nothing is said about them).
 async function marksOf(db, chatIds, kinds, person) {
   if (!chatIds.length) { return []; }
@@ -154,9 +162,12 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   if (r.error) { return null; }
   var by = {};
   chats.forEach(function (c) { by[String(c.id)] = c; });
+  // v55.83-AKO: is it about a problem that is not solved, and am I the one who is responsible? Read only when there is a box; not known now = not said
+  var probs = (await problemsOf(db, (r.data || []).map(function (l) { return String(l.chat_id); }).filter(function (k, i, all) { return all.indexOf(k) === i; }))) || [];
+  var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? '' : x.person === String(me).toLowerCase() ? 'mine' : 'open'; };
   return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
-    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), subject: String(by[String(l.chat_id)].subject || '') };
+    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || '') };
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -285,10 +296,11 @@ export async function myChats(db, me, fates, nowMs, asked) {
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats) : null]);
+  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats) : null, fates === true ? problemsOf(db, ids) : null]);
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
+  if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; }); } // v55.83-AKO
   return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0 };
 }
 
@@ -302,7 +314,7 @@ export async function openChat(db, me, chatId, before) {
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
-  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED])]);
+  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id])]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
   chat = await healNewest(db, chat, got[1].data || []);
@@ -314,7 +326,7 @@ export async function openChat(db, me, chatId, before) {
     var msg = !a.error && (a.data || [])[0];
     if (msg) { about = { title: String(msg.title || '').substring(0, 300), body: String(msg.body || '').substring(0, 4000), posted_by: msg.posted_by || null, created_at: msg.created_at || null }; }
   }
-  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [] };
+  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [], problem: got[3] ? problemNow(got[3]) : undefined };
 }
 
 // The look while a conversation is open on the screen: the lines newer than the ones the screen has (after = its newest line; with
@@ -331,7 +343,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var tail = from > 0
     ? ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).gt('id', from).order('id', { ascending: true }).limit(CHAT_PAGE))
     : ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).order('id', { ascending: false }).limit(CHAT_TAIL));
-  var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null]);
+  var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null, here === true ? problemsOf(db, [chat.id]) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
   var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
@@ -354,6 +366,9 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   }
   var out = { ok: true, chat: chat, members: members, lines: lines, more: more };
   if (got[2]) { out.marks = got[2]; }
+  // solved and not solved write a line, so with a new line the strip on top changes at once, not only at the next "on my screen"
+  var pr = got[3] || (from > 0 && lines.length ? await problemsOf(db, [chat.id]) : null);
+  if (pr) { out.problem = problemNow(pr); }
   return out;
 }
 
@@ -628,18 +643,67 @@ export async function leaveChat(db, me, chatId, read, env, nowMs) {
 
 // Close a conversation I am in. It is only marked closed (with a "closed" line that says who and when): every line stays, and
 // writing in it opens it again. Answers { ok, why, already }.
-export async function closeChat(db, me, chatId, nowMs) {
+export async function closeChat(db, me, chatId, nowMs, boss) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   if (chat.closed_at) { return { ok: true, already: true }; }
+  // v55.83-AKO: a problem ends with "It is solved", not with closing the conversation. The super admin closing it means it is solved.
+  var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
+  var prob = problemNow(evs);
+  if (prob && !prob.solved) {
+    if (!boss) { return { ok: false, why: 'problem_open' }; }
+    var sv = await ask(db.from(ALERT_RECORD).insert(problemRow(PROBLEM_SOLVED, chat.id, me, null, newestOf(evs))));
+    if (sv.error && !twice(sv.error)) { return { ok: false, why: 'write' }; }
+  }
   var nowIso = new Date(Number(nowMs) || Date.now()).toISOString();
   var u = await ask(db.from(CHAT_TABLE).update({ closed_at: nowIso, closed_by: me }).eq('id', chat.id).is('closed_at', null).select('id'));
   if (u.error) { return { ok: false, why: 'write' }; }
   if (!(u.data || []).length) { return { ok: true, already: true }; }
   await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'closed', body: '' }));
   return { ok: true, already: false };
+}
+
+// ---- v55.83-AKO — a conversation about a problem (chat-problem.js) ----
+// one step per state: the same press twice, or two people pressing the same thing at once, is written down once
+function problemOnce(kind, chatId, person, last) { return createHash('sha256').update('chat-problem|' + kind + '|' + String(chatId).toLowerCase() + '|' + String(person || '').toLowerCase() + '|' + last).digest('hex'); }
+function problemRow(kind, chatId, me, person, last) {
+  return { subject: 'CHAT:' + String(chatId).toLowerCase(), kind: kind, actor_id: me, person_id: me, token_hash: problemOnce(kind, chatId, person, last), data: person ? { person: String(person).toLowerCase() } : {} };
+}
+// what = 'on' (person is responsible for it), 'off' (it is no problem after all), 'not_solved': only the super admin (boss). 'solved': anybody
+// in the conversation. Solved and not solved also write a line, so the others hear about it. Answers { ok, why, already, problem, line }.
+export async function markProblem(db, me, boss, chatId, what, person, env, nowMs, f) {
+  var kind = { on: PROBLEM_ON, off: PROBLEM_OFF, solved: PROBLEM_SOLVED, not_solved: PROBLEM_NOT_SOLVED }[what];
+  if (!kind) { return { ok: false, why: 'bad' }; }
+  if (what !== 'solved' && !boss) { return { ok: false, why: 'problem_boss' }; }
+  var found = await myChat(db, me, chatId);
+  if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
+  var chat = found.chat;
+  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  var who = what === 'on' ? String(person || '').toLowerCase() : null;
+  if (what === 'on') {
+    if (!isMember(chat, who) || who === String(me).toLowerCase()) { return { ok: false, why: 'problem_who' }; }
+    var team = await teamOf(db, [who]);
+    if (!team.known) { return { ok: false, why: 'read' }; }
+    if (team.active[who] !== true) { return { ok: false, why: 'problem_who' }; }
+  }
+  var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
+  var now = problemNow(evs); var last = newestOf(evs);
+  if (what !== 'on' && what !== 'off' && !now) { return { ok: false, why: 'problem_none' }; }
+  var already = what === 'on' ? !!now && !now.solved && now.person === who : what === 'off' ? !now : what === 'solved' ? !!now.solved : !now.solved;
+  if (!already) {
+    var w = await ask(db.from(ALERT_RECORD).insert(problemRow(kind, chat.id, me, who, last)));
+    if (w.error && !twice(w.error)) { return { ok: false, why: 'write' }; }
+    evs = await problemsOf(db, [chat.id]);
+    if (evs) { now = problemNow(evs); }
+  }
+  var line = null;
+  if ((what === 'solved' || what === 'not_solved') && !already) {
+    var said = await sayInChat(db, me, chat.id, what === 'solved' ? SOLVED_WORDS : NOT_SOLVED_WORDS, env, nowMs, Object.assign({}, f, { key: problemOnce('line|' + kind, chat.id, null, last).substring(0, 40) }));
+    line = said.ok ? said.line : null;
+  }
+  return { ok: true, already: already, problem: now, line: line };
 }
 
 // v55.83-AKF — give a conversation I am in a subject, or change it. Anyone in it may. The conversation keeps a small line that says who

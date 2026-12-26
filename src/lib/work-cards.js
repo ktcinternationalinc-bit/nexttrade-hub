@@ -68,6 +68,9 @@ function dayLines(p,key,cost) {
     .map(d=>({text:dayWords(d.date)+': '+({missed:'no login on a workday',quiet:'signed in, but no recorded work'}[d.metrics[key].nothing] ?? rounded(d.metrics[key].points)+' out of 100'),cost:cost*(100-d.metrics[key].points)/lost}));
 }
 
+const problemArea='Problems the owner had to write about';
+const problemLines=(q,cost)=>({area:problemArea,note:'On the day of the message, and every workday it was still not solved',cost,
+  examples:q.problems.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label,cost:cost*r.cost/q.problems.reduce((sum,x)=>sum+x.cost,0)}))});
 function qualityLines(q,cost,missedDays) {
   const out=[], part=key=>cost*((q.shares||qualityParts)[key]/q.weight)*(100-q.parts[key])/(100-q.score);
   for(const key of ['alerts','messages']) if(q.parts[key]!=null) {
@@ -103,6 +106,7 @@ function qualityLines(q,cost,missedDays) {
     out.push({area:'Mistakes',note:plural(q.good,'good piece')+' of work and '+plural(q.bad.length,'mistake'),cost:part('mistakes'),
       examples:q.bad.map(b=>({line:b.key ? 'mistake|'+b.key : undefined,text:dayWords(b.date)+': '+b.label+', '+reasons[b.kind],cost:part('mistakes')*(mistakeCost[b.kind]??5)/sum}))});
   }
+  if(q.problemLoss) out.push(problemLines(q,cost*q.problemLoss/(100-q.score)));
   if(q.missed) {
     const each=cost*((q.base??100)-q.score)/(100-q.score);
     out.push({area:'Workdays without a login',note:q.missed+' of '+plural(q.scheduled,'workday')+'. Each one takes a full day off Quality',cost:each,
@@ -150,6 +154,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     // Work that was on time still leaves a little: said here, so the list adds up to the grade.
     add('Quality, smaller amounts','A ticket updated every second day counts 85, and every task starts with one result of 85. More work done on time makes this smaller.',lost('quality')-lines.reduce((sum,l)=>sum+l.cost,0),[]);
   }
+  if(q?.wholeLoss>=.05) lowered.push(problemLines(q,q.wholeLoss));
   lowered.sort((a,b)=>b.cost-a.cost);
 
   const helped=[];
@@ -169,6 +174,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
     else if(l.area==='Alert updates') next.push('Act on assigned alerts promptly. Opening an alert alone leaves the work waiting.');
     else if(l.area==='Messages') next.push('Answer messages within a work hour, in groups too: write back or press Acknowledge.');
+    else if(l.area===problemArea) next.push('Solve a problem the owner writes about the same day, then press "It is solved" in that conversation.');
     else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
     else if(l.area==='Workdays without a login') next.push('Sign in on every workday. If you are away, ask for the day to be marked as vacation in the weekly calendar.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');

@@ -1,5 +1,6 @@
 // Grade only dated evidence. The client receives minutes and generic labels, never message content or counterparties.
-import { qualityStart, answersStart, dayStart, etDay } from './work-quality';
+import { qualityStart, answersStart, problemsStart, problemCost, problemManager, dayStart, etDay } from './work-quality';
+import { problemsIn } from './chat-problem';
 import { shift } from './supervisor-time';
 import { teamMessageRecipients } from './phone-alerts';
 
@@ -94,6 +95,39 @@ export function answersOwed(lines,people,acks,emit) {
     }
   }
   for(const p of people) finish(p,Infinity,null,null);
+}
+
+// One problem the owner had to write about, day by day: the day it was sent (or the next workday), and each workday on which it was still not
+// solved after a full workday of eight work hours, 9 AM to 5 PM Eastern. A day in which nobody could work on it costs nothing.
+export function problemDays(person,start,solved,now,works) {
+  if(!(start>=dayStart(problemsStart) && start<=now)) return [];
+  const end=Math.min(solved??now,now), rows=[];
+  let elapsed=0;
+  for(let date=etDay(start), guard=0;guard<400;date=shift(date,1), guard++) {
+    if(date>etDay(now) || (rows.length && date>etDay(end))) break;
+    if(!works(person,date)) continue;
+    const midnight=dayStart(date);
+    elapsed+=Math.max(0,Math.min(end,midnight+17*3600000)-Math.max(start,midnight+9*3600000))/60000;
+    if(!rows.length || elapsed>480) rows.push({date,cost:problemCost,first:!rows.length});
+  }
+  return rows;
+}
+// events = the lines of the Hub's record about conversations. Answers a Map: person -> the days they lose points. Nothing of a message is read.
+export function problemFacts({events,users=[]},{now,works,counts}) {
+  const out=new Map(), add=(person,row)=>{ if(!out.has(person)) out.set(person,[]); out.get(person).push(row); };
+  const managers=users.filter(u=>u.role==='admin').map(u=>u.id);
+  for(const list of grouped(events.filter(e=>/^chat_(problem|solved|not_solved)/.test(e.kind)),e=>e.subject).values()) {
+    for(const p of problemsIn(list)) {
+      const line='problem|'+p.id, start=Date.parse(p.from), solved=p.solved ? Date.parse(p.solved.at) : null;
+      if(!counts(line)) continue;
+      for(const d of problemDays(p.person,start,solved,now,works)) {
+        const what=d.first ? 'The owner had to write about a problem' : 'That problem was still not solved';
+        add(p.person,{line,date:d.date,cost:d.cost,label:what,solved:solved!=null});
+        for(const m of managers) if(m!==p.person && m!==p.by && works(m,d.date)) add(m,{line,date:d.date,cost:d.cost*problemManager,label:what+' (as the manager)',solved:solved!=null});
+      }
+    }
+  }
+  return out;
 }
 
 export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],users=[]},{now,works,counts}) {

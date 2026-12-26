@@ -54,6 +54,7 @@ export function combine(scores,shares=weights) {
 // of the grade and stops at 0 and 100, so most of a strong score would be lost there. The grade itself stays between 0 and 100.
 export function scoredGrade(scores,quality) {
   const plain=combine(scores,quality ? qualityWeights : weights);
+  if(quality?.wholeLoss && plain.overall!=null) plain.overall=rounded(Math.max(0,plain.overall-quality.wholeLoss));
   if(!quality?.adjustment || plain.overall==null) return plain;
   return {...plain,beforeRating:plain.overall,overall:rounded(Math.min(100,Math.max(0,plain.overall+quality.adjustment)))};
 }

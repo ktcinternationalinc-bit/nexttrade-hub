@@ -6,7 +6,8 @@ import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
-import { responseFacts, asksSomething, onlyThanks } from './work-responses';
+import { PROBLEM_KINDS } from './chat-problem';
+import { responseFacts, problemFacts, asksSomething, onlyThanks } from './work-responses';
 
 const ordersSince='2026-12-01';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -140,7 +141,7 @@ async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
   const [events,every,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
-      .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from').in('kind',['chat_opened','chat_acked']).gte('at',since).order('id')),
+      .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from,person:data->>person').in('kind',['chat_opened','chat_acked',...PROBLEM_KINDS]).gte('at',since).order('id')),
     readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id,body').gte('at',since).order('id')),
     readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
     readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),
@@ -555,6 +556,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   if(records) {
     const responses=responseFacts(records,{now,works,counts});
     for(const [person,list] of responses) if(out[person]) out[person].responses=list;
+    for(const [person,list] of problemFacts(records,{now,works,counts})) if(out[person]) out[person].problems=list;
   } else for(const person of Object.values(out)) person.responseFailed=true;
 
   const perDay=new Map();
