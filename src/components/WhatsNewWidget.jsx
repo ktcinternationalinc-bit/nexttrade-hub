@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKY', date: '2026-12-26', label: 'Bank statements: add several missing transactions at once', items: [
+    'In Tax pack → Bank statements, open a month. When the PDF has transactions that the Hub does not have, the box “Suggested fix · Add missing entries to the Hub” lists them. Take the tick off what you do not want, press “Add … selected entries to Hub” and confirm.',
+    'The same amount twice or three times on one day is now counted right: the box says how many are on the statement, how many are in the Hub and how many are added.',
+    'Before saving, the Hub reads the saved PDF again and looks for the same transaction up to 10 days before and after. If something does not fit, nothing is added. The month stays open for your review.',
+    'في Tax pack ← Bank statements: لو فيه حركات في كشف البنك مش موجودة في الـ Hub، تقدر تضيفها كلها مرة واحدة بعد ما تراجعها.',
+    { superAdminOnly: true, text: 'Built by Codex on 25 Dec 2026 (414aeabb), checked and put live by Claude. It adds only bank transactions somebody confirmed. It never changes Wave and never closes a month.' },
+  ] },
   { version: 'v55.83-AKX', date: '2026-12-26', label: 'Agreements: only a super admin deletes, and any agreement', items: [
     'Only a super admin can delete an agreement, whoever wrote it. The button “Delete agreement” asks for the reason. After that the agreement is gone for everybody, and the conversation keeps a small note with the name and the reason.',
     'An agreement you wrote yourself: until somebody agrees you can press “Edit”, or “Move it to another chat” when it is in the wrong conversation. After that its words are locked. They can be changed once somebody asks for a change.',
