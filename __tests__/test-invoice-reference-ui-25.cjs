@@ -6,7 +6,7 @@ const vm=require('node:vm');
 const {transform}=require('sucrase');
 require('sucrase/register');
 const {US_WAVE_BUSINESS_ID:us}=require('../src/lib/business-of');
-const {applyCanadian,applyReference,changeInvoiceField,referenceHint,referenceRelease,referenceProblem,watchReference}=require('../src/lib/invoice-reference-ui-25');
+const {applyCanadian,applyReference,changeInvoiceField,referenceNote,referenceRelease,referenceProblem,watchReference}=require('../src/lib/invoice-reference-ui-25');
 const release='1001-1698', other='1001-1699';
 const match={release_number:release,warehouse_reference:'1884',invoice_number:'AMERICA 1884'};
 const invoice={id:'00000000-0000-4000-8000-000000000001',wave_business_id:us,release_number:other};
@@ -201,20 +201,96 @@ test('a ticked Canadian order without an America number carries the order number
   assert.match(referenceProblem(release,result,''),/Use the order number 1001-1698/);
   assert.equal(referenceProblem(release,result,release),'');
   assert.equal(referenceProblem(release,result,'1711'),'');
-  assert.match(referenceProblem(release,{reference:null,canada:{...canada,used:release}},release),/already exists for this order/);
-  assert.match(referenceHint(release,result),/The invoice number is the order number, 1001-1698/);
-  assert.match(referenceHint(release,{reference:null,canada:{...canada,used:'AMERICA 1874'}}),/already has invoice AMERICA 1874/);
+  assert.match(referenceProblem(release,{reference:null,canada:{...canada,used:release}},release),/already has invoice 1001-1698/);
+  assert.match(referenceNote(release,result,release).en,/The invoice number is the order number, 1001-1698/);
+  assert.match(referenceNote(release,{reference:null,canada:{...canada,used:'AMERICA 1874'}},'').en,/already has invoice AMERICA 1874/);
 });
 
-test('an order that is not ticked keeps the America rule and says where the tick is',()=>{
-  const result={reference:null,no_number:true};
-  assert.match(referenceProblem(release,result,'AMERICA 1893'),/did not give this order an America number/);
-  assert.equal(referenceProblem(release,result,'AMERICA 1880'),'');
-  assert.equal(referenceProblem(release,result,'1711'),'');
-  assert.match(referenceHint(release,result),/turn on Canada domestic/);
-  assert.equal(referenceHint('1002-1200',result),'');
-  assert.equal(referenceHint(release,{reference:match}),'');
-  assert.equal(referenceHint(release,null),'');
+const LATE=['shipped','post_loading_documentation','end_stage','closed'];
+const none=(stage,used)=>({reference:null,no_number:true,stage,...(LATE.includes(stage)?{order_number:{release_number:release,invoice_number:release,used:used||null}}:{})});
+
+test('an order that is not ticked keeps the America rule and is never sent to the Canada domestic switch',()=>{
+  for(const result of [{reference:null,no_number:true},...['pending','preload','shipping_in_process',...LATE].map(s=>none(s))]) {
+    assert.match(referenceProblem(release,result,'AMERICA 1893'),/AMERICA 1893 cannot be used here: the Warehouse did not give it to this order/);
+    assert.equal(referenceProblem(release,result,'AMERICA 1880'),'');
+    assert.equal(referenceProblem(release,result,'1711'),'');
+    assert.equal(referenceProblem(release,result,release),'');
+    for(const typed of ['','1711','AMERICA 1893',release]) assert.doesNotMatch(referenceNote(release,result,typed).en,/Canada domestic/);
+  }
+  assert.equal(referenceNote('1002-1200',{reference:null,no_number:true},''),null);
+  assert.equal(referenceNote(release,{reference:match},''),null);
+  assert.equal(referenceNote(release,{...none('shipped'),reference:match},''),null,'an America number always wins');
+  assert.equal(referenceNote(release,null,''),null);
+  assert.equal(referenceNote('',none('shipped'),''),null);
+});
+
+// v55.83-AKV: staff were sent to a locked box in the Warehouse for a number that never comes
+test('a shipped Canadian order offers its own number, and only the person fills it in',()=>{
+  for(const stage of LATE) {
+    const note=referenceNote(release,none(stage),'');
+    assert.equal(note.tone,'wait');
+    assert.match(note.en,/already shipped, so it will not get an America number\. Use the order number instead/);
+    assert.equal(note.use,release);
+    assert.equal(note.again,false);
+    assert.equal(referenceProblem(release,none(stage),''),'');
+    const typed=referenceNote(release,none(stage),'AMERICA 1893');
+    assert.equal(typed.tone,'stop');
+    assert.match(typed.en,/AMERICA 1893 cannot be used here.*already shipped.*Use the order number instead/);
+    assert.equal(typed.use,release);
+    const done=referenceNote(release,none(stage),release);
+    assert.equal(done.tone,'good');
+    assert.equal(done.use,'');
+    assert.match(done.en,/The invoice number is the order number, 1001-1698/);
+  }
+});
+
+test('an order that is not shipped yet waits for its America number and never offers the order number',()=>{
+  const pending=referenceNote(release,none('pending'),'');
+  assert.match(pending.en,/no America number yet.*by itself at Pre-Load Ready.*locked on purpose/);
+  for(const stage of ['preload','shipping_in_process']) {
+    assert.match(referenceNote(release,none(stage),'').en,/no America number yet.*by itself when Shipping In Process is saved.*locked on purpose/);
+  }
+  for(const stage of ['pending','preload','shipping_in_process']) for(const typed of ['','AMERICA 1893','1711']) {
+    const note=referenceNote(release,none(stage),typed);
+    assert.equal(note.use,'');
+    assert.equal(note.again,true);
+    assert.equal(note.tone,typed==='AMERICA 1893'?'stop':'wait');
+  }
+  assert.match(referenceNote('1002-1200',{reference:null,no_number:true,stage:'pending'},'').en,/by itself at Pre-Load Ready/);
+  const houston={reference:null,no_number:true,stage:'shipped'};
+  assert.equal(referenceNote('1002-1200',houston,''),null);
+  assert.match(referenceNote('1002-1200',houston,'AMERICA 1893').en,/cannot be used here.*Ask your manager which invoice number to use/);
+  assert.equal(referenceNote('1002-1200',houston,'AMERICA 1893').use,'');
+});
+
+test('a second invoice for the same order is refused with the number of the first one, and gets no button',()=>{
+  for(const result of [none('shipped','AMERICA 1874'),{reference:null,canada:{...canada,used:'AMERICA 1874'}}]) {
+    for(const typed of ['',release,'AMERICA 1874','AMERICA 1893']) {
+      const note=referenceNote(release,result,typed);
+      assert.equal(note.tone,'stop',typed);
+      assert.equal(note.use,'');
+      assert.match(referenceProblem(release,result,typed),/This order already has invoice AMERICA 1874\. Open that invoice instead of making a second one/);
+    }
+    // a number typed on purpose (a split load) stays possible, as before, with the first invoice named
+    assert.equal(referenceProblem(release,result,'1711'),'');
+    assert.match(referenceNote(release,result,'1711').en,/already has invoice AMERICA 1874/);
+  }
+  assert.match(referenceProblem(release,none('shipped','without a number'),''),/already has an invoice without a number/);
+});
+
+test('every message is in English and Egyptian Arabic, and a number stays the right way round inside the Arabic',()=>{
+  const all=[];
+  for(const result of [none('pending'),none('preload'),none('shipped'),none('shipped','AMERICA 1874'),none('closed','without a number'),
+    {reference:null,no_number:true},{reference:null,canada},{reference:null,canada:{...canada,used:'AMERICA 1874'}}]) {
+    for(const typed of ['','AMERICA 1893','1711',release]) all.push(referenceNote(release,result,typed));
+  }
+  all.push(referenceNote('1002-1200',{reference:null,no_number:true,stage:'shipped'},'AMERICA 1893'));
+  for(const note of all) {
+    assert.match(note.ar,/[\u0600-\u06ff]{3}/);
+    // a bare 1001-1698 is drawn as 1698-1001 in an Arabic line, so each number sits between two invisible marks
+    assert.doesNotMatch(note.ar.replace(/\u2066[^\u2069]*\u2069/g,''),/\d/);
+    for(const n of note.en.match(/AMERICA \d+|1001-\d+/g)||[]) assert.ok(note.ar.includes('\u2066'+n+'\u2069'),note.ar);
+  }
 });
 
 test('the answer of the server is only taken for the same order',async t=>{
@@ -225,6 +301,11 @@ test('the answer of the server is only taken for the same order',async t=>{
   };
   assert.deepEqual(await attempt({canada}),{reference:null,canada});
   assert.deepEqual(await attempt({no_number:true}),{reference:null,no_number:true});
+  assert.deepEqual(await attempt({no_number:true,stage:'pending'}),{reference:null,no_number:true,stage:'pending'});
+  assert.deepEqual(await attempt(none('shipped')),none('shipped'));
+  assert.ok((await attempt({...none('shipped'),order_number:{...canada,release_number:other}})).error);
+  assert.ok((await attempt({...none('shipped'),order_number:{...canada,invoice_number:'AMERICA 1893'}})).error);
+  assert.deepEqual(await attempt({...none('shipped'),reference:match}),{reference:match});
   assert.ok((await attempt({canada:{...canada,release_number:other}})).error);
   assert.ok((await attempt({canada:{...canada,invoice_number:'AMERICA 1893'}})).error);
   assert.deepEqual(await attempt({reference:match,canada}),{reference:match});
@@ -243,14 +324,59 @@ test('the real form fills the order number for a Canadian order, refuses a typed
   assert.ok(!render().button('Save').disabled);
   type('Invoice #','AMERICA 1893');
   assert.ok(render().button('Save').disabled);
-  render().button('Use '+release).onClick();
+  render().button('Use '+release+' as the invoice number').onClick();
   assert.equal(render().input('Invoice #').value,release);
   assert.ok(!render().button('Save').disabled);
   type('Invoice #',''); type('Release #',other); 
-  answer={ok:true,reference:null,no_number:true}; await wait();
+  answer={ok:true,reference:null,no_number:true,stage:'pending'}; await wait();
   assert.equal(render().input('Invoice #').value,'');
-  assert.ok(render().content.includes('turn on Canada domestic'));
+  assert.ok(render().content.includes('by itself at Pre-Load Ready'));
   answer={ok:true,reference:null,canada:{...canada,release_number:other,invoice_number:other}};
   render().button('Check again').onClick(); await wait();
   assert.equal(render().input('Invoice #').value,other);
+});
+
+test('the real form: a shipped Canadian order is invoiced with one press, without a trip to the Warehouse',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let answer={ok:true,...none('shipped')};
+  const render=form(async()=>Response.json(answer));
+  render().button('+ New invoice').onClick();
+  const type=(field,value)=>render().input(field).onChange({target:{value}});
+  const wait=async()=>{render();t.mock.timers.tick(350);await settle();};
+  const use='Use '+release+' as the invoice number';
+  type('Release #',release); await wait();
+  assert.ok(!render().content.includes('Canada domestic'));
+  assert.ok(render().content.includes('already shipped, so it will not get an America number'));
+  assert.ok(render().content.includes('الأوردر ده اتشحن خلاص'),'the Arabic is on the form too');
+  assert.equal(render().input('Invoice #').value||'','','never filled in by itself');
+  assert.ok(!render().button('Check again'));
+  render().button(use).onClick();
+  assert.equal(render().input('Invoice #').value,release);
+  assert.equal(render().input('Release #').value,release);
+  assert.ok(!render().button('Save').disabled);
+  assert.ok(!render().button(use),'the button goes away once it is done');
+  // a typed AMERICA number: refused, with the way out beside it
+  type('Invoice #','AMERICA 1893');
+  assert.ok(render().button('Save').disabled);
+  assert.ok(render().content.includes('AMERICA 1893 cannot be used here'));
+  render().button(use).onClick();
+  assert.ok(!render().button('Save').disabled);
+  // the order number typed by hand saves too
+  type('Invoice #',''); type('Invoice #',release);
+  assert.ok(!render().button('Save').disabled);
+  // the order already has an invoice: no button, and the order number is refused as well
+  type('Invoice #',''); type('Release #','');
+  answer={ok:true,...none('shipped','AMERICA 1874')};
+  type('Release #',release); await wait();
+  assert.ok(!render().button(use));
+  assert.ok(render().button('Save').disabled);
+  type('Invoice #',release);
+  assert.ok(render().button('Save').disabled);
+  assert.ok(render().content.includes('already has invoice AMERICA 1874'));
+  // an America number always wins over everything above
+  type('Invoice #',''); type('Release #','');
+  answer={ok:true,...none('shipped'),reference:match};
+  type('Release #',release); await wait();
+  assert.equal(render().input('Invoice #').value,match.invoice_number);
+  assert.ok(!render().button(use));
 });

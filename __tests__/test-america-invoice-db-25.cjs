@@ -106,6 +106,8 @@ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
     for(const rel of ['1001-1702','1001-1703','1001-1704','1001-1705','1001-1706']) {
       assert.ok((await lookup(rel)).conflict,rel);
     }
+    await refresh(116,'1001-9001',null);
+    await refresh(117,'1001-9002',null,'pending');
     const warehouse=await query('select * from public.warehouse_reference_index_24 order by order_id');
 
     // A normal, authenticated direct save must still respect the protected Warehouse index.
@@ -128,6 +130,13 @@ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
     assert.equal((await add(25,'1001-2222','ordinary')).invoice_number,'ordinary');
     assert.equal((await add(26,'1001-2223','1884')).invoice_number,'1884');
     assert.equal((await add(27,'1001-2224',null)).invoice_number,null);
+    // v55.83-AKV — a shipped order without an America number is saved with its own number by the same direct save the form uses.
+    // An America number the Warehouse never gave stays refused, and an order that has one still needs it.
+    await assert.rejects(add(40,'1001-9001','AMERICA 1899'),/not confirmed/i);
+    assert.deepEqual(await add(40,'1001-9001','1001-9001'),{invoice_number:'1001-9001',release_number:'1001-9001',wave_invoice_id:null});
+    await query("update public.accounting_invoices set release_number='1001-9001',invoice_number='1001-9001',notes='changed' where id=$1",[id(40)]);
+    assert.equal((await invoice(40)).invoice_number,'1001-9001');
+    await assert.rejects(add(41,'1001-1708','1001-1708'),/requires invoice number AMERICA 1894/i);
     await query("update public.accounting_invoices set notes='reviewed',invoice_number=invoice_number where id=$1",[id(2)]);
     assert.equal((await invoice(2)).invoice_number,'America #01567');
     await assert.rejects(query("update public.accounting_invoices set invoice_number='AMERICA 1894' where id=$1",[id(10)]),

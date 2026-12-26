@@ -18,7 +18,7 @@ import { roundMoney, isPaymentVoid } from '../lib/payment-matching';
 import { canDeleteInvoices, INVOICE_DELETE_DENIED } from '../lib/invoice-delete-access'; // v55.83-UM
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-UM — signed-in token on lifecycle calls
 import { recoverPreload } from '../lib/preload-recovery';
-import { applyCanadian, applyReference, changeInvoiceField, referenceHint, referenceProblem, referenceRelease, watchReference } from '../lib/invoice-reference-ui-25';
+import { applyCanadian, applyReference, changeInvoiceField, referenceNote, referenceProblem, referenceRelease, watchReference } from '../lib/invoice-reference-ui-25';
 import { dbDelete } from '../lib/supabase';
 import { invoiceLifecycle, proformaLifecycle, archivePatch, voidPatch, restorePatch } from '../lib/record-lifecycle';
 import { SHIPPING_TERMS, SHIPPING_TERMS_WORDS, checkShippingTerms, minShippingCharge, MARKUP_NOTE_MIN, fillShippingLine, autoShippingLine } from '../lib/shipping-terms'; // v55.83-TG (+ XV)
@@ -52,6 +52,7 @@ function itemTotal(it, hubOnly) {
   }
   return roundMoney(q * p);
 }
+const NOTE_LINE = { stop: '#ef4444', wait: '#f59e0b', good: '#22c55e' }; // v55.83-AKV — the line beside the invoice number message
 function docTotal(items, hubOnly) { var t = 0; (items || []).forEach(function (it) { t += itemTotal(it, hubOnly); }); return roundMoney(t); }
 // Confirmation belongs to the invoice register. Hub approval, Wave and payment
 // each keep their own status and must not turn an invoice back into a Preload draft.
@@ -1100,8 +1101,9 @@ export default function AccountingInvoicesTab(props) {
   var americaKey = americaRelease ? JSON.stringify([userProfile && userProfile.id, americaId, americaRelease, americaRetry]) : '';
   var americaCurrent = americaResult && americaResult.key === americaKey ? americaResult : null;
   var americaMatch = americaCurrent && americaCurrent.reference;
-  var canadaMatch = americaCurrent && americaCurrent.canada; // v55.83-AKI: ticked Canadian order, no America number: the order number is the invoice number
-  var americaHint = referenceHint(americaRelease, americaCurrent);
+  // v55.83-AKI / AKV: no America number. canada = ticked Canadian order (fills in by itself) · order_number = shipped Canadian order (only the button)
+  var ownNumber = americaCurrent && (americaCurrent.canada || americaCurrent.order_number);
+  var americaNote = referenceNote(americaRelease, americaCurrent, hdr.invoice_number);
   const reservedDraft = editing === 'new' && preloadData?.drafts.find(row =>
     (row.release_number && String(row.release_number).trim() === String(hdr.release_number || '').trim()) ||
     (row.invoice_number && String(row.invoice_number).trim() === String(hdr.invoice_number || '').trim()));
@@ -1433,9 +1435,10 @@ export default function AccountingInvoicesTab(props) {
 
   return (
     <div className="p-4 text-slate-100">
-      <div className="flex items-center justify-between mb-2">
+      {/* v55.83-AKV — the buttons go to a second line on a phone: before, they made the page wider than the screen and hid + New invoice */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         {M && <div className="text-xs font-bold text-slate-300">{(bizFilter === 'EG' ? '🇪🇬 Egypt ' : '🇺🇸 US ') + (isInvoice() ? 'invoices' : 'proformas')}</div>}
-        {!M && <div className="flex gap-1">
+        {!M && <div className="flex flex-wrap gap-1">
           <button onClick={function () { setMode('invoices'); setDraftTab(false); setEditing(null); }} aria-pressed={isInvoice() && !showDrafts} className={'px-3 py-1.5 text-xs rounded font-bold ' + (isInvoice() && !showDrafts ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Invoices</button>
           {preloadScope && <button onClick={() => setDraftTab(true)} aria-pressed={showDrafts} className={'px-3 py-1.5 text-xs rounded font-bold border border-amber-500 ' + (showDrafts ? 'bg-amber-300 text-slate-950' : 'bg-slate-800 text-amber-200')}>Drafts{preloadData ? ' (' + preloadData.drafts.length + ')' : ''}</button>}
           <button onClick={function () { setMode('proformas'); setDraftTab(false); setEditing(null); }} className={'px-3 py-1.5 text-xs rounded font-bold ' + (!isInvoice() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Proformas</button>
@@ -1448,7 +1451,7 @@ export default function AccountingInvoicesTab(props) {
             onChange={function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; importInvoiceFile(f); }} /></label>}
       </div>
 
-      <div className="flex items-center gap-2 mb-2">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
         {isInvoice() && !M && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(function (bf) {
           var act = bizFilter === bf[0];
           return <button key={bf[0]} onClick={function () { setBizFilter(bf[0]); if (bf[0] === 'EG') setDraftTab(false); }}
@@ -1753,7 +1756,8 @@ export default function AccountingInvoicesTab(props) {
             {hdr.accounting_customer_id && !billTo && <div role="alert" className="text-rose-200">The selected billing customer is unavailable. Check the customer before confirming.</div>}
           </div>}
           {scopedEditor(editing) && getInvStatus(editing) === 'approved' && <p className="mb-2 text-xs text-slate-300">Saving sends this invoice back for approval.</p>}
-          <div className="grid gap-2 mb-2" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          {/* v55.83-AKV — three boxes in a row, two on a phone, so a release number is never cut off */}
+          <div className="grid gap-2 mb-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(max(130px, 30%), 1fr))' }}>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Accounting customer *</span>
               <MiniTypeahead items={preload ? draftCustomers : scopedEditor(editing) ? customers.filter(function (c) {
                 return c.id === editing.accounting_customer_id ||
@@ -1762,27 +1766,30 @@ export default function AccountingInvoicesTab(props) {
               }) : scopedCustomers} value={hdr.accounting_customer_id} disabled={locked(editing)} getLabel={preload ? draftCustomerLabel : function (c) { return c.company_name || c.contact_name || c.id; }} onPick={function (id) { uh('accounting_customer_id', id); }} placeholder="Search customer…" /></label>
             <div>
               <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice #' : 'Proforma #'}</span><input value={(isInvoice() ? hdr.invoice_number : hdr.proforma_number) || ''} disabled={hubOnly || locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_number' : 'proforma_number', e.target.value); }} className={inp} /></label>
-              {americaRelease && <div aria-live="polite" className="text-xs mt-1">
-                {americaMatch && <div style={{color:'#a7f3d0'}}>
-                  America Reference Number <b>{americaMatch.warehouse_reference}</b> · Invoice # <b>{americaMatch.invoice_number}</b>
-                  {americaBlock && <button type="button" disabled={busy} className="ml-1 px-2 py-1 rounded font-bold bg-emerald-700 text-white"
-                    onClick={function () { setHdr(function (h) { return applyReference(h, americaMatch, false); }); }}>Apply</button>}
-                </div>}
-                {americaHint && <div data-canada-number="1" style={{color:canadaMatch && !canadaMatch.used?'#a7f3d0':'#fde68a'}}>{americaHint}
-                  {canadaMatch && canadaMatch.used !== canadaMatch.invoice_number && hdr.invoice_number !== canadaMatch.invoice_number && <button type="button" disabled={busy} className="ml-1 px-2 py-1 rounded font-bold bg-emerald-700 text-white"
-                    onClick={function () { setHdr(function (h) { return applyCanadian(h, canadaMatch, false); }); }}>{'Use ' + canadaMatch.invoice_number}</button>}
-                  {!canadaMatch && <button type="button" className="ml-1 underline font-bold text-sky-200"
-                    onClick={function () { setAmericaRetry(function (n) { return n + 1; }); }}>Check again</button>}
-                </div>}
-                {americaBlock && <div style={{color:americaCurrent?'#fecaca':'#bae6fd'}}>{americaBlock}
-                  {americaCurrent?.error && <button type="button" className="ml-1 underline font-bold text-sky-200"
-                    onClick={function () { setAmericaRetry(function (n) { return n + 1; }); }}>Retry</button>}
-                </div>}
-              </div>}
             </div>
             {/* v55.83-NO — the SECOND reference. NextTrade orders only carry a
                 release number; joining the two systems needs it here too. */}
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Release # <span className="text-slate-500">(warehouse order, e.g. 1002-1193)</span></span><input value={hdr.release_number || ''} disabled={hubOnly || locked(editing)} onChange={function (e) { uh('release_number', e.target.value); }} placeholder="optional" className={inp} /></label>
+            {/* v55.83-AKV — the answer about the invoice number, across the whole form: beside one box it is a thin column on a phone */}
+            {americaRelease && <div aria-live="polite" className="text-xs" style={{ gridColumn: '1 / -1' }}>
+              {americaMatch && <div style={{color:'#a7f3d0'}}>
+                America Reference Number <b>{americaMatch.warehouse_reference}</b> · Invoice # <b>{americaMatch.invoice_number}</b>
+                {americaBlock && <button type="button" disabled={busy} className="ml-1 px-2 py-1 rounded font-bold bg-emerald-700 text-white"
+                  onClick={function () { setHdr(function (h) { return applyReference(h, americaMatch, false); }); }}>Apply</button>}
+              </div>}
+              {americaNote && <div data-canada-number={americaNote.tone} style={{ borderLeft: '4px solid ' + NOTE_LINE[americaNote.tone], background: '#000000', color: '#ffffff', padding: '8px 12px', fontSize: 13, lineHeight: 1.45 }}>
+                <div>{americaNote.en}</div>
+                <div dir="rtl" lang="ar" style={{ textAlign: 'left', lineHeight: 1.7 }}>{americaNote.ar}</div>
+                {americaNote.use && <button type="button" disabled={busy} className="mt-2 font-bold" style={{ background: '#16a34a', color: '#ffffff', fontSize: 14, padding: '10px 14px' }}
+                  onClick={function () { setHdr(function (h) { return applyCanadian(h, ownNumber, false); }); }}>{'Use ' + americaNote.use + ' as the invoice number'}</button>}
+                {americaNote.again && <button type="button" className="mt-2 font-bold" style={{ border: '1px solid #ffffff', color: '#ffffff', padding: '8px 14px' }}
+                  onClick={function () { setAmericaRetry(function (n) { return n + 1; }); }}>Check again</button>}
+              </div>}
+              {americaBlock && !(americaNote && americaNote.en === americaBlock) && <div style={{color:americaCurrent?'#fecaca':'#bae6fd'}}>{americaBlock}
+                {americaCurrent?.error && <button type="button" className="ml-1 underline font-bold text-sky-200"
+                  onClick={function () { setAmericaRetry(function (n) { return n + 1; }); }}>Retry</button>}
+              </div>}
+            </div>}
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice date' : 'Date'}</span><input type="date" value={(isInvoice() ? hdr.invoice_date : hdr.proforma_date) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_date' : 'proforma_date', e.target.value); }} className={inp} /></label>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Due date' : 'Valid until'}</span><input type="date" value={(isInvoice() ? hdr.due_date : hdr.valid_until) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'due_date' : 'valid_until', e.target.value); }} className={inp} /></label>
           </div>

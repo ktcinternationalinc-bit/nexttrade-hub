@@ -1,7 +1,7 @@
 import { warehouseFeedConfig,feedIdentityProblem } from './warehouse-feed-config';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { excludedPreloadOrder, verifiedOrders } from './preload-warehouse-27';
-import { canadaDomestic } from './order-lifecycle';
+import { canadaDomestic, stageRank } from './order-lifecycle';
 
 export function referenceNumber(value,release) {
   const s=String(value??'').trim();
@@ -52,14 +52,26 @@ function resultFromData(data) {
 
 // v55.83-AKI (Max 26 Dec 2026): "put the order number as the invoice number for Canadian orders ... if they don't have an American number.
 // If they have an American number, then leave it. If it's only ticked as a Canadian order." The tick is the Warehouse's own "Canada domestic"
-// switch on the order. used = an invoice this order already has, so nobody makes a second one without seeing the first.
-async function canadianNumber(db,release,invoiceId) {
-  const found=await db.from('accounting_invoices').select('id,invoice_number').eq('wave_business_id',US_WAVE_BUSINESS_ID)
-    .eq('record_status','active').or('release_number.eq.'+release+',invoice_number.eq.'+release).limit(10);
+// switch on the order. used = an invoice this order already has, so nobody makes a second one without seeing the first. It is found by its
+// release, in a list of releases, or in the P.O. of an invoice that came from Wave.
+async function orderNumber(db,release,invoiceId) {
+  const found=await db.from('accounting_invoices').select('id,invoice_number,release_number,po_so_number').eq('wave_business_id',US_WAVE_BUSINESS_ID)
+    .eq('record_status','active').or('release_number.ilike.%'+release+'%,po_so_number.ilike.%'+release+'%,invoice_number.eq.'+release).limit(200);
   if(found.error) throw Error('Could not check the invoices of this order');
-  const others=(found.data||[]).filter(i=>i.id!==invoiceId).map(i=>String(i.invoice_number||'').trim() || 'without a number');
-  return {ok:true,reference:null,canada:{release_number:release,invoice_number:release,
-    used:others.find(n=>n===release) || others[0] || null}};
+  const number=i=>String(i.invoice_number||'').trim(), whole=RegExp('(^|\\D)'+release+'(\\D|$)'); // 1001-900 is not 1001-9001
+  const others=(found.data||[]).filter(i=>i.id!==invoiceId && (number(i)===release || whole.test(i.release_number||'') || whole.test(i.po_so_number||'')))
+    .map(i=>number(i) || 'without a number');
+  return {release_number:release,invoice_number:release,used:others.find(n=>n===release) || others[0] || null};
+}
+
+// v55.83-AKV (staff, 26 Dec 2026): the Warehouse gives the number by itself at Pre-Load Ready, or when Shipping In Process is saved. An order
+// shipped in one step from New Scan Out passes neither, so its number never comes: a Canadian one (1001-) is offered its own order number.
+async function withoutNumber(db,order,release,invoiceId) {
+  if(canadaDomestic(order)) return {ok:true,reference:null,canada:await orderNumber(db,release,invoiceId)};
+  const stage=String(order.status||'').trim() || 'pending';
+  const answer={ok:true,reference:null,no_number:true,stage};
+  if(/^1001-/.test(release) && stageRank(stage)>=stageRank('shipped')) answer.order_number=await orderNumber(db,release,invoiceId);
+  return answer;
 }
 
 export async function lookupAmericaReference(db,release,invoiceId,env=process.env,fetchImpl=fetch) {
@@ -93,7 +105,7 @@ export async function lookupAmericaReference(db,release,invoiceId,env=process.en
   if(Number(ref)>=1884 && excludedPreloadOrder(order)) return {ok:true,reference:null};
   if(!referenceNumber(ref,release)) {
     if(!stored.empty) return conflict;
-    return canadaDomestic(order) ? canadianNumber(db,release,invoiceId) : {ok:true,reference:null,no_number:true};
+    return withoutNumber(db,order,release,invoiceId);
   }
   const updated=await db.rpc('refresh_america_ref_25',{p_id:order.id,p_release:release,p_stage:order.status,p_ref:ref,p_seen:observed});
   if(updated.error) throw Error('Update failed');

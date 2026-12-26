@@ -6,6 +6,76 @@ const release='1001-1000';
 const env={VERCEL_ENV:'production',NEXTRADE_FEED_URL:'https://nextradeindustries.com/api/hub-feed/shipping',
   NEXTRADE_FEED_TOKEN:'test',NEXTRADE_FEED_ALLOW_LIVE:'yes'};
 function example(id,ref) {return {order:{id,release_number:release,status:'preload'},reference_row:{america_reference:ref}}}
+// v55.83-AKV — a shipped 1001- order without an America number: the answer says so and carries the order number, with any invoice the order already has.
+// The real door (invoice-write), a pretend database and a pretend Warehouse. Invented orders and people.
+async function shippedWithoutNumber() {
+  const {FakeDb}=require('./fake-supabase');
+  const stub=(name,exports)=>{const id=require.resolve(name);require.cache[id]={id,filename:id,loaded:true,exports};};
+  const db=new FakeDb();
+  let who={userId:'dana'},order,ref,failInvoices=false;
+  const reads=[];
+  db.t={users:[{id:'dana',role:'team'},{id:'sam',role:'team'}],accounting_invoices:[],preload_invoice_drafts_27:[],
+    module_permissions:['invoice.view','invoice.create'].map(module_name=>({user_id:'dana',module_name,has_access:true}))
+      .concat({user_id:'sam',module_name:'invoice.view',has_access:true})};
+  const from=db.from;
+  db.from=name=>{const q=from(name);if(name==='accounting_invoices'){reads.push(name);if(failInvoices)q.exec=()=>({error:{message:'down'},data:null});}return q;};
+  db.rpc=async name=>{assert.equal(name,'invoice_reference_lookup_25','nothing is written');return {data:{empty:true}};};
+  stub('../src/lib/verified-caller',{verifiedCaller:async()=>who});
+  stub('@supabase/supabase-js',{createClient:()=>db});
+  Object.assign(process.env,env,{SUPABASE_SERVICE_ROLE_KEY:'test'});
+  const {POST}=require('../src/app/api/accounting/invoice-write/route');
+  const net=global.fetch;
+  global.fetch=async()=>Response.json({source:'nextrade-live',ok:true,orders:[order],requirements:[{order_status:'shipping_in_process',order_id:77,america_reference:ref}]});
+  const ask=async(release_number,extra)=>{const r=await POST(new Request('http://localhost/api/accounting/invoice-write',{method:'POST',
+    body:JSON.stringify({action:'america_reference',release_number,...extra})}));return {status:r.status,...await r.json()};};
+  const put=(release_number,status,more)=>{order={id:77,release_number,status,customer_name:'Example Upholstery',...more};ref=null;reads.length=0;};
+  const row=(id,invoice_number,more)=>({id,invoice_number,wave_business_id:us,record_status:'active',release_number:null,po_so_number:null,...more});
+  try {
+    for(const status of ['shipped','post_loading_documentation','end_stage','closed']) {
+      put('1001-9001',status);
+      assert.deepEqual(await ask('1001-9001'),{status:200,ok:true,reference:null,no_number:true,stage:status,
+        order_number:{release_number:'1001-9001',invoice_number:'1001-9001',used:null}});
+    }
+    // not shipped: no order number is offered, and the invoices are not even read
+    for(const [status,stage] of [['pending','pending'],['','pending'],[null,'pending'],['preload','preload'],['shipping_in_process','shipping_in_process']]) {
+      put('1001-9001',status);
+      assert.deepEqual(await ask('1001-9001'),{status:200,ok:true,reference:null,no_number:true,stage});
+      assert.equal(reads.length,0);
+    }
+    // Houston and other warehouses keep their own rule
+    for(const other of ['1002-9001','1003-9001']) {
+      put(other,'shipped');
+      assert.deepEqual(await ask(other),{status:200,ok:true,reference:null,no_number:true,stage:'shipped'});
+    }
+    // the invoice this order already has: by its release, in a list of releases, or in the P.O. of an invoice that came from Wave
+    put('1001-9001','shipped');
+    for(const [mine,used] of [
+      [row('a','AMERICA 1874',{release_number:'1001-9001'}),'AMERICA 1874'],
+      [row('a','AMERICA 1874',{release_number:' 1001-9000, 1001-9001 '}),'AMERICA 1874'],
+      [row('a','AMERICA 1874',{po_so_number:'1001-9001',source:'wave_import'}),'AMERICA 1874'],
+      [row('a','1001-9001'),'1001-9001'],
+      [row('a',null,{release_number:'1001-9001'}),'without a number'],
+      [row('a','AMERICA 1874',{release_number:'1001-90012'}),null],
+      [row('a','AMERICA 1874',{release_number:'1001-9001',record_status:'void'}),null],
+      [row('a','AMERICA 1874',{release_number:'1001-9001',wave_business_id:'another-company'}),null],
+    ]) {
+      db.t.accounting_invoices=[row('z','AMERICA 1001',{release_number:'1001-8000'}),mine];
+      assert.equal((await ask('1001-9001')).order_number.used,used,JSON.stringify(mine));
+    }
+    // a ticked Canada domestic order reads the same evidence
+    db.t.accounting_invoices=[row('a','AMERICA 1874',{po_so_number:'1001-9001',source:'wave_import'})];
+    put('1001-9001','shipped',{canada_domestic:true});
+    assert.equal((await ask('1001-9001')).canada.used,'AMERICA 1874');
+    // no answer about the invoices is never read as "none"
+    db.t.accounting_invoices=[];
+    put('1001-9001','shipped');failInvoices=true;
+    assert.deepEqual([(await ask('1001-9001')).status,(await ask('1001-9001')).ok],[503,false]);
+    failInvoices=false;
+    // who may ask did not change
+    who={userId:'sam'};assert.equal((await ask('1001-9001')).status,403);
+    who={error:'Please sign in.',status:401};assert.equal((await ask('1001-9001')).status,401);
+  } finally {global.fetch=net;}
+}
 (async()=>{
   assert.equal(referenceNumber('1001-1000-1881',release),1881);
   assert.equal(referenceNumber('1002-1000-1881',release),null);
@@ -52,15 +122,16 @@ function example(id,ref) {return {order:{id,release_number:release,status:'prelo
   const wanted=[];let had=[];
   db.from=name=>{assert.equal(name,'accounting_invoices');const q={};for(const k of ['select','eq','or'])q[k]=(...a)=>{wanted.push([k,...a]);return q;};q.limit=async()=>({data:had});return q;};
   body.requirements[0].america_reference=null;
-  assert.deepEqual(await lookup(),{ok:true,reference:null,no_number:true});
+  assert.deepEqual(await lookup(),{ok:true,reference:null,no_number:true,stage:'preload'});
   for(const tick of [0,'0',null,'no']) {body.orders[0].canada_domestic=tick;assert.equal((await lookup()).no_number,true);}
   assert.equal(wanted.length,0);
   for(const tick of [1,'1',true,'yes']) {body.orders[0].canada_domestic=tick;
     assert.deepEqual(await lookup(),{ok:true,reference:null,canada:{release_number:release,invoice_number:release,used:null}});}
   assert.ok(wanted.some(w=>w[0]==='eq' && w[1]==='wave_business_id' && w[2]===us) && wanted.some(w=>w[0]==='eq' && w[2]==='active'));
-  had=[{id:'a',invoice_number:'AMERICA 1874'},{id:'b',invoice_number:release}];
+  assert.ok(wanted.filter(w=>w[0]==='or').every(w=>w[1]==='release_number.ilike.%'+release+'%,po_so_number.ilike.%'+release+'%,invoice_number.eq.'+release));
+  had=[{id:'a',invoice_number:'AMERICA 1874',release_number:release},{id:'b',invoice_number:release,release_number:release}];
   assert.equal((await lookup()).canada.used,release);
-  had=[{id:'a',invoice_number:'AMERICA 1874'}];
+  had=[{id:'a',invoice_number:'AMERICA 1874',release_number:release}];
   assert.equal((await lookup()).canada.used,'AMERICA 1874');
   assert.equal((await lookupAmericaReference(db,release,'a',env,read)).canada.used,null);
   body.requirements[0].america_reference='1884';
@@ -73,5 +144,6 @@ function example(id,ref) {return {order:{id,release_number:release,status:'prelo
   body.source='nextrade-staging';
   await assert.rejects(lookup);
   assert.equal(refreshes,refreshed);
+  await shippedWithoutNumber();
   console.log('Verified reference-only lookups, refresh, normalized legacy numbers, conflicts and invoice evidence');
 })().catch(e=>{console.error(e);process.exitCode=1});

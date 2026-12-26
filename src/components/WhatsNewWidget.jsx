@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKV', date: '2026-12-26', label: 'Canadian orders without an America number: the invoice can be made', items: [
+    'New invoice, a shipped order that starts with 1001- and has no America number: the form says that it will not get one, and shows the button “Use 1001-xxxx as the invoice number”. Press it, fill in the rest and save. There is nothing to do in the Warehouse.',
+    'When the order is not shipped yet, wait: the Warehouse gives the America number by itself at Pre-Load Ready. The box there is locked on purpose.',
+    'When the order has an America number, the invoice keeps using that one. A second invoice for the same order is still refused, and the form names the first one.',
+    'The same words come up when somebody types an AMERICA number that the Warehouse did not give to that order.',
+    'On a phone, the invoice form and the buttons above the list now fit the screen.',
+    'أوردر كندي (1001-) اتشحن ومالوش رقم America: اضغط “Use 1001-xxxx as the invoice number” وكمّل الفاتورة. مش محتاج تعمل حاجة في المخزن.',
+    'لو الأوردر لسه ما اتشحنش، استنى: المخزن بيدي رقم America لوحده في Pre-Load Ready.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “put the order number as the invoice number for Canadian orders if they don’t have an American number. If they have an American number, then leave it”. An order with “Canada domestic” on still gets its order number by itself; for the others the person presses the button. The America number box in the Warehouse stays locked.' },
+  ] },
   { version: 'v55.83-AKU', date: '2026-12-26', label: 'RTM starts 1 June 2026 with what it really held for KTC', items: [
     'Accounting → Bills → Funds with RTM / NextTrade: RTM now shows “Carried into 1 June 2026”. It is what KTC sent RTM from January to May 2026, less what RTM paid for KTC in those months.',
     'There is nothing to pick. When an RTM wire is matched to its bills, the Hub uses this money by itself. The matching already worked with this number; now the screen says the same.',
