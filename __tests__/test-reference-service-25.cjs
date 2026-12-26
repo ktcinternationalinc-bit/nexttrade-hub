@@ -6,7 +6,8 @@ const release='1001-1000';
 const env={VERCEL_ENV:'production',NEXTRADE_FEED_URL:'https://nextradeindustries.com/api/hub-feed/shipping',
   NEXTRADE_FEED_TOKEN:'test',NEXTRADE_FEED_ALLOW_LIVE:'yes'};
 function example(id,ref) {return {order:{id,release_number:release,status:'preload'},reference_row:{america_reference:ref}}}
-// v55.83-AKV — a shipped 1001- order without an America number: the answer says so and carries the order number, with any invoice the order already has.
+// A shipped 1001- order without an America number. Ticked "Canada domestic": the answer carries its order number. Not ticked: only that there is no
+// number, and any invoice the order already has (Max 26 Dec 2026: "only for the Canada ticked numbers").
 // The real door (invoice-write), a pretend database and a pretend Warehouse. Invented orders and people.
 async function shippedWithoutNumber() {
   const {FakeDb}=require('./fake-supabase');
@@ -33,8 +34,9 @@ async function shippedWithoutNumber() {
   try {
     for(const status of ['shipped','post_loading_documentation','end_stage','closed']) {
       put('1001-9001',status);
-      assert.deepEqual(await ask('1001-9001'),{status:200,ok:true,reference:null,no_number:true,stage:status,
-        order_number:{release_number:'1001-9001',invoice_number:'1001-9001',used:null}});
+      assert.deepEqual(await ask('1001-9001'),{status:200,ok:true,reference:null,no_number:true,stage:status,used:null});
+      put('1001-9001',status,{canada_domestic:true});
+      assert.deepEqual(await ask('1001-9001'),{status:200,ok:true,reference:null,canada:{release_number:'1001-9001',invoice_number:'1001-9001',used:null}});
     }
     // not shipped: no order number is offered, and the invoices are not even read
     for(const [status,stage] of [['pending','pending'],['','pending'],[null,'pending'],['preload','preload'],['shipping_in_process','shipping_in_process']]) {
@@ -60,7 +62,7 @@ async function shippedWithoutNumber() {
       [row('a','AMERICA 1874',{release_number:'1001-9001',wave_business_id:'another-company'}),null],
     ]) {
       db.t.accounting_invoices=[row('z','AMERICA 1001',{release_number:'1001-8000'}),mine];
-      assert.equal((await ask('1001-9001')).order_number.used,used,JSON.stringify(mine));
+      {const got=await ask('1001-9001');assert.equal(got.used,used,JSON.stringify(mine));assert.ok(!('order_number' in got) && !('canada' in got));}
     }
     // a ticked Canada domestic order reads the same evidence
     db.t.accounting_invoices=[row('a','AMERICA 1874',{po_so_number:'1001-9001',source:'wave_import'})];

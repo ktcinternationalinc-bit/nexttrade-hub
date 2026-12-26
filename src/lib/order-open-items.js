@@ -13,7 +13,7 @@
 // "Final Payment" and the Shipped step; the warehouse leaves the rest out of its list and the Hub's mirror marks it not needed.
 // Pure: no database, no clock. SWC-safe (var + concatenation).
 import { stageChecklist } from './order-next-move';
-import { canadaDomestic, stageRank, usesOwnNumber } from './order-lifecycle';
+import { canadaDomestic, stageRank, needsCanadaTick, TICK_WORDS } from './order-lifecycle';
 
 export var OPEN_STAGES = ['preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
 var SECTIONS = ['order_details', 'preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
@@ -91,9 +91,10 @@ export function openByStage(order, ctx) {
   var mctx = Object.assign({}, ctx || {}, { order: order });
   var wh = warehouseOpenItems(order, !!ctx && ctx.stage_fields === true);
   var canada = canadaDomestic(order);
-  // AKW — the warehouse lists its locked America number box as blank; a shipped Canadian order without a number does not need it
-  if (wh && usesOwnNumber(order, ((ctx || {}).rows || {}).shipping_in_process)) { wh = wh.filter(function (it) { return it.key !== 'america_reference'; }); }
-  if (wh === null) { var m = mirrorWalk(mctx); return { source: 'hub', canada_domestic: canada, items: m.open, unknown: m.unknown }; }
+  // ALB — the America number box is locked: on an order that shipped from Canada without a number, the line says where the tick is
+  var tick = needsCanadaTick(order, ((ctx || {}).rows || {}).shipping_in_process);
+  function words(list) { return tick ? list.map(function (it) { return it.key === 'america_reference' ? Object.assign({}, it, { label: it.label + ' (' + TICK_WORDS + ')' }) : it; }) : list; }
+  if (wh === null) { var m = mirrorWalk(mctx); return { source: 'hub', canada_domestic: canada, items: words(m.open), unknown: m.unknown }; }
   // The warehouse lists BLANK required fields only (OrderStageRules: filled = done, so a yes/no box answered "no" counts as filled there).
   // The Hub keeps its stricter reading: an answer it can see that is not done ("no") stays open — added from the Hub's mirror.
   // Before Shipped the warehouse lists Pre-load, Shipping In Process and Shipped only: the later stages come from the mirror, unknowns
@@ -105,5 +106,5 @@ export function openByStage(order, ctx) {
   var extra = mm.open.filter(function (it) { return !have[it.key] && (it.answered || (before && LATER.indexOf(it.stage) >= 0)); });
   var unknown = before ? mm.unknown.filter(function (it) { return LATER.indexOf(it.stage) >= 0; }) : [];
   var items = wh.concat(extra).sort(function (a, b) { return OPEN_STAGES.indexOf(a.stage) - OPEN_STAGES.indexOf(b.stage); });
-  return { source: extra.length || unknown.length ? 'warehouse+hub' : 'warehouse', canada_domestic: canada, items: items, unknown: unknown };
+  return { source: extra.length || unknown.length ? 'warehouse+hub' : 'warehouse', canada_domestic: canada, items: words(items), unknown: unknown };
 }

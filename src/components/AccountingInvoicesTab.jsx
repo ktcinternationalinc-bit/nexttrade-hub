@@ -1101,8 +1101,8 @@ export default function AccountingInvoicesTab(props) {
   var americaKey = americaRelease ? JSON.stringify([userProfile && userProfile.id, americaId, americaRelease, americaRetry]) : '';
   var americaCurrent = americaResult && americaResult.key === americaKey ? americaResult : null;
   var americaMatch = americaCurrent && americaCurrent.reference;
-  // v55.83-AKI / AKV: no America number. canada = ticked Canadian order (fills in by itself) · order_number = shipped Canadian order (only the button)
-  var ownNumber = americaCurrent && (americaCurrent.canada || americaCurrent.order_number);
+  // v55.83-AKI / ALB: no America number. Only a ticked Canadian order uses its order number: it fills in by itself, the button puts it back
+  var ownNumber = americaCurrent && americaCurrent.canada;
   var americaNote = referenceNote(americaRelease, americaCurrent, hdr.invoice_number);
   const reservedDraft = editing === 'new' && preloadData?.drafts.find(row =>
     (row.release_number && String(row.release_number).trim() === String(hdr.release_number || '').trim()) ||

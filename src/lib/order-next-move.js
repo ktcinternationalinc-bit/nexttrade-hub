@@ -11,7 +11,7 @@
 // are listed apart, and so are the items the Hub's own checklist still counts as open in stages already reached (the Hub does not
 // close an order until they are done).
 // Pure: no database, no clock. SWC-safe (var + concatenation).
-import { STAGES, stageRank, acidCountry, hasTime, canadaDomestic, CANADA_DOMESTIC_KEEP, CANADA_DOMESTIC_WHY, usesOwnNumber, OWN_NUMBER_WHY } from './order-lifecycle';
+import { STAGES, stageRank, acidCountry, hasTime, canadaDomestic, CANADA_DOMESTIC_KEEP, CANADA_DOMESTIC_WHY } from './order-lifecycle';
 import { STAGE_WORDS, NEXTRADE_SECTIONS, NOT_SENT_WORDS, sectionLink, sectionLabel } from './order-sections';
 
 export { STAGE_WORDS, NEXTRADE_SECTIONS, NOT_SENT_WORDS, sectionLink, sectionLabel };
@@ -65,7 +65,6 @@ export function stageChecklist(stage, ctx) {
   function add(key, label, section, st, extra) {
     var it = Object.assign({ key: key, label: label, section: section }, st, extra || {});
     if (canada && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { it.state = 'na'; it.why = CANADA_DOMESTIC_WHY; delete it.answer; out.push(it); return; }
-    if (key === 'america_reference' && usesOwnNumber(o, sip)) { it.state = 'na'; it.why = OWN_NUMBER_WHY; out.push(it); return; } // AKW
     // a person's "N/A" on the Hub's Orders report (kept with a reason) counts as N/A here too
     var h = hub[HUB_KEY[key] || key];
     if (it.state !== 'done' && h && h.status === 'na' && /^set N\/A by /.test(String(h.why || ''))) { it.state = 'na'; it.why = h.why; }

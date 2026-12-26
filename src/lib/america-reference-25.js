@@ -64,13 +64,14 @@ async function orderNumber(db,release,invoiceId) {
   return {release_number:release,invoice_number:release,used:others.find(n=>n===release) || others[0] || null};
 }
 
-// v55.83-AKV (staff, 26 Dec 2026): the Warehouse gives the number by itself at Pre-Load Ready, or when Shipping In Process is saved. An order
-// shipped in one step from New Scan Out passes neither, so its number never comes: a Canadian one (1001-) is offered its own order number.
+// The Warehouse gives the number by itself at Pre-Load Ready, or when Shipping In Process is saved. An order shipped in one step from New Scan
+// Out passes neither, so its number never comes. v55.83-ALB (Max 26 Dec 2026): "if they're ticked for Canada, then you can use the release number
+// as the America reference number ... only for the Canada ticked numbers." Not ticked: no order number, only any invoice the order already has.
 async function withoutNumber(db,order,release,invoiceId) {
   if(canadaDomestic(order)) return {ok:true,reference:null,canada:await orderNumber(db,release,invoiceId)};
   const stage=String(order.status||'').trim() || 'pending';
   const answer={ok:true,reference:null,no_number:true,stage};
-  if(/^1001-/.test(release) && stageRank(stage)>=stageRank('shipped')) answer.order_number=await orderNumber(db,release,invoiceId);
+  if(/^1001-/.test(release) && stageRank(stage)>=stageRank('shipped')) answer.used=(await orderNumber(db,release,invoiceId)).used;
   return answer;
 }
 

@@ -207,41 +207,41 @@ test('a ticked Canadian order without an America number carries the order number
 });
 
 const LATE=['shipped','post_loading_documentation','end_stage','closed'];
-const none=(stage,used)=>({reference:null,no_number:true,stage,...(LATE.includes(stage)?{order_number:{release_number:release,invoice_number:release,used:used||null}}:{})});
+const none=(stage,used)=>({reference:null,no_number:true,stage,...(LATE.includes(stage)?{used:used||null}:{})});
 
-test('an order that is not ticked keeps the America rule and is never sent to the Canada domestic switch',()=>{
+test('an order that is not ticked keeps the America rule, and its order number is refused as the invoice number',()=>{
   for(const result of [{reference:null,no_number:true},...['pending','preload','shipping_in_process',...LATE].map(s=>none(s))]) {
     assert.match(referenceProblem(release,result,'AMERICA 1893'),/AMERICA 1893 cannot be used here: the Warehouse did not give it to this order/);
     assert.equal(referenceProblem(release,result,'AMERICA 1880'),'');
     assert.equal(referenceProblem(release,result,'1711'),'');
-    assert.equal(referenceProblem(release,result,release),'');
-    for(const typed of ['','1711','AMERICA 1893',release]) assert.doesNotMatch(referenceNote(release,result,typed).en,/Canada domestic/);
+    assert.match(referenceProblem(release,result,release),/^1001-9001 cannot be the invoice number\. /);
+    for(const typed of ['','1711','AMERICA 1893',release]) assert.equal(referenceNote(release,result,typed).use,'','no button for an order that is not ticked');
   }
   assert.equal(referenceNote('1002-1200',{reference:null,no_number:true},''),null);
+  assert.equal(referenceProblem('1002-1200',{reference:null,no_number:true,stage:'shipped'},'1002-1200'),'','another warehouse: as before');
+  assert.equal(referenceProblem('1002-1200',{reference:null,no_number:true,stage:'pending'},'1002-1200'),'');
   assert.equal(referenceNote(release,{reference:match},''),null);
   assert.equal(referenceNote(release,{...none('shipped'),reference:match},''),null,'an America number always wins');
   assert.equal(referenceNote(release,null,''),null);
   assert.equal(referenceNote('',none('shipped'),''),null);
 });
 
-// v55.83-AKV: staff were sent to a locked box in the Warehouse for a number that never comes
-test('a shipped Canadian order offers its own number, and only the person fills it in',()=>{
-  for(const stage of LATE) {
-    const note=referenceNote(release,none(stage),'');
-    assert.equal(note.tone,'wait');
-    assert.match(note.en,/already shipped, so it will not get an America number\. Use the order number instead/);
-    assert.equal(note.use,release);
-    assert.equal(note.again,false);
-    assert.equal(referenceProblem(release,none(stage),''),'');
-    const typed=referenceNote(release,none(stage),'AMERICA 1893');
-    assert.equal(typed.tone,'stop');
-    assert.match(typed.en,/AMERICA 1893 cannot be used here.*already shipped.*Use the order number instead/);
-    assert.equal(typed.use,release);
-    const done=referenceNote(release,none(stage),release);
-    assert.equal(done.tone,'good');
-    assert.equal(done.use,'');
-    assert.match(done.en,/The invoice number is the order number, 1001-9001/);
+// Max 26 Dec 2026: "only for the Canada ticked numbers". The person is told where the tick is, and that the locked box is not the way.
+test('a shipped 1001- order that is not ticked: where to tick it, and no order number until then',()=>{
+  for(const stage of LATE.filter(s=>s!=='closed')) for(const typed of ['','1711','AMERICA 1893',release]) {
+    const note=referenceNote(release,none(stage),typed);
+    assert.equal(note.tone,typed==='AMERICA 1893'||typed===release?'stop':'wait');
+    assert.match(note.en,/not ticked as Canadian and has no America number/);
+    assert.match(note.en,/Customer in Canada: open the order in the Warehouse, turn on “Canada domestic” at the top and press Check again/);
+    assert.match(note.en,/The America number box there stays locked/);
+    assert.match(note.en,/Another country: ask your manager/);
+    assert.equal(note.use,''); assert.equal(note.again,true);
   }
+  // the Warehouse does not let anybody change the tick of a closed order
+  const closed=referenceNote(release,none('closed'),'');
+  assert.match(closed.en,/closed, so nobody can tick it any more\. Ask your manager which invoice number to use/);
+  assert.deepEqual([closed.tone,closed.use,closed.again],['wait','',false]);
+  assert.equal(referenceNote(release,none('closed'),release).tone,'stop');
 });
 
 test('an order that is not shipped yet waits for its America number and never offers the order number',()=>{
@@ -303,8 +303,9 @@ test('the answer of the server is only taken for the same order',async t=>{
   assert.deepEqual(await attempt({no_number:true}),{reference:null,no_number:true});
   assert.deepEqual(await attempt({no_number:true,stage:'pending'}),{reference:null,no_number:true,stage:'pending'});
   assert.deepEqual(await attempt(none('shipped')),none('shipped'));
-  assert.ok((await attempt({...none('shipped'),order_number:{...canada,release_number:other}})).error);
-  assert.ok((await attempt({...none('shipped'),order_number:{...canada,invoice_number:'AMERICA 1893'}})).error);
+  assert.deepEqual(await attempt(none('shipped','AMERICA 1874')),none('shipped','AMERICA 1874'));
+  // an answer from before this rule: its order number is not taken
+  assert.deepEqual(await attempt({no_number:true,stage:'shipped',order_number:canada}),{reference:null,no_number:true,stage:'shipped'});
   assert.deepEqual(await attempt({...none('shipped'),reference:match}),{reference:match});
   assert.ok((await attempt({canada:{...canada,release_number:other}})).error);
   assert.ok((await attempt({canada:{...canada,invoice_number:'AMERICA 1893'}})).error);
@@ -336,7 +337,7 @@ test('the real form fills the order number for a Canadian order, refuses a typed
   assert.equal(render().input('Invoice #').value,other);
 });
 
-test('the real form: a shipped Canadian order is invoiced with one press, without a trip to the Warehouse',async t=>{
+test('the real form: a shipped order that is not ticked waits for the tick, then the order number comes by itself',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let answer={ok:true,...none('shipped')};
   const render=form(async()=>Response.json(answer));
@@ -345,31 +346,28 @@ test('the real form: a shipped Canadian order is invoiced with one press, withou
   const wait=async()=>{render();t.mock.timers.tick(350);await settle();};
   const use='Use '+release+' as the invoice number';
   type('Release #',release); await wait();
-  assert.ok(!render().content.includes('Canada domestic'));
-  assert.ok(render().content.includes('already shipped, so it will not get an America number'));
-  assert.ok(render().content.includes('الأوردر ده اتشحن خلاص'),'the Arabic is on the form too');
-  assert.equal(render().input('Invoice #').value||'','','never filled in by itself');
-  assert.ok(!render().button('Check again'));
-  render().button(use).onClick();
-  assert.equal(render().input('Invoice #').value,release);
-  assert.equal(render().input('Release #').value,release);
-  assert.ok(!render().button('Save').disabled);
-  assert.ok(!render().button(use),'the button goes away once it is done');
-  // a typed AMERICA number: refused, with the way out beside it
+  assert.ok(render().content.includes('turn on “Canada domestic” at the top'));
+  assert.ok(render().content.includes('مش متعلّم عليه إنه كندي'),'the Arabic is on the form too');
+  assert.equal(render().input('Invoice #').value||'','');
+  assert.ok(!render().button(use),'no button before the tick');
+  // typed by hand it is refused as well, and so is an AMERICA number that was never given
+  type('Invoice #',release);
+  assert.ok(render().button('Save').disabled);
+  assert.ok(render().content.includes('1001-9001 cannot be the invoice number'));
   type('Invoice #','AMERICA 1893');
   assert.ok(render().button('Save').disabled);
   assert.ok(render().content.includes('AMERICA 1893 cannot be used here'));
-  render().button(use).onClick();
+  assert.ok(!render().button(use));
+  // somebody ticks the order in the Warehouse and presses Check again
+  type('Invoice #','');
+  answer={ok:true,reference:null,canada};
+  render().button('Check again').onClick(); await wait();
+  assert.equal(render().input('Invoice #').value,release);
   assert.ok(!render().button('Save').disabled);
-  // the order number typed by hand saves too
-  type('Invoice #',''); type('Invoice #',release);
-  assert.ok(!render().button('Save').disabled);
-  // the order already has an invoice: no button, and the order number is refused as well
+  // the order already has an invoice
   type('Invoice #',''); type('Release #','');
   answer={ok:true,...none('shipped','AMERICA 1874')};
   type('Release #',release); await wait();
-  assert.ok(!render().button(use));
-  assert.ok(render().button('Save').disabled);
   type('Invoice #',release);
   assert.ok(render().button('Save').disabled);
   assert.ok(render().content.includes('already has invoice AMERICA 1874'));

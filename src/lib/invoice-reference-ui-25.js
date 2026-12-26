@@ -45,36 +45,43 @@ const ltr = text => '\u2066' + text + '\u2069';
 
 // v55.83-AKV: what to do when the order has no America number, in English and Egyptian Arabic, one message at a time.
 // tone: stop = Save waits · wait = to read · good = done. use = the order number the button fills in. again = show "Check again".
+// v55.83-ALB (Max 26 Dec 2026: "only for the Canada ticked numbers"): the order number is the invoice number of a ticked order (canada) only.
 export function referenceNote(release, result, number) {
-  const own = result && (result.canada || result.order_number);
+  const own = result && result.canada;
+  const used = own ? own.used : result && result.used;
   if (!release || !result || result.reference || !(own || result.no_number)) return null;
   const typed = clean(number);
   const america = typed.match(/^AMERICA[ #.-]*(\d{1,12})$/i);
   // The same rule as the database: from 1884 on, only the Warehouse gives America numbers.
-  const refused = !result.canada && america && Number(america[1]) >= 1884 ? 'AMERICA ' + america[1] : '';
-  const say = (tone, en, ar, more) => ({ tone: refused ? 'stop' : tone, use: '', again: false, ...more,
-    en: (refused ? refused + ' cannot be used here: the Warehouse did not give it to this order. ' : '') + en,
-    ar: (refused ? 'مينفعش تستخدم ' + ltr(refused) + ' هنا: المخزن ما ادّاهوش للأوردر ده. ' : '') + ar });
-  if (own && own.used) {
-    const none = own.used === 'without a number';
-    const second = !typed || typed === own.used || typed === own.invoice_number || (result.canada && america);
+  const refused = !own && america && Number(america[1]) >= 1884 ? 'AMERICA ' + america[1] : '';
+  const canadian = /^1001-/.test(release);
+  const unticked = !own && !used && canadian && typed === release;
+  const say = (tone, en, ar, more) => ({ tone: refused || unticked ? 'stop' : tone, use: '', again: false, ...more,
+    en: (refused ? refused + ' cannot be used here: the Warehouse did not give it to this order. '
+      : unticked ? release + ' cannot be the invoice number. ' : '') + en,
+    ar: (refused ? 'مينفعش تستخدم ' + ltr(refused) + ' هنا: المخزن ما ادّاهوش للأوردر ده. '
+      : unticked ? 'مينفعش ' + ltr(release) + ' يبقى رقم الفاتورة. ' : '') + ar });
+  if (used) {
+    const none = used === 'without a number';
+    const second = !typed || typed === used || typed === release || (own && america);
     return say(second ? 'stop' : 'wait',
-      'This order already has ' + (none ? 'an invoice without a number' : 'invoice ' + own.used) + '. Open that invoice instead of making a second one.',
-      'الأوردر ده ليه فاتورة بالفعل ' + (none ? 'من غير رقم' : 'رقمها ' + ltr(own.used)) + '. افتحها بدل ما تعمل فاتورة تانية.');
+      'This order already has ' + (none ? 'an invoice without a number' : 'invoice ' + used) + '. Open that invoice instead of making a second one.',
+      'الأوردر ده ليه فاتورة بالفعل ' + (none ? 'من غير رقم' : 'رقمها ' + ltr(used)) + '. افتحها بدل ما تعمل فاتورة تانية.');
   }
-  if (result.canada) {
+  if (own) {
     return !typed || america
       ? say('stop', 'This Canadian order has no America number. Use the order number ' + own.invoice_number + ' as the invoice number.',
         'الأوردر الكندي ده مالوش رقم America. استخدم رقم الأوردر ' + ltr(own.invoice_number) + ' كرقم للفاتورة.', { use: own.invoice_number })
       : say('good', 'Canadian order, no America number. The invoice number is the order number, ' + own.invoice_number + '.',
         'أوردر كندي من غير رقم America. رقم الفاتورة هو رقم الأوردر ' + ltr(own.invoice_number) + '.', { use: typed === own.invoice_number ? '' : own.invoice_number });
   }
-  if (own) {
-    return typed === own.invoice_number
-      ? say('good', 'This order will not get an America number. The invoice number is the order number, ' + own.invoice_number + '.',
-        'الأوردر ده مش هياخد رقم America. رقم الفاتورة هو رقم الأوردر ' + ltr(own.invoice_number) + '.')
-      : say('wait', 'This order is already shipped, so it will not get an America number. Use the order number instead.',
-        'الأوردر ده اتشحن خلاص، فمش هياخد رقم America. استخدم رقم الأوردر بداله.', { use: own.invoice_number });
+  if (canadian && result.stage === 'closed') {
+    return say('wait', 'This order is not ticked as Canadian and has no America number. It is closed, so nobody can tick it any more. Ask your manager which invoice number to use.',
+      'الأوردر ده مش متعلّم عليه إنه كندي ومالوش رقم America. وهو مقفول، فمحدش يقدر يعلّم عليه دلوقتي. اسأل مديرك تستخدم رقم فاتورة إيه.');
+  }
+  if (canadian && stageRank(result.stage) >= stageRank('shipped')) {
+    return say('wait', 'This order is not ticked as Canadian and has no America number. Customer in Canada: open the order in the Warehouse, turn on “Canada domestic” at the top and press Check again. The America number box there stays locked. Another country: ask your manager.',
+      'الأوردر ده مش متعلّم عليه إنه كندي ومالوش رقم America. لو العميل في كندا: افتح الأوردر في المخزن، شغّل “Canada domestic” من فوق واضغط Check again. خانة رقم America هناك هتفضل مقفولة. لو بلد تانية: اسأل مديرك.', { again: true });
   }
   if (result.stage === 'pending') {
     return say('wait', 'This order has no America number yet. The Warehouse gives it by itself at Pre-Load Ready. The box there is locked on purpose, nobody types in it.',
@@ -88,12 +95,12 @@ export function referenceNote(release, result, number) {
     return refused ? say('stop', 'This order is already shipped, so it will not get an America number. Ask your manager which invoice number to use.',
       'الأوردر ده اتشحن خلاص، فمش هياخد رقم America. اسأل مديرك تستخدم رقم فاتورة إيه.') : null;
   }
-  return refused || /^1001-/.test(release) ? say('wait', 'The Warehouse has no America number for this order yet. Press Check again in a few minutes.',
+  return refused || canadian ? say('wait', 'The Warehouse has no America number for this order yet. Press Check again in a few minutes.',
     'المخزن لسه ما ادّاش الأوردر ده رقم America. اضغط Check again بعد كام دقيقة.', { again: true }) : null;
 }
 
 // v55.83-AKI: a ticked Canadian order without an America number carries its own order number. Filled in by itself only when the order has no
-// invoice yet and the box is empty; anything typed stays until somebody presses the button. A shipped order that is not ticked (AKV) only has the button.
+// invoice yet and the box is empty; anything typed stays until somebody presses the button.
 export function applyCanadian(header, own, automatic) {
   return !own || (automatic && own.used) ? header : applyReference(header, own, automatic);
 }
@@ -130,13 +137,12 @@ export function watchReference(hubFetch, release, invoiceId, publish) {
         return;
       }
       const canada = ref === null ? data.canada : null;
-      const own = canada || (ref === null && data.no_number === true ? data.order_number : null);
-      if (own && (own.release_number !== release || own.invoice_number !== release)) {
+      if (canada && (canada.release_number !== release || canada.invoice_number !== release)) {
         publish({ error: unavailable });
         return;
       }
       if (canada || ref !== null || data.no_number !== true) { publish(canada ? { reference: ref, canada } : { reference: ref }); return; }
-      publish({ reference: ref, no_number: true, ...(typeof data.stage === 'string' ? { stage: data.stage } : {}), ...(own ? { order_number: own } : {}) });
+      publish({ reference: ref, no_number: true, ...(typeof data.stage === 'string' ? { stage: data.stage } : {}), ...(data.used === null || typeof data.used === 'string' ? { used: data.used } : {}) });
     } catch {
       if (!stopped) publish({ error: unavailable });
     } finally {

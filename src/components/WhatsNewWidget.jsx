@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALB', date: '2026-12-26', label: 'Order number as the invoice number: only for orders ticked as Canadian', items: [
+    'This replaces what we wrote earlier today (AKV and AKW). Only an order with “Canada domestic” on uses its order number as the invoice number, and only when it has no America number. It is filled in by itself.',
+    'A shipped 1001- order that is not ticked: there is no button any more, and its order number is not accepted. When the customer is in Canada, open the order in the Warehouse, turn on “Canada domestic” at the top, go back to the invoice and press “Check again”. The order number is then filled in.',
+    'Nobody types in the America number box in the Warehouse. It stays locked.',
+    'A shipped 1001- order that is not ticked and has no America number is asked for it again on the Orders screen and in the Work Feed. The line tells you where the tick is.',
+    'رقم الأوردر بيبقى رقم الفاتورة للأوردرات اللي متعلّم عليها “Canada domestic” بس. لو العميل في كندا والأوردر مش متعلّم عليه: افتح الأوردر في المخزن، شغّل “Canada domestic” من فوق، وارجع للفاتورة واضغط “Check again”.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “if they’re ticked for Canada, then you can use the release number as the America reference number. Okay, only for the Canada ticked numbers.” The tick is on by itself when the country of the order is Canada. When the country is empty, somebody has to turn it on.' },
+  ] },
   { version: 'v55.83-ALA', date: '2026-12-26', label: 'Bank statements: press Confirm and the Hub does the fix', items: [
     'Tax portal → Bank reconciliation & statements → open a month. When the bank’s PDF has lines that the Hub does not have, a green box lists them. Press Confirm once: the Hub adds the lines, checks the statement again, and locks the month when the difference is 0.00. If it is not 0.00, the month stays open and the reason is shown.',
     'The first statement of an account: the same press also saves and approves the opening balance from the PDF. This now works for every company: KTC, Nextrade, RTM and the other bank companies.',

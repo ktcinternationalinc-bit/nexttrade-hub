@@ -28,13 +28,14 @@ export var CANADA_DOMESTIC_KEEP = ['customer_email_all_paper_work', 'final_payme
 export var CANADA_DOMESTIC_WHY = 'not needed: Canada domestic order';
 export function canadaDomestic(order) { var v = order ? order.canada_domestic : null; if (v === true || v === 1) { return true; } var t = lc(v); return t === '1' || t === 'true' || t === 'yes'; }
 
-// v55.83-AKW (Max 26 Dec 2026: "If they don't, just put the same order number on it") — the Warehouse gives the America number by itself
-// before an order ships. A Canadian order (1001-) that shipped without one is invoiced with its own order number, and nobody can type
-// anything into that locked box: so it is not asked for. A number that is there counts as done, as always.
-export var OWN_NUMBER_WHY = 'not needed: this Canadian order uses its order number';
-export function usesOwnNumber(order, shippingRow) {
+// v55.83-ALB (Max 26 Dec 2026: "if they're ticked for Canada, then you can use the release number as the America reference number ... only for
+// the Canada ticked numbers") — takes back AKW, which stopped asking every shipped 1001- order. A ticked order is not asked (above). An order
+// that shipped from Canada without a number and without the tick is asked again, and the line says where the tick is: its box is locked.
+// A closed order keeps its tick as it is in the Warehouse, so it gets no such words.
+export var TICK_WORDS = 'customer in Canada: turn on “Canada domestic” on the order, nobody types in this box';
+export function needsCanadaTick(order, shippingRow) {
   var o = order || {};
-  return /^1001-/.test(txt(o.release_number)) && stageRank(o.status) >= R_SHIPPED && !has((shippingRow || {}).america_reference);
+  return /^1001-/.test(txt(o.release_number)) && stageRank(o.status) >= R_SHIPPED && lc(o.status) !== 'closed' && !canadaDomestic(o) && !has((shippingRow || {}).america_reference);
 }
 
 // ── destination: Egypt or Kenya (Max: "no port necessary.. just Kenya or Egypt") ──
@@ -98,8 +99,7 @@ export function requirementItems(ctx) {
   add('shipping_in_process', 'trucker_quote', 'Trucker Quote', true, fieldDone(sip.trucker_quote));
   add('shipping_in_process', 'release_notes', 'Release Notes Submitted', true, selDone(sip.release_notes));
   add('shipping_in_process', 'arrival_date', 'Arrival Date', true, fieldDone(sip.arrival_date));
-  var ownNumber = !canada && usesOwnNumber(o, sip);
-  add('shipping_in_process', 'america_reference', 'America Reference Number', !ownNumber, fieldDone(sip.america_reference), ownNumber ? OWN_NUMBER_WHY : null);
+  add('shipping_in_process', 'america_reference', 'America Reference Number', true, fieldDone(sip.america_reference), needsCanadaTick(o, sip) ? TICK_WORDS : null);
   var acidWhy = acid === 'yes' ? 'applies: destination is ' + txt(o.country) : (acid === 'unknown' ? 'destination country missing' : null);
   add('shipping_in_process', 'acid_received', 'ACID Received', acid !== 'no', acid === 'unknown' ? 'missing' : selDone(sip.acid_received), acidWhy);
   add('shipping_in_process', 'acid_number', 'ACID Number', acid !== 'no', acid === 'unknown' ? 'missing' : fieldDone(sip.acid_number), acidWhy);
