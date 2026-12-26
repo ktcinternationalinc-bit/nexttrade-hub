@@ -4,7 +4,7 @@
 // once. Nothing is ever changed or deleted here: an agreement and its answers are only added (the database refuses anything else, and
 // checks who may answer once more by itself).
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
-import { CHAT_LINES, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
+import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
 import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
@@ -47,6 +47,9 @@ async function rowsOf(db, list) {
   });
 }
 
+// v55.83-AKL: one that was undone is on no list and cannot be opened, not by whoever wrote it either
+function stands(a) { return a.state !== 'withdrawn'; }
+
 // My agreements, the newest first, or the ones older than a number: { ok, list, more }. A person sees only the ones they are named in.
 export async function myAgreements(db, me, before) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
@@ -56,7 +59,7 @@ export async function myAgreements(db, me, before) {
   var r = await ask(q.order('number', { ascending: false }).limit(AGREE_PAGE + 1));
   if (r.error) { return { ok: false, why: 'read' }; }
   var list = await rowsOf(db, (r.data || []).slice(0, AGREE_PAGE).filter(function (a) { return named(a, me); }));
-  return list ? { ok: true, list: list, more: (r.data || []).length > AGREE_PAGE } : { ok: false, why: 'read' };
+  return list ? { ok: true, list: list.filter(stands), more: (r.data || []).length > AGREE_PAGE } : { ok: false, why: 'read' };
 }
 // these agreements of mine, in this order (what the search found); null when it could not be read
 export async function agreementsById(db, me, ids) {
@@ -64,7 +67,8 @@ export async function agreementsById(db, me, ids) {
   var r = await ask(db.from(AGREE_TABLE).select(ROW_COLS).in('id', ids).limit(100));
   if (r.error) { return null; }
   var by = {}; (r.data || []).forEach(function (a) { if (named(a, me)) { by[low(a.id)] = a; } });
-  return rowsOf(db, ids.map(function (id) { return by[low(id)]; }).filter(Boolean));
+  var rows = await rowsOf(db, ids.map(function (id) { return by[low(id)]; }).filter(Boolean));
+  return rows && rows.filter(stands);
 }
 // For the boxes: the ones that wait for my answer, with their words, and the ones I wrote that ended and I have not seen yet (ended =
 // 'agreed' or 'not_agreed', endedBy, note, endedAt). Null = could not be read this time (the screen keeps what it has).
@@ -95,12 +99,14 @@ export async function oneAgreement(db, me, id) {
   if (!named(a, me)) { return { ok: false, why: 'not_yours' }; }
   var got = await Promise.all([rowsOf(db, [a]), answersOf(db, [a.id], 'agreement_id, person_id, answer, note, at'), ask(db.from('users').select('id, name, active').in('id', a.people).limit(100))]);
   if (!got[0] || !got[1] || got[2].error) { return { ok: false, why: 'read' }; }
+  if (!stands(got[0][0])) { return { ok: false, why: 'agree_undone' }; }
   var here = {}; (got[2].data || []).forEach(function (u) { if (isActiveUser(u)) { here[low(u.id)] = true; } });
   return { ok: true, agreement: Object.assign({}, got[0][0], { words: a.words, answers: (got[1][low(a.id)] || []).map(function (x) { return { person_id: x.person_id, answer: x.answer, note: x.note || '', at: x.at }; }), left: a.people.filter(function (p) { return !here[low(p)]; }) }) };
 }
 
 // Write an agreement down and ask the others. f = { chat, line: the message its words came from, subject, words, people: who must agree
-// (without me), belongs, replaces: the id of the one it is a new version of, key: the key of this send }. A line "Agreement 14: ..." goes in the
+// (without me), belongs, replaces: the id of the one it is a new version of, moves: the id of one of mine that is undone once this one is saved (it was put in
+// the wrong conversation; the answer says stays: true when that did not work), key: the key of this send }. A line "Agreement - its title" goes in the
 // conversation, and the phones of the people asked say who asks (never the subject, never the words). The same send arriving twice is saved
 // once, and the second time finishes what the first left undone. Answers { ok, why, id, number, chat, other }.
 // v55.83-AKL (Max 26 Dec 2026: "I should be able to add an agreement to an open existing conversation"): written in a closed conversation
@@ -124,6 +130,12 @@ export async function makeAgreement(db, me, f, env, nowMs) {
   var had = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); // this very send, already saved
   if (had.error) { return { ok: false, why: 'read' }; }
   var made = (had.data || [])[0] || null; var moved = false;
+  if (!made && x.moves) { // one of mine that is in the wrong conversation: it is removed there once this one is saved
+    var wrong = await oneAgreement(db, me, x.moves);
+    if (!wrong.ok && wrong.why !== 'agree_undone') { return wrong; }
+    if (wrong.ok && low(wrong.agreement.by) !== low(me)) { return { ok: false, why: 'not_yours' }; }
+    if (wrong.ok && wrong.agreement.state !== 'waiting') { return { ok: false, why: wrong.agreement.state === 'agreed' || wrong.agreement.state === 'replaced' ? 'agree_done' : 'agree_over' }; }
+  }
   if (!made) {
     if (chat.closed_at) { // writing opens it again, unless the same people have another open one with this subject
       var twin = await openTwin(db, peopleKey(chat.people), chat.about_message, chat.subject);
@@ -154,15 +166,16 @@ export async function makeAgreement(db, me, f, env, nowMs) {
     if (!made && twice(w.error)) { var again = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); made = !again.error && (again.data || [])[0]; }
     if (!made) { return { ok: false, why: said(w.error, 'agreement_people') ? 'agree_people' : said(w.error, 'agreement_newer') ? 'agree_newer' : said(w.error, 'agreement_line') || said(w.error, 'agreement_replaces') ? 'bad' : 'write' }; }
   }
+  var off9 = x.moves ? await takeAgreementBack(db, me, x.moves) : null;
   var home = String(made.chat_id || chat.id); // where it was saved, also when this is the second time the same send comes
-  var told = await sayInChat(db, me, home, agreementLine(made.number, made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
+  var told = await sayInChat(db, me, home, agreementLine(made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
   // the agreement is saved and its box waits for everybody asked, also when the line did not get in: the same send again puts it in
   if (!told.ok) { return { ok: false, why: told.why === 'unlisted' || told.why === 'other_open' ? told.why : 'agree_line', id: made.id, other: told.other || null }; }
-  return { ok: true, id: String(made.id), number: Number(made.number), chat: home };
+  return { ok: true, id: String(made.id), number: Number(made.number), chat: home, stays: !!off9 && !off9.ok };
 }
 
 // "Sam agreed. Agreement 14: ..." in the conversation, once per person and agreement
-function smallLine(a, me, kind) { return { chat_id: a.chat_id, person_id: me, kind: kind, body: agreementLine(a.number, a.subject), agreement_id: a.id, send_key: (kind === 'withdrawn' ? 'back-' : 'answer-') + low(a.id) }; }
+function smallLine(a, me, kind) { return { chat_id: a.chat_id, person_id: me, kind: kind, body: agreementLine(a.subject), agreement_id: a.id, send_key: (kind === 'withdrawn' ? 'back-' : 'answer-') + low(a.id) }; }
 
 function ringMaker(db, a, me, how, line, env) {
   var t = null; var cap = new Promise(function (resolve) { t = setTimeout(resolve, RING_WAIT_MS); });
@@ -212,7 +225,9 @@ export async function answerAgreement(db, me, id, answer, note, env) {
   return { ok: true, state: state, already: already };
 }
 
-// The writer takes an agreement back, while somebody still has to answer or after somebody did not agree. It stays in the list, as taken back.
+// Undo agreement: whoever wrote it, while somebody still has to answer or after somebody did not agree. From then on no screen shows it (undoneOf,
+// stands); the record stays in the database, locked. Its line 'withdrawn' is the note that stays in the conversation: "Agreement -
+// its title, removed by ..." (Max 26 Dec 2026: "Agreement removed. As like an audit in the chat tree"). Answers { ok, why, already, line: that note }.
 export async function takeAgreementBack(db, me, id) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id)) { return { ok: false, why: 'bad' }; }
@@ -223,6 +238,7 @@ export async function takeAgreementBack(db, me, id) {
   var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: a.id, person_id: me, answer: 'withdrawn', note: '' }));
   var already = !!w.error && (said(w.error, 'agreement_withdrawn') || twice(w.error));
   if (w.error && !already) { return { ok: false, why: said(w.error, 'agreement_done') ? 'agree_done' : said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
-  await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')));
-  return { ok: true, already: already };
+  var note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')).select(CHAT_LINE_COLS_MORE));
+  if (note.error && !twice(note.error)) { note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')).select(CHAT_LINE_COLS_MORE)); } // the note must be there: once more
+  return { ok: true, already: already, line: (!note.error && (note.data || [])[0]) || null };
 }

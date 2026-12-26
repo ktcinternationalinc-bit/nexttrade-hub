@@ -14,6 +14,7 @@ import { ringPeople } from './phone-alerts-server';
 import { cleanKey, CHAT_COUNTED, CHAT_COUNT_MAX, CHAT_ACKED, CHAT_OPENED, CHAT_BOXES, lineStart, inTalk, chatMarks, lineFates, rowFate } from './chats';
 import { isActiveUser } from './active-users';
 import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from './chats';
+import { AGREE_ANSWERS } from './agreements';
 import { bodyWithFiles } from './chat-files'; // v55.83-AKK
 import { keepFiles, withFiles } from './chat-files-server';
 
@@ -64,6 +65,20 @@ export async function openTwin(db, peopleKeyIs, aboutId, subject) {
   return { error: null, all: (r.data || []).filter(Boolean), chat: (r.data || []).filter(function (c) { return c && (!full || !!aboutId || sameSubject(c.subject, subject)); })[0] || null };
 }
 
+// v55.83-AKL (Max 26 Dec 2026: "Should be totally removed. Only by the creator.") — the agreements of these lines that were undone, as
+// { id: true }. Whoever shows lines leaves them out (keptLines). Null = could not be read: then the lines are not shown either.
+export async function undoneOf(db, lines) {
+  var ids = []; (lines || []).forEach(function (l) { var v = l && l.agreement_id ? String(l.agreement_id).toLowerCase() : ''; if (v && ids.indexOf(v) === -1) { ids.push(v); } });
+  var gone = {}; var parts = [];
+  for (var i = 0; i < ids.length; i += 100) { parts.push(ask(db.from(AGREE_ANSWERS).select('agreement_id').in('agreement_id', ids.slice(i, i + 100)).eq('answer', 'withdrawn').limit(100))); }
+  var got = await Promise.all(parts);
+  if (got.some(function (r) { return !!r.error; })) { return null; }
+  got.forEach(function (r) { (r.data || []).forEach(function (a) { gone[String(a.agreement_id).toLowerCase()] = true; }); });
+  return gone;
+}
+// the lines without those; the line 'withdrawn' stays: the note in the conversation that it was removed, by whom and when
+export function keptLines(lines, gone) { return (lines || []).filter(function (l) { return !l || !l.agreement_id || gone[String(l.agreement_id).toLowerCase()] !== true || l.kind === 'withdrawn'; }); }
+
 // The fingerprint of a group of people: the same people always give the same one (the database allows one open conversation per
 // fingerprint). people = their ids, sorted (peopleSorted).
 export function peopleKey(people) {
@@ -113,7 +128,8 @@ export async function ackLine(db, me, chatId, lineId) {
 // back and forth gets no box (inTalk): it is only counted in news, for the side that opens and blinks.
 // Answers { boxes, waiting, news: { conversation id: { n, top } } } or null when it could not be read (the screen then keeps what it has).
 // own (v55.83-AKF) = the agreements that wait for my answer, as the screen was given them: they have their own box. Null = not known now: no
-// box for any agreement this time. Every other line that asks for an agreement (I am not named in it, it was taken back) has a box like any line.
+// box for any agreement this time. Every other line that asks for an agreement (I am not named in it) has a box like any line; one that was
+// undone never comes here (myChats).
 async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   var has = own === null ? null : (own || []).filter(function (a) { return a && !a.ended; }).map(function (a) { return String(a.id).toLowerCase(); });
   var ownBox = function (l) { return !!l.agreement && (has === null || has.indexOf(String(l.agreement).toLowerCase()) !== -1); };
@@ -148,11 +164,13 @@ async function fatesFor(db, me, chats) {
   var ids = chats.filter(function (c) { return !c.closed_at && lineNo(c.last_line_id) > 0; }).map(function (c) { return c.id; });
   if (!ids.length) { return {}; }
   var got = await Promise.all([
-    ask(db.from(CHAT_LINES).select('id, chat_id, person_id, kind, at').in('chat_id', ids).eq('kind', 'text').order('id', { ascending: false }).limit(400)),
+    ask(db.from(CHAT_LINES).select('id, chat_id, person_id, kind, at' + ((await hasMore(db)) ? ', agreement_id' : '')).in('chat_id', ids).eq('kind', 'text').order('id', { ascending: false }).limit(400)),
     ask(db.from(CHAT_MEMBERS).select(CHAT_MEMBER_COLS).in('chat_id', ids).limit(1000)),
     marksOf(db, ids, [CHAT_ACKED]),
   ]);
   if (got[0].error || got[1].error || !got[2]) { return {}; }
+  var gone = await undoneOf(db, got[0].data); if (!gone) { return {}; }
+  got[0].data = keptLines(got[0].data, gone);
   var out = {};
   ids.forEach(function (id) {
     var here = function (x) { return x && String(x.chat_id) === String(id); };
@@ -235,6 +253,16 @@ export async function myChats(db, me, fates, nowMs, asked) {
   var newer = []; got.slice(2).forEach(function (r) { newer = newer.concat(r.data || []); }); // could not be read: as the conversations say
   if (newer.length) { chats = await Promise.all(chats.map(function (c) { return healNewest(db, c, newer.filter(function (l) { return l && String(l.chat_id) === String(c.id); })); })); }
   var lastLines = (got[1].data || []).concat(newer);
+  var gone = await undoneOf(db, lastLines); if (!gone) { return { ok: false, ready: true, list: [] }; }
+  var kept = keptLines(lastLines, gone);
+  if (kept.length < lastLines.length) { // a conversation whose newest line was an agreement that is gone shows the line before it
+    var bare = chats.filter(function (c) { var here = function (l) { return String(l.chat_id) === String(c.id); }; return lastLines.some(here) && !kept.some(here); });
+    var prev = await Promise.all(bare.map(function (c) { return ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', c.id).eq('kind', 'text').order('id', { ascending: false }).limit(CHAT_TAIL)); }));
+    if (prev.some(function (r) { return !!r.error; })) { return { ok: false, ready: true, list: [] }; }
+    var older = []; prev.forEach(function (r) { older = older.concat(r.data || []); });
+    var too = await undoneOf(db, older); if (!too) { return { ok: false, ready: true, list: [] }; }
+    lastLines = kept.concat(keptLines(older, too));
+  }
   var mine = got[0].data || [];
   var readOf = {}; var readAt = {};
   mine.forEach(function (m) { readOf[String(m.chat_id)] = lineNo(m.read_line_id); readAt[String(m.chat_id)] = m.read_at || null; });
@@ -251,6 +279,9 @@ export async function myChats(db, me, fates, nowMs, asked) {
       return ask(db.from(CHAT_LINES).select(full ? 'id, at, agreement_id' : 'id, at').eq('chat_id', c.id).eq('kind', 'text').neq('person_id', me).gt('id', readOf[String(c.id)] || 0).order('id', { ascending: false }).limit(CHAT_COUNT_MAX));
     }));
     if (counts.some(function (n) { return !!n.error; })) { return { ok: false, ready: true, list: [] }; }
+    var asked9 = []; counts.forEach(function (n) { asked9 = asked9.concat(n.data || []); });
+    var off9 = await undoneOf(db, asked9); if (!off9) { return { ok: false, ready: true, list: [] }; }
+    counts = counts.map(function (n) { return { data: keptLines(n.data, off9) }; }); // what was undone is not new to anybody
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
@@ -273,8 +304,9 @@ export async function openChat(db, me, chatId, before) {
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED])]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
-  var lines = await withFiles(db, chat.id, (got[1].data || []).slice().reverse());
-  chat = await healNewest(db, chat, lines);
+  var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
+  chat = await healNewest(db, chat, got[1].data || []);
+  var lines = await withFiles(db, chat.id, keptLines((got[1].data || []).slice().reverse(), gone));
   var about = null;
   if (chat.about_message) {
     var mid = String(chat.about_message);
@@ -302,9 +334,10 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
-  var lines = await withFiles(db, chat.id, from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse());
-  var more = from > 0 && lines.length === CHAT_PAGE;
-  chat = await healNewest(db, chat, lines);
+  var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
+  var more = from > 0 && (got[1].data || []).length === CHAT_PAGE;
+  chat = await healNewest(db, chat, got[1].data || []);
+  var lines = await withFiles(db, chat.id, keptLines(from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse(), gone));
   var newest = lineNo(chat.last_line_id);
   lines.forEach(function (l) { if (lineNo(l.id) > newest) { newest = lineNo(l.id); } });
   var mine = members.filter(function (m) { return m && m.person_id === me; })[0] || null;
@@ -585,8 +618,9 @@ export async function leaveChat(db, me, chatId, read, env, nowMs) {
     var r = await ask(db.from(CHAT_MEMBERS).update({ read_line_id: upTo, read_at: new Date(Number(nowMs) || Date.now()).toISOString() }).eq('chat_id', chat.id).eq('person_id', me).lt('read_line_id', upTo));
     if (!r.error) { await noteOpened(db, chat.id, me, have, upTo); have = upTo; }
   }
-  var l = await ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', have).order('id', { ascending: false }).limit(1));
-  var line = !l.error && (l.data || [])[0];
+  var l = await ask(db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', have).order('id', { ascending: false }).limit(5));
+  var gone = l.error ? null : await undoneOf(db, l.data);
+  var line = gone && keptLines(l.data, gone)[0]; // nobody's phone rings for an agreement that was undone
   if (!line || !line.person_id) { return nothing; }
   var rang = await ringCapped(db, line.person_id, chat, [Object.assign({}, mine, { seen_at: null, read_line_id: have })], line, env, nowMs, {});
   return { ok: true, rang: rang };

@@ -18,9 +18,9 @@
 //   POST { action: 'subject', id, subject }               -> { ok, subject }                    give a conversation I am in a subject, or change it
 //   POST { action: 'agreements', before }                 -> { ok, list, more }                 the agreements I am named in, the newest first
 //   POST { action: 'agreement', id }                      -> { ok, agreement }                  one of them in full
-//   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, key } -> { ok, id, number, chat }  write one down and ask the others
+//   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, moves, key } -> { ok, id, number, chat, stays }  write one down and ask the others
 //   POST { action: 'agree_answer', id, answer, note }     -> { ok, state, already }             my own answer: 'agreed' or 'not_agreed', once
-//   POST { action: 'agree_back', id }                     -> { ok, already }                    take back one that I wrote
+//   POST { action: 'agree_back', id }                     -> { ok, already, line }              undo one that I wrote: it is removed for everybody
 //   POST { action: 'agree_seen', id }                     -> { ok }                             I read how one that I wrote ended: its box does not come again
 // list then also says asks: the agreements that wait for my answer (null = could not be read this time).
 // start also takes subject.
@@ -70,14 +70,17 @@ var WHY = {
   agree_people: ['Somebody you picked is not in this conversation.', 400],
   agree_all: ['Everybody of the older agreement has to be asked again.', 400],
   agree_other: ['This conversation is closed, and the same people have another open one. A new version stays beside the older agreement: close the other conversation first, then press the button again. Your words are kept here.', 409],
-  agree_waits: ['The older agreement still waits for answers. It has to be answered or taken back first.', 409],
+  agree_waits: ['The older agreement still waits for answers. It has to be answered or undone first.', 409],
   agree_replaced: ['That agreement was already replaced by a newer one. Write the new version from the newest one.', 409],
-  agree_newer: ['A newer version of this agreement already exists. Open that one: answer it, take it back, or write the new version from there.', 409],
+  agree_newer: ['A newer version of this agreement already exists. Open that one: answer it, undo it, or write the new version from there.', 409],
   agree_line: ['The agreement could not be finished right now. Press the button again: it is never saved twice.', 503],
-  agree_gone: ['This agreement was taken back, so it needs no answer any more. Nothing was saved.', 409],
+  agree_title: ['Give the agreement a title first.', 400],
+  agree_undone: ['This agreement was removed by the person who wrote it.', 404],
+  agree_gone: ['This agreement was removed by the person who wrote it, so it needs no answer any more. Nothing was saved.', 409],
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
-  agree_done: ['Everybody agreed already, so it cannot be taken back. Write a new version instead.', 409],
+  agree_over: ['Somebody did not agree to it, so it is over and stays where it is. Write a new agreement instead.', 409],
+  agree_done: ['Everybody agreed already, so it cannot be undone. Write a new version instead.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   file_name: [FILE_WORDS.file_name, 400], file_kind: [FILE_WORDS.file_kind, 400], file_empty: [FILE_WORDS.file_empty, 400], file_big: [FILE_WORDS.file_big, 413],
@@ -189,7 +192,7 @@ export async function POST(req) {
   }
   if (action === 'agree_make') {
     var am = await makeAgreement(db, me, body, process.env, Date.now());
-    return am.ok ? answer(am) : refused(am);
+    return am.ok ? answer(am) : refused(am, { no_subject: 'agree_title' });
   }
   if (action === 'agree_answer') {
     var aa = await answerAgreement(db, me, body.id, body.answer, body.note, process.env);

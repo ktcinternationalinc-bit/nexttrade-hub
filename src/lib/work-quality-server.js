@@ -137,14 +137,17 @@ async function ticketFacts(db,works,today) {
 // Only ids, times and read marks. No text, alert payloads, contact lists or money amounts enter the grade.
 async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
-  const [events,lines,asks,messages,users]=await Promise.all([
+  const [events,every,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
       .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from').in('kind',['chat_opened','chat_acked']).gte('at',since).order('id')),
-    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at').gte('at',since).order('id')),
+    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id').gte('at',since).order('id')),
     readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
     readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),
     readAll(()=>db.from('users').select('id,role,active,created_at').eq('active',true).order('id'))
   ]);
+  // v55.83-AKL: an agreement that was undone is no message any more: nobody loses or earns points for it
+  const undone=new Set((await readIn(new Set(every.map(l=>l.agreement_id).filter(Boolean)),part=>db.from('hub_agreement_answers').select('agreement_id').eq('answer','withdrawn').in('agreement_id',part).order('id'))).map(a=>a.agreement_id));
+  const lines=every.filter(l=>!undone.has(l.agreement_id));
   const [members,acks]=await Promise.all([
     readIn(new Set(lines.map(l=>l.chat_id)),part=>db.from('hub_chat_members').select('chat_id,person_id,read_at,read_line_id').in('chat_id',part).order('chat_id').order('person_id')),
     readIn(new Set(messages.map(m=>m.id)),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))

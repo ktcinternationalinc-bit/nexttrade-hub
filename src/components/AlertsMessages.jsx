@@ -12,6 +12,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ALERT_ROWS, alertRow } from '../lib/alert-rules';
 import { MSG_KIND_WORDS, waitWords } from '../lib/all-messages';
+import { removedLine } from '../lib/agreements';
 import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
 import OwnAlerts from './OwnAlerts'; // v55.83-AIP
 
@@ -135,7 +136,7 @@ export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy }
       {one.more ? <div style={{ marginBottom: 8 }}><Btn small mark="earlier" disabled={busy} onClick={onEarlier}>Show earlier lines</Btn></div> : null}
       <div data-am="one-lines" style={{ maxHeight: 420, overflowY: 'auto' }}>
         {(one.lines || []).map(function (l) {
-          if (l.kind !== 'text') { return <div key={l.id} data-am="one-mark" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>{nameOf(l.by)} {l.kind === 'closed' ? 'closed the conversation' : l.kind === 'reopened' ? 'opened it again' : l.kind === 'subject' ? 'set the subject' + (l.text ? ': ' + l.text : '') : l.kind === 'agreed' ? 'agreed. ' + (l.text || '') : l.kind === 'not_agreed' ? 'did not agree. ' + (l.text || '') : l.kind === 'withdrawn' ? 'took it back. ' + (l.text || '') : 'changed something here'} · {fmtWhen(l.at)}</div>; }
+          if (l.kind !== 'text') { return <div key={l.id} data-am="one-mark" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>{l.kind === 'withdrawn' ? removedLine(l.text, nameOf(l.by)) : nameOf(l.by)} {l.kind === 'closed' ? 'closed the conversation' : l.kind === 'reopened' ? 'opened it again' : l.kind === 'subject' ? 'set the subject' + (l.text ? ': ' + l.text : '') : l.kind === 'agreed' ? 'agreed. ' + (l.text || '') : l.kind === 'not_agreed' ? 'did not agree. ' + (l.text || '') : l.kind === 'withdrawn' ? '' : 'changed something here'} · {fmtWhen(l.at)}</div>; }
           return (
             <div key={l.id} data-am="one-line" style={{ background: C.panel2, border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 11px', marginBottom: 8 }}>
               <div style={{ font: '700 13px/1.4 ' + SANS, color: C.text }}>{l.by ? nameOf(l.by) : 'The Hub'} <span style={{ fontWeight: 400, color: C.sub }}>{fmtWhen(l.at)}</span></div>

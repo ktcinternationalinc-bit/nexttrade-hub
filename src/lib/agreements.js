@@ -23,7 +23,9 @@ export function cleanWords(text) {
 export function tooLong(text, max) { return Array.from(String(text || '')).length > max; }
 
 // The line in the conversation, and in the small lines under it: "Agreement 14: Container price, January to March"
-export function agreementLine(number, subject) { return 'Agreement ' + String(number) + ': ' + String(subject || ''); }
+// v55.83-AKL (Max 26 Dec 2026: "Agreement should have title. Not just generic name. Like Agreement- (title)"): its name, everywhere. The number
+// stays small on its paper and in the list: a new version often has the same title.
+export function agreementLine(subject) { return 'Agreement - ' + String(subject || ''); }
 
 // Where an agreement stands. people = everybody named in it; answers = [{ person_id, answer }]; newer = the number of a new version of it
 // that everybody agreed to, or nothing. Answers { state, by, waiting }: waiting | agreed | not_agreed | withdrawn | replaced;
@@ -57,12 +59,19 @@ export function stateWords(row, me, nameOf) {
   var s = (row && row.state) || '';
   if (s === 'agreed') { return { label: 'Agreed', tone: 'green' }; }
   if (s === 'not_agreed') { return { label: 'Not agreed', tone: 'red' }; }
-  if (s === 'withdrawn') { return { label: 'Taken back', tone: 'grey' }; }
+  if (s === 'withdrawn') { return { label: 'Undone', tone: 'grey' }; }
   if (s === 'replaced') { return { label: 'Replaced by ' + row.newer, tone: 'grey' }; }
   if (has(row && row.waiting, me)) { return { label: 'Waiting for you', tone: 'red' }; }
   var w = (row && row.waiting) || [];
   return { label: w.length === 1 ? 'Waiting for ' + nameIn(row, w[0], nameOf) : 'Waiting for ' + w.length + ' people', tone: 'amber' };
 }
+// v55.83-AKL (Max 26 Dec 2026: "I should have an undo agreement button if I created the agreement. I put in wrong chat"): only whoever wrote it,
+// until everybody agreed (the database refuses it after that). Then "Should be totally removed": no screen shows it any more, to anybody.
+// Only a small note stays in the conversation, "like an audit": removedLine. The record itself stays locked in the database, as undone.
+// a line written before ("Agreement 1: its title") reads the same as the ones written now
+export function lineName(body) { return String(body || 'Agreement').replace(/^Agreement [0-9]+: /, 'Agreement - '); }
+export function removedLine(body, who) { return lineName(body) + ' · removed by ' + (who === 'You' ? 'you' : who); }
+export function canUndo(row, me) { return !!row && row.state === 'waiting' && low(row.by) === low(me); }
 export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
 export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
 
@@ -91,7 +100,7 @@ export function agreementDay(at, nowMs) {
   return new Intl.DateTimeFormat('en-US', year(t) === year(Number(nowMs) || Date.now()) ? { timeZone: 'America/New_York', month: 'short', day: 'numeric' } : { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(t));
 }
 
-var PAPER_STATE = { agreed: ['AGREED', '#0a7a3f'], waiting: ['WAITING', '#9a5b00'], not_agreed: ['NOT AGREED', '#b3261e'], withdrawn: ['TAKEN BACK', '#444444'], replaced: ['REPLACED', '#444444'] };
+var PAPER_STATE = { agreed: ['AGREED', '#0a7a3f'], waiting: ['WAITING', '#9a5b00'], not_agreed: ['NOT AGREED', '#b3261e'], withdrawn: ['UNDONE', '#444444'], replaced: ['REPLACED', '#444444'] };
 export function paperState(row) { var p = PAPER_STATE[(row && row.state) || ''] || PAPER_STATE.waiting; return { label: row && row.state === 'replaced' ? 'REPLACED BY ' + row.newer : p[0], color: p[1] }; }
 function safe(v) { return String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
@@ -99,16 +108,16 @@ function safe(v) { return String(v === undefined || v === null ? '' : v).replace
 export function agreementPage(row, nameOf) {
   var st = paperState(row); var back = (row.answers || []).filter(function (a) { return a.answer === 'withdrawn'; })[0];
   var line = function (r) { return '<tr><td class="who" dir="auto">' + safe(r.name) + '</td><td dir="auto">' + safe(r.what) + (r.note ? '<div class="note">' + safe(r.note) + '</div>' : '') + '</td><td class="at">' + safe(agreementTime(r.at)) + '</td></tr>'; };
-  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe('Agreement ' + row.number) + '</title><style>'
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe(agreementLine(row.subject)) + '</title><style>'
     + ':root{color-scheme:light}html{background:#fff}body{margin:0;background:#fff;color:#111;font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}main{max-width:720px;margin:0 auto;padding:28px 24px}'
-    + '.top{display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid #111;padding-bottom:10px;font-size:20px;font-weight:700}h1{font-size:18px;margin:18px 0 6px;overflow-wrap:anywhere}'
+    + '.top{display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid #111;padding-bottom:10px;font-size:20px;font-weight:700;margin-bottom:18px}.name{overflow-wrap:anywhere;min-width:0}.top span:last-child{text-align:right;flex:0 0 auto;max-width:45%}'
     + '.words{white-space:pre-wrap;overflow-wrap:anywhere}.more{color:#333;margin-top:12px}table{width:100%;border-collapse:collapse;margin-top:18px}td{border-top:1px solid #bbb;padding:9px 10px 9px 0;vertical-align:top;overflow-wrap:anywhere}'
     + 'tr:last-child td{border-bottom:1px solid #bbb}.who{font-weight:700}.at{text-align:right;white-space:nowrap;padding-right:0}.note{color:#333}.foot{color:#444;font-size:13px;margin-top:16px}'
     + 'button{font:700 15px "Segoe UI",Arial,sans-serif;background:#f5b800;border:0;padding:12px 20px;min-height:44px;cursor:pointer;margin-bottom:18px}@media print{button{display:none}main{padding:0}}'
     + '</style></head><body><main><button type="button" onclick="window.print()">Print or save as PDF</button>'
-    + '<div class="top"><span>' + safe('Agreement ' + row.number) + '</span><span style="color:' + st.color + '">' + safe(st.label) + '</span></div>'
-    + '<h1 dir="auto">' + safe(row.subject) + '</h1><div class="words" dir="auto">' + safe(row.words) + '</div>'
+    + '<div class="top"><span class="name" dir="auto">' + safe(agreementLine(row.subject)) + '</span><span style="color:' + st.color + '">' + safe(st.label) + '</span></div>'
+    + '<div class="words" dir="auto">' + safe(row.words) + '</div>'
     + (row.belongs || row.replaces ? '<div class="more">' + (row.belongs ? '<div dir="auto">Belongs to: ' + safe(row.belongs) + '</div>' : '') + (row.replaces ? '<div>New version of: Agreement ' + safe(row.replaces) + '</div>' : '') + '</div>' : '')
     + '<table>' + answerRows(row, null, nameOf).map(line).join('') + '</table>'
-    + '<div class="foot">Times are Eastern. The words were locked on ' + safe(agreementTime(row.at)) + '.' + (back ? ' Taken back by ' + safe(nameIn(row, row.by, nameOf)) + ' on ' + safe(agreementTime(back.at)) + '.' : '') + '</div></main></body></html>';
+    + '<div class="foot">Agreement number ' + safe(row.number) + '. Times are Eastern. The words were locked on ' + safe(agreementTime(row.at)) + '.' + (back ? ' Undone by ' + safe(nameIn(row, row.by, nameOf)) + ' on ' + safe(agreementTime(back.at)) + '.' : '') + '</div></main></body></html>';
 }

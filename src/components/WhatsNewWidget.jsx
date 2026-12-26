@@ -32,12 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-AKL', date: '2026-12-26', label: 'Messages: put an agreement in a conversation that is already open', items: [
+  { version: 'v55.83-AKL', date: '2026-12-26', label: 'Messages: undo an agreement, or put it in the right chat', items: [
+    'An agreement you made has a new button: “Undo agreement”. You find it on the agreement in the conversation, until everybody has agreed. Only the person who made it has the button.',
+    '“Yes, remove it” takes the agreement away for everybody. The conversation keeps a small note: which agreement, removed by whom, and when.',
+    '“Move it to another chat” fills in the same words in the chat you choose. When you press “Ask them to agree”, it is sent there and removed from the wrong chat.',
+    'An agreement now shows with its title everywhere: “Agreement - (title)”.',
     'Messages, then the Agreements tab, has a new button on top: “+ New agreement”. Press it, then press the open conversation the agreement goes in.',
     'If you press “+ Agreement” in a closed conversation, you now choose where it goes: the open conversations with the same people are listed. The Hub no longer refuses it.',
     'On a phone, the boxes in Messages have bigger letters, so an iPhone should no longer enlarge the page and push it to the side when you type.',
     'الاتفاقات: في تبويب Agreements فيه زرار جديد “+ New agreement”. اضغطه واختار المحادثة المفتوحة اللي الاتفاق يتحط فيها.',
-    { superAdminOnly: true, text: 'Max 26 Dec 2026: “I should be able to add an agreement to an open existing conversation.” No database script. Written in a closed conversation that cannot open again (the same people have an open one with this subject), the Hub server puts the agreement in that open one, also for a page from before this build. A new version of an older agreement stays beside the older one and is refused with the way out. Rules: openHomes in src/lib/chats.js, makeAgreement in src/lib/agreements-server.js.' },
+    'لو عملت اتفاق في محادثة غلط: اضغط “Undo agreement” على الاتفاق. تقدر تشيله، أو تنقله لمحادثة تانية. بيفضل سطر صغير في المحادثة إن الاتفاق اتشال.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “I should be able to add an agreement to an open existing conversation.” No database script. Written in a closed conversation that cannot open again (the same people have an open one with this subject), the Hub server puts the agreement in that open one, also for a page from before this build. A new version of an older agreement stays beside the older one and is refused with the way out. Rules: openHomes in src/lib/chats.js, makeAgreement in src/lib/agreements-server.js. Then: “I should have an undo agreement button if I created the agreement”, “Should be totally removed. Only by the creator.”, “Agreement removed. As like an audit in the chat tree”, “Agreement should have title.” An agreement that was undone is on no screen any more: conversation, lists, boxes, search, Every message sent, work grades (undoneOf and keptLines in src/lib/chats-server.js, stands in agreements-server.js). Its record stays in the database, locked. Once everybody agreed it cannot be undone; a new version replaces it. Moving saves the new one first and removes the old one after that (moves in agree_make).' },
   ] },
   { version: 'v55.83-AKK', date: '2026-12-26', label: 'Messages: send a photo or a file', items: [
     'In a conversation, under the box where you type, there are two new buttons: “+ Photo” and “+ File”. On a phone, “+ Photo” also opens the camera. You can also copy a picture and paste it into the box.',

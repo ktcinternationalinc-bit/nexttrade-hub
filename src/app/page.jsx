@@ -5931,7 +5931,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKL — newest build (Messages: an agreement goes into an open conversation that exists; on AKK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKL — newest build (Messages: undo an agreement or move it to the right conversation, its title everywhere; an agreement goes into an open conversation; on AKK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKK — (Messages: a file or a photo with a message; on AKJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKJ — (Messages: search, a subject for every conversation, agreements; on AKI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKI — (invoices: a Canadian order without an America number uses its order number; on AKH). The badge reads BUILD_HISTORY[0]. */}

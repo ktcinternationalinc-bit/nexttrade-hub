@@ -111,6 +111,14 @@ export function isMember(chat, personId) {
   return !!p && !!chat && Array.isArray(chat.people) && chat.people.some(function (x) { return String(x || '').toLowerCase() === p; });
 }
 
+// v55.83-AKL — an agreement that was undone is removed from the conversation: its line 'withdrawn' takes away every other line of that agreement
+// and stays itself, as the note "Agreement - its title, removed by ...". The Hub server leaves them out too; this is for a screen that is open.
+export function shownLines(lines) {
+  var gone = {}; var some = false;
+  (lines || []).forEach(function (l) { if (l && l.kind === 'withdrawn' && l.agreement_id) { gone[String(l.agreement_id).toLowerCase()] = true; some = true; } });
+  return !some ? lines || [] : lines.filter(function (l) { return !l || !l.agreement_id || l.kind === 'withdrawn' || gone[String(l.agreement_id).toLowerCase()] !== true; });
+}
+
 // v55.83-AKL — a closed conversation, and an agreement is written in it: where can it go? The open ones of exactly the same people, the one
 // written in last first. The closed one itself comes on top while it can open again (closed: true), so not when the same people have an open
 // one with its subject. Nothing open = [] (it simply opens again). list = my conversations (chatRows).

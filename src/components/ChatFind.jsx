@@ -225,7 +225,7 @@ export function FindResults({ find, me, nameOf, fmtWhen, onChat }) {
 }
 
 // The message that was pressed, in its conversation: what was said before and after it. Read only.
-export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemWords }) {
+export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemLine }) {
   var v = find.view; var res = find.res; var hit = useRef(null);
   var ready = v && v.lines && !v.keep ? v.key : v && v.team ? v.key : null;
   useEffect(function () { try { if (ready && hit.current && hit.current.scrollIntoView) { hit.current.scrollIntoView({ block: 'center' }); } } catch (e) { /* no scroll */ } }, [ready]);
@@ -250,7 +250,7 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemWords }) {
         {v.older ? <div style={{ textAlign: 'center', marginBottom: 10 }}><MiniBtn mark="found-earlier" gold disabled={v.reading} onClick={function () { find.further(true); }}>Earlier messages</MiniBtn></div> : null}
         {v.lines.map(function (l) {
           var mine = String(l.person_id).toLowerCase() === String(me).toLowerCase(); var who = mine ? 'You' : nameOf(l.person_id) || 'Someone'; var here = m && String(l.id) === String(m.id);
-          if (l.kind !== 'text') { return <div key={l.id} data-hub-chats="system-line" dir="auto" style={{ textAlign: 'center', font: '600 11.5px/1.4 ' + SANS, color: C.amber, margin: '10px 0' }}>{who} {systemWords(l)} · {whenOf(fmtWhen, l.at)}</div>; }
+          if (l.kind !== 'text') { return <div key={l.id} data-hub-chats="system-line" dir="auto" style={{ textAlign: 'center', font: '600 11.5px/1.4 ' + SANS, color: C.amber, margin: '10px 0' }}>{systemLine(l, who)} · {whenOf(fmtWhen, l.at)}</div>; }
           return (
             <div key={l.id} ref={here ? hit : undefined} data-hub-chats={here ? 'found-here' : 'found-line'} style={{ maxWidth: '86%', marginLeft: mine ? 'auto' : 0, marginBottom: 10, background: mine ? C.mine : C.theirs, border: here ? '3px solid ' + C.gold : '1px solid ' + (mine ? C.gold : C.line2), borderRadius: 2, padding: '8px 11px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><span style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who} · {whenOf(fmtWhen, l.at)}</span>{here ? <Block color={C.gold} mark="found-block">Found here</Block> : null}</div>
