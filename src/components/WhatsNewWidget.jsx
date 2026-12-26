@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKI', date: '2026-12-26', label: 'Invoices for Canadian orders', items: [
+    'New invoice: type the Release #. If the order is marked “Canada domestic” in the Warehouse and has no America number, the Hub fills in the order number as the Invoice # by itself. Example: order 1001-9001 gets invoice 1001-9001.',
+    'If the order has an America number, nothing changes: the invoice keeps the America number.',
+    'If you typed an AMERICA number that the Warehouse never gave to the order, the form now says so under the Invoice # box. For a Canadian order, press the green “Use” button next to it.',
+    'Canadian order, but no number comes up? Turn on “Canada domestic” on the order in the Warehouse, then press “Check again” in the invoice.',
+    'لو الأوردر كندي (Canada domestic) ومالوش رقم America، الهب هيكتب رقم الأوردر نفسه كرقم الفاتورة. لو له رقم America يفضل زي ما هو.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “put the order number as the invoice number for Canadian orders ... if they don’t have an American number. If they have an American number, then leave it ... If it’s only ticked as a Canadian order.” The tick is read live from the Warehouse feed. If the order already has an invoice, the form names it and fills in nothing. Files: america-reference-25.js, invoice-reference-ui-25.js, AccountingInvoicesTab.jsx. No SQL; the database rule for AMERICA numbers is unchanged.' },
+  ] },
   { version: 'v55.83-AKH', date: '2026-12-25', label: 'The phone app on your feed', items: [
     'Home: if your phone is not connected yet, a line “Get the KTC Hub on your phone” stands on top of your work feed. Press “Get the phone app”. The line goes away by itself when your phone is connected.',
     'Home → Also here → “Get the phone app” is always there, also for a new or a second phone.',

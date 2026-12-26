@@ -18,7 +18,7 @@ import { roundMoney, isPaymentVoid } from '../lib/payment-matching';
 import { canDeleteInvoices, INVOICE_DELETE_DENIED } from '../lib/invoice-delete-access'; // v55.83-UM
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-UM — signed-in token on lifecycle calls
 import { recoverPreload } from '../lib/preload-recovery';
-import { applyReference, changeInvoiceField, referenceProblem, referenceRelease, watchReference } from '../lib/invoice-reference-ui-25';
+import { applyCanadian, applyReference, changeInvoiceField, referenceHint, referenceProblem, referenceRelease, watchReference } from '../lib/invoice-reference-ui-25';
 import { dbDelete } from '../lib/supabase';
 import { invoiceLifecycle, proformaLifecycle, archivePatch, voidPatch, restorePatch } from '../lib/record-lifecycle';
 import { SHIPPING_TERMS, SHIPPING_TERMS_WORDS, checkShippingTerms, minShippingCharge, MARKUP_NOTE_MIN, fillShippingLine, autoShippingLine } from '../lib/shipping-terms'; // v55.83-TG (+ XV)
@@ -1100,6 +1100,8 @@ export default function AccountingInvoicesTab(props) {
   var americaKey = americaRelease ? JSON.stringify([userProfile && userProfile.id, americaId, americaRelease, americaRetry]) : '';
   var americaCurrent = americaResult && americaResult.key === americaKey ? americaResult : null;
   var americaMatch = americaCurrent && americaCurrent.reference;
+  var canadaMatch = americaCurrent && americaCurrent.canada; // v55.83-AKI: ticked Canadian order, no America number: the order number is the invoice number
+  var americaHint = referenceHint(americaRelease, americaCurrent);
   const reservedDraft = editing === 'new' && preloadData?.drafts.find(row =>
     (row.release_number && String(row.release_number).trim() === String(hdr.release_number || '').trim()) ||
     (row.invoice_number && String(row.invoice_number).trim() === String(hdr.invoice_number || '').trim()));
@@ -1112,6 +1114,7 @@ export default function AccountingInvoicesTab(props) {
     return watchReference(hubFetch, americaRelease, americaId, function (result) {
       setAmericaResult({ ...result, key: americaKey });
       if (!americaId && result.reference) setHdr(function (h) { return applyReference(h, result.reference, true); });
+      if (!americaId && result.canada) setHdr(function (h) { return applyCanadian(h, result.canada, true); });
     });
   }, [americaKey, americaRelease, americaId]);
   function save() {
@@ -1764,6 +1767,12 @@ export default function AccountingInvoicesTab(props) {
                   America Reference Number <b>{americaMatch.warehouse_reference}</b> · Invoice # <b>{americaMatch.invoice_number}</b>
                   {americaBlock && <button type="button" disabled={busy} className="ml-1 px-2 py-1 rounded font-bold bg-emerald-700 text-white"
                     onClick={function () { setHdr(function (h) { return applyReference(h, americaMatch, false); }); }}>Apply</button>}
+                </div>}
+                {americaHint && <div data-canada-number="1" style={{color:canadaMatch && !canadaMatch.used?'#a7f3d0':'#fde68a'}}>{americaHint}
+                  {canadaMatch && canadaMatch.used !== canadaMatch.invoice_number && hdr.invoice_number !== canadaMatch.invoice_number && <button type="button" disabled={busy} className="ml-1 px-2 py-1 rounded font-bold bg-emerald-700 text-white"
+                    onClick={function () { setHdr(function (h) { return applyCanadian(h, canadaMatch, false); }); }}>{'Use ' + canadaMatch.invoice_number}</button>}
+                  {!canadaMatch && <button type="button" className="ml-1 underline font-bold text-sky-200"
+                    onClick={function () { setAmericaRetry(function (n) { return n + 1; }); }}>Check again</button>}
                 </div>}
                 {americaBlock && <div style={{color:americaCurrent?'#fecaca':'#bae6fd'}}>{americaBlock}
                   {americaCurrent?.error && <button type="button" className="ml-1 underline font-bold text-sky-200"

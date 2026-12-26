@@ -47,8 +47,31 @@ function example(id,ref) {return {order:{id,release_number:release,status:'prelo
   cached={empty:true};
   body.orders.push({...body.orders[0],id:124});
   assert.equal((await lookup()).status,409);assert.equal(refreshes,1);
+  // v55.83-AKI — no America number: only an order ticked "Canada domestic" gets its own number; an America number always wins
+  body.orders.pop();
+  const wanted=[];let had=[];
+  db.from=name=>{assert.equal(name,'accounting_invoices');const q={};for(const k of ['select','eq','or'])q[k]=(...a)=>{wanted.push([k,...a]);return q;};q.limit=async()=>({data:had});return q;};
+  body.requirements[0].america_reference=null;
+  assert.deepEqual(await lookup(),{ok:true,reference:null,no_number:true});
+  for(const tick of [0,'0',null,'no']) {body.orders[0].canada_domestic=tick;assert.equal((await lookup()).no_number,true);}
+  assert.equal(wanted.length,0);
+  for(const tick of [1,'1',true,'yes']) {body.orders[0].canada_domestic=tick;
+    assert.deepEqual(await lookup(),{ok:true,reference:null,canada:{release_number:release,invoice_number:release,used:null}});}
+  assert.ok(wanted.some(w=>w[0]==='eq' && w[1]==='wave_business_id' && w[2]===us) && wanted.some(w=>w[0]==='eq' && w[2]==='active'));
+  had=[{id:'a',invoice_number:'AMERICA 1874'},{id:'b',invoice_number:release}];
+  assert.equal((await lookup()).canada.used,release);
+  had=[{id:'a',invoice_number:'AMERICA 1874'}];
+  assert.equal((await lookup()).canada.used,'AMERICA 1874');
+  assert.equal((await lookupAmericaReference(db,release,'a',env,read)).canada.used,null);
+  body.requirements[0].america_reference='1884';
+  assert.equal((await lookup()).reference.invoice_number,'AMERICA 1884');
+  cached={empty:true};body.requirements=[];
+  assert.equal((await lookup()).canada.invoice_number,release);
+  body.orders[0].is_draft=1;assert.deepEqual(await lookup(),{ok:true,reference:null});body.orders[0].is_draft=0;
+  body.requirements=[{order_status:'shipping_in_process',order_id:123,america_reference:'1884'}];
+  const refreshed=refreshes;
   body.source='nextrade-staging';
   await assert.rejects(lookup);
-  assert.equal(refreshes,1);
+  assert.equal(refreshes,refreshed);
   console.log('Verified reference-only lookups, refresh, normalized legacy numbers, conflicts and invoice evidence');
 })().catch(e=>{console.error(e);process.exitCode=1});

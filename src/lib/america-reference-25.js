@@ -1,6 +1,7 @@
 import { warehouseFeedConfig,feedIdentityProblem } from './warehouse-feed-config';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { excludedPreloadOrder, verifiedOrders } from './preload-warehouse-27';
+import { canadaDomestic } from './order-lifecycle';
 
 export function referenceNumber(value,release) {
   const s=String(value??'').trim();
@@ -49,6 +50,18 @@ function resultFromData(data) {
   return {ok:true,reference:{invoice_number:data.invoice_number,warehouse_reference:data.warehouse_reference,release_number:data.release_number}};
 }
 
+// v55.83-AKI (Max 26 Dec 2026): "put the order number as the invoice number for Canadian orders ... if they don't have an American number.
+// If they have an American number, then leave it. If it's only ticked as a Canadian order." The tick is the Warehouse's own "Canada domestic"
+// switch on the order. used = an invoice this order already has, so nobody makes a second one without seeing the first.
+async function canadianNumber(db,release,invoiceId) {
+  const found=await db.from('accounting_invoices').select('id,invoice_number').eq('wave_business_id',US_WAVE_BUSINESS_ID)
+    .eq('record_status','active').or('release_number.eq.'+release+',invoice_number.eq.'+release).limit(10);
+  if(found.error) throw Error('Could not check the invoices of this order');
+  const others=(found.data||[]).filter(i=>i.id!==invoiceId).map(i=>String(i.invoice_number||'').trim() || 'without a number');
+  return {ok:true,reference:null,canada:{release_number:release,invoice_number:release,
+    used:others.find(n=>n===release) || others[0] || null}};
+}
+
 export async function lookupAmericaReference(db,release,invoiceId,env=process.env,fetchImpl=fetch) {
   const config=warehouseFeedConfig(env);
   if(config.error || env.VERCEL_ENV!=='production' || config.source!=='nextrade-live') return {ok:true,reference:null};
@@ -78,7 +91,10 @@ export async function lookupAmericaReference(db,release,invoiceId,env=process.en
   if(refs.length>1) return conflict;
   const ref=String(refs[0]?.america_reference??'').trim();
   if(Number(ref)>=1884 && excludedPreloadOrder(order)) return {ok:true,reference:null};
-  if(!referenceNumber(ref,release)) return stored.empty ? {ok:true,reference:null} : conflict;
+  if(!referenceNumber(ref,release)) {
+    if(!stored.empty) return conflict;
+    return canadaDomestic(order) ? canadianNumber(db,release,invoiceId) : {ok:true,reference:null,no_number:true};
+  }
   const updated=await db.rpc('refresh_america_ref_25',{p_id:order.id,p_release:release,p_stage:order.status,p_ref:ref,p_seen:observed});
   if(updated.error) throw Error('Update failed');
   if(Number(ref)>=1884 && order.customer_name) {

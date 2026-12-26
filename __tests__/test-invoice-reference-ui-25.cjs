@@ -6,7 +6,7 @@ const vm=require('node:vm');
 const {transform}=require('sucrase');
 require('sucrase/register');
 const {US_WAVE_BUSINESS_ID:us}=require('../src/lib/business-of');
-const {applyReference,changeInvoiceField,referenceRelease,referenceProblem,watchReference}=require('../src/lib/invoice-reference-ui-25');
+const {applyCanadian,applyReference,changeInvoiceField,referenceHint,referenceRelease,referenceProblem,watchReference}=require('../src/lib/invoice-reference-ui-25');
 const release='1001-1698', other='1001-1699';
 const match={release_number:release,warehouse_reference:'1884',invoice_number:'AMERICA 1884'};
 const invoice={id:'00000000-0000-4000-8000-000000000001',wave_business_id:us,release_number:other};
@@ -131,7 +131,7 @@ function form(request) {
   const local=require('node:module').createRequire(file);
   const source=fs.readFileSync(file,'utf8');
   vm.runInNewContext(transform(source,{transforms:['imports','jsx']}).code,{
-    React,exports,require:name=>stubs[name] || (name.startsWith('./')?()=>null:local(name))
+    React,exports,require:name=>stubs[name] || (name.startsWith('./')?new Proxy(()=>null,{get:(t,k)=>k in t?t[k]:()=>null}):local(name))
   });
   function nodes(node) {
     if(Array.isArray(node)) return node.flatMap(nodes);
@@ -184,4 +184,73 @@ test('new US draft fills only a blank Invoice #, invalidates on release change a
   assert.equal(render().input('Invoice #').value,match.invoice_number);
   assert.ok(!render().button('Save').disabled);
   assert.equal(calls.length,2);
+});
+
+const canada={release_number:release,invoice_number:release,used:null};
+
+test('a ticked Canadian order without an America number carries the order number, and nothing typed is lost',()=>{
+  const blank={invoice_number:'',release_number:release};
+  assert.equal(applyCanadian(blank,canada,true).invoice_number,release);
+  assert.equal(changeInvoiceField(applyCanadian(blank,canada,true),'release_number',other).invoice_number,'');
+  const typed={invoice_number:'AMERICA 1893',release_number:release};
+  assert.equal(applyCanadian(typed,canada,true),typed);
+  assert.equal(applyCanadian(typed,canada,false).invoice_number,release);
+  assert.equal(applyCanadian(blank,{...canada,used:'AMERICA 1874'},true),blank);
+  const result={reference:null,canada};
+  assert.match(referenceProblem(release,result,'AMERICA 1893'),/Use the order number 1001-1698/);
+  assert.match(referenceProblem(release,result,''),/Use the order number 1001-1698/);
+  assert.equal(referenceProblem(release,result,release),'');
+  assert.equal(referenceProblem(release,result,'1711'),'');
+  assert.match(referenceProblem(release,{reference:null,canada:{...canada,used:release}},release),/already exists for this order/);
+  assert.match(referenceHint(release,result),/The invoice number is the order number, 1001-1698/);
+  assert.match(referenceHint(release,{reference:null,canada:{...canada,used:'AMERICA 1874'}}),/already has invoice AMERICA 1874/);
+});
+
+test('an order that is not ticked keeps the America rule and says where the tick is',()=>{
+  const result={reference:null,no_number:true};
+  assert.match(referenceProblem(release,result,'AMERICA 1893'),/did not give this order an America number/);
+  assert.equal(referenceProblem(release,result,'AMERICA 1880'),'');
+  assert.equal(referenceProblem(release,result,'1711'),'');
+  assert.match(referenceHint(release,result),/turn on Canada domestic/);
+  assert.equal(referenceHint('1002-1200',result),'');
+  assert.equal(referenceHint(release,{reference:match}),'');
+  assert.equal(referenceHint(release,null),'');
+});
+
+test('the answer of the server is only taken for the same order',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const attempt=async data=>{
+    let got; const stop=watchReference(async()=>Response.json({ok:true,reference:null,...data}),release,null,r=>{got=r;});
+    t.mock.timers.tick(350); await settle(); stop(); return got;
+  };
+  assert.deepEqual(await attempt({canada}),{reference:null,canada});
+  assert.deepEqual(await attempt({no_number:true}),{reference:null,no_number:true});
+  assert.ok((await attempt({canada:{...canada,release_number:other}})).error);
+  assert.ok((await attempt({canada:{...canada,invoice_number:'AMERICA 1893'}})).error);
+  assert.deepEqual(await attempt({reference:match,canada}),{reference:match});
+});
+
+test('the real form fills the order number for a Canadian order, refuses a typed AMERICA number and fixes it with one press',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let answer={ok:true,reference:null,canada};
+  const render=form(async()=>Response.json(answer));
+  render().button('+ New invoice').onClick();
+  const type=(field,value)=>render().input(field).onChange({target:{value}});
+  const wait=async()=>{render();t.mock.timers.tick(350);await settle();};
+  type('Release #',release); await wait();
+  assert.equal(render().input('Invoice #').value,release);
+  assert.ok(render().content.includes('Canadian order, no America number'));
+  assert.ok(!render().button('Save').disabled);
+  type('Invoice #','AMERICA 1893');
+  assert.ok(render().button('Save').disabled);
+  render().button('Use '+release).onClick();
+  assert.equal(render().input('Invoice #').value,release);
+  assert.ok(!render().button('Save').disabled);
+  type('Invoice #',''); type('Release #',other); 
+  answer={ok:true,reference:null,no_number:true}; await wait();
+  assert.equal(render().input('Invoice #').value,'');
+  assert.ok(render().content.includes('turn on Canada domestic'));
+  answer={ok:true,reference:null,canada:{...canada,release_number:other,invoice_number:other}};
+  render().button('Check again').onClick(); await wait();
+  assert.equal(render().input('Invoice #').value,other);
 });

@@ -35,7 +35,33 @@ export function referenceProblem(release, result, number) {
   if (result.reference && number !== result.reference.invoice_number) {
     return 'Apply the matching invoice number or correct the release before saving.';
   }
+  const typed = clean(number);
+  const america = typed.match(/^AMERICA[ #.-]*(\d{1,12})$/i);
+  if (result.canada) {
+    if (typed && typed === result.canada.used) return 'Invoice # ' + typed + ' already exists for this order. Open that invoice instead of making a second one.';
+    if (!typed || america) return 'This Canadian order has no America number. Use the order number ' + result.canada.invoice_number + ' as the invoice number.';
+  }
+  // The same rule as the database: from 1884 on, only the Warehouse gives America numbers.
+  if (result.no_number && america && Number(america[1]) >= 1884) {
+    return 'The Warehouse did not give this order an America number, so AMERICA ' + america[1] + ' cannot be used here.';
+  }
   return '';
+}
+
+// v55.83-AKI: a ticked Canadian order without an America number carries its own order number. Filled in by itself only when the order has no
+// invoice yet and the box is empty; anything typed stays until somebody presses the button.
+export function applyCanadian(header, canada, automatic) {
+  return !canada || (automatic && canada.used) ? header : applyReference(header, canada, automatic);
+}
+
+export function referenceHint(release, result) {
+  if (!result) return '';
+  if (result.canada) {
+    return result.canada.used ? 'Canadian order, no America number. It already has invoice ' + result.canada.used + '.' :
+      'Canadian order, no America number. The invoice number is the order number, ' + result.canada.invoice_number + '.';
+  }
+  return result.no_number && /^1001-/.test(release) ?
+    'The Warehouse has no America number for this order. If it is a Canadian order, turn on Canada domestic on the order in the Warehouse, then press Check again.' : '';
 }
 
 // Ignore a late response even if session lookup or the transport ignores AbortSignal.
@@ -69,7 +95,12 @@ export function watchReference(hubFetch, release, invoiceId, publish) {
         publish({ error: unavailable });
         return;
       }
-      publish({ reference: ref });
+      const canada = ref === null ? data.canada : null;
+      if (canada && (canada.release_number !== release || canada.invoice_number !== release)) {
+        publish({ error: unavailable });
+        return;
+      }
+      publish(canada ? { reference: ref, canada } : ref === null && data.no_number === true ? { reference: ref, no_number: true } : { reference: ref });
     } catch {
       if (!stopped) publish({ error: unavailable });
     } finally {
