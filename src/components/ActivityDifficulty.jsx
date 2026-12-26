@@ -27,7 +27,7 @@ const units={
   tax_journal:'One submitted journal entry.',
   tax_review:'One approval, rejection or cancellation per journal entry per day.',
   tax_document:'One confirmed open per distinct document per day. Refreshes earn no additional credit.',
-  order_status:'The primary owner’s timeliness score reflects the deadlines in Tasks and rules: Shipping In Process within 12 hours after the load date is typed, unless that was changed there.',
+  order_status:'The primary owner’s timeliness score reflects the deadlines the owner has set: Shipping In Process within 12 hours after the load date is typed, unless the owner changed that.',
   egypt_sale:'Verified manual entries and edits count once per sales record per person each day.',
   egypt_treasury:'Verified manual entries and edits count once per treasury record per person each day.',
   egypt_bank_match:'Each confirmed Egypt bank match counts once.',
