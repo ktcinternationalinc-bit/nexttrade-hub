@@ -256,9 +256,9 @@ export function placesOn(devices) {
 // the daily reminder: what is missing, and the steps behind it
 export function setupPush(places) {
   var x = places || {}; // Max 26 Dec 2026: "Reminder should be in English and Arabic to download these alerts on phone and computer"
-  var w = !x.phone && !x.computer ? ['your phone and your computer do not get alerts yet', 'Download the KTC Hub on your phone, and turn on alerts on your computer.', 'نزّل KTC Hub على موبايلك، وشغّل التنبيهات على الكمبيوتر.']
-    : !x.phone ? ['your phone does not get alerts yet', 'Download the KTC Hub on your phone and turn on alerts there. Your computer is done.', 'نزّل KTC Hub على موبايلك وشغّل التنبيهات عليه. الكمبيوتر جاهز.']
-      : ['your computer does not get alerts yet', 'Turn on the KTC Hub alerts on your computer. Your phone is done.', 'شغّل تنبيهات KTC Hub على الكمبيوتر. الموبايل جاهز.'];
+  var w = !x.phone && !x.computer ? ['Your phone and your computer do not get alerts yet', 'Download the KTC Hub on your phone, and turn on alerts on your computer.', 'نزّل KTC Hub على موبايلك، وشغّل التنبيهات على الكمبيوتر.']
+    : !x.phone ? ['Your phone does not get alerts yet', 'Download the KTC Hub on your phone and turn on alerts there. Your computer is done.', 'نزّل KTC Hub على موبايلك وشغّل التنبيهات عليه. الكمبيوتر جاهز.']
+      : ['Your computer does not get alerts yet', 'Turn on the KTC Hub alerts on your computer. Your phone is done.', 'شغّل تنبيهات KTC Hub على الكمبيوتر. الموبايل جاهز.'];
   return { kind: 'setup_both', title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'setup-both', urgent: false, url: '/?setup=both' };
 }
 

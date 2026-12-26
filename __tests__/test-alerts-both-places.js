@@ -47,11 +47,11 @@ async function rules(m) {
   ok('a phone or a tablet is the phone, everything else the computer, and only what is on counts', on(devices().filter(d => d.user_id === BOSS)) === 'true,true' && on(devices().filter(d => d.user_id === KIM)) === 'false,true' && on(devices().filter(d => d.user_id === PAT)) === 'true,true' && on(null) === 'false,false');
   // 2 · the words
   const all = [{}, { computer: true }, { phone: true }].map(P.setupPush);
-  ok('three messages: both, the phone, the computer', /your phone and your computer do not/.test(all[0].title) && /your phone does not/.test(all[1].title) && /your computer does not/.test(all[2].title), all.map(x => x.title));
+  ok('three messages: both, the phone, the computer', /· Your phone and your computer do not/.test(all[0].title) && /· Your phone does not/.test(all[1].title) && /· Your computer does not/.test(all[2].title), all.map(x => x.title));
   ok('each in English and in Arabic, and it says download', all.every(x => ARABIC.test(x.body) && /[A-Z][a-z]+ /.test(x.body)) && /Download the KTC Hub on your phone/.test(all[0].body) && /نزّل/.test(all[0].body) && /Download the KTC Hub on your phone/.test(all[1].body) && /نزّل/.test(all[1].body) && /شغّل/.test(all[2].body));
   ok('every one opens the steps', all.every(x => x.url === '/?setup=both' && x.kind === 'setup_both') && P.alertOpens('/?setup=both') === '/?setup=both' && P.alertOpens('/?setup=x') === '' && P.alertSubject(all[0]) === 'SETUP:both');
   // 3 · the morning
-  const morning = async (db, date, clock, saved = {}) => { const got = []; const n = await S.setupMorning(db, R.withStarts(saved), et(date, clock), async (mark, to, push) => { if (db.t.hub_alert_marks.some(x => x.mark === mark.mark)) return false; db.t.hub_alert_marks.push(mark); got.push(NAMES[to[0]] + (to.length > 1 ? '+' : '') + ' ' + push.title.split('your ')[1].split(' ')[0] + (/and your/.test(push.title) ? '+computer' : '')); return true; }, () => false); return { n, got: got.sort().join(' | ') }; };
+  const morning = async (db, date, clock, saved = {}) => { const got = []; const n = await S.setupMorning(db, R.withStarts(saved), et(date, clock), async (mark, to, push) => { if (db.t.hub_alert_marks.some(x => x.mark === mark.mark)) return false; db.t.hub_alert_marks.push(mark); got.push(NAMES[to[0]] + (to.length > 1 ? '+' : '') + ' ' + push.title.split('Your ')[1].split(' ')[0] + (/and your/.test(push.title) ? '+computer' : '')); return true; }, () => false); return { n, got: got.sort().join(' | ') }; };
   let db = database(); const WANT = 'Dana phone | Kim phone | Lee phone+computer | Sam computer';
   ok('before 8: nothing', (await morning(db, '2026-12-28', '07:50')).got === '');
   let r = await morning(db, '2026-12-28', '08:05'); ok('8 AM: everybody who misses one, only about themselves; not who has both, an outside accountant, or somebody who left', r.got === WANT && r.n === 4, r);
@@ -116,7 +116,7 @@ const BREAKS = [
   check('done: said so in both languages', /All set/.test(draw(G.ComputerBox, { done: true, onClose: noop })) && /تمام/.test(draw(G.ComputerBox, { done: true, onClose: noop })) && /All set/.test(draw(G.PlacesBox, { places: null, onSteps: noop, onClose: noop })));
   const PA = require('../src/components/PhoneAlerts'), PH = require('../src/lib/phone-alerts'); const push = PH.setupPush({ computer: true });
   const card = draw(PA.AlertPopupCard, { alert: { id: 1, what: 'setup_both', subject: 'SETUP:both', title: push.title, body: push.body, url: push.url, at: '2026-12-28T13:05:00Z' }, count: 1, armed: true, onOpen: noop, onLater: noop });
-  check('the pop-up of the reminder shows both languages on their own lines', /Download the KTC Hub on your phone/.test(card) && /نزّل/.test(card) && /pop-body" dir="auto" style="white-space:pre-line/.test(card), card.slice(0, 300));
+  check('the pop-up of the reminder shows both languages on their own lines, each in its own direction', /Download the KTC Hub on your phone/.test(card) && /نزّل/.test(card) && /pop-body" dir="auto" style="white-space:pre-line;unicode-bidi:plaintext/.test(card), card.slice(0, 300));
 
   // ── the doors
   const pa = rd('src/components/PhoneAlerts.jsx'), home = rd('src/app/page.jsx'), route = rd('src/app/api/phone-alerts/route.js'), am = rd('src/components/AlertsMessages.jsx');
