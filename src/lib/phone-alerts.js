@@ -103,6 +103,10 @@ export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <h
 // team, or the person whose list nobody opened. In the history: TKTS:<list>:<person or team>, one entry, always the newest.
 export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
 export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
+// v55.83-AKZ — the daily lists of work that is still open (lib/open-lists.js): <hub>/?list=egypt | bills | own_<the owner's own alert>.
+// In the history: DAILY:<list>, and OWN:<alert>:list for an own alert, one entry, always the newest.
+export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills' };
+export var OPEN_LINK = /^\/\?list=(egypt|bills|own_[a-z0-9]{6,12})$/i;
 // v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
@@ -463,6 +467,8 @@ export function alertSubject(payload) {
     s = tk ? 'TKT:' + tk[1].toLowerCase() : '';
   } else if (TICKET_LISTS[kind]) { // v55.83-AJG — TKTS:<list>:<person or team>
     s = p.id ? 'TKTS:' + String(p.id) : '';
+  } else if (OPEN_LISTS[kind]) { // v55.83-AKZ — DAILY:<list>
+    s = 'DAILY:' + OPEN_LISTS[kind];
   } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
     var wr = String(p.url || '').match(WIRE_LINK);
     s = wr ? 'WIRE:' + wr[1].toLowerCase() : '';
@@ -487,7 +493,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) || OPEN_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their

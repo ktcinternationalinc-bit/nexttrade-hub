@@ -57,6 +57,8 @@ var CSS = '[data-am="grid"]{display:grid;grid-template-columns:minmax(200px,1.15
 var WARN = {
   nobody_today: 'Nobody on this list can get it any more, so it goes to the people the Hub picks, as before.',
   nobody_owner: 'Nobody on this list can check bills any more, so the alert comes to you.',
+  no_job: 'Nobody gets it: the person who has this job in Work assignments (Home, the work feed) cannot open it, or nobody has the job. Add a name here.',
+  job_unread: 'The Hub could not read right now who has this job. Press Refresh.',
   one_signer: 'If this person signs first, the alert goes to everyone else who may sign.',
 };
 
@@ -88,8 +90,8 @@ export function RuleRow({ r, view, busy, error, undo, nameOf, fmtWhen, onChange,
             {chipsFor(shown, function (id) { send({ people: without(shown, id) }); }, 'who')}
             {row.alone ? null : <Add mark="add-who" busy={busy} people={pick(shown)} onPick={function (id) { send({ people: shown.concat([id]) }); }} />}
           </div>
-          {!plus && r.people === null && r.kind !== 'bill_check' ? <div data-am="picked" style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 4 }}>Everyone the Hub picks by itself, as until now.</div> : null}
-          {!plus && r.people !== null && r.kind !== 'bill_check' ? <button type="button" data-am="as-before" disabled={!!busy} onClick={function () { send({ people: null }); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0 0', font: '600 12.5px ' + SANS, textDecoration: 'underline', cursor: 'pointer' }}>Back to everyone the Hub picks</button> : null}
+          {!plus && r.people === null && r.kind !== 'bill_check' ? <div data-am="picked" style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 4 }}>{row.job ? 'The person who has this job in Work assignments.' : 'Everyone the Hub picks by itself, as until now.'}</div> : null}
+          {!plus && r.people !== null && r.kind !== 'bill_check' ? <button type="button" data-am="as-before" disabled={!!busy} onClick={function () { send({ people: null }); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0 0', font: '600 12.5px ' + SANS, textDecoration: 'underline', cursor: 'pointer' }}>{row.job ? 'Back to the person who has this job' : 'Back to everyone the Hub picks'}</button> : null}
         </div>
         <div>
           <div data-am="small" style={Object.assign({}, LBL, { color: C.gold, marginBottom: 4 })}>If nobody opens it in 2 hours</div>

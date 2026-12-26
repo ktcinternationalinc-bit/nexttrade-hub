@@ -22,7 +22,7 @@ export var RULE_NEXT_MAX = 10;
 // The automatic alerts, in the order the screen shows them.
 //   mode 'list'  the alert goes to the names on the list (with no list saved: the people the Hub picks by itself, as before)
 //   mode 'plus'  the people of the record always get it (they cannot be taken off); names can only be added to them
-//   needs        what a person must be able to do to be on the list at all: sign | invoice | bills | ticket | work (anybody on the team)
+//   needs        what a person must be able to do to be on the list at all: sign | invoice | bills | ticket | egypt | work (anybody on the team)
 //   starts       ON or OFF while Max has saved nothing: the five alerts that work today are ON, the two new ones are OFF
 export var ALERT_ROWS = [
   { kind: 'wire_sign_1', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 1st signature', ar: 'حوالة مستنية التوقيع الأول', note: 'only people allowed to sign', short: '1st signature' },
@@ -37,6 +37,9 @@ export var ALERT_ROWS = [
   { kind: 'tickets_today', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who has the ticket', name: 'Tickets due today', ar: 'تذاكر ميعادها النهارده', note: 'one list at 8 AM; an added name gets the list of the whole team', short: 'due today' },
   { kind: 'tickets_late', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, nextOf: 'ticket_late', fixed: 'the person who has the ticket', name: 'All overdue tickets, every day', ar: 'كل التذاكر المتأخرة، كل يوم', note: 'one list at 8 AM, every day but Sunday, until they are closed or get a new date; an added name gets the list of the whole team', short: 'overdue tickets' },
   { kind: 'tickets_closed', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who opened the ticket', name: 'Tickets somebody else closed yesterday', ar: 'تذاكر حد تاني قفلها امبارح', note: 'one list at 8 AM for the person who opened them; an added name gets the list of the whole team', short: 'closed yesterday' },
+  // v55.83-AKZ — two daily lists (open-lists-server.js). job = until names are chosen here, it goes to the person who has that job in Work assignments
+  { kind: 'bills_new', mode: 'list', needs: 'bills', starts: true, isNew: true, daily: true, job: 'bill_validate', name: 'New bills of the day before, not validated yet', ar: 'فواتير موردين جديدة من امبارح مستنية المراجعة', note: 'one list at 8 AM, every day but Sunday (on Monday: Saturday and Sunday); each bill comes once', short: 'new bills' },
+  { kind: 'egypt_invoices', mode: 'list', needs: 'egypt', starts: true, isNew: true, daily: true, job: 'invoice_bank', name: 'Egypt invoices with no transaction attached', ar: 'فواتير مصر اللي لسه مش مربوطة بحركة', note: 'one list at 8 AM Eastern, every day, until every invoice has a transaction; only people who can open the Egypt Treasury', short: 'Egypt invoices' },
   // v55.83-AKN — alone: only the person it is about gets it, so no names can be added (setup-reminder-server.js)
   { kind: 'setup_both', mode: 'plus', alone: true, needs: 'work', starts: true, isNew: true, daily: true, fixed: 'each person who does not have both yet', name: 'Alerts are not on yet, on the phone and on the computer', ar: 'التنبيهات لسه مش شغالة على الموبايل والكمبيوتر', note: 'once a day at 8 AM, every day but Sunday, with a button to the steps, until both are on', short: 'set up alerts' },
   // v55.83-AKO — alone too: the person who did not answer, and that person's manager (answer-late-server.js)

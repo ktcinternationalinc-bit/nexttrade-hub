@@ -74,7 +74,8 @@ function database(t) {
 }
 const jwk=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});
 const ENV={HUB_PUSH_PRIVATE_KEY:jwk.d,HUB_PUSH_PUBLIC_KEY:WP.b64u(Buffer.concat([Buffer.from([4]),WP.fromB64u(jwk.x),WP.fromB64u(jwk.y)]))};
-const phones=[]; WP.sendWebPush=async(sub,text)=>{ phones.push({to:sub.endpoint.split('/').pop(),text:String(text)}); return {ok:true,status:201}; };
+// v55.83-AKZ: the daily list of what is still open has its own test (test-open-lists.js); here it is counted apart
+const phones=[], listed=[]; WP.sendWebPush=async(sub,text)=>{ (/"url":"\/\?list=/.test(text) ? listed : phones).push({to:sub.endpoint.split('/').pop(),text:String(text)}); return {ok:true,status:201}; };
 const names={[BOSS]:'Boss',[DANA]:'Dana',[SAM]:'Sam',[LEE]:'Lee',[KIM]:'Kim',[REX]:'Rex',[GONE]:'Left'};
 // Boss is the owner; Rex is a super admin too; Dana, Sam and Lee open orders; Kim opens bills only; Left is not active any more
 function hub() {
@@ -167,7 +168,7 @@ async function run(sv=S,watch=W) {
   db=hub(); typed(db,41,'2026-12-21','09:00'); fact(db,41,'queue','2026-12-21','08:00','0'); fact(db,41,'queue','2026-12-21','09:30','4'); fact(db,41,'queue','2026-12-22','12:00','0'); fact(db,41,'sip','2026-12-22','14:00',iso(et('2026-12-22','14:00'))); fact(db,41,'ship','2026-12-22','15:00',iso(et('2026-12-22','15:00'))); fact(db,41,'stage','2026-12-22','15:00','shipped'); fact(db,41,'shipday','2026-12-22','15:00','2026-12-22');
   alert(db,QUEUE); r=await at(db,'2026-12-23','08:05',watch); ok('the queue emptied and then it shipped: quiet',r.n===0,phones[0]);
   // the first look of the Hub is not the beginning
-  const fresh=async (n,rule,put,when=['2026-12-23','09:05'])=>{ const d=hub(); alert(d,rule,{next:[],since:et('2026-12-22','09:00')}); for(let i=1;i<=n;i++) put(d,300+i); const a=await at(d,when[0],when[1],watch); return {n:a.out.own||0,text:phones[0]?.text,late:(await sv.ownView(d,NOW)).rows[0].now.n}; };
+  const fresh=async (n,rule,put,when=['2026-12-23','09:05'])=>{ const d=hub(); alert(d,rule,{next:[],since:et('2026-12-22','09:00')}); for(let i=1;i<=n;i++) put(d,300+i); const a=await at(d,when[0],when[1],watch); return {n:new Set(phones.map(p=>JSON.parse(p.text).id)).size,text:phones[0]?.text,late:(await sv.ownView(d,NOW)).rows[0].now.n}; };
   const longGone=(d,n)=>{ for(const [f,v] of [['stage','shipped'],['load','2026-12-04 08:00'],['sip',iso(et('2026-12-04','08:00'))],['ship',iso(et('2026-12-04','09:00'))],['shipday','2026-12-04'],['orange','2']]) fact(d,n,f,'2026-12-23','09:00',v); };
   r=await fresh(45,BOXES,longGone); ok('45 orders shipped long ago, seen for the first time: no phone, all on the screen',r.n===0 && r.late===45,r);
   r=await fresh(45,{...BOXES,old:true},longGone); ok('not even when he said "these too"',r.n===0 && r.late===45,r); r=await fresh(3,{...BOXES,old:true},longGone); ok('three old ones, and he said so',r.n===3,r); r=await fresh(3,BOXES,longGone); ok('three old ones, and he did not',r.n===0,r);
@@ -206,7 +207,7 @@ async function run(sv=S,watch=W) {
   let z=await sv.saveOwn(db,BOSS,{alert:h12,was:1,on:false,rule:LOAD,people:[DANA],next:[]},NOW); z=await sv.saveOwn(db,BOSS,{alert:h12,was:2,on:true,rule:{...LOAD,old:true},people:[DANA],next:[]},NOW); r=await at(db,'2026-12-23','09:30',watch); ok('ON again, and "these 10 too": the ten ring, the one that rang does not',z.ok && r.out.own===10,[z,r]);
   // other hours, when many rang already
   db=hub(); const m11=alert(db,LOAD,{next:[]}); for(let i=1;i<=11;i++) typed(db,300+i,'2026-12-21','09:00'); await at(db,'2026-12-22','09:00',watch); typed(db,41,'2026-12-22','09:00'); NOW=et('2026-12-22','20:30'); let t0=await sv.tryOwn(db,{...LOAD,hours:11},NOW,m11); ok('11 rang, one is new with the other hours: the form counts it so',t0.now.n===12 && t0.now.rang===11,t0.now);
-  z=await sv.saveOwn(db,BOSS,{alert:m11,was:1,on:true,rule:{...LOAD,hours:11,old:true},people:[DANA],next:[]},NOW); r=await at(db,'2026-12-23','08:05',watch); ok('and only that one rings',z.ok && r.out.own===1,[z,r]);
+  z=await sv.saveOwn(db,BOSS,{alert:m11,was:1,on:true,rule:{...LOAD,hours:11,old:true},people:[DANA],next:[]},NOW); r=await at(db,'2026-12-23','08:05',watch); ok('and only that one rings',z.ok && r.n===1,[z,r]);
   // the reminder is moved to a later hour of the same day
   db=hub(); NOW=et('2026-12-23','08:00'); const once=(hour,more)=>sv.saveOwn(db,BOSS,{alert:'',was:0,on:true,rule:{when:'once',date:'2026-12-23',hour,pass:2,words:'Call them'},people:[KIM],next:[],...more},NOW); z=await once(9); r=await at(db,'2026-12-23','09:10',watch); ok('9 AM: it rings',r.to==='Kim',r); NOW=et('2026-12-23','11:00'); z=await once(16,{alert:z.alert,was:1}); r=await at(db,'2026-12-23','15:50',watch); ok('moved to 4 PM: not yet',z.ok && r.n===0,[z,r]);
   r=await at(db,'2026-12-23','16:10',watch); ok('and at 4 PM it rings again',r.to==='Kim',r); r=await at(db,'2026-12-23','16:20',watch); ok('once',r.n===0,r);
@@ -326,7 +327,7 @@ const BREAKS=[
   ['payroll that cannot be read counts as none','own-alerts-server',"if(payroll.error || !payroll.ids) throw Error('payroll not known');","if(payroll.error || !payroll.ids) payroll.ids={};"],
   ['the phone gets his own words','phone-alerts-server',"delete payload.inside;",""],
   ['a second ring for the same order','own-alerts',"':' + item.ref + (rule.not","':' + item.ref + Date.now() + (rule.not"],
-  ['old ones ring without being asked','own-alerts-server',"(!wasLate(a,i) || a.rule.old===true)","true"],
+  ['old ones ring without being asked','own-alerts-server',"!wasLate(a,i) || a.rule.old===true","true"],
   ['OFF alerts ring','own-alerts-server',"list.filter(a=>a.on && a.on_since && ","list.filter(a=>","q.eq('is_on',true)","q"],   // it is blocked in two places
   ['Sunday rings','own-alerts-server',"isSunday(etDay(now)) && !(rule.sunday","false && !(rule.sunday"],
   ['his hours for the next person are ignored','own-alerts-server',"pass_ms:a.rule.pass*3600000","pass_ms:7200000"],
@@ -345,7 +346,7 @@ const BREAKS=[
   ['the shipping of long ago counts as new','own-alerts-server',"item.late=Math.max(Math.min(i.by,addHours(i.start,rule.hours,rule.sunday===true)),item.mark??0);","item.late=i.by;"],
   ['it rings without a look at the orders','own-alerts-server',">=now-freshFor;\n",">=0;\n"],
   ['late after the last look counts','own-alerts-server',"Math.min(now,facts.look??0) : now","now : now"],
-  ['passed on although it has time again','own-alerts-server',"if(i.by<=knownTo(a.rule,facts,now)) open.set","open.set"],
+  ['passed on although it has time again','own-alerts-server',"if(i.by<=knownTo(a.rule,facts,now)) { open.set","{ open.set"],
   ['a corrected shipping day rings again','own-alerts-server',"item.mark=pressedAt(order,i);",""],
   ['papers nobody saw count as not sent','work-quality',"if(order.papersUnseen && papers==null) return [];",""],
   ['an order without a number has no invoice','own-alerts-server',"return order.release ? order : null;","return order;"],
@@ -356,12 +357,12 @@ const BREAKS=[
   ['a reminder for an hour that is over','own-alerts-server',"hourOf(c.rule.date,c.rule.hour)<=now","c.rule.date<etDay(now)"],
   ['a flood of old ones','own-alerts-server',"wait>OWN_OLD_MAX","false"],
   ['a fault in his alerts stops the others','alert-watch-server',"    var has = Object","    if (!(await readOwn(db)).known) { return out; }\n    var has = Object"],
-  ['marked as rung although the orders were not read','own-alerts-server',"  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const wasLate","  await claim(db,'own:x:y','own_x','OWN:x',[]);\n  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const wasLate"],
+  ['marked as rung although the orders were not read','own-alerts-server',"  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const today","  await claim(db,'own:x:y','own_x','OWN:x',[]);\n  const facts=await ownFacts(db,on.map(a=>a.rule));\n  const today"],
   ['a box that becomes visible counts as seen before','own-alerts-server',"?.find(v=>v.value!=='x')?.at","?.[0]?.at"],
   ['a moved reminder stays silent','own-alerts-server',"ref:today+'-'+rule.hour","ref:today+'-9'"],
   ['one unreadable list silences all','own-alerts-server',".catch(()=>{ lost.add(group); return empty; })",""],
   ['the next person hears the old ring','own-alerts-server',"open.get(subject)<=at(rang) && ",""],
-  ['the next person does not wait from the new ring','own-alerts-server',"&& now-at(rang)>=wait","&& true","open.get(subject)<=at(rang)","true"],
+  ['the next person does not wait from the new ring','own-alerts-server',"<=at(rang) && now-at(rang)>=wait","<=at(rang) && true","open.get(subject)<=at(rang)","true"],
   ['a shipping day of last week is too old','own-alerts-server',",item.mark??0); }",",0); }"],
   ['what came late before Save is lost','own-alerts-server',"if(looks.length && ","if(false && "],
   ['held back ones come later','own-alerts-server',"if(rows.length && !tooLate())","if(false)"],

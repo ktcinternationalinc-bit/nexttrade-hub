@@ -113,7 +113,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
           {tried && tried.error ? tried.error : null}
           {got && got.blind ? <span><b style={{ color: C.amber }}>It cannot find anything yet.</b> The Warehouse does not tell the Hub about {SEES[rule.not]}. You can save it now; it starts by itself when the Warehouse sends it.</span> : null}
           {got && !got.blind && !n ? <span><b style={{ color: C.green }}>Nothing is late right now.</b> It sends the next one that is.</span> : null}
-          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{!left ? '' : left > OWN_OLD_MAX ? 'These are not sent: that is too many at once. It sends the ones that become late from now on.' : 'These are not sent, only the ones that become late from now on.'}{left < n ? (left ? ' ' + (n - left) + ' of them rang already.' : 'They rang already, and do not ring again.') : ''}</span> : null}{starts && left && left <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{left < n ? (left === 1 ? 'Send it for the other one too' : 'Send it for the other ' + left + ' too') : n === 1 ? 'Send it for this one too' : 'Send it for these ' + n + ' too'}</Tick> : null}</span> : null}
+          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{n === 1 ? 'It goes out in a list, today and every morning until it is done.' : 'They go out together in one list, today and every morning until they are done.'}{left < n ? (left ? ' ' + (n - left) + ' of them rang already.' : n === 1 ? ' It rang already.' : ' They rang already.') : ''}</span> : null}{starts && left && left <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{left === 1 ? (left < n ? 'Also ring for the other one alone, now' : 'Also ring for this one alone, now') : 'Also ring for each of the ' + left + ' alone, now'}</Tick> : null}</span> : null}
         </div>
       ) : null}
       <Err text={own || error} />
@@ -147,11 +147,11 @@ function Item({ r, view, nameOf, when, busy, error, asking, onSwitch, onAnswer, 
       </div>
       {blind ? <div data-oa="own-blind" style={{ font: '600 13px/1.45 ' + SANS, color: C.amber, marginTop: 8 }}>Waits for the Warehouse: it does not tell the Hub about {SEES[r.rule.not]} yet. {r.on ? 'It starts by itself when it does.' : ''}</div> : null}
       {r.cannot.length ? <div data-oa="own-cannot" style={{ font: '600 13px/1.45 ' + SANS, color: C.red, marginTop: 8 }}>Skipped, because they cannot open this in the Hub any more: {r.cannot.map(nameOf).join(', ')}.</div> : null}
-      {!blind && !time && r.now ? <div data-oa="own-now" style={{ font: '400 13px/1.55 ' + SANS, color: C.body, marginTop: 8 }}>{n ? <Found now={r.now} when={when} words={'Late right now: ' + n + '.'} /> : 'Nothing is late right now.'}{held ? <span data-oa="own-held" style={{ color: C.amber }}> {held === 1 ? 'One was' : held + ' were'} not sent to a phone, because too many came at once.</span> : null}</div> : null}
+      {!blind && !time && r.now ? <div data-oa="own-now" style={{ font: '400 13px/1.55 ' + SANS, color: C.body, marginTop: 8 }}>{n ? <Found now={r.now} when={when} words={'Late right now: ' + n + '.'} /> : 'Nothing is late right now.'}{held ? <span data-oa="own-held" style={{ color: C.amber }}> {held === 1 ? 'One was' : held + ' were'} not sent alone, because too many came at once. {held === 1 ? 'It is' : 'They are'} in the list of every morning.</span> : null}</div> : null}
       {asking ? (
         <div data-oa="own-ask" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '11px 13px', marginTop: 10, font: '600 14px/1.5 ' + SANS }}>
-          {left === 1 ? 'One is late already. Send it for that one too?' : left + ' are late already. Send it for those too?'}{left > OWN_OLD_MAX ? ' That is too many at once, so it starts with the new ones.' : ''}
-          <div style={Object.assign({}, ROW, { marginTop: 10 })}><Btn mark="own-new-only" on disabled={busy} onClick={function () { onAnswer(false); }}>ON, only new ones</Btn>{left <= OWN_OLD_MAX ? <Btn mark="own-with-old" disabled={busy} onClick={function () { onAnswer(true); }}>ON, and {left === 1 ? 'this one' : 'these ' + left} now</Btn> : null}<Btn mark="own-ask-cancel" disabled={busy} onClick={function () { onAnswer(null); }}>Leave it OFF</Btn></div>
+          {left === 1 ? 'One is late already. It goes out in a list, today and every morning until it is done.' : left + ' are late already. They go out together in one list, today and every morning until they are done.'}
+          <div style={Object.assign({}, ROW, { marginTop: 10 })}><Btn mark="own-new-only" on disabled={busy} onClick={function () { onAnswer(false); }}>Switch it ON</Btn>{left <= OWN_OLD_MAX ? <Btn mark="own-with-old" disabled={busy} onClick={function () { onAnswer(true); }}>ON, and ring for {left === 1 ? 'this one' : 'each of the ' + left} alone now</Btn> : null}<Btn mark="own-ask-cancel" disabled={busy} onClick={function () { onAnswer(null); }}>Leave it OFF</Btn></div>
         </div>
       ) : null}
       <Err text={error} />
@@ -205,7 +205,7 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
         <div>
           <h2 style={H2}>1 · Your own alerts</h2>
           <p style={SUB}>Make an alert yourself: when something happens and something is still not done, it goes to the people you choose.</p>
-          <p style={SUB}>Your alerts ring from 8 AM to 8 PM Eastern, once for each order or bill.</p>
+          <p style={SUB}>Your alerts ring from 8 AM to 8 PM Eastern, once for each order or bill. What is still open comes back in one list every morning until it is done, also what was late before you switched the alert on.</p>
           <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>اعمل التنبيه بنفسك: إيه اللي حصل، وإيه اللي لسه متعملش، ويوصل لمين.</p>
         </div>
         {view && !form ? <Btn mark="own-new" on disabled={busy} onClick={function () { open(null); }}>+ New alert</Btn> : null}

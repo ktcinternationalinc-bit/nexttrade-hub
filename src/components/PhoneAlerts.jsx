@@ -18,6 +18,8 @@ import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, 
   alertSleeps, ALERT_SLEEP_WORDS, deskGateState, DESK_SLOW_MS } from '../lib/phone-alerts';
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
+import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
+import { openLink } from '../lib/open-lists';
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
@@ -228,6 +230,7 @@ export function keepAddressTap() {
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](order)=([1-9][0-9]{0,9})(?:&|$)/i) || String(window.location.search || '').match(/[?&](work)=(today)(?:&|$)/i); } // an order, or My tasks (task alerts)
     if (!m && !m2) { var tl = listLink('/' + String(window.location.search || '')); if (tl) { m2 = ['', 'tickets', tl.list + (tl.of ? '&of=' + tl.of : '')]; } } // v55.83-AJG: a ticket list
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](setup)=(both)(?:&|$)/i); } // v55.83-AKN
+    if (!m && !m2) { var ol = openLink('/' + String(window.location.search || '')); if (ol) { m2 = ['', 'list', ol]; } } // v55.83-AKZ: a daily list of open work
     if (!m && !m2) { return ''; }
     var url = m ? '/?ask=' + m[1] : '/?' + m2[1].toLowerCase() + '=' + m2[2].toLowerCase();
     window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));
@@ -674,7 +677,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
 // The box itself, fed from the page's one store. The page draws it once, beside the team message box.
 // ticketLists (v55.83-AJG) = { call, seen, busy, onOpen(where, row), onAll(where) }: how a daily ticket list is read and opened on this
 // page; busy = the person is in one of the lists, or on a ticket opened from it.
-export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
+// openLists (v55.83-AKZ) = { call, seen, busy, onOpen(list, row, data) }: the same for the daily lists of open work.
+export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }) {
   var [, setTick] = useState(0);
   var [armed, setArmed] = useState(false);
   var [mounted, setMounted] = useState(false);
@@ -692,6 +696,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
   var front = alertsBox.front && alertsBox.list ? alertsBox.list.filter(function (x) { return x && x.id === alertsBox.front; })[0] || null : null;
   if (front) { due = [front].concat(due.filter(function (x) { return x.id !== front.id; })); }
   if (ticketLists && ticketLists.busy) { due = due.filter(function (x) { return !listLink(x.url); }); } // v55.83-AJG: one ticket list at a time; the next one comes when this one is put away
+  if (openLists && openLists.busy) { due = due.filter(function (x) { return !openLink(x.url); }); } // v55.83-AKZ
   if (alertsBox.asking) { due = due.filter(function (x) { return x.what !== 'setup_both'; }); } // v55.83-AKN
   var a = !front && tappedMessageWaits() ? null : due[0] || null; // the message that was tapped is read first
   var aId = a ? a.id : null;
@@ -726,11 +731,14 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
   var later = function () { if (armed) { frontGone(a.id); if (a.done_at || a.slept_at) { tellAlerts(); } else { remindMyAlertLater(a.id); } } };
   var sleep = alertsBox.maySleep && alertSleeps(a.what) && !a.done_at && !a.slept_at ? function () { if (armed) { frontGone(a.id); sleepMyAlert(a.id); } } : null; // v55.83-AJK: the owner only, a task alert only
   var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
+  var list = openLists ? openLink(a.url) : ''; // v55.83-AKZ: with OPEN beside every record
   var seen = function () { alertsBox.done[a.id] = true; frontGone(a.id); if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
       {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
         onOpen={function (row) { if (armed) { clearTheWay(a.id); seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { clearTheWay(a.id); seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
+        : list ? <OpenListPop key={a.id} list={list} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={openLists.seen} call={openLists.call}
+          onOpen={function (row, data) { if (armed) { clearTheWay(a.id); seen(); openLists.onOpen(list, row, data); } }} onDone={seen} onLater={later} />
         : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} onSleep={sleep} />}
     </div>
   );

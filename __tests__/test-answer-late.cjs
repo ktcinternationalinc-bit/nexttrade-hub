@@ -126,7 +126,7 @@ const L='answer-late-server', BREAKS=[
   for(const [name,file,a,b] of BREAKS) { let found; try { found=await rules(copy({[file]:[[a,b]]})); } catch(e) { found=/break not found/.test(e.message) ? [] : [e.message]; if(!found.length) console.log('     · '+e.message); } check('caught: '+name,found.length>0); }
   bad=await rules(copy({})); check('and the unbroken copy passes',!bad.length,bad);
   // the job calls it, and the screens know it
-  const w=rd('src/lib/alert-watch-server.js'); check('the 10-minute job runs it, waits for it, and says how many rang',/var silent = answerLate\(db, rules, now, ring, tooLate\)\.catch/.test(w) && w.includes('var unanswered = await silent;') && w.includes('out.answers = unanswered') && w.includes('&& !unanswered)'));
+  const w=rd('src/lib/alert-watch-server.js'); check('the 10-minute job runs it, waits for it, and says how many rang',/var silent = answerLate\(db, rules, now, ring, tooLate\)\.catch/.test(w) && w.includes('var unanswered = await silent;') && w.includes('out.answers = unanswered') && w.includes('&& !unanswered && !daily)'));
   check('a name in All messages',/answer_late: 'not answered'/.test(rd('src/lib/all-messages.js')));
   const React=global.React=require('react'), RDS=require('react-dom/server'), PA=require('../src/components/PhoneAlerts'), P=require('../src/lib/phone-alerts'), {QualityRules}=require('../src/components/QualityGrade');
   const x=P.answerLatePush({id:C1+':5',chat:C1,from:'Boss',counts:true}); const card=RDS.renderToStaticMarkup(React.createElement(PA.AlertPopupCard,{alert:{id:1,what:'answer_late',subject:'ANSW:'+C1+':5',title:x.title,body:x.body,url:x.url,at:iso(wed,'10:00')},count:1,armed:true,onOpen(){},onLater(){}}));

@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKZ', date: '2026-12-26', label: 'Three daily lists: what is still open, new bills, Egypt invoices', items: [
+    'Still open: an alert about late orders now also comes as one list every morning, except on Sundays, until the orders are done. An order that was late before the alert was switched on is on it too. A new late order still rings alone the first time.',
+    'New bills: every morning at 8 (Eastern) one list of the vendor bills entered the day before that are not validated yet, with vendor, number, release and amount. On Monday it has Saturday and Sunday. Each bill is on it one morning only.',
+    'Egypt invoices: once a day one list of the Egypt invoices with no transaction attached, the newest first. Only people who can open the Egypt Treasury can get it.',
+    'Each list is a box with OPEN beside every line. OPEN shows that order, bill or invoice alone, and Back brings you to the list again. “Close for today” puts it away until the next morning.',
+    'قوائم يومية: الطلبات اللي لسه مفتوحة، وفواتير الموردين الجديدة اللي مستنية المراجعة، وفواتير مصر اللي مش مربوطة بحركة. اضغط OPEN جنب كل سطر.',
+    { superAdminOnly: true, text: 'Set-up → Alerts & messages shows two new rows, both ON: “New bills of the day before, not validated yet” and “Egypt invoices with no transaction attached”. They go to the person who has that job in Work assignments (⚙ on the work feed). Press + add to choose other people, or Off to stop one. No database change.' },
+  ] },
   { version: 'v55.83-AKY', date: '2026-12-26', label: 'Bank statements: add several missing transactions at once', items: [
     'In Tax pack → Bank statements, open a month. When the PDF has transactions that the Hub does not have, the box “Suggested fix · Add missing entries to the Hub” lists them. Take the tick off what you do not want, press “Add … selected entries to Hub” and confirm.',
     'The same amount twice or three times on one day is now counted right: the box says how many are on the statement, how many are in the Hub and how many are added.',

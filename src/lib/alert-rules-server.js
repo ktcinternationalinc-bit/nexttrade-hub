@@ -4,6 +4,8 @@
 // SWC-safe: var + string concatenation only.
 import { OWNER_TABLE, RULES_TABLE, RULES_NOW, RULE_COLS, ALERT_ROWS, startRule, alertRow, alertIsOn, idList, isPersonId, ruleOf, whoGets, checkChange, nextLine, changeWords } from './alert-rules';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
+import { ASSIGNMENTS_KEY, cleanAssignments } from './work-feed-tasks';
+import { egyptAllowedCtx } from './egypt-access';
 
 async function ask(q) { try { var r = await q; return r || { error: { message: 'no answer' } }; } catch (e) { return { error: e || { message: 'error' } }; } }
 // the tables of sql/v55-83-AIJ-alert-rules.sql are not there yet
@@ -60,6 +62,7 @@ export function canGet(needs, ctx) {
   if (needs === 'invoice') { return userHasPermission(ctx, 'invoices.view'); }                                                         // the door of Ask Max
   if (needs === 'bills') { return userHasPermission(ctx, 'accounting.view') && userHasPermission(ctx, 'bills.manage'); }               // the door of "validate a bill"
   if (needs === 'ticket') { return ctx.isSuperAdmin === true || !(ctx.deny && ctx.deny.Tickets === true); }
+  if (needs === 'egypt') { return egyptAllowedCtx(ctx); }                                                                              // v55.83-AKZ: the Egypt Treasury switch
   if (needs === 'work') { return true; }                                                                                               // a task of Tasks and rules: anybody on the team
   if (needs === 'orders') { return userHasPermission(ctx, 'accounting.view') && userHasPermission(ctx, 'orders.monitor'); } // the door of the Order Monitor ("Orders: Manage" alone does not open it)
   return false;
@@ -117,21 +120,32 @@ export async function teamWithRights(db) {
   var ctxs = await Promise.all(active.map(function (x) { return loadUserPermissions(db, x.id).then(function (c) { return c; }, function () { return null; }); }));
   if (ctxs.some(function (c) { return !c || (c.readError && c.isSuperAdmin !== true); })) { return { ok: false, people: [], all: all }; }
   var people = active.map(function (x, i) {
-    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]), work: canGet('work', ctxs[i]), orders: canGet('orders', ctxs[i]) }, top: x.role === 'super_admin' };
+    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]), work: canGet('work', ctxs[i]), egypt: canGet('egypt', ctxs[i]), orders: canGet('orders', ctxs[i]) }, top: x.role === 'super_admin' };
   });
   people.sort(function (a, b) { return a.name.localeCompare(b.name); });
   return { ok: true, people: people, all: all };
 }
 function mayMap(team, needs) { var m = {}; team.people.forEach(function (p) { if (p.can[needs]) { m[p.id] = true; } }); return m; }
+// v55.83-AKZ — whose job is what: the main person of each task in Work assignments (Home → work feed). { task: person id }, or null = not known.
+export async function assignedJobs(db) {
+  var r = await ask(db.from('app_settings').select('*').eq('key', ASSIGNMENTS_KEY).limit(1));
+  if (r.error || !Array.isArray(r.data)) { return null; }
+  var row = r.data[0] || {}; var saved = row.value;
+  if (!saved && row.setting_value) { try { saved = JSON.parse(row.setting_value); } catch (e) { return null; } }
+  var tasks = cleanAssignments(saved); var out = {};
+  Object.keys(tasks).forEach(function (k) { if (tasks[k].primary) { out[k] = tasks[k].primary.toLowerCase(); } });
+  return out;
+}
 // the people the Hub picks by itself for a 'list' alert (what the row shows while nothing is saved)
-function todayFor(team, row) {
+function todayFor(team, row, jobs) {
+  if (row.job) { var who = jobs && jobs[row.job]; return who && mayMap(team, row.needs)[who] ? [who] : []; }
   if (row.kind === 'wire_sign_1' || row.kind === 'wire_sign_2') { return Object.keys(mayMap(team, 'sign')); }
   if (row.kind === 'preload_ask') { return team.people.filter(function (p) { return p.top; }).map(function (p) { return p.id; }); }
   return [];
 }
 export async function rulesView(db) {
-  var both = await Promise.all([teamWithRights(db), readRules(db)]);
-  var team = both[0]; var saved = both[1];
+  var both = await Promise.all([teamWithRights(db), readRules(db), assignedJobs(db)]);
+  var team = both[0]; var saved = both[1]; var jobs = both[2];
   if (!team.ok || !saved.known) { return { ok: false, why: saved.missing ? 'not_ready' : 'read' }; }
   var gone = {}; // names of people on a list who are not among the ones who can be picked any more
   var rows = ALERT_ROWS.map(function (row) {
@@ -144,8 +158,9 @@ export async function rulesView(db) {
     var left = chosen ? chosen.filter(function (id) { return may[id]; }) : null;
     var warn = '';
     if (row.mode === 'list' && chosen && !left.length) { warn = row.kind === 'bill_check' ? 'nobody_owner' : 'nobody_today'; }
+    else if (row.job && !chosen && !todayFor(team, row, jobs).length) { warn = jobs ? 'no_job' : 'job_unread'; } // v55.83-AKZ: nobody gets it
     else if (row.mode === 'list' && row.kind === 'wire_sign_2' && left && left.length === 1) { warn = 'one_signer'; }
-    return { kind: row.kind, on: alertIsOn(row.kind, rule), saved: !!rule, id: rule ? rule.id : 0, people: chosen, today: todayFor(team, row), next: next,
+    return { kind: row.kind, on: alertIsOn(row.kind, rule), saved: !!rule, id: rule ? rule.id : 0, people: chosen, today: todayFor(team, row, jobs), next: next,
       cannot: (chosen || []).concat(next).filter(function (id, i, a) { return !may[id] && a.indexOf(id) === i; }), may: Object.keys(may), warn: warn,
       changed_at: rule ? rule.changed_at : null, changed_by: rule ? rule.changed_by : null };
   });
