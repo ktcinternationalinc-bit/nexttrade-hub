@@ -79,7 +79,6 @@ var WHY = {
   agree_gone: ['This agreement was removed by the person who wrote it, so it needs no answer any more. Nothing was saved.', 409],
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
-  agree_over: ['Somebody did not agree to it, so it is over and stays where it is. Write a new agreement instead.', 409],
   agree_done: ['Everybody agreed already, so it cannot be undone. Write a new version instead.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],

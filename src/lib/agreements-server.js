@@ -8,7 +8,7 @@ import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, clean
 import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
-import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, cleanWords, tooLong, agreementLine, agreementState } from './agreements';
+import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, cleanWords, tooLong, agreementLine, agreementState, canUndo } from './agreements';
 
 var ROW_COLS = 'id, number, chat_id, made_by, people, names, subject, belongs_to, replaces, made_at';
 var RING_WAIT_MS = 6000;
@@ -134,7 +134,7 @@ export async function makeAgreement(db, me, f, env, nowMs) {
     var wrong = await oneAgreement(db, me, x.moves);
     if (!wrong.ok && wrong.why !== 'agree_undone') { return wrong; }
     if (wrong.ok && low(wrong.agreement.by) !== low(me)) { return { ok: false, why: 'not_yours' }; }
-    if (wrong.ok && wrong.agreement.state !== 'waiting') { return { ok: false, why: wrong.agreement.state === 'agreed' || wrong.agreement.state === 'replaced' ? 'agree_done' : 'agree_over' }; }
+    if (wrong.ok && !canUndo(wrong.agreement, me)) { return { ok: false, why: 'agree_done' }; }
   }
   if (!made) {
     if (chat.closed_at) { // writing opens it again, unless the same people have another open one with this subject

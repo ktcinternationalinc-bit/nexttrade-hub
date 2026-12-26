@@ -33,7 +33,7 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   { version: 'v55.83-AKL', date: '2026-12-26', label: 'Messages: undo an agreement, or put it in the right chat', items: [
-    'An agreement you made has a new button: “Undo agreement”. You find it on the agreement in the conversation, until everybody has agreed. Only the person who made it has the button.',
+    'An agreement you made has a new button: “Undo agreement”. You find it on the agreement in the conversation, until everybody has agreed (also when somebody did not agree). Only the person who made it has the button.',
     '“Yes, remove it” takes the agreement away for everybody. The conversation keeps a small note: which agreement, removed by whom, and when.',
     '“Move it to another chat” fills in the same words in the chat you choose. When you press “Ask them to agree”, it is sent there and removed from the wrong chat.',
     'An agreement now shows with its title everywhere: “Agreement - (title)”.',

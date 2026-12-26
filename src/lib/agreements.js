@@ -71,7 +71,7 @@ export function stateWords(row, me, nameOf) {
 // a line written before ("Agreement 1: its title") reads the same as the ones written now
 export function lineName(body) { return String(body || 'Agreement').replace(/^Agreement [0-9]+: /, 'Agreement - '); }
 export function removedLine(body, who) { return lineName(body) + ' · removed by ' + (who === 'You' ? 'you' : who); }
-export function canUndo(row, me) { return !!row && row.state === 'waiting' && low(row.by) === low(me); }
+export function canUndo(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me); }
 export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
 export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
 
