@@ -14,6 +14,8 @@ import { ringPeople } from './phone-alerts-server';
 import { cleanKey, CHAT_COUNTED, CHAT_COUNT_MAX, CHAT_ACKED, CHAT_OPENED, CHAT_BOXES, lineStart, inTalk, chatMarks, lineFates, rowFate } from './chats';
 import { isActiveUser } from './active-users';
 import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from './chats';
+import { bodyWithFiles } from './chat-files'; // v55.83-AKK
+import { keepFiles, withFiles } from './chat-files-server';
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
@@ -267,11 +269,11 @@ export async function openChat(db, me, chatId, before) {
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
-  var q = db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id);
+  var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED])]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
-  var lines = (got[1].data || []).slice().reverse();
+  var lines = await withFiles(db, chat.id, (got[1].data || []).slice().reverse());
   chat = await healNewest(db, chat, lines);
   var about = null;
   if (chat.about_message) {
@@ -293,14 +295,14 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   var from = lineNo(after);
-  var lcols = await lineCols(db);
+  var lcols = (await lineCols(db)) + ', send_key';
   var tail = from > 0
     ? ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).gt('id', from).order('id', { ascending: true }).limit(CHAT_PAGE))
     : ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).order('id', { ascending: false }).limit(CHAT_TAIL));
   var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
-  var lines = from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse();
+  var lines = await withFiles(db, chat.id, from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse());
   var more = from > 0 && lines.length === CHAT_PAGE;
   chat = await healNewest(db, chat, lines);
   var newest = lineNo(chat.last_line_id);
@@ -415,14 +417,18 @@ async function readAfterWriting(db, chat, mine, me, line, seen, nowIso) {
 
 // Write one line in a conversation I am in. A closed conversation opens again (with a "reopened" line), unless the same people
 // already have another open one: then nothing is written and the answer names that one. The others are rung.
-// f = { reply: this line answers a team message (the alert says so), waitMs, key: the key of this send (see cleanKey), seen: the newest line on the writer's screen }.
+// f = { reply: this line answers a team message (the alert says so), waitMs, key: the key of this send (see cleanKey), seen: the newest line on the writer's screen,
+//       files: v55.83-AKK, the files that go with it, as takeFiles checked them (then words are not needed, and a key is) }.
 // The same send arriving twice (the answer was lost and the person pressed Send again) is saved ONCE: the second time the Hub
 // answers with the line it already has, and finishes what the first time left undone (why 'unlisted': the line is saved, but the
 // conversation's newest line could not be noted). Answers { ok, why, line, reopened, rang, other, again }.
 export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
-  var body = cleanLine(text);
+  var files = (f && f.files) || [];
+  var body = bodyWithFiles(cleanLine(text), files);
   if (!body) { return { ok: false, why: 'empty' }; }
   var key = cleanKey(f && f.key);
+  if (files.length && !key) { return { ok: false, why: 'bad' }; }
+  var shown = async function (l) { return files.length ? (await withFiles(db, chat.id, [Object.assign({ person_id: me, kind: 'text' }, l, { send_key: key })]))[0] : l; };
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
@@ -439,8 +445,9 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   if (key && wasClosed) {
     // this send may already be saved (and the conversation closed since): then nothing is reopened and nothing is written
     var had = await ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS).eq('chat_id', chat.id).eq('person_id', me).eq('send_key', key).limit(1));
-    if (!had.error && (had.data || [])[0]) { if (!(await noteNewest(db, chat.id, (had.data || [])[0], new Date(Number(nowMs) || Date.now()).toISOString()))) { return { ok: false, why: 'unlisted' }; } return { ok: true, line: (had.data || [])[0], reopened: false, again: true, rang: { people: 0, devices: 0, delivered: 0, ready: false }, chat: chat.id }; }
+    if (!had.error && (had.data || [])[0]) { if (!(await noteNewest(db, chat.id, (had.data || [])[0], new Date(Number(nowMs) || Date.now()).toISOString()))) { return { ok: false, why: 'unlisted' }; } return { ok: true, line: await shown((had.data || [])[0]), reopened: false, again: true, rang: { people: 0, devices: 0, delivered: 0, ready: false }, chat: chat.id }; }
   }
+  if (files.length && !(await keepFiles(db, me, chat.id, key, files))) { return { ok: false, why: 'write' }; } // before the line: nobody ever sees it without its files
   if (chat.closed_at) {
     var ro = await ask(db.from(CHAT_TABLE).update({ closed_at: null, closed_by: null }).eq('id', chat.id).not('closed_at', 'is', null).select('id'));
     if (ro.error) {
@@ -486,7 +493,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   }
   var rang = await ringAll(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }));
   if (done[1] !== true) { return { ok: false, why: 'unlisted', reopened: reopened }; } // saved and rung, but the lists do not know it yet: the same send again notes it
-  return { ok: true, line: line, reopened: reopened, rang: rang, chat: chat.id, again: again };
+  return { ok: true, line: await shown(line), reopened: reopened, rang: rang, chat: chat.id, again: again };
 }
 
 // Start a conversation with these people and write its first line. When the same people already have an open one, the line goes
@@ -495,7 +502,7 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
 export async function startChat(db, me, others, text, about, env, nowMs, f) {
   var body = cleanLine(text);
   if (!me) { return { ok: false, why: 'bad' }; }
-  if (!body) { return { ok: false, why: 'empty' }; }
+  if (!body && !((f && f.files) || []).length) { return { ok: false, why: 'empty' }; }
   var ids = cleanOthers(others, me);
   if (!ids.length) { return { ok: false, why: 'nobody' }; }
   if (ids.length > CHAT_MAX_OTHERS) { return { ok: false, why: 'too_many' }; }

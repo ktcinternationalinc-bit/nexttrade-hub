@@ -6,6 +6,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FIND_WAIT_MS, FIND_DATES, canFind, findDates, markParts } from '../lib/chat-find';
 import { newestLine, mergeLines } from '../lib/chats';
+import { wordsOfLine, linksEnding } from '../lib/chat-files'; // v55.83-AKK
+import { LineFiles } from './ChatFiles';
 import { C, SANS, AR, LBL, Block, Btn, MiniBtn, Wrong, FIELD, peopleWords } from './chat-look';
 
 export var FIND_WIDE_PX = 1000; // from this width on, results and the message stand side by side
@@ -73,6 +75,13 @@ export function useFind(callRef, myId) {
       else { setView({ m: m, key: k, failed: true, gone: !!j && /^not_yours/.test(String(j.why || '')) }); }
     }).catch(function () { if (look.current === mine) { setView({ m: m, key: k, failed: true }); } });
   }
+  // the links of its files stop working after two hours: then it is read again (looked at once a minute, only while it has files)
+  var withLinks = !!(view && view.lines && view.lines.some(function (l) { return l.files && l.files.length; }));
+  useEffect(function () {
+    if (!withLinks) { return undefined; }
+    var t = setInterval(function () { if (linksEnding(view.lines, Date.now())) { show(view.m); } }, 60000);
+    return function () { clearInterval(t); };
+  }, [view, withLinks]); // eslint-disable-line react-hooks/exhaustive-deps
   function step(by) {
     if (sel === null || !res) { return; }
     var i = sel + by;
@@ -245,7 +254,8 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemWords }) {
           return (
             <div key={l.id} ref={here ? hit : undefined} data-hub-chats={here ? 'found-here' : 'found-line'} style={{ maxWidth: '86%', marginLeft: mine ? 'auto' : 0, marginBottom: 10, background: mine ? C.mine : C.theirs, border: here ? '3px solid ' + C.gold : '1px solid ' + (mine ? C.gold : C.line2), borderRadius: 2, padding: '8px 11px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><span style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who} · {whenOf(fmtWhen, l.at)}</span>{here ? <Block color={C.gold} mark="found-block">Found here</Block> : null}</div>
-              <div dir="auto" style={{ font: '400 15px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 3 }}>{here ? <Marked text={l.body} words={res.words} near={res.near} /> : l.body}</div>
+              <div dir="auto" style={{ font: '400 15px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 3 }}>{here ? <Marked text={wordsOfLine(l)} words={res.words} near={res.near} /> : wordsOfLine(l)}</div>
+              <LineFiles line={l} />
             </div>
           );
         })}

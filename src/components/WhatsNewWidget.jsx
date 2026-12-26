@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKK', date: '2026-12-26', label: 'Messages: send a photo or a file', items: [
+    'In a conversation, under the box where you type, there are two new buttons: “+ Photo” and “+ File”. On a phone, “+ Photo” also opens the camera. You can also copy a picture and paste it into the box.',
+    'The photo or file shows above the box while it uploads. When it says “Ready”, press Send. You can send it with or without words, and up to 10 in one message.',
+    'A photo shows in the conversation. Press it to see it big. Every file has “Open” or “Save”. Only the people in that conversation can open it.',
+    'A new conversation can start with a photo or a file too. The search in Messages also finds a file by its name.',
+    'One file can be up to 25 MB. Programs cannot be sent. Very big photos are made smaller so they go out fast; they stay easy to read.',
+    'الرسائل: دلوقتي تقدر تبعت صورة أو ملف. اضغط “+ Photo” أو “+ File” تحت مربع الكتابة، ولما يكتب Ready اضغط Send. من الموبايل تقدر تصوّر على طول.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “I need the ability to attach a file or a photo on these messages as well.” No database script. The files are kept in the private store of the Document Vault (folder chat/), closed to every browser; the Hub gives a link for two hours, only with a message of a conversation the person is in. The record of the files is add-only (hub_loop_events, kind chat_file) and is written before the message, so a message never shows without its files. Phone alerts still say only who wrote. Rules: src/lib/chat-files.js.' },
+  ] },
   { version: 'v55.83-AKJ', date: '2026-12-26', label: 'Messages: search, a subject for every conversation, and agreements', items: [
     'Messages has a search box. Type a word, a number or a name, or pick a person or a date. Small spelling mistakes are found too. Press a result and it opens where it was written.',
     'Every conversation has a subject, and the list shows it first. A new conversation needs one. An older one says “No subject”: press “+ Add subject”.',

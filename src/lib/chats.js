@@ -259,7 +259,7 @@ export function touchedSince(lastInputMs, cameAtMs) { return (Number(lastInputMs
 export function putAway(lastInputMs, cameAtMs, nowMs, apple) { var now = Number(nowMs) || 0; return now - (Number(lastInputMs) || 0) < (apple === true ? CHAT_LOCK_APPLE_MS : CHAT_LOCK_MS) && now - (Number(cameAtMs) || 0) >= CHAT_GLANCE_MS; }
 
 // Words that could not be sent go back in the box, in front of anything typed since. body = the words, now = what the box holds.
-export function wordsBack(now, body) { return now && now !== body ? body + '\n' + now : body; }
+export function wordsBack(now, body) { return !body ? now || '' : now && now !== body ? body + '\n' + now : body; }
 
 // How often the open conversation is looked at: often while lines come, slower once it went quiet, seldom while the person is away.
 export function lookEvery(lastNewMs, nowMs, lastInputMs) {

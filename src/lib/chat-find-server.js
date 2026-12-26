@@ -7,6 +7,7 @@
 import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
 import { offWhy, myChat } from './chats-server';
 import { agreementsById } from './agreements-server';
+import { withFiles } from './chat-files-server'; // v55.83-AKK
 import { FIND_PAGE, FIND_DEEP, FIND_MIN, findWords, findMarks, findSnippet } from './chat-find';
 
 export var FIND_AROUND = 40; // lines shown before and after the one that was found
@@ -72,7 +73,7 @@ export async function linesAround(db, me, chatId, x) {
   if (!found.chat) { return { ok: false, why: 'not_yours' }; }
   var id = found.chat.id; var at = lineNo(x && x.line); var before = lineNo(x && x.before); var after = lineNo(x && x.after);
   if (!at && !before && !after) { return { ok: false, why: 'bad' }; }
-  var read = function () { return db.from(CHAT_LINES).select(CHAT_LINE_COLS_MORE).eq('chat_id', id); };
+  var read = function () { return db.from(CHAT_LINES).select(CHAT_LINE_COLS_MORE + ', send_key').eq('chat_id', id); };
   var none = Promise.resolve({ data: [] });
   var got = await Promise.all([
     at ? ask(read().lte('id', at).order('id', { ascending: false }).limit(FIND_AROUND + 1)) : before ? ask(read().lt('id', before).order('id', { ascending: false }).limit(FIND_AROUND + 1)) : none,
@@ -81,7 +82,7 @@ export async function linesAround(db, me, chatId, x) {
   if (got[0].error || got[1].error) { return { ok: false, why: 'read' }; }
   var old = got[0].data || []; var next = got[1].data || [];
   if (at && (!old[0] || lineNo(old[0].id) !== at)) { return { ok: false, why: 'not_yours' }; }
-  return { ok: true, chat: found.chat, lines: old.slice(0, FIND_AROUND).reverse().concat(next.slice(0, FIND_AROUND)), older: old.length > FIND_AROUND, newer: next.length > FIND_AROUND };
+  return { ok: true, chat: found.chat, lines: await withFiles(db, id, old.slice(0, FIND_AROUND).reverse().concat(next.slice(0, FIND_AROUND))), older: old.length > FIND_AROUND, newer: next.length > FIND_AROUND };
 }
 
 // One team message that was found, to read it in full. The same rule as the search: sent to me, by me, or to everybody since I joined.

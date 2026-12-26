@@ -24,6 +24,8 @@
 //   POST { action: 'agree_seen', id }                     -> { ok }                             I read how one that I wrote ended: its box does not come again
 // list then also says asks: the agreements that wait for my answer (null = could not be read this time).
 // start also takes subject.
+//   POST { action: 'file', name, size }                   -> { ok, bucket, path, token }        v55.83-AKK: a place to upload one file to
+// say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
@@ -32,6 +34,8 @@
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore } from '../../../lib/chats-server';
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
+import { startFile, takeFiles } from '../../../lib/chat-files-server';
+import { FILE_WORDS } from '../../../lib/chat-files';
 import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack } from '../../../lib/agreements-server';
 
 export var dynamic = 'force-dynamic';
@@ -75,6 +79,8 @@ var WHY = {
   agree_done: ['Everybody agreed already, so it cannot be taken back. Write a new version instead.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
+  file_name: [FILE_WORDS.file_name, 400], file_kind: [FILE_WORDS.file_kind, 400], file_empty: [FILE_WORDS.file_empty, 400], file_big: [FILE_WORDS.file_big, 413],
+  file_many: [FILE_WORDS.file_many, 400], file_gone: [FILE_WORDS.file_gone, 409], file_failed: ['The file could not be uploaded right now. Try again.', 503],
   own: ['This is your own message.', 400],
   not_yours_message: ['That message was not sent to you.', 404],
   no_sender: ['The sender of that message cannot be reached in the Hub.', 400],
@@ -127,13 +133,23 @@ export async function POST(req) {
     if (!lv.ok) { return refused(lv); }
     return answer({ ok: true });
   }
+  if (action === 'file') {
+    var fl = await startFile(db, me, body);
+    return fl.ok ? answer(fl) : refused(fl);
+  }
+  var files = [];
+  if (action === 'say' || action === 'start') {
+    var tf = await takeFiles(db, me, body.files);
+    if (!tf.ok) { return refused(tf); }
+    files = tf.files;
+  }
   if (action === 'say') {
-    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen });
+    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen, files: files });
     if (!s.ok) { return refused(s); }
     return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
   }
   if (action === 'start') {
-    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject });
+    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files });
     if (!st.ok) { return refused(st); }
     return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang });
   }

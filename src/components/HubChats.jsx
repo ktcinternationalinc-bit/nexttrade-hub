@@ -26,6 +26,8 @@ import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChat
   newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, lineFates, fateNote, FATE_WORDS, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject } from '../lib/chats';
 import { C, SANS, AR, LBL, TONE, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
 import { useFind, FindBar, FindTabs, FindResults, FoundView, SubjectBox } from './ChatFind';
+import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFiles } from '../lib/chat-files'; // v55.83-AKK — a file or a photo with a message (Max 26 Dec 2026)
+import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './ChatFiles';
 import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementBox, AgreementEnded, AgreementLine } from './HubAgreements';
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
@@ -242,9 +244,10 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
 
 // New conversation: tick the people, write the first line.
 // v55.83-AKF: onSubject = the subject is typed too, and no conversation starts without one.
-export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack }) {
+// v55.83-AKK: files = what goes with the first message; canFiles = false while one is still on its way or did not go up.
+export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile }) {
   var n = Object.keys(picked || {}).filter(function (k) { return picked[k]; }).length;
-  var can = n > 0 && !!cleanLine(text) && (!onSubject || !!cleanSubject(subject)) && !busy;
+  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy;
   return (
     <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={Object.assign({}, LBL, { color: C.gold, padding: '10px 14px 6px' })}>Who is it for? Tick one person or several</div>
@@ -269,7 +272,9 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
         ) : null}
         {onSubject ? <Label ar="الرسالة">Message</Label> : null}
         <textarea data-hub-chats="new-text" dir="auto" value={text} maxLength={CHAT_LINE_MAX} rows={3} placeholder="Type the first message…" onChange={function (e) { onText(e.target.value); }}
+          onPaste={onAddFiles ? function (e) { var got = pastedFiles(e); if (got) { onAddFiles(got); } } : undefined}
           style={{ width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'vertical' }} />
+        {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
@@ -433,10 +438,10 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer }) {
+export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, files, canFiles, onAddFiles, onRemoveFile, onAgainFile }) {
   var group = isGroup(chat);
   var subject = String(chat.subject || '') || (onName ? 'No subject' : ''); // v55.83-AKF: the subject always on top, the people under it; onName = it can be added or changed
-  var typed = !!cleanLine(text);
+  var typed = (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false; // v55.83-AKK: there is something to send
   var meIn = (members || []).filter(function (m) { return m && m.person_id === me; })[0]; // v55.83-AJF: how far I have read: what is newer blinks
   var myNewest = newestLine((lines || []).filter(function (l) { return l && l.kind === 'text' && l.person_id === me; }));
   return (
@@ -477,7 +482,7 @@ export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, mark
               {onAgree && !l.agreement_id ? <button type="button" data-hub-chats="agree-on-this" aria-label="Make an agreement from this message" title="Make an agreement from this message" onClick={function () { onAgree(l); }} style={{ float: 'right', background: 'transparent', color: C.gold, border: 0, padding: '7px 10px 9px 12px', margin: '-7px -10px 0 6px', font: '600 12px ' + SANS, cursor: 'pointer' }}>+ Agreement</button> : null}
               <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}</div>
               {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} />
-                : <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}>{l.body}</div>}
+                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}>{wordsOfLine(l)}</div> : null}<LineFiles line={l} /></>}
               {mineLine && !(l.agreement_id && agreeRow && agreeRow(l.agreement_id)) ? <LineFates line={l} newest={Number(l.id) === myNewest} members={members} marks={marks} lines={lines} me={me} nameOf={nameOf} fmtWhen={fmtWhen} /> : null}
             </div>
           );
@@ -494,14 +499,17 @@ export function ChatThreadView({ chat, me, nameOf, fmtWhen, lines, members, mark
       <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
         {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
         {note ? <div data-hub-chats="note" style={{ font: '600 12px/1.4 ' + SANS, color: C.amber, marginBottom: 8 }}>{note}</div> : null}
+        {pending ? null : <FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} />}
         <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
           <textarea data-hub-chats="text" dir="auto" value={text} maxLength={CHAT_LINE_MAX} rows={2} placeholder={open ? 'Type a message…' : 'Type a message to open it again…'}
+            onPaste={onAddFiles ? function (e) { var got = pastedFiles(e); if (got) { onAddFiles(got); } } : undefined}
             onChange={function (e) { onText(e.target.value); }}
             onKeyDown={function (e) { if (canEnter && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (typed && !busy) { onSend(); } } }}
             style={{ flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'none' }} />
           <Btn mark="send" gold disabled={!typed || busy} onClick={onSend} ar="إرسال">{busy ? '…' : 'Send'}</Btn>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
+          {onAddFiles ? <AddFiles onAdd={onAddFiles} disabled={busy} /> : null}
           <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote, not what.' : 'Closed. Every line is kept.'}</span>
           {open ? <Btn mark="close-chat" red onClick={onClose} ar="إغلاق المحادثة">Close conversation</Btn> : null}
         </div>
@@ -551,7 +559,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   // Messages or opens another conversation: Messages says so on top, and the same line is never saved twice
   function keepFailed(from) {
     var left = nowRef.current;
-    if (!from || !left.error || !cleanLine(left.text) || !sendTry.current || sendTry.current.what.indexOf(from + '|') !== 0) { return; }
+    if (!from || !left.error || (!cleanLine(left.text) && !tray.of(from).length) || !sendTry.current || sendTry.current.what.indexOf(from + '|') !== 0) { return; }
     keepUnsent(from, { text: left.text, error: left.error, tried: sendTry.current });
     setText(''); setError(''); nowRef.current = Object.assign({}, left, { text: '', error: '' });
   }
@@ -559,7 +567,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var viewRef = useRef(view);
   viewRef.current = view;
   var callRef = useRef(call);
-  callRef.current = call;
+  callRef.current = function (b) { return Promise.resolve(call(b)).then(function (j) { return linksCame(j, Date.now()); }); }; // v55.83-AKK: the links of files, by the clock of this computer
+  var tray = useChatFiles(callRef); // v55.83-AKK — what goes with the next message, per conversation ('new' = the one being started)
   var find = useFind(callRef, signedIn && myId ? myId : null); // v55.83-AKF — the search; what was typed stays while Messages is closed
   var agreeLines = thread && view === 'thread' ? (thread.lines || []).filter(function (l) { return l && (l.agreement_id || l.kind === 'agreed' || l.kind === 'not_agreed' || l.kind === 'withdrawn'); }).length : 0;
   var ag = useAgreements(callRef, signedIn && myId ? myId : null, s.more && s.panel && ((tab === 'agreements' && view === 'list') || agreeLines > 0), box.agreeN + '|' + agreeLines + '|' + box.asks.length + '|' + s.list.reduce(function (t, r) { return String(r.last_line_at || '') > t ? String(r.last_line_at) : t; }, '')); // read again when one was made or answered
@@ -579,7 +588,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (!signedIn || !myId || (before && before !== myId)) {
       stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();
       setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false);
-      carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {};
+      carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {}; tray.forget();
     }
     if (!signedIn || !myId) { return undefined; }
     box.call = function (b) { return callRef.current(b); };
@@ -641,23 +650,24 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     live.current.lastOk = now;
     setThread(function (old) {
       var base = old && old.id === id ? old : { id: id, chat: null, members: [], lines: [], about: null, more: false };
-      var lines = full ? (j.lines || []) : mergeLines(base.lines, j.lines || []);
+      var lines = full ? keepLinks(base.lines, j.lines, now) : mergeLines(base.lines, keepLinks(base.lines, j.lines, now));
       if (newestLine(lines) > newestLine(base.lines)) { live.current.lastNew = now; }
       return { id: id, chat: j.chat || base.chat, members: j.members || base.members, marks: j.marks || base.marks || [], lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
     });
   }
   function theirNewest(lines) { return newestLine((lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() !== String(myId || '').toLowerCase(); })); }
-  // my own line with these words, newer than the one that showed when it was sent (its id says so), or nothing
-  function myLine(lines, body, after) { return (lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() === String(myId || '').toLowerCase() && String(l.body || '') === body && Number(l.id) > (Number(after) || 0); })[0] || null; }
+  // my own line with these words (and these very files), newer than the one that showed when it was sent (its id says so), or nothing
+  function myLine(lines, body, after, sizes) { return (lines || []).filter(function (l) { return l && l.kind === 'text' && String(l.person_id || '').toLowerCase() === String(myId || '').toLowerCase() && String(l.body || '') === body && Number(l.id) > (Number(after) || 0) && sameFiles(l, sizes); })[0] || null; }
   // a Send whose answer was lost, and the Hub shows that very line after all: it WAS sent. The words leave the box, so it is not
   // sent twice, and the same words typed later are a new line.
   function sentAfterAll(id, lines) {
     var lost = sendTry.current;
     if (working.current || !lost) { return; } // nothing is waiting, or it is still on its way
-    var came = lost.what.indexOf(id + '|') === 0 ? myLine(lines, lost.what.substring(id.length + 1), lost.after) : null;
+    var came = lost.what.indexOf(id + '|') === 0 ? myLine(lines, lost.body, lost.after, lost.sizes) : null;
     if (!came) { return; }
     sendTry.current = null;
-    setText(function (now) { var b = String(came.body || ''); return cleanLine(now) === b ? '' : now.indexOf(b + '\n') === 0 ? now.substring(b.length + 1) : now; });
+    tray.sent(id, lost.paths || []);
+    setText(function (now) { var b = lost.words; if (!b) { return now; } return cleanLine(now) === b ? '' : now.indexOf(b + '\n') === 0 ? now.substring(b.length + 1) : now; });
     setError('');
   }
   function schedule(id, token, soon) {
@@ -675,6 +685,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (L.looking === token) { openThread(id, true); return; } // that look never got an answer (waitForAnswer): read it afresh
     var now = Date.now();
     if (L.lastOk && now - L.lastOk > CHAT_RELOAD_AFTER_MS) { openThread(id, true); return; } // it was away: read it afresh
+    if (!readUpTo && now - (L.linksAt || 0) >= 60000 && nowRef.current.thread && nowRef.current.thread.id === id && linksEnding(nowRef.current.thread.lines, now)) { L.linksAt = now; openThread(id, true); return; } // the links of its files soon stop working. Never right after a reading (readUpTo: the screen still holds the lines from before it), and at most once a minute
     // at the screen = the Hub shows and it was touched in the last two minutes. Only then is what shows marked read and the phone
     // kept quiet; a conversation left open on a desk nobody sits at still gets its new lines, and that is all.
     var atScreen = isHere(true, L.input, now);
@@ -846,28 +857,30 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     setText(function (now) { return wordsBack(now, u.text); }); setError(u.error || ''); setNote(u.note || '');
   };
   var send = function () {
-    var body = cleanLine(text);
-    if (!body || busy || working.current || !thread || !thread.id) { return; }
+    var words = cleanLine(text); var with_ = thread && thread.id ? tray.ready(thread.id) : null; // null: a file is still on its way, or did not go up
+    if (!with_ || (!words && !with_.length) || busy || working.current) { return; }
     var id = thread.id;
+    var body = bodyWithFiles(words, with_); var paths = with_.map(function (x) { return x.path; });
     working.current = true;
     // the same words sent again in the same conversation (the answer was lost) carry the same key: the Hub saves them once
     var before = sendTry.current;
-    var tried = keyForSend(before, id + '|' + body, Date.now());
+    var tried = keyForSend(before, id + '|' + body + (paths.length ? '|' + paths.join('|') : ''), Date.now());
+    tried.body = body; tried.words = words; tried.paths = paths; tried.sizes = with_.map(function (x) { return x.size; });
     tried.after = before && before.key === tried.key ? before.after : newestLine(thread.lines); // the line, if it was saved after all, is newer than this one
     sendTry.current = tried;
     var key = tried.key;
     // it did not go through: the words go back in the box of THIS conversation, never of another one that was opened meanwhile
     var notSent = function (why) {
       var shows = nowRef.current.thread;
-      if (shows && shows.id === id && myLine(shows.lines, body, tried.after)) { sendTry.current = null; return; } // it was sent after all: it already shows in the conversation
-      putBack(id, { text: body, error: why, tried: tried });
+      if (shows && shows.id === id && myLine(shows.lines, body, tried.after, tried.sizes)) { sendTry.current = null; tray.sent(id, paths); return; } // it was sent after all: it already shows in the conversation
+      putBack(id, { text: words, error: why, tried: tried });
     };
     box.liveAt = Date.now();
     setBusy(true); setError(''); setNote(''); setPending(body); setText('');
-    Promise.resolve().then(function () { return callRef.current({ action: 'say', id: id, text: body, key: key, seen: live.current.id === id ? seenUpTo() : 0 }); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'say', id: id, text: words, key: key, seen: live.current.id === id ? seenUpTo() : 0 }, with_.length ? { files: with_ } : {})); }).then(function (j) {
       working.current = false; setBusy(false); setPending('');
       if (j && j.ok && j.line) {
-        sendTry.current = null;
+        sendTry.current = null; tray.sent(id, paths);
         live.current.lastNew = Date.now();
         setThread(function (old) { return old && old.id === id ? Object.assign({}, old, { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, j.reopened ? { closed_at: null, closed_by: null } : {}) : old.chat }) : old; });
         if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); }
@@ -876,7 +889,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       }
       if (j && j.why === 'other_open' && j.other) {
         var there = 'You already have an open conversation with the same people. It is opened here: press Send to put your line in it.';
-        if (live.current.id === id) { carry.current = { text: body, note: there }; openChatHere(j.other); } else { putBack(String(j.other).toLowerCase(), { text: body, error: '', note: there }); }
+        tray.move(id, String(j.other).toLowerCase());
+        if (live.current.id === id) { carry.current = { text: words, note: there }; openChatHere(j.other); } else { putBack(String(j.other).toLowerCase(), { text: words, error: '', note: there }); }
         return;
       }
       notSent((j && j.error) || 'Your line could not be sent. Try again.');
@@ -902,18 +916,18 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   };
   var start = function () {
     var ids = Object.keys(picked).filter(function (k) { return picked[k]; });
-    var body = cleanLine(newText);
+    var body = cleanLine(newText); var with_ = tray.ready('new');
     var subject = s.more ? cleanSubject(newSubject) : '';
-    if (!ids.length || !body || busy || (s.more && !subject) || working.current) { return; }
+    if (!ids.length || !with_ || (!body && !with_.length) || busy || (s.more && !subject) || working.current) { return; }
     working.current = true;
-    startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body, Date.now(), CHAT_KEPT_KEY_MS);
+    startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
     var onNewView = function () { return box.panel && viewRef.current === 'new'; };
     var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent('new', { text: body, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
-    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {})); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok && j.id) { startTry.current = null; setPicked({}); setNewText(''); setNewSubject(''); loadMyChats(true); if (onNewView()) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
+      if (j && j.ok && j.id) { startTry.current = null; tray.sent('new', with_.map(function (x) { return x.path; })); tray.move('new', String(j.id).toLowerCase()); /* pasted while it was starting: it belongs to this conversation, not to the next new one */ setPicked({}); setNewText(''); setNewSubject(''); loadMyChats(true); if (onNewView()) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
       notStarted((j && j.error) || 'The conversation could not be started. Try again.');
     }).catch(function () { working.current = false; setBusy(false); notStarted('The conversation could not be started. Check the internet connection and try again.'); });
   };
@@ -946,7 +960,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var slot = String(chat.id) + '|' + (old ? old.id : line ? line.id : ''); var kept = agreeKept.current[slot] || {};
     var must = old ? there.filter(function (u) { return (old.people || []).some(function (p) { return String(p).toLowerCase() === u.id; }); }).map(function (u) { return u.id; }) : [];
     setWriting({ slot: slot, chat: String(chat.id), title: chatTitle(chat, myId, nameOf), people: there, must: must, picked: kept.picked || (old ? must : there.map(function (u) { return u.id; })), line: line ? line.id : null, replaces: old ? { id: old.id, number: old.number } : null,
-      subject: kept.subject !== undefined ? kept.subject : old ? old.subject : String(chat.subject || ''), key: kept.key || null, words: kept.words !== undefined ? kept.words : old ? old.words : line ? String(line.body || '') : '', belongs: kept.belongs !== undefined ? kept.belongs : old ? old.belongs : '' });
+      subject: kept.subject !== undefined ? kept.subject : old ? old.subject : String(chat.subject || ''), key: kept.key || null, words: kept.words !== undefined ? kept.words : old ? old.words : line ? wordsOfLine(line) : '', belongs: kept.belongs !== undefined ? kept.belongs : old ? old.belongs : '' });
     setView('agree'); keepFailed(live.current.id); stopLooking();
   };
   // is this form still on the screen? Another one, another view or a closed panel is not disturbed by an answer that comes late
@@ -970,7 +984,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var bodyView;
     if (view === 'new') {
       bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error}
-        onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList} />;
+        onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
+        files={tray.of('new')} canFiles={!!tray.ready('new')} onAddFiles={function (l) { tray.add('new', l); }} onRemoveFile={function (f) { tray.remove('new', f); }} onAgainFile={function (f) { tray.again('new', f); }} />;
     } else if (view === 'agree' && writing) {
       bodyView = <AgreementForm key={writing.slot} start={Object.assign({}, writing, agreeKept.current[writing.slot] || {})} call={doCall} onKeep={function (f) { agreeKept.current[writing.slot] = f; }} onBack={function () { openChatHere(writing.chat); }} onOther={openChatHere}
         onDone={function (j) { var here = formShows(writing); delete agreeKept.current[writing.slot]; agreeChanged(); if (here) { setWriting(null); openChatHere(j.chat); } }}
@@ -987,6 +1002,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         bodyView = <ChatThreadView chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef}
+          files={tray.of(thread.id)} canFiles={!!tray.ready(thread.id)} onAddFiles={function (l) { tray.add(thread.id, l); }} onRemoveFile={function (f) { tray.remove(thread.id, f); }} onAgainFile={function (f) { tray.again(thread.id, f); }}
           onAgree={s.more ? function (l) { writeAgreement(thread.chat, l, null); } : null} agreeRow={s.more ? function (id) { return ag.by[String(id).toLowerCase()] || null; } : null} onAgreeOpen={openAgreement} onAgreeAnswer={function (row) { ag.read(row.id).then(function (j) { if (j && j.ok) { askNow(j.agreement); } else { openAgreement(row.id); } }).catch(function () { openAgreement(row.id); }); }}
           onName={s.more ? function () { setNaming(thread.id); } : null} nameBox={s.more && naming === thread.id ? nameBox(thread.id, thread.chat.subject || '') : null} />;
       }
