@@ -6,6 +6,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { keyForSend, chatTitle, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
 import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, canUndo, canEdit, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState, agreementLine, lineName } from '../lib/agreements';
+import { mayAskChange } from '../lib/agreement-extras'; // v55.83-AKS
+import { Attached, AttachFields, ChangesAsked, AskChange } from './AgreementExtras';
 import { markParts } from '../lib/chat-find';
 import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 
@@ -133,8 +135,8 @@ export function UndoAgreement({ row, me, boss, call, onDone, onChanged, onMove, 
   return (
     <div data-hub-chats="agree-undo-part" style={{ marginTop: 8 }}>
       <Wrong mark="agree-undo-wrong">{wrong}</Wrong>
-      {!sure ? <><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{canEdit(row, me) && onEdit ? <Btn mark="agree-edit" flex="1 1 110px" disabled={!!busy} onClick={function () { press('edit'); }} ar="عدل الاتفاق">{busy === 'edit' ? 'Reading…' : 'Edit'}</Btn> : null}<Btn mark="agree-back" flex="1 1 150px" disabled={!!busy} onClick={function () { setWrong(''); setSure(true); }} ar="احذف الاتفاق">Delete agreement</Btn></div>
-        {row.approved > 0 && row.state !== 'agreed' ? <div data-hub-chats="agree-locked" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 }}>Somebody agreed already, so the words are locked. You can delete it and write a new one.</div> : null}</> : (
+      {!sure ? <><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{canEdit(row, me) && onEdit ? <Btn mark="agree-edit" flex="1 1 110px" disabled={!!busy} onClick={function () { press('edit'); }} ar="عدل الاتفاق">{busy === 'edit' ? 'Reading…' : row.approved > 0 ? 'Open again and change' : 'Edit'}</Btn> : null}<Btn mark="agree-back" flex="1 1 150px" disabled={!!busy} onClick={function () { setWrong(''); setSure(true); }} ar="احذف الاتفاق">Delete agreement</Btn></div>
+        {row.approved > 0 && row.state !== 'agreed' ? <div data-hub-chats="agree-locked" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 }}>{canEdit(row, me) ? 'A change was asked for, so you can open it again. The older answers are removed, and everybody is asked to agree again.' : 'Somebody agreed already, so the words are locked. You can delete it and write a new one, or change it once somebody asks for a change.'}</div> : null}</> : (
         <div ref={asks} data-hub-chats="agree-back-sure" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: 12, background: C.bg }}>
           <div style={{ font: '600 14px/1.5 ' + SANS, color: C.text, marginBottom: 10 }}>Delete this agreement? It is removed for everybody. The chat keeps a small note that it was removed{why ? ', with your name and the reason. Everybody agreed to it: after this it does not count any more' : ''}.</div>
           {why ? <textarea data-hub-chats="agree-back-reason" dir="auto" aria-label="Reason" placeholder="Why is it deleted? / السبب" value={reason} maxLength={AGREE_NOTE_MAX} rows={2} onChange={function (e) { setReason(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} /> : null}
@@ -151,7 +153,7 @@ export function UndoAgreement({ row, me, boss, call, onDone, onChanged, onMove, 
 
 // One agreement on white paper, exactly as it prints. onAnswer = it waits for me; onNew(row) = write a new version, answers false when that
 // could not be opened. The caller gives it a key of its own for each agreement: nothing of one ever shows under another.
-export function AgreementPaper({ ag, me, boss, nameOf, call, wide, onBack, onChat, onAnswer, onNew, onChanged, onMove, onEdit }) {
+export function AgreementPaper({ ag, me, boss, nameOf, call, wide, onBack, onChat, onAnswer, onNew, onChanged, onMove, onEdit, onInvoice }) {
   var v = ag.show; var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var one = useRef(false);
   var id = v ? v.id : null;
   useEffect(function () { setWrong(''); }, [id]);
@@ -179,6 +181,7 @@ export function AgreementPaper({ ag, me, boss, nameOf, call, wide, onBack, onCha
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, borderBottom: '3px solid #111111', paddingBottom: 8, font: '700 18px/1.3 ' + SANS, color: '#111111' }}><span dir="auto" data-hub-chats="agree-paper-name" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{agreementLine(row.subject)}</span><span data-hub-chats="agree-paper-state" style={{ color: st.color, textAlign: 'right', flex: '0 0 auto', maxWidth: '45%' }}>{st.label}</span></div>
           <div dir="auto" data-hub-chats="agree-paper-words" style={{ font: '400 15px/1.55 ' + SANS, color: '#111111', marginTop: 14, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.words}</div>
           {row.belongs || row.replaces ? <div style={{ font: '400 14px/1.5 ' + SANS, color: '#333333', marginTop: 12 }}>{row.belongs ? <div dir="auto">Belongs to: {row.belongs}</div> : null}{row.replaces ? <div>New version of: Agreement {row.replaces}</div> : null}</div> : null}
+          <Attached x={row.attached} paper onInvoice={onInvoice} />
           <div style={{ marginTop: 16 }}>
             {answerRows(row, me, nameOf).map(function (r) {
               return (
@@ -190,11 +193,13 @@ export function AgreementPaper({ ag, me, boss, nameOf, call, wide, onBack, onCha
           </div>
           <div style={{ borderTop: '1px solid #bbbbbb', paddingTop: 12, font: '400 13px/1.5 ' + SANS, color: '#444444' }}>Agreement number {row.number}. Times are Eastern. The words were locked on {agreementTime(row.at)}.{back ? ' Undone by ' + nameIn(row, row.by, nameOf) + ' on ' + agreementTime(back.at) + '.' : ''}</div>
         </div>
+        <ChangesAsked row={row} me={me} nameOf={nameOf} />
         <div style={{ marginTop: 12 }}><Wrong mark="agree-paper-wrong">{wrong}</Wrong></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {waitsForMe(row, me) ? <Btn mark="agree-answer" green flex="1 1 100%" onClick={function () { onAnswer(row); }} ar="جاوب">Answer it</Btn> : null}
           <Btn mark="agree-print" gold flex="1 1 150px" onClick={print} ar="طباعة">Print or PDF</Btn>
           <Btn mark="agree-chat" flex="1 1 150px" onClick={function () { onChat(row.chat); }} ar="افتح المحادثة">Open conversation</Btn>
+          {mayAskChange(row, me) ? <AskChange key={'change' + row.id} id={row.id} call={call} onDone={onChanged} /> : null}
           {row.coming ? <div data-hub-chats="agree-coming" style={{ flex: '1 1 100%', font: '600 14px/1.5 ' + SANS, color: C.amber }}>A new version waits for answers: Agreement {row.coming}. This one counts until everybody agrees to it.</div> : null}
           {row.state === 'replaced' ? <Btn mark="agree-newer" flex="1 1 100%" onClick={function () { ag.open(row.newerId); }}>Open Agreement {row.newer}</Btn>
             : row.state === 'not_agreed' ? row.coming ? null : <Btn mark="agree-new-version" flex="1 1 100%" disabled={busy} onClick={again} ar="نسخة جديدة">{busy ? 'Reading…' : 'Write a new version'}</Btn> : null}
@@ -211,25 +216,32 @@ export function AgreementPaper({ ag, me, boss, nameOf, call, wide, onBack, onCha
 // onFailed(why, other) = it was not sent: when the form is not on the screen any more, the caller says so somewhere else.
 // v55.83-AKL: homes = where it can go when it is written from a closed conversation ({ id, title, note }, the first one is taken): the open
 // conversations of the same people, and the closed one itself when it can open again. None = it goes where it is written.
-export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, onFailed }) {
+// v55.83-AKS: files, canFiles, onAddFiles, onRemoveFile, onAgainFile = the tray of this form; start.kept, links, invoices = what comes along from the
+// older words. onDone also gets the paths of the files that went out.
+export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, onFailed, files, ready, onAddFiles, onRemoveFile, onAgainFile }) {
   var homes = start.homes || [];
-  var [f, setF] = useState({ subject: start.subject || '', words: start.words || '', belongs: start.belongs || '', picked: start.picked || [], home: start.home || null });
+  var [f, setF] = useState({ subject: start.subject || '', words: start.words || '', belongs: start.belongs || '', picked: start.picked || [], home: start.home || null, kept: start.kept || [], links: start.links || [], invoices: start.invoices || [], link: start.link || '', invoice: start.invoice || '' });
   var home = (homes.filter(function (h) { return h.id === f.home; })[0] || homes[0] || { id: start.chat }).id;
   var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(start.wrong || ''); var [other, setOther] = useState(null); var one = useRef(false); var key = useRef(start.key || null);
   var set = function (part) { var n = Object.assign({}, f, part); setF(n); if (onKeep) { onKeep(Object.assign({ key: key.current }, n)); } };
   var isMust = function (id) { return (start.must || []).some(function (x) { return low(x) === low(id); }); };
   var is = function (id) { return isMust(id) || f.picked.some(function (x) { return low(x) === low(id); }); };
   var who = start.people.filter(function (p) { return is(p.id); }).map(function (p) { return p.id; });
-  var can = !!f.subject.trim() && !!cleanWords(f.words) && who.length > 0 && !busy;
+  var going = ready === undefined ? [] : ready; // null: a file is still on its way, or did not go up
+  var can = !!f.subject.trim() && !!cleanWords(f.words) && who.length > 0 && !busy && !!going;
   var send = function () {
     if (!can || one.current) { return; }
     var body = { chat: home, line: home === start.chat ? start.line || null : null, subject: f.subject, words: f.words, people: who, belongs: f.belongs, replaces: start.replaces ? start.replaces.id : null, moves: start.copied ? start.copied.id : null, edits: start.edits ? start.edits.id : null };
+    var links = f.links.concat(f.link.trim() ? [f.link.trim()] : []); var nos = f.invoices.concat(f.invoice.trim() ? [f.invoice.trim()] : []); // typed and not added yet goes along too
+    if (f.kept.length + going.length) { body.files = f.kept.map(function (x) { return { of: x.of, n: x.n }; }).concat(going.map(function (x) { return { path: x.path, name: x.name }; })); }
+    if (links.length) { body.links = links; }
+    if (nos.length) { body.invoices = nos; }
     key.current = keyForSend(key.current, JSON.stringify(body), Date.now(), CHAT_KEPT_KEY_MS); // the same words after a lost answer are the same send
     if (onKeep) { onKeep(Object.assign({ key: key.current }, f)); }
     var failed = function (why, elsewhere) { one.current = false; setBusy(false); setWrong(why); setOther(elsewhere || null); if (onFailed) { onFailed(why); } };
     one.current = true; setBusy(true); setWrong(''); setOther(null);
     soon(call, Object.assign({ action: 'agree_make', key: key.current.key }, body)).then(function (j) {
-      if (j && j.ok) { one.current = false; setBusy(false); onDone(j, start.people.filter(function (p) { return is(p.id); }).map(function (p) { return p.name; })); return; }
+      if (j && j.ok) { one.current = false; setBusy(false); onDone(j, start.people.filter(function (p) { return is(p.id); }).map(function (p) { return p.name; }), going.map(function (x) { return x.path; })); return; }
       failed((j && j.error) || 'The agreement could not be sent. Try again.', j && j.other);
     }).catch(function () { failed('We could not see if the agreement was sent. Check the internet connection and press the button again. It is never saved twice.'); });
   };
@@ -257,7 +269,7 @@ export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, on
             </div>
           </div>
         ) : null}
-        {start.edits ? <div data-hub-chats="agree-editing" style={{ font: '400 14px/1.5 ' + SANS, color: C.text, borderLeft: '4px solid ' + C.gold, padding: '2px 0 2px 12px', marginBottom: 14 }}>Nobody agreed yet, so you can still change it. The old words are removed, and everybody is asked to agree to the new ones. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>لسه محدش وافق، فتقدر تعدل. الكل هيتسأل على الكلام الجديد.</span></div> : null}
+        {start.edits ? <div data-hub-chats="agree-editing" style={{ font: '400 14px/1.5 ' + SANS, color: C.text, borderLeft: '4px solid ' + C.gold, padding: '2px 0 2px 12px', marginBottom: 14 }}>{start.edits.again ? 'A change was asked for. The old words are removed with every answer to them, and everybody is asked to agree again. ' : 'Nobody agreed yet, so you can still change it. The old words are removed, and everybody is asked to agree to the new ones. '}<span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{start.edits.again ? 'فيه طلب تعديل. الموافقات القديمة بتتشال، والكل هيتسأل تاني.' : 'لسه محدش وافق، فتقدر تعدل. الكل هيتسأل على الكلام الجديد.'}</span></div> : null}
         {start.line ? <div data-hub-chats="agree-not-answer" style={{ font: '400 14px/1.5 ' + SANS, color: C.text, borderLeft: '4px solid ' + C.gold, padding: '2px 0 2px 12px', marginBottom: 14 }}>This asks the others to agree to that message. To answer the message yourself, go back and write, or press Acknowledge. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>ده بيطلب من الباقيين يوافقوا. لو عايز ترد بس، ارجع واكتب ردك.</span></div> : null}
         <Label ar="عنوان الاتفاق">Title</Label>
         <input data-hub-chats="agree-subject" type="text" dir="auto" aria-label="Title of the agreement" value={f.subject} maxLength={AGREE_SUBJECT_MAX} onChange={function (e) { set({ subject: e.target.value }); }} style={Object.assign({}, field, { fontWeight: 700 })} />
@@ -265,6 +277,7 @@ export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, on
         <textarea data-hub-chats="agree-words" dir="auto" aria-label="What we agree, exact words" value={f.words} maxLength={AGREE_WORDS_MAX} rows={6} onChange={function (e) { set({ words: e.target.value }); }} style={Object.assign({}, field, { resize: 'vertical', marginBottom: start.line || start.replaces || start.copied ? 6 : 14 })} />
         {start.copied ? <div data-hub-chats="agree-copied" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginBottom: 14 }}>These are the words of the agreement in the other chat. When you press “Ask them to agree”, it is sent here and removed from there.</div> : null}
         {(start.line || start.replaces) && !start.edits ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginBottom: 14 }}>{start.replaces ? 'Filled in from Agreement ' + start.replaces.number + '. Change the words before you send.' : 'Filled in from the message. Fix the words before you send.'}</div> : null}
+        {onAddFiles ? <AttachFields f={f} set={set} files={files} onAddFiles={onAddFiles} onRemoveFile={onRemoveFile} onAgainFile={onAgainFile} /> : null}
         <Label ar="مين لازم يوافق">Who must agree</Label>
         <div style={{ borderBottom: '1px solid ' + C.line, marginBottom: 14 }}>
           {start.people.map(function (p) {
@@ -317,7 +330,14 @@ export function AgreementPick({ rows, copy, me, nameOf, onPick, onBack, onNew })
 // The box that asks me. One agreement at a time; it comes back until it is answered. The buttons answer after a moment, so a press meant for the
 // page never agrees to anything. One press is the answer (v55.83-AKQ, Max 26 Dec 2026, who had to agree twice); the Hub then shows who answered and when. The caller gives it a key of its own for each
 // agreement and person: an answer never belongs to other words than the ones on the screen.
-export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst }) {
+export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst, onInvoice, onAsked }) {
+  // v55.83-AKS: the links that open its files are read once, when the box opens
+  var hasFiles = !!(ask.attached && ask.attached.files && ask.attached.files.length); var [full, setFull] = useState(null); var [reading, setReading] = useState(hasFiles);
+  useEffect(function () {
+    if (!hasFiles) { return undefined; }
+    var on = true; soon(call, { action: 'agreement', id: ask.id }).then(function (j) { if (on) { setReading(false); if (j && j.ok && j.agreement) { setFull(j.agreement.attached); } } }, function () { if (on) { setReading(false); } });
+    return function () { on = false; };
+  }, [ask.id]); // eslint-disable-line react-hooks/exhaustive-deps
   var [step, setStep] = useState('ask'); var [note, setNote] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [over, setOver] = useState(false);
   var one = useRef(false); var id = ask.id; var bx = useBox(step + (over ? '|over' : '')); var host = bx.host;
   var from = nameIn(ask, ask.by, nameOf); var ready = bx.armed && !busy; var may = function () { return ready && bx.may(); }; var when = '';
@@ -334,9 +354,9 @@ export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, 
       if (j && /^agree_(gone|refused|already|not_yours)$/.test(String(j.why || ''))) { setOver(true); }
     }).catch(function () { one.current = false; setBusy(false); setWrong('Your answer could not be saved.' + NO_NET); });
   };
-  var big = function (mark, label, ar, color, onClick, flex) {
+  var big = function (mark, label, ar, color, onClick, flex, off) {
     return (
-      <button type="button" data-hub-chats={mark} disabled={!ready} onClick={onClick} style={{ flex: flex, background: color || '#000000', color: color ? '#000000' : C.text, border: color ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '10px 12px', minHeight: 56, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+      <button type="button" data-hub-chats={mark} disabled={!ready || !!off} onClick={onClick} style={{ flex: flex, background: color || '#000000', color: color ? '#000000' : C.text, border: color ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '10px 12px', minHeight: 56, cursor: ready && !off ? 'pointer' : 'default', opacity: ready && !off ? 1 : 0.55 }}>
         <span style={{ display: 'block', font: '700 14px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{label}</span><span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12.5px ' + AR, marginTop: 2 }}>{ar}</span>
       </button>
     );
@@ -349,17 +369,21 @@ export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, 
           {waiting > 1 ? <div style={Object.assign({}, LBL, { color: C.gold, fontSize: 12, letterSpacing: '.08em' })}>{waiting} agreements wait for you</div> : null}
           <div id="agree-box-title" dir="auto" style={{ font: '700 19px/1.35 ' + SANS, color: C.text, marginTop: waiting > 1 ? 4 : 0, overflowWrap: 'anywhere' }}>{agreementLine(ask.subject)}</div>
           <div dir="auto" data-hub-chats="agree-box-words" style={{ borderInlineStart: '4px solid ' + C.gold, padding: '2px 0 2px 12px', paddingInlineStart: 12, margin: '12px 0', font: '400 16px/1.55 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{ask.words}</div>
+          <Attached x={full || ask.attached} reading={reading} onInvoice={onInvoice} />
+          {ask.attach_failed && !over ? <Wrong mark="agree-attach-failed">The Hub could not read right now if a file, a link or an invoice goes with it. Wait a moment: it tries again by itself.</Wrong> : null}
+          {ask.edited && !over ? <div data-hub-chats="agree-edited" style={{ font: '600 14px/1.45 ' + SANS, color: C.gold, margin: '0 0 12px' }}>{from} changed it, so it asks again. {(ask.edited.agreed || []).indexOf(low(me)) !== -1 ? 'You agreed to the older words; that does not count any more. ' : ''}<span dir="rtl" lang="ar" style={{ fontFamily: AR }}>الاتفاق اتعدل، فلازم توافق تاني.</span></div> : null}
           {ask.belongs ? <div dir="auto" style={{ font: '400 14px/1.45 ' + SANS, color: C.sub }}>{ask.belongs}</div> : null}
           {others.length ? <div dir="auto" style={{ font: '400 14px/1.45 ' + SANS, color: C.sub }}>Also asked: {others.join(', ')}</div> : null}
           <div style={{ marginTop: 14 }}><Wrong mark="agree-box-wrong">{wrong}</Wrong></div>
           {ask.copies > 1 && !over ? <div data-hub-chats="agree-copies" style={{ font: '600 14px/1.45 ' + SANS, color: C.gold, marginBottom: 12 }}>It was sent {ask.copies} times. Your one answer counts for all of them. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اتبعت أكتر من مرة، ورد واحد يكفي.</span></div> : null}
           {over ? <div style={{ display: 'flex' }}>{big('agree-box-over', 'OK', 'تمام', C.gold, function () { if (may()) { onDone(id); } }, '1 1 auto')}</div> : null}
           {!over && step === 'ask' ? <>
-            <div style={{ display: 'flex' }}>{big('agree-yes', busy ? 'Saving…' : 'I agree', 'أوافق', C.green, function () { answer('agreed'); }, '1 1 auto')}</div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>{big('agree-no', 'I do not agree', 'لا أوافق', null, function () { go('no'); }, '1 1 0')}{big('agree-first', 'Ask first', 'عندي سؤال', null, function () { if (may()) { onAskFirst(ask); } }, '1 1 0')}</div>
+            <div style={{ display: 'flex' }}>{big('agree-yes', busy ? 'Saving…' : 'I agree', 'أوافق', C.green, function () { answer('agreed'); }, '1 1 auto', ask.attach_failed)}</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{big('agree-no', 'I do not agree', 'لا أوافق', null, function () { go('no'); }, '1 1 150px')}{onAsked ? big('agree-change', 'Ask for a change', 'اطلب تعديل', null, function () { go('change'); }, '1 1 150px') : null}{big('agree-first', 'Ask first', 'عندي سؤال', null, function () { if (may()) { onAskFirst(ask); } }, '1 1 150px')}</div>
             <button type="button" data-hub-chats="agree-later" disabled={!ready} onClick={function () { if (may()) { onLater(id); } }} style={{ background: 'transparent', color: C.sub, border: 0, padding: '10px 0 4px', minHeight: 40, font: '600 13px ' + SANS, textDecoration: 'underline', cursor: ready ? 'pointer' : 'default' }}>Remind me in 30 minutes <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>ذكّرني لاحقاً</span></button>
             <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub }}>Your answer is saved with your name and the time. It cannot be changed afterwards.</div>
           </> : null}
+          {!over && step === 'change' ? <AskChange id={id} open call={call} onBack={function () { setStep('ask'); }} onDone={function (j) { onAsked(ask, j); }} /> : null}
           {!over && step === 'no' ? <>
             <Label ar="السبب" note="you can leave it empty">Why not</Label>
             <textarea data-hub-chats="agree-note" dir="auto" aria-label="Why not" value={note} maxLength={AGREE_NOTE_MAX} rows={3} onChange={function (e) { setNote(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} />

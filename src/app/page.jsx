@@ -64,6 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
+import InvoicePeek from '../components/InvoicePeek'; import { accountingScreenVisible } from '../lib/accounting-nav-visibility'; // v55.83-AKS: an invoice that goes with an agreement
 import HubChats, { openChatHere, openChatsPanel, chatsAreReady } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
 import MyTasks from '../components/MyTasks'; // My tasks: a person's own open tasks, Done buttons and report cards (work grades)
 import AlertsMessages, { showEveryMessage } from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
@@ -2309,6 +2310,7 @@ function HubApp() {
     } else if (billsToCheck) { setAcctDeepLink({ sub: 'waiting' }); } else { setAcctDeepLink({ sub: 'wires', wire: { id: rid } }); }
     if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
   };
+  const [invoiceOver, setInvoiceOver] = useState(null); // v55.83-AKS: the invoice of an agreement, shown over Messages
   // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
   const openBillHere = (id) => {
     setSidebarOpen(false); setFeedReturn(null);
@@ -5951,7 +5953,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKR — newest build (a message from a bill with a problem, checked by the Hub; on AKQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKS — newest build (agreements: files, links and invoices attached, and asking the writer for a change; on AKR). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKQ — (agreements: one press, never twice, edit and delete; boxes stay on the iPhone screen; on AKP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKP — (the Hub checks the original issue before a problem counts as solved; on AKO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKO — (problems the owner or a manager writes about, who is responsible, solved or not; the alert after 48 hours without an answer; on AKN). The badge reads BUILD_HISTORY[0]. */}
@@ -6295,8 +6297,12 @@ function HubApp() {
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
         onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere}
+        onInvoice={accountingScreenVisible('invoices', { isSuper: isSuperAdmin, mp: modulePerms, role: userProfile?.role }) ? setInvoiceOver : null}
         onAll={isSuperAdmin && alertsOwner ? () => { showEveryMessage(); setTab('alertsmessages'); } : null}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
+      {/* v55.83-AKS (Max 26 Dec 2026: "I want you to be able to attach an invoice") — an invoice that goes with an agreement, over Messages and its box.
+          Only for people who have Accounting → Invoices. */}
+      {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}

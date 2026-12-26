@@ -23,7 +23,7 @@ function idIn(person, path) { // the id of a file this person uploaded, or ''
   var id = p.indexOf(f) === 0 ? p.substring(f.length) : '';
   return UUID.test(id) ? id : '';
 }
-function markOf(chatId, person, key) { return createHash('sha256').update('chat-file|' + low(chatId) + '|' + low(person) + '|' + String(key)).digest('hex'); }
+export function markOf(chatId, person, key) { return createHash('sha256').update('chat-file|' + low(chatId) + '|' + low(person) + '|' + String(key)).digest('hex'); }
 
 // Step 1: a place to put one file. x = { name, size }. Answers { ok, why, bucket, path, token }.
 export async function startFile(db, me, x) {
@@ -64,6 +64,15 @@ export async function keepFiles(db, me, chatId, key, files) {
   return !r.error || String(r.error.code || '') === '23505';
 }
 
+// v55.83-AKS: files of an agreement (agreement-extras-server.js), as a screen gets them
+export async function openLinks(db, files) {
+  if (!(files || []).length) { return []; }
+  var s = await ask(db.storage.from(VAULT_BUCKET).createSignedUrls(files.map(function (f) { return f.path; }), CHAT_FILE_LINK_SECONDS)); var link = {};
+  ((!s.error && s.data) || []).forEach(function (d) { if (d && d.path && d.signedUrl && !d.error) { link[d.path] = d.signedUrl; } });
+  return files.map(function (f) { return shownFile(f, link[f.path] || ''); });
+}
+function shownFile(f, u) { return { name: f.name, size: Number(f.size) || 0, type: f.type || '', picture: !!u && isPicture(f.type), url: u && opensHere(f.type) ? u : '', save: u ? u + (u.indexOf('?') === -1 ? '?' : '&') + 'download=' + encodeURIComponent(f.name) : '', lasts: CHAT_FILE_LINK_SECONDS }; }
+
 // These lines of ONE conversation (read with their send_key) with their files: [{ name, size, type, picture, url, save, lasts }]. url opens it
 // in the browser (only kinds a browser shows safely), save downloads it. The key never leaves the server. When the files cannot be read now,
 // the line says files_failed and keeps their names.
@@ -95,10 +104,7 @@ export async function withFiles(db, chatId, lines) {
     var link = {};
     s.data.forEach(function (d) { if (d && d.path && d.signedUrl && !d.error) { link[d.path] = d.signedUrl; } });
     found.forEach(function (x) {
-      out[x.at].files = x.files.map(function (f) {
-        var u = link[f.path] || '';
-        return { name: f.name, size: Number(f.size) || 0, type: f.type || '', picture: !!u && isPicture(f.type), url: u && opensHere(f.type) ? u : '', save: u ? u + (u.indexOf('?') === -1 ? '?' : '&') + 'download=' + encodeURIComponent(f.name) : '', lasts: CHAT_FILE_LINK_SECONDS };
-      });
+      out[x.at].files = x.files.map(function (f) { return shownFile(f, link[f.path] || ''); });
     });
     return out;
   } catch (e) { return out; }

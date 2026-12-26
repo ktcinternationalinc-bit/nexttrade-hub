@@ -18,8 +18,9 @@
 //   POST { action: 'subject', id, subject }               -> { ok, subject }                    give a conversation I am in a subject, or change it
 //   POST { action: 'agreements', before }                 -> { ok, list, more }                 the agreements I am named in, the newest first
 //   POST { action: 'agreement', id }                      -> { ok, agreement }                  one of them in full
-//   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, moves, edits, key } -> { ok, id, number, chat, stays, same }  write one down and ask the others (same = it was asked before, so it was not sent again)
+//   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, moves, edits, files, links, invoices, key } -> { ok, id, number, chat, stays, same }  write one down and ask the others (same = it was asked before, so it was not sent again)
 //   POST { action: 'agree_answer', id, answer, note }     -> { ok, state, already }             my own answer: 'agreed' or 'not_agreed', once
+//   POST { action: 'agree_change', id, note }             -> { ok, already, chat, agreement }   ask whoever wrote it for a change (v55.83-AKS)
 //   POST { action: 'agree_back', id, reason }             -> { ok, already, line }              delete one that I wrote (a super admin: one that everybody agreed to): it is removed for everybody
 //   POST { action: 'agree_seen', id }                     -> { ok }                             I read how one that I wrote ended: its box does not come again
 // list then also says asks: the agreements that wait for my answer (null = could not be read this time).
@@ -38,7 +39,8 @@ import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, 
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
 import { startFile, takeFiles } from '../../../lib/chat-files-server';
 import { FILE_WORDS } from '../../../lib/chat-files';
-import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack } from '../../../lib/agreements-server';
+import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack, askAgreementChange } from '../../../lib/agreements-server';
+import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -83,7 +85,12 @@ var WHY = {
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
   agree_done: ['Everybody agreed already, so it is locked. Only a super admin can delete it. After that you can write a new one.', 409],
   agree_reason: ['Everybody agreed to it, so write the reason why it is deleted. Nothing was changed.', 400],
-  agree_edit: ['Somebody agreed to it already, so its words are locked. Delete it and write a new one.', 409],
+  agree_edit: ['Somebody agreed to it already, so its words are locked. Delete it and write a new one, or let somebody ask for a change.', 409],
+  agree_change_words: ['Write what should be changed.', 400],
+  agree_change_long: ['That is too long: at most 1,000 letters. Nothing was sent.', 400],
+  agree_change_had: ['You already asked for a change of this agreement. Write the rest in the conversation.', 409],
+  agree_change_line: ['Your request could not be sent right now. Press the button again: it is never sent twice.', 503],
+  agree_link: [EXTRA_WORDS.agree_link, 400], agree_links: [EXTRA_WORDS.agree_links, 400], agree_invoice: [EXTRA_WORDS.agree_invoice, 404], agree_invoices: [EXTRA_WORDS.agree_invoices, 400],
   problem_boss: ['Only the owner, or the manager of that person, can do that.', 403],
   problem_who: ['Pick the person who is responsible: somebody else in this conversation who is active in the Hub.', 400],
   problem_still: ['The Hub checked now, and it is not solved yet.', 409], // v55.83-AKP, with what is still wrong
@@ -104,6 +111,7 @@ function refused(r, map) {
   var out = { ok: false, error: w[0], why: key };
   if (key === 'not_ready') { out.ready = false; }
   if (key === 'problem_still') { out.error = w[0] + ' ' + (r.still || []).join(' ') + ' Finish it, then press the button again. / السيستم راجع دلوقتي ولسه ماتحلتش. كمّلها واضغط تاني.'; }
+  if (r.what) { out.error = r.what + ': ' + w[0]; } // v55.83-AKS: which link, which invoice
   if (r.other) { out.other = r.other; }
   if (r.id) { out.id = r.id; }
   return answer(out, w[1]);
@@ -221,6 +229,10 @@ export async function POST(req) {
   if (action === 'agree_answer') {
     var aa = await answerAgreement(db, me, body.id, body.answer, body.note, process.env);
     return aa.ok ? answer(aa) : refused(aa, { not_yours: 'agree_not_yours' });
+  }
+  if (action === 'agree_change') {
+    var ac = await askAgreementChange(db, me, body.id, body.note, process.env, Date.now());
+    return ac.ok ? answer(ac) : refused(ac, { not_yours: 'agree_not_yours' });
   }
   if (action === 'agree_seen') {
     var as = await agreementSeen(db, me, body.id);

@@ -29,8 +29,9 @@ export function agreementLine(subject) { return 'Agreement - ' + String(subject 
 
 // v55.83-AKQ (Max 26 Dec 2026: the same agreement was sent to him three times, and each copy asked again): the same words, for the same people,
 // in the same conversation = one agreement. Who wrote it does not matter. inside = b only has to be for some of the people of a.
+// v55.83-AKS: and the same things attached (att = attachKey, agreement-extras.js; missing = nothing attached).
 export function sameAgreement(a, b, inside) {
-  var key = function (x) { return JSON.stringify([low(x.chat_id || x.chat), String(x.subject || '').trim(), cleanWords(x.words), String(x.belongs_to || x.belongs || '').trim()]); };
+  var key = function (x) { return JSON.stringify([low(x.chat_id || x.chat), String(x.subject || '').trim(), cleanWords(x.words), String(x.belongs_to || x.belongs || '').trim(), x.att || '']); };
   var covers = function (x, y) { return (y.people || []).every(function (q) { return has(x.people, q); }); };
   return !!a && !!b && key(a) === key(b) && covers(a, b) && (!!inside || covers(b, a));
 }
@@ -86,7 +87,9 @@ export function removedLine(body, who) { var b = String(body || ''); var ch = b.
 // comes in and deletes it"). approved = how many others agreed; free = the database lets a super admin delete one that everybody agreed to
 // (sql/v55-83-AKQ-delete-agreed.sql was run); boss = I am a super admin.
 export function canUndo(row, me, boss) { return !!row && (row.state === 'agreed' ? row.free === true && boss === true : (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me)); }
-export function canEdit(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me) && row.approved === 0; }
+// v55.83-AKS (Max 26 Dec 2026: "You can request the original person to reopen it and readjust it. And when they readjust it, anybody that's approved
+// it, it gets removed, and they have to reapprove it again"): also after somebody agreed, once somebody in it asked for a change.
+export function canEdit(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me) && (row.approved === 0 || (row.changes || []).length > 0); }
 export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
 export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
 
@@ -122,6 +125,7 @@ function safe(v) { return String(v === undefined || v === null ? '' : v).replace
 // The page to print or to save as a PDF: white paper, one agreement, everything typed by a person made harmless.
 export function agreementPage(row, nameOf) {
   var st = paperState(row); var back = (row.answers || []).filter(function (a) { return a.answer === 'withdrawn'; })[0];
+  var x = row.attached || {}; var attached = (x.files || []).map(function (f) { return 'File: ' + f.name; }).concat((x.links || []).map(function (l) { return 'Link: ' + l.url; }), (x.invoices || []).map(function (i) { return 'Invoice ' + i.number; })); // v55.83-AKS
   var line = function (r) { return '<tr><td class="who" dir="auto">' + safe(r.name) + '</td><td dir="auto">' + safe(r.what) + (r.note ? '<div class="note">' + safe(r.note) + '</div>' : '') + '</td><td class="at">' + safe(agreementTime(r.at)) + '</td></tr>'; };
   return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + safe(agreementLine(row.subject)) + '</title><style>'
     + ':root{color-scheme:light}html{background:#fff}body{margin:0;background:#fff;color:#111;font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}main{max-width:720px;margin:0 auto;padding:28px 24px}'
@@ -133,6 +137,7 @@ export function agreementPage(row, nameOf) {
     + '<div class="top"><span class="name" dir="auto">' + safe(agreementLine(row.subject)) + '</span><span style="color:' + st.color + '">' + safe(st.label) + '</span></div>'
     + '<div class="words" dir="auto">' + safe(row.words) + '</div>'
     + (row.belongs || row.replaces ? '<div class="more">' + (row.belongs ? '<div dir="auto">Belongs to: ' + safe(row.belongs) + '</div>' : '') + (row.replaces ? '<div>New version of: Agreement ' + safe(row.replaces) + '</div>' : '') + '</div>' : '')
+    + (attached.length ? '<div class="more"><b>Attached</b>' + attached.map(function (t) { return '<div dir="auto">' + safe(t) + '</div>'; }).join('') + '</div>' : '')
     + '<table>' + answerRows(row, null, nameOf).map(line).join('') + '</table>'
     + '<div class="foot">Agreement number ' + safe(row.number) + '. Times are Eastern. The words were locked on ' + safe(agreementTime(row.at)) + '.' + (back ? ' Undone by ' + safe(nameIn(row, row.by, nameOf)) + ' on ' + safe(agreementTime(back.at)) + '.' : '') + '</div></main></body></html>';
 }

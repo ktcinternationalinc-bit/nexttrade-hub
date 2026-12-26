@@ -54,10 +54,15 @@ var ORDER_LINK = /(?:Open the order: )?https:\/\/(?:hub\.ktcus\.com|nexttrade-hu
 export function billLinkLine(id) { return 'Open the bill: https://hub.ktcus.com/?bill=' + id; }
 var BILL_LINK = new RegExp('(?:Open the bill: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?bill=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
 // the words of a line cut at those links: [{ text }, { order: '1724' }, { bill: its id }, ...]. Without a link: one piece, the words as they are.
+// v55.83-AKS — and the door to one agreement (somebody asks for a change of it)
+export function agreementLinkLine(id) { return 'Open the agreement: https://hub.ktcus.com/?agreement=' + id; }
+var AGREE_LINK = new RegExp('(?:Open the agreement: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?agreement=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
+
 export function linkParts(text) {
   var s = String(text || ''); var parts = []; var at = 0; var doors = [];
   s.replace(ORDER_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { order: id } }); return all; });
   s.replace(BILL_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { bill: id.toLowerCase() } }); return all; });
+  s.replace(AGREE_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { agreement: id.toLowerCase() } }); return all; });
   doors.sort(function (a, b) { return a.from - b.from; }).forEach(function (d) { if (d.from > at) { parts.push({ text: s.substring(at, d.from) }); } parts.push(d.door); at = d.to; });
   if (at < s.length || !parts.length) { parts.push({ text: s.substring(at) }); }
   return parts;

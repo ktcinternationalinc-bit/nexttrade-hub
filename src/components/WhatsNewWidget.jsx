@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKS', date: '2026-12-26', label: 'Agreements: attach files, links and invoices; ask for a change', items: [
+    'An agreement can have files and photos, web links and invoices with it. They are in the form under “Attach”. Everybody who is asked sees them in the box before pressing “I agree”.',
+    'When you are asked to agree and something should be different, press “Ask for a change” and write what. It goes to the person who wrote the agreement, in the conversation.',
+    'If you wrote it: after somebody asked for a change you can press “Open again and change”, also when others agreed already. The older answers are removed, and everybody is asked to agree again. The box tells them why.',
+    'When everybody agreed, it is locked with everything attached to it.',
+    'تقدر ترفق مع الاتفاق ملفات أو صور أو لينك أو رقم فاتورة. ولو فيه حاجة لازم تتغير اضغط “Ask for a change” واكتب إيه المطلوب.',
+    'بعد ما صاحب الاتفاق يعدله، كل الموافقات القديمة بتتشال ولازم الكل يوافق تاني.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “I want you to be able to attach an invoice or attach a document as part of the agreement, a link or whatever the case is” and “when they readjust it, anybody that’s approved it, it gets removed, and they have to reapprove it again”. An invoice opens only for people who have Accounting → Invoices; the others see its number.' },
+  ] },
   { version: 'v55.83-AKR', date: '2026-12-26', label: 'Send a message from a bill with a problem', items: [
     'A bill has the button “✉ Send a message about this” (Accounting → Bills → View). Messages opens with the bill as the subject, “Please advise on this matter.”, the amount and what is wrong with it. You can change the words, then tick who it goes to and press Start.',
     'The message has a button “Open the bill”. It opens that one bill.',

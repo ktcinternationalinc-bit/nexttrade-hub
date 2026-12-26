@@ -14,6 +14,7 @@ import { ALERT_ROWS, alertRow } from '../lib/alert-rules';
 import { MSG_KIND_WORDS, waitWords } from '../lib/all-messages';
 import { removedLine, paperState, answerRows, agreementTime, AGREE_NOTE_MAX } from '../lib/agreements';
 import { wordsOfLine } from '../lib/chat-files';
+import { Attached } from './AgreementExtras'; // v55.83-AKS
 import { LineFiles } from './ChatFiles'; // v55.83-AKQ: photos and files, and agreements in full (Max 26 Dec 2026)
 import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
 import OwnAlerts from './OwnAlerts'; // v55.83-AIP
@@ -30,6 +31,7 @@ export function AgreementShown({ row, nameOf, go, onDone }) {
   return (
     <div data-am="one-agreement" style={{ borderTop: '1px solid ' + C.line, marginTop: 6, paddingTop: 6 }}>
       <div dir="auto" style={{ font: '400 14px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.words}</div>
+      <Attached x={row.attached} />
       {row.belongs ? <div dir="auto" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub }}>Belongs to: {row.belongs}</div> : null}
       <div data-am="agreement-state" style={Object.assign({}, LBL, { color: row.state === 'agreed' ? C.green : row.state === 'not_agreed' ? C.red : row.state === 'waiting' ? C.amber : C.grey, margin: '8px 0 4px' })}>{st.label}</div>
       {answerRows(row, null, nameOf).map(function (r) { return <div key={r.id} data-am="agreement-person" style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, font: '400 13px/1.6 ' + SANS, color: C.body }}><b dir="auto" style={{ color: C.text }}>{r.name}</b><span style={{ color: TONE_ANSWER[r.tone] || C.sub }}>{r.what}</span>{r.at ? <span style={{ color: C.sub }}>{agreementTime(r.at)}</span> : null}{r.note ? <span dir="auto" style={{ flex: '1 1 100%', color: C.sub, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{r.note}</span> : null}</div>; })}
