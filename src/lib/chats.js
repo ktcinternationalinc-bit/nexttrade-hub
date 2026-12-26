@@ -47,6 +47,17 @@ export function isChatId(v) { return new RegExp('^' + UUID + '$', 'i').test(Stri
 function lineNo(v) { var n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; }
 function stamp(v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; }
 
+// v55.83-AKM — a message about an order ends with the door to it (order-message.js). Only the Hub's own two addresses, only an order.
+export function orderLinkLine(id) { return 'Open the order: https://hub.ktcus.com/?order=' + id; }
+var ORDER_LINK = /(?:Open the order: )?https:\/\/(?:hub\.ktcus\.com|nexttrade-hub\.vercel\.app)\/\?order=([1-9][0-9]{0,9})(?![0-9A-Za-z&%#=])/g;
+// the words of a line cut at those links: [{ text }, { order: '1724' }, ...]. Without a link: one piece, the words as they are.
+export function linkParts(text) {
+  var s = String(text || ''); var parts = []; var at = 0;
+  s.replace(ORDER_LINK, function (all, id, from) { if (from > at) { parts.push({ text: s.substring(at, from) }); } parts.push({ order: id }); at = from + all.length; return all; });
+  if (at < s.length || !parts.length) { parts.push({ text: s.substring(at) }); }
+  return parts;
+}
+
 // What a person typed, made safe to keep: no control characters (a new line and a tab stay), no spaces around it, at most 2,000
 // letters. '' = nothing to send.
 export function cleanLine(text) {
@@ -362,6 +373,7 @@ export function personFate(line, member, marks, lines) {
   var mine = (marks || []).filter(function (m) { return m && m.person_id === p; });
   if (lineNo(member.read_line_id) >= id) {
     out.state = 'opened';
+    out.acked = mine.some(function (m) { return m.kind === 'acked' && m.line >= id; }); // v55.83-AKM: and said they got it
     var seen = mine.filter(function (m) { return m.kind === 'opened' && m.from < id && m.line >= id; }).sort(function (a, b) { return stamp(a.at) - stamp(b.at); })[0];
     out.at = seen ? seen.at : lineNo(member.read_line_id) === id ? member.read_at || null : null;
     return out;
@@ -370,6 +382,16 @@ export function personFate(line, member, marks, lines) {
   if (ack) { out.state = 'acked'; out.at = ack.at; return out; }
   if (lineNo(member.rang_line_id) > lineNo(member.read_line_id)) { out.why = member.rang_ok === true ? 'rang' : !member.rang_at ? 'no_phone' : ''; }
   return out;
+}
+// v55.83-AKM — the newest message of somebody else that I did not answer in this conversation: { line, at } (at = when I acknowledged it,
+// null = not yet), or null when I wrote last. The same answer counts for the work grade: a line, my yes or no to an agreement, Acknowledge.
+export function toAck(lines, marks, me) {
+  var mine = String(me || '').toLowerCase(); var last = 0; var line = null;
+  (lines || []).forEach(function (l) { if (l && (l.kind === 'text' || l.kind === 'agreed' || l.kind === 'not_agreed') && String(l.person_id || '').toLowerCase() === mine && lineNo(l.id) > last) { last = lineNo(l.id); } });
+  (lines || []).forEach(function (l) { if (l && l.kind === 'text' && String(l.person_id || '').toLowerCase() !== mine && lineNo(l.id) > last && (!line || lineNo(l.id) > lineNo(line.id))) { line = l; } });
+  if (!line || !mine) { return null; }
+  var ack = (marks || []).filter(function (m) { return m && m.kind === 'acked' && m.person_id === mine && m.line >= lineNo(line.id); })[0];
+  return { line: line, at: ack ? ack.at || null : null, acked: !!ack };
 }
 var FATE_ORDER = { none: 0, acked: 1, opened: 2, replied: 3 };
 // Everybody else in the conversation, the ones who did the least on top.
@@ -389,7 +411,7 @@ export function fateNote(f, fmtWhen) {
   var when = '';
   try { when = x.at && fmtWhen ? fmtWhen(x.at) : ''; } catch (e) { when = ''; }
   if (x.state === 'none') { return x.why === 'rang' ? 'Not opened. The alert reached a phone or computer.' : x.why === 'no_phone' ? 'Not opened. No phone or computer with alerts on.' : 'Not acknowledged, not opened'; }
-  var tail = x.state === 'acked' ? 'not opened yet' : x.state === 'opened' ? 'no reply yet' : '';
+  var tail = x.state === 'acked' ? 'not opened yet' : x.state === 'opened' ? (x.acked ? 'acknowledged' : 'no reply yet') : '';
   return when + (when && tail ? ' · ' : '') + tail;
 }
 // One block for a whole conversation in the list, about the newest message I wrote in it: { state, n, of } or null when I wrote none.

@@ -22,6 +22,7 @@ export var POINTS = {
   queue: { say: 'This order has a load date, but nothing is in the order queue.', how: 'Open its order queue in Nextrade and type what this order takes.', part: 'next' },
   shipped: { say: 'The loading day came, but this order is not marked Shipped.', how: 'If it left, mark it Shipped in Nextrade. If it did not leave, change the load date.', part: 'ship' },
   deposit: { say: 'The deposit answer of this order is not finished.', how: 'Answer the deposit box in Nextrade, with the amount.', part: 'deposit' },
+  load_date: { say: 'This order is in Shipping In Process, but it has no load date.', how: 'Type the load date in Nextrade and press Submit.', part: 'next' }, // v55.83-AKM: from Out of the ordinary
   boxes: { say: 'This order shipped, but boxes on its page are still open.', how: 'Fill in the open boxes in Nextrade and press Submit.', part: 'missing' },
   te: { say: 'This order shipped, but its 7512 T&E number is not filled in.', how: 'Type the 7512 T&E number in Nextrade and press Submit.', part: 'missing' }
 };

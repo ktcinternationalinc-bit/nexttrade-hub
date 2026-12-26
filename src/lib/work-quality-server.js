@@ -6,7 +6,7 @@ import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
-import { responseFacts } from './work-responses';
+import { responseFacts, asksSomething, onlyThanks } from './work-responses';
 
 const ordersSince='2026-12-01';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -135,19 +135,20 @@ async function ticketFacts(db,works,today) {
 }
 
 // Only ids, times and read marks. No text, alert payloads, contact lists or money amounts enter the grade.
+// The words of a message are looked at right here for two questions, does it ask something and is it only a thank you, and dropped.
 async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
   const [events,every,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
       .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from').in('kind',['chat_opened','chat_acked']).gte('at',since).order('id')),
-    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id').gte('at',since).order('id')),
+    readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id,body').gte('at',since).order('id')),
     readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
     readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),
     readAll(()=>db.from('users').select('id,role,active,created_at').eq('active',true).order('id'))
   ]);
   // v55.83-AKL: an agreement that was undone is no message any more: nobody loses or earns points for it
   const undone=new Set((await readIn(new Set(every.map(l=>l.agreement_id).filter(Boolean)),part=>db.from('hub_agreement_answers').select('agreement_id').eq('answer','withdrawn').in('agreement_id',part).order('id'))).map(a=>a.agreement_id));
-  const lines=every.filter(l=>!undone.has(l.agreement_id));
+  const lines=every.filter(l=>!undone.has(l.agreement_id)).map(({body,...l})=>({...l,asks:asksSomething(body),small:onlyThanks(body)}));
   const [members,acks]=await Promise.all([
     readIn(new Set(lines.map(l=>l.chat_id)),part=>db.from('hub_chat_members').select('chat_id,person_id,read_at,read_line_id').in('chat_id',part).order('chat_id').order('person_id')),
     readIn(new Set(messages.map(m=>m.id)),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))

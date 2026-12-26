@@ -168,7 +168,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     const task=tasks.find(t=>t.rule.name===l.area);
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
     else if(l.area==='Alert updates') next.push('Act on assigned alerts promptly. Opening an alert alone leaves the work waiting.');
-    else if(l.area==='Messages') next.push('Open or acknowledge direct messages within a work hour.');
+    else if(l.area==='Messages') next.push('Answer messages within a work hour, in groups too: write back or press Acknowledge.');
     else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
     else if(l.area==='Workdays without a login') next.push('Sign in on every workday. If you are away, ask for the day to be marked as vacation in the weekly calendar.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');

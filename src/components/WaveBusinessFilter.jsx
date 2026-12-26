@@ -52,7 +52,7 @@ export default function WaveBusinessFilter(props) {
             var label = notConnected ? '⚠ Not connected to Wave' : (isTest ? '🧪 Test' : (canWrite ? '🔓 Real — writes enabled' : '🔒 Real — read-only'));
             return <span className={'px-2 py-0.5 rounded text-[10px] font-bold ' + cls}>{label}</span>;
           })()
-        : <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-800">Showing all businesses</span>}
+        : <span className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#000000', color: '#ffffff', border: '1px solid #c9d2dc' }}>Showing all businesses</span>}
     </div>
   );
 }

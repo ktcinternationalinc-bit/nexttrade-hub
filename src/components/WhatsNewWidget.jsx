@@ -32,6 +32,18 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKM', date: '2026-12-26', label: 'Send a message from an order; answers to messages count in Quality', items: [
+    'The page of an order, opened from an alert or a link, has a new button: “Send a message about this”. The subject is the shipment, and the message already says “Please advise on this matter.”, what is wrong and what is still missing. Change or add words, tick the people, and press Start.',
+    'Such a message has the button “Open the order”. It takes you to that order.',
+    'In a conversation you can now press “Acknowledge” under the newest message. The person who sent it sees it.',
+    'From Monday, December 28, answering messages on time counts in Quality, in group messages too. Write back or press “Acknowledge” within one work hour for full marks. After that it falls evenly, to zero at eight work hours (9 AM to 5 PM Eastern, on your workdays). Only opening a message is not an answer. A plain thank you or OK needs no answer.',
+    'Messages count for 15% of Quality from that day. Until then they count for 5%.',
+    'The red line “The last refresh failed: the Hub now reads another warehouse copy” on an order was a mistake of the Hub. It is fixed. The order was always the right one.',
+    'الطلبات: زرار جديد “Send a message about this” في صفحة الطلب. الموضوع والرسالة جاهزين وفيهم المشكلة والناقص. غيّر اللي تحبه، اختار الناس، واضغط Start.',
+    'من يوم الاثنين 28 ديسمبر الرد على الرسائل في وقتها بيتحسب في الجودة، وفي رسائل المجموعات كمان. رد أو اضغط “Acknowledge” خلال ساعة عمل واحدة. فتح الرسالة بس مش رد.',
+    { superAdminOnly: true, text: '“Out of the ordinary” has a new part on top: “Shipments in a wrong status”: past the load date but not marked Shipped, a load date but not in Shipping In Process, and in Shipping In Process without a load date. “Open the order” shows that order alone, with its stage, what is missing and how to finish it. ✓ Confirm and ✕ Remove work as on the other lines. Bills and invoices below it did not change.' },
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “From this page. I should have option to open a message”; “Answering messages on time. Part of quality”; “Group messages must count as well. This should be worth more than 5% of quality”. No database script. New: lib/order-message.js, lib/order-status-watch.js. work-responses.js: from 28 Dec every person a message was sent to answers it (a reply, Acknowledge, agree or not agree, or closing it); several in a row are one result; a reply needs an answer only when it asks something. The Hub server looks at the words only for “does it ask something” and “is it only a thank you” and keeps nothing of them. Messages sent before that day keep their old rule.' }
+  ] },
   { version: 'v55.83-AKL', date: '2026-12-26', label: 'Messages: undo an agreement, or put it in the right chat', items: [
     'An agreement you made has a new button: “Undo agreement”. You find it on the agreement in the conversation, until everybody has agreed (also when somebody did not agree). Only the person who made it has the button.',
     '“Yes, remove it” takes the agreement away for everybody. The conversation keeps a small note: which agreement, removed by whom, and when.',

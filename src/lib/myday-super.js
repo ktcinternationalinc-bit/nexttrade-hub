@@ -14,6 +14,10 @@ function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
 // one plain sentence per kind of finding (n = how many). Unknown kinds fall back to the watch's own title.
 var PLAIN = {
+  // v55.83-AKM — shipments in a wrong status (order-status-watch.js), Max 26 Dec 2026
+  'order:late_not_shipped': function (n) { return plural(n, 'shipment is', 'shipments are') + ' past the load date, but not marked Shipped'; },
+  'order:not_in_process': function (n) { return plural(n, 'shipment has', 'shipments have') + ' a load date, but ' + (n === 1 ? 'is' : 'are') + ' not in Shipping In Process'; },
+  'order:no_load_date': function (n) { return plural(n, 'shipment is', 'shipments are') + ' in Shipping In Process without a load date'; },
   'bill:overpaid': function (n) { return plural(n, 'bill was', 'bills were') + ' paid MORE than the bill total'; },
   'bill:paid_unvalidated': function (n) { return plural(n, 'bill was', 'bills were') + ' paid but never validated'; },
   'bill:new_vendor_big': function (n) { return plural(n, 'new vendor', 'new vendors') + ' got one big payment ($10,000 or more)'; },

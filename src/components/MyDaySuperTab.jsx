@@ -6,10 +6,16 @@
 // Max 8 Dec 2026: each line has ✓ Confirm and ✕ Remove. Confirmed lines leave their card and stay listed under ✓ Confirmed; removed
 // lines are hidden under Removed (never deleted). Undo puts a line back. Each choice is saved by the watch route (hub_audit_log).
 // Opening a record uses the work feed's own hand-over (props.onOpen = page.jsx openFromFeed) and the existing InvoicePeek.
+// v55.83-AKM (Max 26 Dec 2026: "Out of ordinary should include when shipments are in wrong status and take me to the page that shows order
+// stage and what is missing" · "Make sure I continue to see the other matters in out of ordinary exactly like before") — shipments have a
+// section of their own on top: the rows of the Orders screen (order-monitor 'report', read only), judged by order-status-watch.js. Bills and
+// invoices, their counts, their order and their look are not touched by it, whether the shipments could be read or not.
 // US and Egypt are two businesses: two separate sections, never one list or one total.
 import React, { useEffect, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { MYDAY_PERIODS, mydayCards } from '../lib/myday-super';
+import { wrongStatus } from '../lib/order-status-watch';
+import { hereBecause } from './PhoneAlerts';
 import InvoicePeek from './InvoicePeek';
 
 var GOLD = '#f5b800';
@@ -40,6 +46,7 @@ export default function MyDaySuperTab(props) {
   var [peekId, setPeekId] = useState(null);
   var [saving, setSaving] = useState('');
   var [showDone, setShowDone] = useState({});
+  var [ships, setShips] = useState(null); // v55.83-AKM: { rows, source, at } of the Orders screen, or { error }
 
   // Confirm / Remove / Undo one line — saved first, then the line moves (nothing moves when the save fails)
   function decide(f, decision) {
@@ -67,14 +74,25 @@ export default function MyDaySuperTab(props) {
       .then(function (j) { if (j && j.ok) { setData(j); } else { setErr((j && j.error) || 'The list could not be read. Nothing was changed.'); } })
       .catch(function () { setErr('The list could not be read right now. Nothing was changed. Try ↻ Refresh.'); })
       .finally(function () { setBusy(false); });
+    hubFetch('/api/accounting/order-monitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'report', user_id: props.userProfile && props.userProfile.id }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { setShips(j && j.ok ? { rows: j.rows || [], source: j.source, at: Date.now() } : { error: (j && j.error) || 'no answer' }); })
+      .catch(function () { setShips({ error: 'the Hub could not be reached' }); });
   }
   useEffect(function () { load(); }, []); // eslint-disable-line
 
   var cards = data ? mydayCards(data, period, todayStr()) : null;
+  // a wrong status is about now, so the period above does not hide one
+  var shipCards = data && ships && ships.rows ? mydayCards({ findings: wrongStatus(ships.rows, ships.at, ships.source), decisions: data.decisions }, 'all', todayStr()) : null;
 
   // open the real record, the same way the work feed does
   function openItem(card, f) {
     var info = { title: f.title, todo: f.detail };
+    if (card.area === 'order') { // that order alone, with the problem, its stage, what is missing and how to finish it on top; Back comes back here
+      hereBecause('/?order=' + f.id, { title: f.title, body: f.when || '', point: f.point, from: 'Out of the ordinary' });
+      if (props.onOpen) { props.onOpen({ kind: 'order', id: f.id, source: f.source, release: f.ref }, { title: f.title, todo: '', back: { tab: 'mydaysuper', label: 'Out of the ordinary' } }); }
+      return;
+    }
     if (card.area === 'bill') { if (props.onOpen) { props.onOpen({ kind: 'bill', id: f.id, bill_number: f.ref, title: f.title }, info); } return; }
     if (card.area === 'invoice') { setPeekId(f.id); return; }
     if (card.area === 'egypt_invoice') { if (props.onOpen) { props.onOpen({ kind: 'invoice', id: f.id }, info); } }
@@ -133,6 +151,67 @@ export default function MyDaySuperTab(props) {
         })}
         {DoneGroup({ biz: p.biz, which: 'confirmed', usd: usd })}
         {DoneGroup({ biz: p.biz, which: 'removed', usd: usd })}
+      </div>
+    );
+  }
+
+  // v55.83-AKM — shipments in a wrong status. Each line is a small block, so nothing has to be dragged sideways on a phone.
+  function ShipLine(f, last) {
+    return <div key={f._key} data-myday-ship={f.id} style={{ borderTop: '1px solid ' + LINE, padding: '10px 12px 12px', background: '#000000' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '2px 10px', flexWrap: 'wrap', fontSize: 14 }}>
+        <b style={{ fontFamily: '"JetBrains Mono", monospace' }}>{f.ref || '—'}</b>
+        <span dir="auto" style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{f.who || '—'}</span>
+      </div>
+      <div style={{ color: '#e5e7eb', fontSize: 13, lineHeight: 1.5, marginTop: 3, overflowWrap: 'anywhere' }}>{f.detail}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>{last}</div>
+    </div>;
+  }
+  function Ships() {
+    var list = (shipCards && shipCards.US) || []; var card = { area: 'order' };
+    var done = shipCards ? shipCards.confirmed.US.concat(shipCards.removed.US) : [];
+    var count = list.reduce(function (n, c) { return n + c.count; }, 0);
+    return (
+      <div data-myday-ships={shipCards ? count : ''} style={{ marginTop: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '2px 8px', flexWrap: 'wrap', borderBottom: '1px solid ' + LINE, paddingBottom: 4, marginBottom: 6 }}>
+          <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 15, fontWeight: 700 }}>🚚 Shipments in a wrong status{shipCards ? ' (' + count + ')' : ''}</div>
+          <span style={{ fontSize: 11, color: DIM }}>as they are now, any period</span>
+        </div>
+        {ships && ships.error && <div style={{ border: '1px solid #dc2626', background: '#1f0a0a', color: '#fecaca', padding: '8px 10px', fontSize: 13 }}>{'The shipments could not be read: ' + ships.error + ' Press ↻ Refresh to try again.'}</div>}
+        {!shipCards && !(ships && ships.error) && !err && <div style={{ fontSize: 13, color: DIM, padding: '6px 0' }}>Reading the shipments…</div>}
+        {shipCards && list.length === 0 && <div style={{ fontSize: 12, color: DIM, padding: '6px 0' }}>Every shipment is in the right status.</div>}
+        {list.map(function (c) {
+          var isOpen = open[c.key] === undefined ? c.severity === 'high' : open[c.key]; // only what is late opens by itself, so the other matters stay near
+          return (
+            <div key={c.key} data-myday-card={c.key} style={{ border: '1px solid ' + LINE, borderLeft: '4px solid ' + (SEV[c.severity] || SEV.low).bg, background: PANEL, marginBottom: 6 }}>
+              <button type="button" onClick={function () { setOpen(function (o0) { var o = Object.assign({}, o0); o[c.key] = !isOpen; return o; }); }}
+                style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'transparent', color: '#ffffff', border: 'none', textAlign: 'left', cursor: 'pointer' }}>
+                <SevBlock sev={c.severity} />
+                <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{c.title}</span>
+                <span style={{ fontSize: 12, color: GOLD, fontWeight: 800, minWidth: 70, textAlign: 'right' }}>{isOpen ? 'Hide ▴' : 'Show ' + c.count + ' ▾'}</span>
+              </button>
+              {isOpen && c.items.map(function (f) {
+                return ShipLine(f, <><Btn on onClick={function () { openItem(card, f); }} title="Its stage, what is missing and how to finish it">Open the order →</Btn>
+                  <DecideBtn kind="confirm" k={f._key} onClick={function () { decide(f, 'confirmed'); }} title="Looked at it — it is fine or known. Moves to ✓ Confirmed (with your name and the time).">✓ Confirm</DecideBtn>
+                  <DecideBtn kind="remove" k={f._key} onClick={function () { decide(f, 'removed'); }} title="Not a real problem — hide it. Kept under Removed; Undo brings it back.">✕ Remove</DecideBtn></>);
+              })}
+            </div>
+          );
+        })}
+        {done.length > 0 && (
+          <div style={{ border: '1px solid ' + LINE, borderLeft: '4px solid #6b7280', background: PANEL, marginTop: 8 }}>
+            <button type="button" onClick={function () { setShowDone(function (s0) { var s1 = Object.assign({}, s0); s1.ships = !s0.ships; return s1; }); }}
+              style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'transparent', color: '#ffffff', border: 'none', textAlign: 'left', cursor: 'pointer' }}>
+              <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{'Shipments you confirmed or removed (' + done.length + ')'}</span>
+              <span style={{ fontSize: 12, color: GOLD, fontWeight: 800 }}>{showDone.ships ? 'Hide ▴' : 'Show ▾'}</span>
+            </button>
+            {showDone.ships && done.map(function (f) {
+              var d = f._dec || {};
+              return ShipLine(f, <><span style={{ fontSize: 12, color: DIM }}>{(d.decision === 'confirmed' ? 'Confirmed' : 'Removed') + ' by ' + (d.by_name || 'someone') + (d.at ? ' · ' + new Date(d.at).toLocaleString() : '')}</span>
+                <Btn onClick={function () { openItem(card, f); }}>Open the order →</Btn>
+                <DecideBtn kind="undo" k={f._key} onClick={function () { decide(f, 'undo'); }} title="Put this line back">↩ Undo</DecideBtn></>);
+            })}
+          </div>
+        )}
       </div>
     );
   }
@@ -204,6 +283,7 @@ export default function MyDaySuperTab(props) {
         </div>
       )}
 
+      {(data || ships) && Ships()}
       {cards && Section({ biz: 'US' })}
       {cards && Section({ biz: 'EG' })}
 

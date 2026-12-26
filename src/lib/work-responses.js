@@ -1,5 +1,5 @@
 // Grade only dated evidence. The client receives minutes and generic labels, never message content or counterparties.
-import { qualityStart, dayStart, etDay } from './work-quality';
+import { qualityStart, answersStart, dayStart, etDay } from './work-quality';
 import { shift } from './supervisor-time';
 import { teamMessageRecipients } from './phone-alerts';
 
@@ -10,9 +10,24 @@ export function responseScore(minutes,pending=false) {
   return Math.max(0,85*(480-minutes)/420);
 }
 
+// Messages sent from answersStart on: one work hour to answer, then evenly down to zero at eight.
+export function answerScore(minutes,pending=false) {
+  if(minutes<=60) return pending ? null : 100;
+  return Math.max(0,100*(480-minutes)/420);
+}
+// The words are looked at once, when they are read from the database, for these two questions. Nothing of them is kept.
+const please=/[?؟]|(^|[^a-z])(please|pls|plz|kindly|can you|could you|need you to|let me know|confirm|advise|asap|urgent)(?![a-z])|من فضلك|لو سمحت|برجاء|رجاء|ممكن|محتاج|أكد|اكد/i;
+const thanks=new Set(('thanks thank you thx ty so much very many a lot ok okay k noted got it understood great perfect good sure done yes no yep fine cool nice will do welcome '
+  +'شكرا شكراً تمام تم حاضر اوك أوك ماشي نعم لا').split(' '));
+export const asksSomething=text=>please.test(String(text||''));
+export const onlyThanks=text=>{
+  const words=String(text||'').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  return !!String(text||'').trim() && !asksSomething(text) && words.length<=8 && words.every(w=>thanks.has(w));
+};
+
 // Preserve each day's position so a later action cannot improve last week's report.
 // qualityPeriod uses the last observation per line within the selected period.
-export function responseDays(person,start,done,now,works) {
+export function responseDays(person,start,done,now,works,scored=responseScore) {
   if(!(start>=dayStart(qualityStart) && start<=now) || (done!=null && !(done>=start))) return [];
   const end=Math.min(done??now,now), rows=[];
   let elapsed=0;
@@ -21,7 +36,7 @@ export function responseDays(person,start,done,now,works) {
     const midnight=dayStart(date);
     const minutes=works(person,date) ? Math.max(0,Math.min(end,midnight+17*3600000)-Math.max(start,midnight+9*3600000))/60000 : 0;
     elapsed+=minutes;
-    const score=responseScore(elapsed,pending);
+    const score=scored(elapsed,pending);
     if(score!=null && (minutes || !pending)) rows.push({date,minutes:Math.round(elapsed),score,pending});
   }
   return rows;
@@ -38,19 +53,66 @@ function grouped(list,key) {
   return map;
 }
 
+// Who owed an answer in one conversation, and when it came. Every person a message was sent to answers it, in a group as well: a reply,
+// Acknowledge, their yes or no to an agreement, or closing the conversation themselves. Opening it is not an answer.
+//   - several messages in a row are one result, timed from the first; Acknowledge on a message covers it and the ones before it;
+//   - a reply needs an answer only when it asks something, and then only from the people it replied to; a plain thank you or OK needs none;
+//   - somebody else closed the conversation: the clock stops there and earns nothing.
+// emit(person, first message, answered at or null, closed at or null)
+const TURN=3600000;
+export function answersOwed(lines,people,acks,emit) {
+  const owes=new Map(people.map(p=>[p,{open:[],heard:new Set()}]));
+  const finish=(person,upTo,answered,closed)=>{
+    const o=owes.get(person), over=o.open.filter(m=>m.id<=upTo);
+    o.open=o.open.filter(m=>m.id>upTo);
+    const first=over.find(m=>etDay(m.at)>=answersStart);
+    if(first) emit(person,first,answered,closed);
+  };
+  const steps=[...lines.map(l=>({at:at(l),line:l,id:Number(l.id)})),...acks.map(e=>({at:at(e),ack:e.person_id,id:Number(e.line)}))]
+    .filter(s=>Number.isFinite(s.at)).sort((a,b)=>a.at-b.at || !!a.ack-!!b.ack || a.id-b.id);
+  let turn=null;
+  for(const {at:when,line,ack,id} of steps) {
+    if(ack) { if(owes.has(ack)) finish(ack,id,when,null); continue; }
+    const from=line.person_id;
+    if(line.kind==='closed') {
+      for(const p of people) { finish(p,Infinity,p===from ? when : null,p===from ? null : when); owes.get(p).heard.clear(); }
+      turn=null;
+      continue;
+    }
+    if(!owes.has(from) || !['text','agreed','not_agreed'].includes(line.kind)) continue;
+    const mine=owes.get(from), again=turn?.from===from && when-turn.at<=TURN;
+    // The people this answers: those who asked, also in a second line right after the first.
+    const to=mine.heard.size ? new Set(mine.heard) : again ? turn.to : null;
+    finish(from,Infinity,when,null);
+    mine.heard.clear();
+    if(line.kind!=='text') { turn=null; continue; }
+    turn={from,at:when,to};
+    if(!line.agreement_id && (line.small || (to && !line.asks))) continue;
+    for(const p of people) if(p!==from && (line.agreement_id || !to || to.has(p))) {
+      owes.get(p).open.push({id,at:when});
+      owes.get(p).heard.add(from);
+    }
+  }
+  for(const p of people) finish(p,Infinity,null,null);
+}
+
 export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],users=[]},{now,works,counts}) {
   const out=new Map(), marks=grouped(events,e=>e.person_id+'/'+e.subject);
-  const add=(person,part,line,label,start,done,closed=null)=>{
+  const add=(person,part,line,label,start,done,closed=null,scored=responseScore)=>{
     if(!counts(line)) return;
-    for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works)) {
+    for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works,scored)) {
       if(!out.has(person)) out.set(person,[]);
       out.get(person).push({line,part,label,...day,...(closed==null ? {} : {pending:false})});
     }
   };
   const chats=grouped(lines,l=>l.chat_id);
   for(const [chat,pair] of grouped(members,m=>m.chat_id)) {
-    if(pair.length!==2) continue;
+    const acked=pair.flatMap(m=>(marks.get(m.person_id+'/CHAT:'+chat)||[]).filter(e=>e.kind==='chat_acked'));
+    answersOwed(chats.get(chat)||[],pair.map(m=>m.person_id),acked,(person,first,answered,closed)=>
+      add(person,'messages','answer|'+first.id+'|'+person,closed==null ? 'Message answered' : 'Conversation closed without an answer',first.at,answered,closed,answerScore));
+    // Sent before answersStart: opening it was enough, and only between two people.
     // One read per turn, including messages acknowledged separately. Closing a chat never marks it read.
+    if(pair.length!==2) continue;
     let previous=null;
     for(const l of chats.get(chat)||[]) {
       if(l.kind==='closed') { previous=null; continue; }
@@ -58,6 +120,7 @@ export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],
       const recipient=pair.find(m=>m.person_id!==l.person_id);
       if(!recipient) continue;
       const person=recipient.person_id, id=Number(l.id), start=at(l);
+      if(etDay(start)>=answersStart) continue;
       if(previous?.sender===l.person_id && start<=previous.until) continue;
       const receipts=marks.get(person+'/CHAT:'+chat)||[];
       const seen=receipts.find(e=>at(e)>=start && (
@@ -89,7 +152,8 @@ export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],
     for(const person of teamMessageRecipients({...m,active:true},users)) {
       if(m.active===false && !acked.has(person)) continue;
       const joined=Date.parse(users.find(u=>u.id===person)?.created_at);
-      add(person,'messages','team|'+m.id+'|'+person,'Team message acknowledged',Math.max(Date.parse(m.created_at),joined||0),acked.get(person)??null);
+      const start=Math.max(Date.parse(m.created_at),joined||0);
+      add(person,'messages','team|'+m.id+'|'+person,'Team message acknowledged',start,acked.get(person)??null,null,etDay(start)>=answersStart ? answerScore : responseScore);
     }
   }
   return out;

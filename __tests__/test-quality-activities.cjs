@@ -58,10 +58,12 @@ assert.equal(responseScore(60),85);
 assert.equal(responseScore(60,true),null);
 assert.equal(responseScore(480),0);
 for(let i=16;i<=480;i++) assert.ok(responseScore(i)<responseScore(i-1));
-const line=(id,person_id,h,kind='text')=>({id,person_id,chat_id:'chat',at:et(mon,h),kind,body:'PRIVATE'});
+// Conversations before 28 December 2026: opening is enough, between two people only. The later rule: test-message-answers.cjs.
+const old='2026-12-21';
+const line=(id,person_id,h,kind='text')=>({id,person_id,chat_id:'chat',at:et(old,h),kind,body:'PRIVATE'});
 const lines=[line(1,BEN,'09:00'),line(2,BEN,'09:05'),line(3,ADA,'11:00'),line(4,BEN,'12:00','closed')];
 const members=[{chat_id:'chat',person_id:ADA,read_line_id:2},{chat_id:'chat',person_id:BEN,read_line_id:3}];
-const mark={id:5,kind:'chat_opened',subject:'CHAT:chat',person_id:ADA,from_line:'0',line:'2',at:et(mon,'09:10')};
+const mark={id:5,kind:'chat_opened',subject:'CHAT:chat',person_id:ADA,from_line:'0',line:'2',at:et(old,'09:10')};
 const ticketHistory={number:'1',history:[{phase:'open',owner:ADA,at:ms(mon,'08:00')}],actions:[{person:BEN,at:ms(mon,'09:01')},{person:ADA,at:ms(mon,'10:30')}]};
 const ctx={now,works:()=>true,counts:()=>true,items:[],tickets:new Map([['x',ticketHistory]])};
 const ring={id:6,subject:'TKT:x',person_id:ADA,kind:'rang',at:et(mon,'09:00'),delivered:'1',what:'ticket_assigned'};
@@ -111,7 +113,7 @@ assert.ok(!told({},[],newcomer).get(BEN)?.some(r=>r.date===mon),'a newcomer does
 assert.deepEqual([...run([],{lines:[],users,messages:[note]},{counts:l=>l!=='team|m1|'+BEN}).keys()],[ADA],'taking a line off frees that person only');
 // Opening a batch ends that turn even if the recipient never writes back.
 const nextBatch=[...lines.slice(0,2),line(3,BEN,'10:00'),line(4,BEN,'10:02')];
-const nextOpen={...mark,id:500,from_line:'2',line:'4',at:et(mon,'10:30')};
+const nextOpen={...mark,id:500,from_line:'2',line:'4',at:et(old,'10:30')};
 assert.deepEqual(run([mark,nextOpen],{lines:nextBatch}).get(ADA).map(r=>r.minutes),[10,30]);
 const waiting=run([mark],{lines:nextBatch}).get(ADA);
 assert.equal(waiting.at(-1).pending,true);
@@ -153,11 +155,11 @@ const pending=run([],{lines:[last],members:unread}).get(ADA);
 assert.equal(pending.at(-1).pending,true);
 assert.equal(pending.at(-1).score,0);
 assert.equal(grade({responses:pending}).responses.length,1);
-assert.equal(grade({responses:pending},mon,mon).responses[0].minutes,480);
+assert.equal(grade({responses:pending},old,old).responses[0].minutes,480);
 assert.equal(grade({responses:pending}).score,null);
-const lateOpen=run([{...mark,at:et(mon,'11:00')}]).get(ADA);
+const lateOpen=run([{...mark,at:et(old,'11:00')}]).get(ADA);
 const sample={tickets:[ticket(0,0,true)],responses:[...lateOpen,...response.filter(r=>r.part==='alerts')]};
-const q=grade(sample);
+const q=grade(sample,old);
 assert.equal(q.shares.tickets,85);
 assert.equal(q.shares.alerts,10);
 assert.equal(q.shares.messages,5);

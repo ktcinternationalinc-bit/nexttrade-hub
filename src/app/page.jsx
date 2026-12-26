@@ -528,7 +528,7 @@ function HubApp() {
       return;
     }
     setFeedReturn(null);
-    setAcctReturn({ tab: 'dashboard', y: y0, label: 'your work feed', note: todo, workFeed: info?.workFeed, shippingReview: info?.shippingReview });
+    setAcctReturn({ tab: info?.back?.tab || 'dashboard', y: y0, label: info?.back?.label || 'your work feed', note: todo, workFeed: info?.workFeed, shippingReview: info?.shippingReview });
     if (target.kind === 'bill') { setAcctDeepLink({ sub: 'bills', bill: { id: target.id, bill_number: target.bill_number || '', title: target.title || '', section: target.section || '' } }); }
     else if (target.kind === 'wire') { setAcctDeepLink({ sub: 'wires', wire: { id: target.id } }); }
     else if (target.kind === 'profitability') { setAcctDeepLink({ sub: 'profitability', profitabilityTask: { month: target.month, task: target.task } }); }
@@ -5931,7 +5931,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKL — newest build (Messages: undo an agreement or move it to the right conversation, its title everywhere; an agreement goes into an open conversation; on AKK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKM — newest build (a message from the page of an order, Acknowledge inside a conversation, answers to messages in Quality, shipments in a wrong status under Out of the ordinary; on AKL). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKL — (Messages: undo an agreement or move it to the right conversation, its title everywhere; an agreement goes into an open conversation; on AKK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKK — (Messages: a file or a photo with a message; on AKJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKJ — (Messages: search, a subject for every conversation, agreements; on AKI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKI — (invoices: a Canadian order without an America number uses its order number; on AKH). The badge reads BUILD_HISTORY[0]. */}
@@ -6268,7 +6269,7 @@ function HubApp() {
           It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
-        onShown={(id) => alertOpenedHere('/?chat=' + id)}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}

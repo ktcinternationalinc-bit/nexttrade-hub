@@ -9,6 +9,10 @@ export const startWords=new Date(qualityStart+'T12:00:00Z').toLocaleDateString('
 export const qualityWeights={attendance:35,productivity:30,quality:35};
 export const qualityParts={tickets:35,duties:35,mistakes:30};
 export const responseShares={alerts:10,messages:5};
+// Max, 26 December 2026: "Answering messages on time. Part of quality ... Group messages must count as well. This should be worth more than 5%".
+// For messages sent from this day (Eastern) on; earlier ones keep the rule they were sent under, so nobody loses for a rule that did not exist.
+export const answersStart='2026-12-28';
+export const answersShare=15;
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.
 export const okayScore=85;
@@ -465,8 +469,8 @@ export function qualityPeriod(q,from,to,workdays=0) {
     const rows=responses.filter(r=>r.part===key);
     if(!rows.length) continue;
     parts[key]=withOkay(rows.map(r=>r.score));
-    shares[key]=w;
-    reserve+=w;
+    shares[key]=key==='messages' && rows.some(r=>r.date>=answersStart) ? answersShare : w;
+    reserve+=shares[key];
   }
   if(reserve && core) for(const key of Object.keys(qualityParts)) shares[key]*=(100-reserve)/core;
   // A message alone must never decide the entire Quality grade.

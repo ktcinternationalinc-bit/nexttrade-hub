@@ -85,6 +85,12 @@ export function pointNow(key, report) {
       step('If the load left: in Nextrade, open Shipped, set “Items Shipped and Scanned Out” to Yes, type the shipped date and press Submit.', nextrade('shipped')),
       step('If it did not leave: open Shipping In Process, change the load date and press Submit.', nextrade('shipping_in_process'))]);
   }
+  if (key === 'load_date') {
+    if (rank >= stageRank('shipped')) { return out('done', [], [], 'The order is marked Shipped.'); }
+    if (r.scheduled) { return out('done', [], [], 'The load date is typed now.'); }
+    if (rank !== stageRank('shipping_in_process')) { return out('done', [], [], 'The order is in ' + (r.stage_label || 'another stage') + ' now.'); }
+    return out('open', [sec('The load date is empty', 'shipping_in_process')], [step('In Nextrade, open Shipping In Process, type the load date with its hour and press Submit.', nextrade('shipping_in_process'))]);
+  }
   if (key === 'deposit') {
     var d = f.deposit;
     if (d === 'yes' || d === 'na') { return out('done', [], [], d === 'yes' ? 'The deposit box says Yes, with the amount.' : 'The deposit box says that no deposit is needed.'); }

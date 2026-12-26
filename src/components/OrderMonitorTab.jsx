@@ -8,6 +8,9 @@ import { supabase } from '../lib/supabase';
 import { useAccountingRefresh } from './CategoryPicker';
 import { alertWhenWords } from '../lib/alert-point';
 import { pointNow } from '../lib/order-point';
+import { orderMessage } from '../lib/order-message'; // v55.83-AKM — a message about this order, its issues already written
+import { loadWords, notShippedInTime } from '../lib/order-status-watch';
+import { openNewMessage } from './HubChats';
 import { whyHere } from './PhoneAlerts'; // v55.83-AKC — the words of the alert that brought the person to an order
 import OrderBillsAndCosts from './OrderBillsAndCosts'; // Max 24 Dec — the bills and costs of an order, on the order
 import { queueLink, sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
@@ -211,6 +214,13 @@ export default function OrderMonitorTab(props) {
   const point = why && rep?.report ? pointNow(why.point, rep.report) : null; // what the alert asks, as the order is now
   const [checking, setChecking] = useState(false);
 
+  // v55.83-AKM — Messages opens beside this page on a new conversation: the shipment as its subject, "Please advise on this matter." and the
+  // issues in the words. Both can be changed; nothing is sent before the person ticks who it is for and presses Start.
+  function sendMessage() {
+    var r = rep && rep.report; if (!r) { return; }
+    openNewMessage(orderMessage({ report: r, point: point, when: why && !why.from ? alertWhenWords(why.body) : '', load: loadWords(r.scheduled), late: notShippedInTime(r, Date.now()) }));
+  }
+
   function call(payload) {
     return supabase.auth.getSession().then(function (sres) {
       var token = sres && sres.data && sres.data.session ? sres.data.session.access_token : '';
@@ -297,7 +307,9 @@ export default function OrderMonitorTab(props) {
     const st = sync.current;
     const listBehind = () => st.list < st.newest;
     const reportBehind = () => !!openRep.current && st.report < st.newest;
-    if (st.stop || st.running) { return; }
+    // v55.83-AKM — the first list is still on its way: there is no copy yet to compare with. An open order that came before it made this read
+    // the list a second time, and that answer was then called "another warehouse copy" (Max 26 Dec 2026, on his phone).
+    if (st.stop || st.running || st.source === null) { return; }
     clearTimeout(st.timer);
     if (st.failed === st.newest || !(listBehind() || reportBehind())) { return; }
     const away = document.visibilityState === 'hidden' || (screen.current && !screen.current.getClientRects().length);
@@ -491,6 +503,7 @@ export default function OrderMonitorTab(props) {
   return <div ref={screen} className="grid grid-cols-1 gap-3" style={{ color: INK }}>
     {alone && <OrderAlone why={why} rep={rep} point={point} checking={checking} openInvoice={openInvoice} newInvoice={newInvoice}
       onCheck={function () { setChecking(true); setErr(''); rereadReport().finally(function () { setChecking(false); }); }}
+      onMessage={sendMessage}
       onShow={function () { var el = document.querySelector('[data-alert-part]'); if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }}
       err={err} count={rows.length} onAll={function () { orderRead.current++; setSolo(null); setOpenId(null); setRep(null); }} />}
     {!alone && <div className="rounded-xl" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
@@ -597,9 +610,9 @@ function OrderAlone(p) {
   var small = { color: GOLD, letterSpacing: '.12em' };
   return <div data-order-alone="bar" data-point={pt ? pt.key + ':' + pt.state : ''} className="grid gap-3 px-4 py-4" style={{ background: '#000000', color: '#ffffff', border: '1px solid ' + GOLD, borderRadius: 2 }}>
     <div style={{ minWidth: 0 }}>
-      {w ? <div className="text-[11px] font-bold uppercase" style={small}>{'Your alert' + (pt && r && r.release_number ? ' · Order ' + r.release_number : '')}</div> : null}
+      {w ? <div className="text-[11px] font-bold uppercase" style={small}>{(w.from || 'Your alert') + (pt && r && r.release_number ? ' · Order ' + r.release_number : '')}</div> : null}
       <h2 dir="auto" data-order-alone="point" className="text-[20px] font-bold mt-1" style={{ lineHeight: 1.3, overflowWrap: 'anywhere', color: '#ffffff', margin: 0 }}>{done ? 'This alert is finished.' : pt ? pt.say : w ? w.title : 'Order ' + ((r && r.release_number) || '')}</h2>
-      {(when || done) && <div dir="auto" className="text-[14px] mt-1" style={{ color: /^It was due|\. It was due/.test(when) && !done ? '#ff8a80' : '#e8edf2', fontWeight: 600, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{(done ? 'It was: “' + pt.say + '” ' : /^It was due/.test(when) ? 'Late. ' : '') + when}</div>}
+      {(when || done) && <div dir="auto" className="text-[14px] mt-1" style={{ color: /^It was due|\. It was due/.test(when) && !done ? '#ff8a80' : '#e8edf2', fontWeight: 600, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{(done ? 'It was: “' + (w && w.from ? w.title + '.' : pt.say) + '” ' : /^It was due/.test(when) ? 'Late. ' : '') + when}</div>}
       {!w && r && r.next_action && <div className="text-[14px] mt-1" style={{ color: '#e8edf2' }}>{'Next: ' + r.next_action}</div>}
       {w && !r && !p.err && <div className="text-[13px] mt-2" style={{ color: '#e8edf2' }}>Looking at the order now…</div>}
       {p.err && <div className="text-[13px] font-bold mt-1" style={{ color: '#ff5d5d' }}>{'The last refresh failed: ' + p.err}</div>}
@@ -615,6 +628,7 @@ function OrderAlone(p) {
         <span className="text-[14px]" style={{ flex: '1 1 210px', minWidth: 0, lineHeight: 1.45, fontWeight: 600 }}>{x.text}</span><StepGo go={x.go} link={r && r.links && r.links.nextrade} openInvoice={p.openInvoice} newInvoice={p.newInvoice} /></li>; })}</ol></div>}
     <div className="flex flex-wrap gap-2">
       {pt && pt.state !== 'done' && <button type="button" data-order-alone="again" disabled={p.checking} onClick={p.onCheck} style={Object.assign({}, AB_LINE, { opacity: p.checking ? 0.6 : 1 })}>{p.checking ? 'Checking…' : 'I did it: check again'}</button>}
+      {r && <button type="button" data-order-alone="message" onClick={p.onMessage} style={Object.assign({}, AB_LINE, { color: GOLD, border: '1px solid ' + GOLD })}>✉ Send a message about this</button>}
       {pt && pt.parts.length > 0 && <button type="button" data-order-alone="show" onClick={p.onShow} style={AB_LINE}>Show me in the order ↓</button>}
       <button type="button" data-order-alone="all" onClick={p.onAll} style={AB_LINE}>{'See all orders' + (p.count ? ' (' + p.count + ')' : '')}</button>
     </div>

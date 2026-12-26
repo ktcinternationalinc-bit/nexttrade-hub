@@ -137,9 +137,11 @@ function clearTheWay(id) {
 }
 // Why am I looking at this record? The words of the alert that brought the person here (kept on this page only, for half a day), or null.
 function cameFrom(a) { if (a.url) { alertsBox.why = { url: a.url, title: String(a.title || '').replace(/^KTC Hub · /, ''), body: a.body || '', point: alertPoint(a), at: Date.now() }; } }
+// v55.83-AKM — the same for a person who came from another list of the Hub ("Out of the ordinary"): from = the name of that list.
+export function hereBecause(url, f) { var u = alertOpens(url); if (u) { alertsBox.why = { url: u, title: f.title || '', body: f.body || '', point: f.point || '', from: f.from || '', at: Date.now() }; } }
 export function whyHere(url) {
   var w = alertsBox.why; var u = alertOpens(url);
-  return w && u && w.url === u && Date.now() - w.at < 12 * 60 * 60 * 1000 ? { title: w.title, body: w.body, point: w.point || '' } : null;
+  return w && u && w.url === u && Date.now() - w.at < 12 * 60 * 60 * 1000 ? { title: w.title, body: w.body, point: w.point || '', from: w.from || '' } : null;
 }
 
 // v55.83-AIC.3 — "Remind me later" on the pop-up: the box closes, the alert keeps waiting on Home, and the box comes back later.
