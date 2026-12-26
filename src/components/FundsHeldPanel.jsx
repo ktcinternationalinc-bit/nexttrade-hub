@@ -46,6 +46,19 @@ export function startingBalanceActions(sb, o) {
     why: !(o && o.canStart) ? '' : !(o && o.installed) ? 'needs sql/v55-83-XO-starting-balance.sql first' : left > 0.005 ? '' : 'nothing left on it' };
 }
 
+// v55.83-AKU — a company whose count starts on a day with an amount worked out from the bank (RTM: 1 June 2026). The box, and what the
+// Available column says for a transfer from before that day (its money is inside that one amount, never beside it).
+export function beforeStart(p, t) { var s = p && p.start; if (!s || !t || !t.date || t.date >= s.as_of) { return ''; } return t.date < s.from ? 'closed year' : 'in the 1 June amount'; }
+export function StartBox(props) {
+  var s = props.start; if (!s) { return null; } var nc = s.no_category || {};
+  return <div id={'nt-funds-start-' + String(props.party || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')} className="rounded p-2 mt-2 text-[12px]" style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', color: INK }}>
+    <div className="text-[13px] font-extrabold" style={{ color: '#065f46' }}>{'Carried into 1 June 2026: ' + fmt(s.amount)}</div>
+    <div>{'KTC sent ' + props.party + ' '}<b>{fmt(s.sent)}</b>{' from January to May 2026. ' + props.party + ' paid '}<b>{fmt(s.paid)}</b>{' for KTC in those months. The rest is carried over.'}</div>
+    <div style={{ color: SUB }}>{'Nothing to pick here. When a wire of ' + props.party + ' is matched to its bills, the Hub uses this money by itself.'}</div>
+    {nc.count > 0 ? <div className="mt-1 font-bold" style={{ color: '#92400e' }}>{nc.count + ' payment' + (nc.count === 1 ? '' : 's') + ' of ' + props.party + ' from those months ' + (nc.count === 1 ? 'has' : 'have') + ' no category (' + fmt(nc.total) + ') and ' + (nc.count === 1 ? 'is' : 'are') + ' not counted as paid for KTC.'}</div> : null}
+  </div>;
+}
+
 export default function FundsHeldPanel(props) {
   var userProfile = props.userProfile; var toast = props.toast || { success: function () {}, error: function () {} };
   var s1 = useState(null); var data = s1[0]; var setData = s1[1];
@@ -221,13 +234,15 @@ export default function FundsHeldPanel(props) {
         <div className="flex gap-3 items-baseline flex-wrap">
           <div className="text-[13px] font-extrabold" style={{ color: INK }}>{p.party}</div>
           {T ? <div className="flex gap-3 flex-wrap text-[12px]" style={{ color: SUB }}>
-            <span>Sent <b style={{ color: INK }}>{fmt(T.funds_sent)}</b></span>{T.refunded > 0.005 ? <span>− money back <b style={{ color: INK }}>{fmt(T.refunded)}</b></span> : null}<span>− to bills <b style={{ color: INK }}>{fmt(T.to_bills)}</b></span><span>− services rendered <b style={{ color: '#991b1b' }}>{fmt(T.services_rendered)}</b></span>
+            {p.start ? <span>Carried into 1 June <b style={{ color: '#065f46' }}>{fmt(p.start.amount)}</b></span> : null}
+            <span>{p.start ? '+ sent since 1 June ' : 'Sent '}<b style={{ color: INK }}>{fmt(T.funds_sent)}</b></span>{T.refunded > 0.005 ? <span>− money back <b style={{ color: INK }}>{fmt(T.refunded)}</b></span> : null}<span>− to bills <b style={{ color: INK }}>{fmt(T.to_bills)}</b></span><span>− services rendered <b style={{ color: '#991b1b' }}>{fmt(T.services_rendered)}</b></span>
             <span>= held <b style={{ color: INK }}>{fmt(T.held)}</b></span><span>· reserved <b style={{ color: '#92400e' }}>{fmt(T.reserved)}</b></span><span>· available now <b style={{ color: '#166534' }}>{fmt(T.available)}</b></span>
             {T.not_confirmed > 0.005 ? <span>· not confirmed yet <b style={{ color: '#92400e' }}>{fmt(T.not_confirmed)}</b></span> : null}
             {T.starting_balance > 0.005 ? <span>· plus starting balance left <b style={{ color: '#075985' }}>{fmt(T.starting_balance_left)}</b></span> : null}
           </div> : <div className="text-[11px]" style={{ color: MUTED }}>{'Totals hidden — ' + (p.totals_hidden || 'no permission') + '.'}</div>}
         </div>
                 {/* v55.83-ZP — money sent and nothing linked: it all shows as held. Say so, and offer the place to link. */}
+        {T && p.start ? <StartBox start={p.start} party={p.party} /> : null}
         {T && noBillsLinked(T) && <div className="text-[12px] mt-1 font-bold rounded px-2 py-1 flex gap-2 items-center flex-wrap" style={{ background: '#fef3c7', color: '#92400e' }}>
           <span>{'These transfers to ' + p.party + ' are not linked to any bills yet, so all of it shows as held. If ' + p.party + ' already paid KTC bills with it, link them to the transfer.'}</span>
           <button type="button" disabled={busy} onClick={function () { linkBills(p, null); }} className="px-2 py-0.5 rounded text-[11px] font-extrabold" style={{ background: '#92400e', color: '#ffffff' }}>🔗 Link the bills it paid</button></div>}
@@ -282,7 +297,7 @@ export default function FundsHeldPanel(props) {
                   </div></div>}
               </div>; })}
             {p.hidden_starting_balances > 0 && <div className="text-[11px] mt-1" style={{ color: MUTED }}>{p.hidden_starting_balances + ' starting balance(s) are not shown to you.'}</div>}
-            {data.can_starting_balance && <div className="mt-1">
+            {data.can_starting_balance && !p.start_worked_out && <div className="mt-1">
               {addA.add ? <button type="button" disabled={busy} onClick={function () { openOpeningAdd(p); }} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#e0f2fe', color: '#075985' }}>+ Starting balance</button>
                 : <span className="text-[10px]" style={{ color: MUTED }}>{'+ Starting balance: ' + (data.starting_balance_sql_missing || addA.why)}</span>}
               {form && form.id === 'sb-add:' + p.party && <div className="flex gap-2 items-center flex-wrap mt-1 p-2 rounded" style={{ background: '#f0f9ff', border: '1px solid #bae6fd' }}>
@@ -308,7 +323,7 @@ export default function FundsHeldPanel(props) {
                 <td className="p-1"><button type="button" onClick={function () { var o = Object.assign({}, open); o[t.id] = !isOpen; setOpen(o); }} className="font-bold text-left" style={{ color: '#1d4ed8' }}>{(isOpen ? '▾ ' : '▸ ') + t.date}</button><div className="text-[10px]" style={{ color: MUTED }}>{String(t.reference || '').substring(0, 60)}</div></td>
                 <td className="p-1">{chip(t.status)}{t.database_agrees === false ? <div className="text-[10px] font-bold" style={{ color: '#b91c1c' }}>the database and the report disagree — tell Claude</div> : null}</td>
                 <td className="p-1 text-right tabular-nums">{fmt(t.sent)}{t.refunded > 0.005 ? <div className="text-[10px]" style={{ color: MUTED }}>{'− ' + fmt(t.refunded) + ' back'}</div> : null}</td><td className="p-1 text-right tabular-nums">{fmt(t.to_bills)}</td><td className="p-1 text-right tabular-nums">{fmt(t.services_rendered)}</td>
-                <td className="p-1 text-right tabular-nums">{fmt(t.reserved)}</td><td className="p-1 text-right tabular-nums font-extrabold" style={{ color: '#166534' }}>{fmt(t.available)}</td>
+                <td className="p-1 text-right tabular-nums">{fmt(t.reserved)}</td><td className="p-1 text-right tabular-nums font-extrabold" style={{ color: '#166534' }}>{beforeStart(p, t) ? <span className="text-[10px] font-bold" style={{ color: SUB }}>{beforeStart(p, t)}</span> : fmt(t.available)}</td>
                 <td className="p-1 whitespace-nowrap text-right">
                   {a.confirm && <button type="button" disabled={busy} onClick={function () { setState(p, t, true); }} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#166534', color: '#ffffff' }}>✓ Confirm</button>}
                   {a.markFee && <button type="button" disabled={busy} onClick={function () { setForm({ kind: 'mark', party: p.party, id: t.id, amount: '', date: today(), reason: '', click: clickId(), max: t.available }); }} className="ml-1 px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#7c2d12', color: '#ffffff' }}>Mark services rendered</button>}

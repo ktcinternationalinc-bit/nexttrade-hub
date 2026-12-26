@@ -5953,7 +5953,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKS — newest build (agreements: files, links and invoices attached, and asking the writer for a change; on AKR). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKU — newest build (RTM starts 1 June 2026 with what it held for KTC, worked out from the bank; on AKS). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKQ — (agreements: one press, never twice, edit and delete; boxes stay on the iPhone screen; on AKP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKP — (the Hub checks the original issue before a problem counts as solved; on AKO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKO — (problems the owner or a manager writes about, who is responsible, solved or not; the alert after 48 hours without an answer; on AKN). The badge reads BUILD_HISTORY[0]. */}

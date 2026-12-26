@@ -21,6 +21,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { privateScope, isPrivateRow } from '../../../../lib/private-accounts-server';
 import { loadPartyFunds } from '../../../../lib/party-funds-server';
 import { feeExplanation, currentFundsWords, canSeeStartingBalance, HIDDEN_STARTING_BALANCE_REASON } from '../../../../lib/party-funds';
+import { isBankBalanceNote, RTM_PARTY } from '../../../../lib/rtm-june-start'; // v55.83-AKU
 import { nextradeBillIds } from '../../../../lib/nextrade-bill-links-server'; // v55.83-XX — Nextrade bills are paid only through NextTrade
 import { partnerFeeGuard } from '../../../../lib/partner-fee-server'; // v55.83-ZP — "services rendered" never doubles a partner-fee bill
 import { audit } from '../../../../lib/audit-server';
@@ -96,6 +97,8 @@ async function fetchAllRows(build) {
   return out;
 }
 
+var RTM_WORKED_OUT = 'What RTM held for KTC on 1 June 2026 is worked out from the bank transfers, so there is no starting balance to type or to pay bills from. Match RTM’s wire to its bills and the Hub uses this money by itself. Nothing was saved.';
+
 export async function POST(req) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) { return fail('Server key missing.', 500); }
   var db = admin();
@@ -137,6 +140,16 @@ export async function POST(req) {
       if (!installedXO) { return fail(SQL_MISSING_XO, 409); }
       var obParty = parties.filter(function (p) { return p.name === body.party; })[0];
       if (!obParty) { return fail('Pick NextTrade or RTM.'); }
+      // v55.83-AKU — what RTM held for KTC on 1 June 2026 is worked out from the bank transfers (src/lib/rtm-june-start.js). A typed
+      // starting balance would count that money twice, and RTM's bank balance of that day is no money to pay bills from.
+      if (obParty.name === RTM_PARTY) {
+        if (action === 'opening_add' && r2(body.amount) > 0) { return fail(RTM_WORKED_OUT, 409); }
+        if (action !== 'opening_add' && body.opening_id) {
+          var bn = await db.from('party_opening_balances').select('id, party, corrects_id, request_id').eq('id', String(body.opening_id)).maybeSingle();
+          if (bn.error) { return readFail('the starting balance', bn.error); }
+          if (isBankBalanceNote(bn.data)) { return fail(RTM_WORKED_OUT, 409); }
+        }
+      }
       if (action === 'opening_pay_candidates') {
         // the bills that may be paid from a starting balance: KTC's, active, in US dollars, open (not paid, not on an open wire),
         // paid through this company or by nobody yet. Read-only.
@@ -334,12 +347,21 @@ export async function POST(req) {
         }
         var o = { party: f.party, transfers: rows, hidden_private_transfers: hiddenN, needs_reconciliation: hiddenSb ? (f.transfers_need_reconciliation === true || (f.starting_balances || []).some(function (s) { return canSeeStartingBalance(s, isSuper) && s.over_used === true; })) : f.needs_reconciliation, // v55.83-XO (Codex 18:29): never says a hidden balance is over-used
           identity_to_confirm_count: f.identity_to_confirm.count,
-          paid_without_a_transfer_count: f.paid_without_a_transfer.lifetime_rows.length, starting_balances: sbRows, hidden_starting_balances: hiddenSb };
+          paid_without_a_transfer_count: f.paid_without_a_transfer.lifetime_rows.length, starting_balances: sbRows, hidden_starting_balances: hiddenSb, start_worked_out: f.party === RTM_PARTY }; // v55.83-AKU: true = no starting balance is typed for this company
         if (canTotals && hiddenN === 0 && hiddenSb === 0) {
           var spend = 0; var heldAll = 0; var unconf = 0; rows.forEach(function (r) { spend = r2(spend + r.available); heldAll = r2(heldAll + r.held); if (r.status !== 'confirmed') { unconf = r2(unconf + r.held - r.reserved); } });
           o.totals = { funds_sent: f.current.funds_sent, refunded: f.current.refunds || 0, to_bills: f.current.applied_to_bills, services_rendered: f.current.services_rendered, reserved: f.current.reserved, held: heldAll, available: spend, not_confirmed: unconf,
             paid_without_a_transfer: f.paid_without_a_transfer.lifetime_total, identity_to_confirm: f.identity_to_confirm.sent,
             starting_balance: f.current.starting_balance || 0, starting_balance_used: f.current.from_starting_balance || 0, starting_balance_left: f.current.starting_balance_held || 0 }; // v55.83-XO (held / available above stay the transfers')
+          // v55.83-AKU — RTM's count starts on 1 June 2026: what it held that day, then everything since (a failed read shows no held figure)
+          if (f.start && f.start.failed) { o.totals = null; o.totals_hidden = 'what ' + f.party + ' held on 1 June 2026 could not be read. Try again in a moment'; }
+          else if (f.start) {
+            var sn = f.start.since; var recent = rows.filter(function (r) { return r.date >= f.start.as_of; });
+            o.start = { as_of: f.start.as_of, from: f.start.from, amount: f.start.amount, sent: f.start.sent, transfers: f.start.transfers, paid: f.start.paid, no_category: f.start.no_category };
+            Object.assign(o.totals, { funds_sent: sn.funds_sent, refunded: sn.refunds, to_bills: sn.applied_to_bills, services_rendered: sn.services_rendered, reserved: sn.reserved, held: sn.held,
+              available: r2(Math.max(0, Math.min(spend, sn.held - sn.reserved))),
+              not_confirmed: recent.reduce(function (n, r) { return r.status === 'confirmed' ? n : r2(n + r.held - r.reserved); }, 0) });
+          }
           o.words = currentFundsWords(f);
           if (from || to) { o.period = { from: from, to: to, opening_held: f.period.opening_held, funds_sent: f.period.funds_sent, refunds: f.period.refunds || 0, applied_to_bills: f.period.applied_to_bills, services_rendered: f.period.services_rendered, closing_held: f.period.closing_held, fee_deduction: f.period.fee_deduction, tax_professional_fees: f.period.tax_professional_fees,
             starting_balance_added: f.period.starting_balance_added || 0, from_starting_balance: f.period.from_starting_balance || 0, tax_from_starting_balance: f.period.tax_from_starting_balance || 0, words: feeExplanation(f) }; }

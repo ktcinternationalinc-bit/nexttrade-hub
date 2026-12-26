@@ -111,6 +111,8 @@ export function partyFundsForViewer(funds, isSuperAdmin, to) {
   });
   return { funds: out, restricted: restricted };
 }
+// v55.83-AKU — starts: { party name: { as_of, amount, … } | { as_of, failed: true } } → the one of this company, or null
+function startFor(starts, pk) { var n = Object.keys(starts || {}).filter(function (k) { return key(k) === pk; })[0]; return (n && starts[n]) || null; }
 export function partyFundsBreakdown(o) {
   o = o || {}; var from = o.from || null; var to = o.to || null;
   var linesOfBill = null; if (Array.isArray(o.billLines)) { linesOfBill = {}; o.billLines.forEach(function (l) { (linesOfBill[l.bill_id] = linesOfBill[l.bill_id] || []).push(l); }); }
@@ -284,13 +286,32 @@ export function partyFundsBreakdown(o) {
     // v55.83-XO: + a starting balance dated in the period − bills paid from a starting balance in the period (both 0 without one)
     var closing = r2(per.opening_held + per.funds_sent + sbAdded - refunds - applied - fees - sbUsed);
     var asOfHeld = r2(asOf.funds_sent - asOf.refunds - asOf.applied_to_bills - asOf.services_rendered + sbAsOf.amount - sbAsOf.used);
+    var unusedNow = r2(cur.funds_sent - cur.refunds - cur.applied_to_bills - cur.services_rendered - cur.reserved + sbCur.amount - sbCur.used);
+    // v55.83-AKU — a company whose count STARTS on a day with a known amount (RTM: 1 June 2026, rtm-june-start.js). Everything sent and
+    // used before that day is replaced by that one amount. Only what is HELD moves; what was sent, the fees and the tax figures do not.
+    var start = startFor(o.starts, pk); var startMove = 0; var startRow = 0;
+    if (start && start.failed) { unusedNow = null; if (!to || to >= start.as_of) { closing = null; asOfHeld = null; if (from && from >= start.as_of) { per.opening_held = null; } } }
+    else if (start) {
+      var sd = start.as_of; var before = 0; var since = { funds_sent: 0, refunds: 0, applied_to_bills: 0, services_rendered: 0, reserved: cur.reserved };
+      transfers.forEach(function (t) {
+        if (t.date < sd) { before = r2(before + t.sent); } else { since.funds_sent = r2(since.funds_sent + t.sent); }
+        [['lifetime_rows', 'paid_date', 'portion', 'applied_to_bills'], ['lifetime_fee_rows', 'date', 'amount', 'services_rendered'], ['lifetime_refund_rows', 'date', 'amount', 'refunds']].forEach(function (u) {
+          t[u[0]].forEach(function (r) { if (r[u[1]] < sd) { before = r2(before - r[u[2]]); } else { since[u[3]] = r2(since[u[3]] + r[u[2]]); } });
+        });
+      });
+      startMove = r2(start.amount - before); since.held = r2(start.amount + since.funds_sent - since.refunds - since.applied_to_bills - since.services_rendered);
+      unusedNow = r2(unusedNow + startMove);
+      if (!to || to >= sd) { asOfHeld = r2(asOfHeld + startMove); closing = r2(closing + startMove); if (from && from >= sd) { per.opening_held = r2(per.opening_held + startMove); } else { startRow = startMove; } }
+      start = Object.assign({}, start, { since: since });
+    }
     return {
-      party: party.name, transfers: transfers,
+      party: party.name, transfers: transfers, start: start, // v55.83-AKU (null: this company has no start day)
       // v55.83-XO — the starting balances (NOT money sent): amount with corrections, bills paid from each, what each still holds
       starting_balances: starting.map(function (s) { var x = Object.assign({}, s, { as_of_figures: s.as_of_view }); delete x.as_of_view; return x; }),
       // PERIOD: flows only. opening_held + funds_sent + starting_balance_added − refunds − applied_to_bills − services_rendered
       //         − from_starting_balance = closing_held   (the two starting-balance terms are 0 when there is none)
       period: { from: from, to: to, opening_held: per.opening_held, funds_sent: per.funds_sent, refunds: refunds, applied_to_bills: applied, services_rendered: fees, closing_held: closing,
+        start_adjustment: startRow, // v55.83-AKU: the start day is inside these dates: opening_held + … + start_adjustment = closing_held
         applied_rows: per.applied_rows, fee_rows: per.fee_rows, refund_rows: per.refund_rows,
         fee_deduction: r2(fees + sum(looseInPeriod, 'amount')), // INTERNAL: the only amount that reduces profit as a professional fee in this period
         fees_without_a_transfer: sum(looseInPeriod, 'amount'), loose_fee_rows: looseInPeriod,
@@ -304,10 +325,10 @@ export function partyFundsBreakdown(o) {
         starting_balance: sbAsOf.amount, from_starting_balance: sbAsOf.used, starting_balance_held: r2(sbAsOf.amount - sbAsOf.used) },
       // CURRENT (today, whatever dates were asked for): held today = reserved + unused, nothing overlaps (unused includes what starting balances still hold)
       current: { funds_sent: cur.funds_sent, refunds: cur.refunds, applied_to_bills: cur.applied_to_bills, services_rendered: cur.services_rendered, reserved: cur.reserved,
-        unused: r2(cur.funds_sent - cur.refunds - cur.applied_to_bills - cur.services_rendered - cur.reserved + sbCur.amount - sbCur.used),
+        unused: unusedNow,
         starting_balance: sbCur.amount, from_starting_balance: sbCur.used, starting_balance_held: r2(sbCur.amount - sbCur.used) },
       refund_date_basis: refundDateFallback ? 'entered_where_bank_date_missing' : 'bank', // v55.83-XR
-      arithmetic_ok: Math.abs(r2(closing - asOfHeld)) < 0.005,   // the sums agree with each other — says NOTHING about whether the records are right
+      arithmetic_ok: closing !== null && Math.abs(r2(closing - asOfHeld)) < 0.005,   // the sums agree with each other — says NOTHING about whether the records are right
       // transfers recognized only from the bank's text (not stamped by a person): counted as money sent, and listed here to be confirmed
       identity_to_confirm: byText,
       // the same bank transfer present as a second bank line: NOT counted; listed so a person can mark the copy as a duplicate
@@ -325,9 +346,9 @@ export function partyFundsBreakdown(o) {
 // The plain sentences for the pop-up, from REAL computed amounts (x = one company's result).
 export function feeExplanation(x, money) {
   var f = money || function (n) { return '$' + r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
-  var p = x.period; var held = r2(p.closing_held);
+  var p = x.period; var held = r2(p.closing_held); var unknown = p.closing_held === null; // v55.83-AKU
   var s = 'Only ' + f(p.fee_deduction) + ' is deducted here as a professional fee. The ' + f(p.applied_to_bills) + ' allocated to underlying bills is not deducted again here; those costs are accounted for separately in their proper categories. ';
-  s += held >= 0 ? 'The ' + f(held) + ' still held at the end of this period does not reduce internal profit.' : 'More was used than was sent by ' + f(-held) + ' — needs reconciliation.';
+  s += unknown ? 'What is still held could not be read. Try again in a moment.' : held >= 0 ? 'The ' + f(held) + ' still held at the end of this period does not reduce internal profit.' : 'More was used than was sent by ' + f(-held) + ' — needs reconciliation.';
   return s;
 }
 // Today's position, said separately (it is NOT the period's balance): what is reserved for requests not sent yet, and what is free to use.
@@ -335,6 +356,7 @@ export function currentFundsWords(x, money) {
   var f = money || function (n) { return '$' + r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   var c = x.current;
   if (!c) { return 'Today: not shown — it ' + (x.current_withheld || HIDDEN_STARTING_BALANCE_REASON) + '.'; } // v55.83-XO: withheld by partyFundsForViewer
+  if (c.unused === null) { return 'Today: not shown — what was held on the start day could not be read. Try again in a moment.'; } // v55.83-AKU
   if (c.unused < -0.005) { return 'Today: more is used or reserved than was sent, by ' + f(-c.unused) + ' — needs reconciliation.'; }
   return 'Today: ' + f(c.unused) + ' unused and available' + (c.reserved > 0.005 ? ', and ' + f(c.reserved) + ' reserved for requests not sent yet (held — not paid, not an expense)' : '') + '.';
 }

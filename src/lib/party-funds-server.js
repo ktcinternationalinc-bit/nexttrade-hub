@@ -10,6 +10,7 @@
 //   • not sent yet and FUNDED → it reserves money on the funding transfer (the helper's own rule)
 //   • not sent yet and NOT funded (an ordinary wire being prepared) → nothing: it reserves no held funds
 import { partyFundsBreakdown, FUNDING_DESTINATIONS, fundingIdentity } from './party-funds';
+import { readRtmJuneStart, withoutBankBalanceNotes, RTM_PARTY, RTM_START_DAY } from './rtm-june-start'; // v55.83-AKU
 import { packageFingerprint, packageLabel, wireStatus, WIRE_FINGERPRINT_BILL_FIELDS } from './wire-audit';
 
 // o: { fetchAll(buildQuery) → rows, businessId, parties, pays, bills (by id), entries, from, to }
@@ -108,7 +109,7 @@ export async function loadPartyFunds(db, o) {
   // (Codex 22 Nov 14:52 P2) ONLY a table that is really not there yet (XO not installed) means "no starting balance". Any other
   // failure (permission, timeout, …) throws XO_UNAVAILABLE: the caller answers 503 — never figures without the balances.
   var openings = []; var openingsInstalled = false; var pays = o.pays || [];
-  var oq = await db.from('party_opening_balances').select('id, party, amount, as_of, reason, visible_to_staff, corrects_id, created_at').order('created_at', { ascending: true }).limit(5000);
+  var oq = await db.from('party_opening_balances').select('id, party, amount, as_of, reason, visible_to_staff, corrects_id, created_at, request_id').order('created_at', { ascending: true }).limit(5000);
   if (oq.error && !isMissingOpeningsTable(oq.error)) { throw openingsUnavailable(oq.error); }
   if (!oq.error) {
     openingsInstalled = true; openings = oq.data || [];
@@ -120,6 +121,7 @@ export async function loadPartyFunds(db, o) {
       var seenPay = {};
       pays = pays.map(function (p) { seenPay[p.id] = true; return opById[p.id] ? Object.assign({}, p, { party_opening_id: opById[p.id].party_opening_id }) : p; });
       (op || []).forEach(function (p) { if (!seenPay[p.id] && p.voided !== true) { pays.push(p); } });
+      openings = withoutBankBalanceNotes(openings, pays); // v55.83-AKU: RTM's bank balance of 1 June is a note, not money to pay bills from
     }
   }
   // v55.83-XR — the bank date of each money-in line a refund arrived on (posted_date, else date): refunds are dated by it. A failed read
@@ -131,6 +133,12 @@ export async function loadPartyFunds(db, o) {
     if (rq.error) { refundLineDates = {}; break; }
     (rq.data || []).forEach(function (x) { refundLineDates[x.id] = String(x.posted_date || x.date || '').substring(0, 10) || null; });
   }
-  var funds = partyFundsBreakdown({ parties: o.parties, bankLines: lines, pays: pays, bills: o.bills || {}, requests: requests, requestsComplete: requestsComplete, entries: o.entries || [], billLines: billLines, refundLineDates: refundLineDates, openings: openings, from: o.from, to: o.to });
+  // v55.83-AKU — RTM's count starts on 1 June 2026 with what it held for KTC that day. A failed read is said (nothing held is shown), never guessed.
+  var starts = {};
+  if ((o.parties || []).some(function (x) { return x && x.name === RTM_PARTY; })) {
+    try { var js = await readRtmJuneStart(o.startDb || db, fetchAll, pays); if (js) { starts[RTM_PARTY] = js; } }
+    catch (eJs) { starts[RTM_PARTY] = { as_of: RTM_START_DAY, failed: true }; }
+  }
+  var funds = partyFundsBreakdown({ starts: starts, parties: o.parties, bankLines: lines, pays: pays, bills: o.bills || {}, requests: requests, requestsComplete: requestsComplete, entries: o.entries || [], billLines: billLines, refundLineDates: refundLineDates, openings: openings, from: o.from, to: o.to });
   return { funds: funds, lines: lines, requests: requests, openings: openings, openings_installed: openingsInstalled };
 }

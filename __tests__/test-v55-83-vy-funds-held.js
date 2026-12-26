@@ -118,7 +118,7 @@ check('screen: the bill opener and the confirm handler are passed to the pop-up 
 var SRV = require(path.join(root, 'src/lib/party-funds-server.js'));
 function mockDb(world) { var writes = { n: 0 };
   function chain(table) { var q = { table: table, ins: [], nulls: {}, notNull: {} };
-    var api = { select: function () { return api; }, eq: function () { return api; }, neq: function () { return api; }, order: function () { return api; }, limit: function () { return api; }, or: function () { q.or = true; return api; },
+    var api = { select: function () { return api; }, eq: function () { return api; }, neq: function () { return api; }, order: function () { return api; }, limit: function () { return api; }, gte: function () { return api; }, lte: function () { return api; }, ilike: function () { return api; }, or: function () { q.or = true; return api; },
       is: function (c, v) { if (v === null) { q.nulls[c] = true; } return api; }, not: function (c, op, v) { if (op === 'is' && v === null) { q.notNull[c] = true; } return api; }, in: function (c, vals) { q.ins.push([c, vals]); return api; },
       insert: function () { writes.n++; return api; }, update: function () { writes.n++; return api; }, delete: function () { writes.n++; return api; }, upsert: function () { writes.n++; return api; },
       then: function (res) { var rows = (world[table] || []).filter(function (r) { return q.ins.every(function (x) { return x[1].indexOf(r[x[0]]) >= 0; }) && Object.keys(q.nulls).every(function (c) { return r[c] === null || r[c] === undefined; }) && Object.keys(q.notNull).every(function (c) { return r[c] !== null && r[c] !== undefined; }); }); res({ data: rows, error: null }); } };

@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKU', date: '2026-12-26', label: 'RTM starts 1 June 2026 with what it really held for KTC', items: [
+    'Accounting → Bills → Funds with RTM / NextTrade: RTM now shows “Carried into 1 June 2026”. It is what KTC sent RTM from January to May 2026, less what RTM paid for KTC in those months.',
+    'There is nothing to pick. When an RTM wire is matched to its bills, the Hub uses this money by itself. The matching already worked with this number; now the screen says the same.',
+    'The totals of RTM on that screen run from 1 June 2026: carried amount, plus what was sent since, less the bills.',
+    'RTM’s bank balance of 1 June is no longer shown as a starting balance to pay bills from. The record is kept.',
+    'Profitability → P&L by period → RTM: the “held” lines use the same number. Profit, Professional Fees and the tax figures do not change.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “you’re using the provisional amount for 2026 from June 1st”. The amount is worked out from the bank lines each time, never typed in. RTM payments of January to May without a category are not counted as paid for KTC; the screen says how many there are.' },
+  ] },
   { version: 'v55.83-AKS', date: '2026-12-26', label: 'Agreements: attach files, links and invoices; ask for a change', items: [
     'An agreement can have files and photos, web links and invoices with it. They are in the form under “Attach”. Everybody who is asked sees them in the box before pressing “I agree”.',
     'When you are asked to agree and something should be different, press “Ask for a change” and write what. It goes to the person who wrote the agreement, in the conversation.',

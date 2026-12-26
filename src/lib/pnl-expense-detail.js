@@ -13,6 +13,7 @@ import { remainderRows } from './paid-through-blocks';
 import { feeExplanation, currentFundsWords } from './party-funds'; // v55.83-VY — the shared funds calculation's own sentences
 
 function cents(x) { return Math.round((Number(x) || 0) * 100); }
+function centsOrNull(x) { return x === null ? null : cents(x); } // v55.83-AKU: null = could not be read, never shown as 0
 
 // spending = the Income Statement's spending block; rc = realCostCategories(spending, adjust, fold) → { cats, uncategorized }.
 // Returns { byKey: { <category key>: makeup }, not_pnl: [{ key, label, cents }], transfers_cents, rows_listed }.
@@ -77,8 +78,10 @@ export function expenseDetail(spending, rc, nextrade) {
     var rtm = fundingKey === '__pf_rtm_capital';
     var provisional = ((rc && rc.cats) || []).find(function (row) { return row.key === fundingKey + '_provisional_fee'; });
     var provisionalCents = cents(provisional && provisional.total);
-    return { key: fundingKey, payer: c.party || '',
-      period: { from: p.from || '', to: p.to || '', opening_held_cents: cents(p.opening_held), funds_sent_cents: cents(p.funds_sent), applied_cents: cents(p.applied_to_bills), fee_cents: cents(p.services_rendered), provisional_fee_cents: rtm ? provisionalCents : null, fee_deduction_cents: cents(p.fee_deduction) + provisionalCents, closing_held_cents: cents(p.closing_held), tax_cents: cents(p.tax_professional_fees),
+    var st = c.start || null; // v55.83-AKU — RTM's count starts on 1 June 2026 with what it held for KTC that day
+    return { key: fundingKey, payer: c.party || '', start: st ? { as_of: st.as_of, failed: st.failed === true, amount_cents: st.failed ? null : cents(st.amount), sent_cents: cents(st.sent), paid_cents: cents(st.paid) } : null,
+      period: { from: p.from || '', to: p.to || '', opening_held_cents: centsOrNull(p.opening_held), funds_sent_cents: cents(p.funds_sent), applied_cents: cents(p.applied_to_bills), fee_cents: cents(p.services_rendered), provisional_fee_cents: rtm ? provisionalCents : null, fee_deduction_cents: cents(p.fee_deduction) + provisionalCents, closing_held_cents: centsOrNull(p.closing_held), start_adjustment_cents: cents(p.start_adjustment), // v55.83-AKU (0 for a company without a start day)
+        tax_cents: cents(p.tax_professional_fees),
         starting_balance_added_cents: cents(p.starting_balance_added), from_starting_balance_cents: cents(p.from_starting_balance), tax_from_starting_balance_cents: cents(p.tax_from_starting_balance) }, // v55.83-XO (0 without a starting balance)
       unlinked_rows: unlinked, unlinked_cents: cents(pw.period_total), unlinked_as_of_cents: cents(pw.as_of_total),
       transfers: transfers, applied_rows: applied, applied_listed_cents: applied.reduce(function (t0, r) { return t0 + r.cents; }, 0), from_starting_balance_rows: fromStartingBalance, fee_rows: fees,
