@@ -18,8 +18,8 @@ import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, 
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
-import { askForPhone, openByItself } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
-import { GetPhoneTab, GetPhoneBox, PhoneCode, lastAsked, noteAsked } from './GetPhoneApp';
+import { askForPhone, openByItself, feedLink } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
+import { GetPhoneTab, GetPhoneBox, PhoneCode, lastAsked, noteAsked, sayPhoneLink, onOpenGetPhone } from './GetPhoneApp';
 import { useChats, putMessageBoxesOff, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
@@ -1206,6 +1206,14 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     return function () { clearInterval(t); };
   }, [wantsPhone, getBox]);
   useEffect(function () { if (!signedIn) { setGetBox(''); } }, [signedIn]);
+  // v55.83-AKH — the same on Home: the line on top of the work feed, and "Get the phone app" under Also here (for everybody, always).
+  // On a computer both open the message with the code; on a phone they go to the download page itself.
+  var phoneLink = mounted && known && settled ? feedLink(facts) : '';
+  useEffect(function () { sayPhoneLink(phoneLink); return function () { sayPhoneLink(''); }; }, [phoneLink]);
+  var onAPhone = !!(device && (device.isIos || device.isAndroid));
+  useEffect(function () {
+    return onOpenGetPhone(function () { if (onAPhone) { window.location.assign('/phone'); return; } noteAsked(); setGetBox('ask'); });
+  }, [onAPhone]);
 
   // while the bar shows, the page gets room underneath so the bar never sits on top of the last line of a screen
   useEffect(function () {
@@ -1227,8 +1235,8 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         onTest={test} onClose={function () { setDeskDone(false); setNote(''); setError(''); }} />;
       return createPortal(box, document.body);
     }
-    if (typeof document !== 'undefined' && document.body && (wantsPhone || getBox === 'done')) { // v55.83-AKG
-      return createPortal(getBox ? <GetPhoneBox done={getBox === 'done'} onClose={function () { setGetBox(''); }} /> : <GetPhoneTab onClick={function () { setGetBox('ask'); }} />, document.body);
+    if (typeof document !== 'undefined' && document.body && (wantsPhone || getBox)) { // v55.83-AKG
+      return createPortal(getBox ? <GetPhoneBox done={getBox === 'done'} more={phoneOn} onClose={function () { setGetBox(''); }} /> : <GetPhoneTab onClick={function () { setGetBox('ask'); }} />, document.body);
     }
     if (!showBar || typeof document === 'undefined' || !document.body) { return null; }
     // one tap is all 'turn_on' needs, so it cannot be put away, unless that tap just failed (a browser that cannot make an alert

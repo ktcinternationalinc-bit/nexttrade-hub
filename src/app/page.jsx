@@ -69,6 +69,7 @@ import MyTasks from '../components/MyTasks'; // My tasks: a person's own open ta
 import AlertsMessages from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
 import { listLink, linkOf } from '../lib/ticket-reminders';
+import { GetPhoneFeedLine, openGetPhone } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup, showAlertBox } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
@@ -5930,7 +5931,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKG — newest build (the Hub on your phone: hub.ktcus.com/phone, and a message with the code for everybody whose phone is not connected; on AKE). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKH — newest build (the phone app on Home: a line on top of the work feed, and a link under Also here; on AKG). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKG — (the Hub on your phone: hub.ktcus.com/phone, and a message with the code for everybody whose phone is not connected; on AKE). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKE — (Bills: a click on a bill opens that exact bill, from every screen; on AKD) */}
               {/* v55.83-AKD — (work grades: 35/30/35, and no answer costs points; on AKC) */}
               {/* v55.83-AKC — (alerts: the alert's own box first, then its order alone, with the point and how to finish it on top; the top bar fits a phone). The badge reads BUILD_HISTORY[0]. */}
@@ -10686,6 +10688,7 @@ function HubApp() {
             {/* v55.83-AIC.2 — Phone alerts, on top of the work feed (Max 20 Dec 2026: "all of these alerts should come under my work feed,
                 a separate place that talks about phone alerts ... so I can find my phone alerts also on my dashboard"). Every alert the
                 Hub sent this person, NEW until opened, with Open on the ones about a record. Nothing shows until the Hub has answered. */}
+            <GetPhoneFeedLine />{/* v55.83-AKH — Max 25 Dec 2026: "There should be a link about it somewhere ... on their feed". Gone when a phone of theirs rings. */}
             <PhoneAlertsFeed onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
             {(() => {
               // ONE work feed: shown alone (switch OFF, as before) or inside the new Home (switch ON)
@@ -10723,6 +10726,7 @@ function HubApp() {
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
               nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AHZ
+              nhAlso.push({ label: 'Get the phone app', onClick: openGetPhone }); // v55.83-AKH: always there, also for a new or a second phone
               if (chatsAreReady()) nhAlso.push({ label: 'Messages', onClick: function () { openChatsPanel(); } }); // v55.83-AIH
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });

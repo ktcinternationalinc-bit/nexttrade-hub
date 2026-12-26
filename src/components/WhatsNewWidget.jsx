@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKH', date: '2026-12-25', label: 'The phone app on your feed', items: [
+    'Home: if your phone is not connected yet, a line “Get the KTC Hub on your phone” stands on top of your work feed. Press “Get the phone app”. The line goes away by itself when your phone is connected.',
+    'Home → Also here → “Get the phone app” is always there, also for a new or a second phone.',
+    'في الصفحة الرئيسية فوق الشغل بتاعك هتلاقي “Get the phone app”. اضغط عليه ونزّل التطبيق على موبايلك.',
+    { superAdminOnly: true, text: 'The line follows the same fact as the message of v55.83-AKG: no phone or tablet of the person rings (minePhones = 0). On a computer it opens the message with the code, on a phone the page hub.ktcus.com/phone. No SQL.' },
+  ] },
   { version: 'v55.83-AKG', date: '2026-12-25', label: 'Get the KTC Hub on your phone', items: [
     'If your phone is not connected to the Hub yet, a message with a code opens on your computer. Point the camera of your phone at the code and tap the link: the phone shows you what to press.',
     'The message comes once a day. In between, the yellow tab “GET THE PHONE APP” on the right edge of the screen opens it. When your phone is connected, both go away by themselves.',

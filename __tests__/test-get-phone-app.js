@@ -82,6 +82,9 @@ function rules(L) {
   ok('their phone rings: never asked again', a({ phoneOn: true }) === false);
   ok('the Hub did not say: not asked', a({ serverReady: null }) === false && a({ serverReady: false }) === false && L.askForPhone({ signedIn: true, serverReady: true }) === false && L.askForPhone(null) === false);
   ok('not on the phone itself (it has its own bar), not signed out', a({ isIos: true }) === false && a({ isAndroid: true }) === false && a({ signedIn: false }) === false);
+  var f = function (o) { return L.feedLink(Object.assign({}, pc, { standalone: false }, o || {})); };
+  ok('the line on Home: the message on a computer, the page on a phone', f() === 'box' && f({ isIos: true }) === 'page' && f({ isAndroid: true }) === 'page');
+  ok('no line: a phone rings, the Hub did not say, signed out, or this is the app itself', f({ phoneOn: true }) === '' && f({ phoneOn: true, isIos: true }) === '' && f({ phoneOn: undefined }) === '' && f({ serverReady: null }) === '' && f({ signedIn: false }) === '' && f({ isAndroid: true, standalone: true }) === '' && f({ isIos: true, standalone: true }) === '' && L.feedLink(null) === '');
   var H = 3600000; var T = Date.parse('2026-12-26T14:00:00Z');
   ok('never shown here, or a broken note: it opens', L.openByItself(0, T) && L.openByItself(NaN, T) && L.openByItself(undefined, T) && L.openByItself(T + H, T));
   ok('once a day: not again the same day, again the next morning', !L.openByItself(T - H, T) && !L.openByItself(T - 9 * H, T) && L.openByItself(T - 21 * H, T));
@@ -115,10 +118,16 @@ function rules(L) {
 
   console.log('\n6. In the Hub');
   var pa = rd('src/components/PhoneAlerts.jsx'); var pg = rd('src/app/phone/page.jsx'); var gp = rd('src/components/GetPhoneApp.jsx');
-  check('this computer first, then the phone; never beside the required box', pa.indexOf("var wantsPhone = !open && mounted && known && settled && desk === 'none' && askForPhone(facts);") > 0 && pa.indexOf("if (desk !== 'none' && typeof document") < pa.indexOf("(wantsPhone || getBox === 'done')"));
+  check('this computer first, then the phone; never beside the required box', pa.indexOf("var wantsPhone = !open && mounted && known && settled && desk === 'none' && askForPhone(facts);") > 0 && pa.indexOf("if (desk !== 'none' && typeof document") < pa.indexOf('(wantsPhone || getBox)) {'));
   check('it opens by itself once a day, and not right after the phone steps of the computer box', pa.indexOf("if (openByItself(lastAsked(), Date.now())) { noteAsked(); setGetBox('ask'); }") > 0 && pa.indexOf('useEffect(function () { if (deskDone) { noteAsked(); } }, [deskDone]);') > 0);
   check('a browser that keeps nothing gets the tab, not a box at every page', /function lastAsked\(\) \{ try \{ .* catch \(e\) \{ return Date\.now\(\); \} \}/.test(gp));
   check('it notices the phone by itself: every 10 seconds with the message open, else every 5 minutes, only in front', pa.indexOf("getBox === 'ask' ? 10000 : 300000") > 0 && pa.indexOf("if (document.visibilityState === 'hidden' || !callRef.current) { return; }") > 0 && pa.indexOf("j.minePhones > 0) { setPhoneOn(true); setGetBox(function (b) { return b === 'ask' ? 'done' : b; }); }") > 0);
+  var home = rd('src/app/page.jsx');
+  check('Home: the line stands above the phone alerts and the work feed; the link under Also here is there for everybody', home.indexOf('<GetPhoneFeedLine />') > 0 && home.indexOf('<GetPhoneFeedLine />') < home.indexOf('<PhoneAlertsFeed onOpenLink') && /\n\s+nhAlso\.push\(\{ label: 'Get the phone app', onClick: openGetPhone \}\);/.test(home) && home.indexOf("import { GetPhoneFeedLine, openGetPhone } from '../components/GetPhoneApp';") > 0);
+  check('the line follows what the Hub says and is taken away when it changes; a phone goes to the page, a computer opens the message', pa.indexOf("var phoneLink = mounted && known && settled ? feedLink(facts) : '';") > 0 && pa.indexOf("sayPhoneLink(phoneLink); return function () { sayPhoneLink(''); };") > 0 && pa.indexOf("if (onAPhone) { window.location.assign('/phone'); return; } noteAsked(); setGetBox('ask');") > 0);
+  var line = function (k) { return draw(React.createElement(G.PhoneFeedLine, { link: k, onOpen: function () {} })); };
+  check('the line: one button, Arabic too, and nothing when it is not wanted', has(line('box'), 'feed-get') && has(line('page'), 'feed-line') && />Get the phone app</.test(line('box')) && /نزّل/.test(line('box')) && line('') === '');
+  var more = draw(React.createElement(G.GetPhoneBox, { more: true, onClose: function () {} })); check('opened by a person whose phone rings: for a second phone, not "not connected"', /new or a second phone/.test(more) && !/not connected yet/.test(more) && has(more, 'code') && />Close</.test(more) && !/yellow tab/.test(more));
   check('signing out closes it', pa.indexOf("if (!signedIn) { setGetBox(''); }") > 0);
   check('the computer box shows the code with its phone steps', pa.indexOf('data-phone-alerts="desk-phone-code"') > 0);
   check('alerts for the person open in front of the message (870 under 880)', gp.indexOf('zIndex: 870') > 0 && pa.indexOf('zIndex: 880') > 0);
@@ -132,8 +141,10 @@ function rules(L) {
     ['Edge on an iPhone counts as Safari', '&& !/CriOS|FxiOS|EdgiOS|GSA|OPiOS|DuckDuckGo/i.test(s)', ''],
     ['an iPad counts as a computer', "|| (/Macintosh/i.test(s) && Number(touchPoints) > 1)", ''],
     ['asked although the phone rings', 'return x.phoneOn === false;', 'return true;'],
-    ['asked although the Hub did not answer', "x.serverReady !== true", 'x.serverReady === false'],
+    ['asked although the Hub did not answer', "x.serverReady !== true) { return false; }", 'x.serverReady === false) { return false; }'],
     ['asked on the phone itself', 'if (x.isIos || x.isAndroid) { return false; }', ''],
+    ['the line stays although the phone rings', "x.serverReady !== true || x.phoneOn !== false", 'x.serverReady !== true'],
+    ['the line shows inside the app on the phone', "return x.standalone ? '' : 'page';", "return 'page';"],
     ['the message opens at every page', 'return nowMs - last >= ASK_AGAIN_MS;', 'return true;'],
     ['the message never comes back', 'return nowMs - last >= ASK_AGAIN_MS;', 'return false;'],
   ].forEach(function (b) { var r; try { r = rules(loadLib(b[1], b[2])); } catch (e) { r = /break not found/.test(e.message) ? [] : [e.message]; if (!r.length) { console.log('     · ' + e.message); } } check('caught: ' + b[0], r.length > 0, r); });

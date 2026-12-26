@@ -36,6 +36,16 @@ export function askForPhone(d) {
   return x.phoneOn === false;
 }
 
+// v55.83-AKH — the line on Home, on top of the work feed (Max 25 Dec 2026: "There should be a link about it somewhere ... on their feed").
+// 'box' = a computer: the message with the code. 'page' = a phone, still in its browser: the download page itself. '' = no line: a phone
+// of theirs rings, the Hub did not say, or this already is the app on the phone (its own bar asks for Turn on there).
+export function feedLink(d) {
+  var x = d || {};
+  if (!x.signedIn || x.serverReady !== true || x.phoneOn !== false) { return ''; }
+  if (x.isIos || x.isAndroid) { return x.standalone ? '' : 'page'; }
+  return 'box';
+}
+
 // The message opens by itself once a day on a computer; the tab at the side stays all the time.
 export var ASK_AGAIN_MS = 20 * 60 * 60 * 1000;
 export var ASKED_KEY = 'ktc-hub-get-phone-app';

@@ -6,7 +6,7 @@
 //   • On the phone: the page hub.ktcus.com/phone (app/phone/page.jsx), open to everybody, no sign-in and nothing to read there.
 // Android phones install it with one press. Apple gives web apps no install button, so an iPhone gets the three taps, spelled out.
 // Look: the approved sharp black — true black, square corners, one gold accent. Every colour is set inline.
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { PHONE_PAGE, PHONE_PAGE_WORDS, QR_SIZE, QR_PATH, CHROME_LINK, ASKED_KEY } from '../lib/get-app';
 
 var C = { bg: '#000000', line: '#303a46', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', gold: '#f5b800', amber: '#ffb020', green: '#3ddc97' };
@@ -47,6 +47,41 @@ function Btn({ mark, onClick, href, gold, children, ar, wide, big }) {
   return href ? <a data-get-app={mark} href={href} style={look}>{inside}</a> : <button type="button" data-get-app={mark} onClick={onClick} style={look}>{inside}</button>;
 }
 
+// v55.83-AKH — one small store for the page: PhoneAlerts.jsx knows whether a phone of this person rings, the line on Home shows it.
+var want = { link: '', openers: [], listeners: [] };
+export function sayPhoneLink(link) {
+  var v = link || '';
+  if (want.link === v) { return; }
+  want.link = v; want.listeners.forEach(function (fn) { fn(); });
+}
+export function onOpenGetPhone(fn) { want.openers.push(fn); return function () { want.openers = want.openers.filter(function (x) { return x !== fn; }); }; }
+export function openGetPhone() { want.openers.forEach(function (fn) { fn(); }); }
+
+// The line on top of the work feed on Home. It stays until a phone of this person rings.
+export function PhoneFeedLine({ link, onOpen }) {
+  if (link !== 'box' && link !== 'page') { return null; }
+  return (
+    <div data-get-app="feed-line" data-link={link} role="region" aria-label="Get the KTC Hub on your phone"
+      style={{ background: C.bg, border: '1px solid ' + C.gold, borderLeft: '5px solid ' + C.gold, borderRadius: 2, marginBottom: 12, padding: '12px 14px', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontFamily: SANS }}>
+      <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+        <div style={{ font: '700 15px/1.35 ' + SANS, color: C.text }}>Get the KTC Hub on your phone</div>
+        <div dir="rtl" lang="ar" style={{ font: '600 13px/1.6 ' + AR, color: C.gold, textAlign: 'left' }}>نزّل تطبيق KTC Hub على موبايلك</div>
+        <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2 }}>Your phone is not connected yet. This line stays here until it is.</div>
+      </div>
+      <Btn mark="feed-get" gold onClick={onOpen} ar="نزّل التطبيق">Get the phone app</Btn>
+    </div>
+  );
+}
+export function GetPhoneFeedLine() {
+  var [link, setLink] = useState('');
+  useEffect(function () {
+    var fn = function () { setLink(want.link); };
+    want.listeners.push(fn); fn();
+    return function () { want.listeners = want.listeners.filter(function (x) { return x !== fn; }); };
+  }, []);
+  return <PhoneFeedLine link={link} onOpen={openGetPhone} />;
+}
+
 // The tab on the right edge of every screen, right above MESSAGES. It stays until a phone of this person rings.
 export function GetPhoneTab({ onClick }) {
   return (
@@ -58,7 +93,8 @@ export function GetPhoneTab({ onClick }) {
 }
 
 // The message on a computer. done = the phone rings now (the Hub noticed it while the message was open).
-export function GetPhoneBox({ done, onClose }) {
+// more (v55.83-AKH) = opened from "Get the phone app" by a person whose phone already rings: for a new or a second phone.
+export function GetPhoneBox({ done, more, onClose }) {
   return (
     <div data-get-app="veil" style={{ position: 'fixed', inset: 0, zIndex: 870, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
       <div data-get-app="box" data-state={done ? 'done' : 'ask'} role="dialog" aria-modal="true" aria-labelledby="get-app-title"
@@ -73,7 +109,7 @@ export function GetPhoneBox({ done, onClose }) {
           {done ? null : (
             <div>
               <div style={{ font: '400 14px/1.55 ' + SANS, color: C.sub, marginTop: 10 }}>
-                Your phone is not connected yet, so messages, tickets and late tasks cannot reach you when you are away from this computer. It takes two minutes.
+                {more ? 'A phone of yours is connected already. Use this for a new or a second phone.' : 'Your phone is not connected yet, so messages, tickets and late tasks cannot reach you when you are away from this computer. It takes two minutes.'}
               </div>
               <div data-get-app="scan" style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start', marginTop: 16 }}>
                 <PhoneCode size={196} />
@@ -89,9 +125,9 @@ export function GetPhoneBox({ done, onClose }) {
             </div>
           )}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
-            <Btn mark="close" gold={!!done} onClick={onClose} ar={done ? 'إغلاق' : 'لاحقاً'}>{done ? 'Close' : 'Later'}</Btn>
+            <Btn mark="close" gold={!!done} onClick={onClose} ar={done || more ? 'إغلاق' : 'لاحقاً'}>{done || more ? 'Close' : 'Later'}</Btn>
           </div>
-          {done ? null : <div style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>The yellow tab on the right edge of the screen opens this again. It goes away by itself when your phone is connected.</div>}
+          {done || more ? null : <div style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>The yellow tab on the right edge of the screen, and the line on top of your work feed, open this again. Both go away by themselves when your phone is connected.</div>}
         </div>
       </div>
     </div>
