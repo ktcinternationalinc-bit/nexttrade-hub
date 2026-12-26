@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKW', date: '2026-12-26', label: 'Shipped Canadian orders are no longer asked for an America number', items: [
+    'A shipped order that starts with 1001- and has no America number: the Orders screen, the Work Feed and the closing list no longer ask for “America Reference Number”. Its invoice uses the order number.',
+    'Everything else that is still open on the order is asked for as before. An order that is not shipped yet still waits for its number: the Warehouse gives it by itself.',
+    'أوردر كندي (1001-) اتشحن ومالوش رقم America: الـ Hub مش هيطلب منك “America Reference Number” تاني. الفاتورة بتستخدم رقم الأوردر.',
+    { superAdminOnly: true, text: 'Nobody could fill in that box: it is locked in the Warehouse. So it also no longer counts in the grades as something left open. Orders that start with 1002- are not changed.' },
+  ] },
   { version: 'v55.83-AKV', date: '2026-12-26', label: 'Canadian orders without an America number: the invoice can be made', items: [
     'New invoice, a shipped order that starts with 1001- and has no America number: the form says that it will not get one, and shows the button “Use 1001-xxxx as the invoice number”. Press it, fill in the rest and save. There is nothing to do in the Warehouse.',
     'When the order is not shipped yet, wait: the Warehouse gives the America number by itself at Pre-Load Ready. The box there is locked on purpose.',

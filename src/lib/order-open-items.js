@@ -13,7 +13,7 @@
 // "Final Payment" and the Shipped step; the warehouse leaves the rest out of its list and the Hub's mirror marks it not needed.
 // Pure: no database, no clock. SWC-safe (var + concatenation).
 import { stageChecklist } from './order-next-move';
-import { canadaDomestic, stageRank } from './order-lifecycle';
+import { canadaDomestic, stageRank, usesOwnNumber } from './order-lifecycle';
 
 export var OPEN_STAGES = ['preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
 var SECTIONS = ['order_details', 'preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
@@ -91,6 +91,8 @@ export function openByStage(order, ctx) {
   var mctx = Object.assign({}, ctx || {}, { order: order });
   var wh = warehouseOpenItems(order, !!ctx && ctx.stage_fields === true);
   var canada = canadaDomestic(order);
+  // AKW — the warehouse lists its locked America number box as blank; a shipped Canadian order without a number does not need it
+  if (wh && usesOwnNumber(order, ((ctx || {}).rows || {}).shipping_in_process)) { wh = wh.filter(function (it) { return it.key !== 'america_reference'; }); }
   if (wh === null) { var m = mirrorWalk(mctx); return { source: 'hub', canada_domestic: canada, items: m.open, unknown: m.unknown }; }
   // The warehouse lists BLANK required fields only (OrderStageRules: filled = done, so a yes/no box answered "no" counts as filled there).
   // The Hub keeps its stricter reading: an answer it can see that is not done ("no") stays open — added from the Hub's mirror.

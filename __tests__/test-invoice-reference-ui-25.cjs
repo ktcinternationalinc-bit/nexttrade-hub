@@ -7,7 +7,7 @@ const {transform}=require('sucrase');
 require('sucrase/register');
 const {US_WAVE_BUSINESS_ID:us}=require('../src/lib/business-of');
 const {applyCanadian,applyReference,changeInvoiceField,referenceNote,referenceRelease,referenceProblem,watchReference}=require('../src/lib/invoice-reference-ui-25');
-const release='1001-1698', other='1001-1699';
+const release='1001-9001', other='1001-9002';
 const match={release_number:release,warehouse_reference:'1884',invoice_number:'AMERICA 1884'};
 const invoice={id:'00000000-0000-4000-8000-000000000001',wave_business_id:us,release_number:other};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -197,12 +197,12 @@ test('a ticked Canadian order without an America number carries the order number
   assert.equal(applyCanadian(typed,canada,false).invoice_number,release);
   assert.equal(applyCanadian(blank,{...canada,used:'AMERICA 1874'},true),blank);
   const result={reference:null,canada};
-  assert.match(referenceProblem(release,result,'AMERICA 1893'),/Use the order number 1001-1698/);
-  assert.match(referenceProblem(release,result,''),/Use the order number 1001-1698/);
+  assert.match(referenceProblem(release,result,'AMERICA 1893'),/Use the order number 1001-9001/);
+  assert.match(referenceProblem(release,result,''),/Use the order number 1001-9001/);
   assert.equal(referenceProblem(release,result,release),'');
   assert.equal(referenceProblem(release,result,'1711'),'');
-  assert.match(referenceProblem(release,{reference:null,canada:{...canada,used:release}},release),/already has invoice 1001-1698/);
-  assert.match(referenceNote(release,result,release).en,/The invoice number is the order number, 1001-1698/);
+  assert.match(referenceProblem(release,{reference:null,canada:{...canada,used:release}},release),/already has invoice 1001-9001/);
+  assert.match(referenceNote(release,result,release).en,/The invoice number is the order number, 1001-9001/);
   assert.match(referenceNote(release,{reference:null,canada:{...canada,used:'AMERICA 1874'}},'').en,/already has invoice AMERICA 1874/);
 });
 
@@ -240,7 +240,7 @@ test('a shipped Canadian order offers its own number, and only the person fills 
     const done=referenceNote(release,none(stage),release);
     assert.equal(done.tone,'good');
     assert.equal(done.use,'');
-    assert.match(done.en,/The invoice number is the order number, 1001-1698/);
+    assert.match(done.en,/The invoice number is the order number, 1001-9001/);
   }
 });
 
@@ -287,7 +287,7 @@ test('every message is in English and Egyptian Arabic, and a number stays the ri
   all.push(referenceNote('1002-1200',{reference:null,no_number:true,stage:'shipped'},'AMERICA 1893'));
   for(const note of all) {
     assert.match(note.ar,/[\u0600-\u06ff]{3}/);
-    // a bare 1001-1698 is drawn as 1698-1001 in an Arabic line, so each number sits between two invisible marks
+    // a bare 1001-9001 is drawn as 9001-1001 in an Arabic line, so each number sits between two invisible marks
     assert.doesNotMatch(note.ar.replace(/\u2066[^\u2069]*\u2069/g,''),/\d/);
     for(const n of note.en.match(/AMERICA \d+|1001-\d+/g)||[]) assert.ok(note.ar.includes('\u2066'+n+'\u2069'),note.ar);
   }
