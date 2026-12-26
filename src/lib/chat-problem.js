@@ -1,8 +1,9 @@
 // v55.83-AKO — a conversation about a problem. Max 26 Dec 2026: "Issues I send dealing with problems to be resolved. Must be answered and
 // resolved promptly", and "if I have to send a message because of issue with order or bill or whatever, it is a negative to the owner and
 // slightly affects the manager". "The owner" there is the person responsible for that piece of work.
-//   - only a super admin marks a conversation as a problem and says who is responsible;
-//   - anybody in it says "It is solved"; the super admin may answer "Not solved": then it is as if that was never pressed;
+//   - a super admin marks a conversation as a problem and says who is responsible. So does a manager, about that manager's own people only
+//     (managesPerson; Max the same day: "should only be shown to super admin or manager of those he is sending items to");
+//   - anybody in it says "It is solved"; the super admin, or the manager who wrote it, may answer "Not solved": then it is as if that was never pressed;
 //   - "Not a problem" takes it back: nothing of it counts.
 // It is kept in the Hub's add-only record (hub_loop_events, CHAT:<conversation>): nothing new in the database, nothing changed or deleted.
 // Pure. SWC-safe: var + string concatenation only.
@@ -15,6 +16,16 @@ export var SOLVED_WORDS = '✓ It is solved. / اتحلت.';
 export var NOT_SOLVED_WORDS = '✗ This is not solved yet. Please solve it. / لسه ماتحلتش. من فضلك حلها.';
 
 function low(v) { return String(v || '').toLowerCase(); }
+// Is boss the manager of person? Both are lines of users: { id, role, reports_to }. A super admin is, of everybody else. Otherwise the one
+// the person reports to; for a person of the team with nobody filled in there, the manager (role admin). Nobody is of a super admin.
+export function managesPerson(boss, person) {
+  var b = boss || {}; var p = person || {};
+  if (!b.id || !p.id || low(b.id) === low(p.id)) { return false; }
+  if (b.role === 'super_admin') { return true; }
+  if (p.role === 'super_admin') { return false; }
+  if (p.reports_to) { return low(p.reports_to) === low(b.id); }
+  return b.role === 'admin' && p.role !== 'admin';
+}
 // Every problem of one conversation, the oldest first: { id, person, by, from, solved: { at, by } | null, last }. events = its lines of the
 // record: { id, kind, person_id, at, person } (person = who is responsible). Taken back = not in the list. last = the newest line seen.
 export function problemsIn(events) {

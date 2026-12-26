@@ -1,6 +1,6 @@
 // Grade only dated evidence. The client receives minutes and generic labels, never message content or counterparties.
-import { qualityStart, answersStart, problemsStart, problemCost, problemManager, dayStart, etDay } from './work-quality';
-import { problemsIn } from './chat-problem';
+import { qualityStart, answersStart, answerLateHours, answerManager, problemsStart, problemCost, problemManager, dayStart, etDay } from './work-quality';
+import { problemsIn, managesPerson } from './chat-problem';
 import { shift } from './supervisor-time';
 import { teamMessageRecipients } from './phone-alerts';
 
@@ -59,7 +59,8 @@ function grouped(list,key) {
 //   - several messages in a row are one result, timed from the first; Acknowledge on a message covers it and the ones before it;
 //   - a reply needs an answer only when it asks something, and then only from the people it replied to; a plain thank you or OK needs none;
 //   - somebody else closed the conversation: the clock stops there and earns nothing.
-// emit(person, first message, answered at or null, closed at or null)
+// emit(person, first message, answered at or null, closed at or null). Answers a Map: person -> all messages that still wait for that person now,
+// { id, at, from }, from whatever day (the alert after 48 hours: answer-late-server.js).
 const TURN=3600000;
 export function answersOwed(lines,people,acks,emit) {
   const owes=new Map(people.map(p=>[p,{open:[],heard:new Set()}]));
@@ -90,14 +91,16 @@ export function answersOwed(lines,people,acks,emit) {
     turn={from,at:when,to};
     if(!line.agreement_id && (line.small || (to && !line.asks))) continue;
     for(const p of people) if(p!==from && (line.agreement_id || !to || to.has(p))) {
-      owes.get(p).open.push({id,at:when});
+      owes.get(p).open.push({id,at:when,from});
       owes.get(p).heard.add(from);
     }
   }
+  const waiting=new Map(people.map(p=>[p,[...owes.get(p).open]]));
   for(const p of people) finish(p,Infinity,null,null);
+  return waiting;
 }
 
-// One problem the owner had to write about, day by day: the day it was sent (or the next workday), and each workday on which it was still not
+// One problem the owner or a manager had to write about, day by day: the day it was sent (or the next workday), and each workday on which it was still not
 // solved after a full workday of eight work hours, 9 AM to 5 PM Eastern. A day in which nobody could work on it costs nothing.
 export function problemDays(person,start,solved,now,works) {
   if(!(start>=dayStart(problemsStart) && start<=now)) return [];
@@ -115,15 +118,18 @@ export function problemDays(person,start,solved,now,works) {
 // events = the lines of the Hub's record about conversations. Answers a Map: person -> the days they lose points. Nothing of a message is read.
 export function problemFacts({events,users=[]},{now,works,counts}) {
   const out=new Map(), add=(person,row)=>{ if(!out.has(person)) out.set(person,[]); out.get(person).push(row); };
-  const managers=users.filter(u=>u.role==='admin').map(u=>u.id);
   for(const list of grouped(events.filter(e=>/^chat_(problem|solved|not_solved)/.test(e.kind)),e=>e.subject).values()) {
     for(const p of problemsIn(list)) {
       const line='problem|'+p.id, start=Date.parse(p.from), solved=p.solved ? Date.parse(p.solved.at) : null;
       if(!counts(line)) continue;
+      // The manager of that person pays a part of it: never the owner, and never the one who wrote about it.
+      const person=users.find(u=>u.id===p.person)??{id:p.person}, writer=users.find(u=>u.id===p.by);
+      const managers=users.filter(u=>u.role!=='super_admin' && u.id!==p.by && managesPerson(u,person)).map(u=>u.id);
+      const by=writer && writer.role!=='super_admin' ? 'The manager' : 'The owner';
       for(const d of problemDays(p.person,start,solved,now,works)) {
-        const what=d.first ? 'The owner had to write about a problem' : 'That problem was still not solved';
+        const what=d.first ? by+' had to write about a problem' : 'That problem was still not solved';
         add(p.person,{line,date:d.date,cost:d.cost,label:what,solved:solved!=null});
-        for(const m of managers) if(m!==p.person && m!==p.by && works(m,d.date)) add(m,{line,date:d.date,cost:d.cost*problemManager,label:what+' (as the manager)',solved:solved!=null});
+        for(const m of managers) if(works(m,d.date)) add(m,{line,date:d.date,cost:d.cost*problemManager,label:what+' (as the manager)',solved:solved!=null});
       }
     }
   }
@@ -134,16 +140,46 @@ export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],
   const out=new Map(), marks=grouped(events,e=>e.person_id+'/'+e.subject);
   const add=(person,part,line,label,start,done,closed=null,scored=responseScore)=>{
     if(!counts(line)) return;
+    let zero=false;
     for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works,scored)) {
+      // By the rule from answersStart on: down to zero, and then one more zero on every further workday on which it still waited.
+      const again=scored===answerScore && zero && (closed==null ? day.pending : day.date!==etDay(closed));
+      if(day.minutes>=480) zero=true;
       if(!out.has(person)) out.set(person,[]);
-      out.get(person).push({line,part,label,...day,...(closed==null ? {} : {pending:false})});
+      out.get(person).push({line,part,label,...day,...(closed==null ? {} : {pending:false}),...(again ? {again} : {})});
+    }
+  };
+  // 48 hours without an answer: the manager of that person loses too, when the message went to the manager as well. Once for a message, however
+  // many of the manager's people did not answer it; on the workday the 48 hours were over, and on every further workday it still waited.
+  // Never for somebody who loses nothing (on vacation, or answered within one work hour after days off).
+  const managerToo=(person,pair,first,answered,closed)=>{
+    const due=first.at+answerLateHours*3600000, ended=answered??closed, end=Math.min(ended??now,now);
+    if(end<=due || !counts('answer|'+first.id+'|'+person)) return;
+    if(!responseDays(person,first.at,answered,Math.min(closed??now,now),works,answerScore).some(d=>d.score<100)) return;
+    const who=users.find(u=>u.id===person)??{id:person};
+    for(const m of users) {
+      const line='answer48|'+first.id+'|'+m.id;
+      if(m.role==='super_admin' || m.id===first.from || !pair.some(x=>x.person_id===m.id) || !managesPerson(m,who) || !counts(line)) continue;
+      if(!out.has(m.id)) out.set(m.id,[]);
+      const rows=out.get(m.id);
+      let hit=false;
+      for(let date=etDay(due);date<=etDay(now);date=shift(date,1)) {
+        if(!works(m.id,date)) continue;
+        if(hit && ended!=null && date>=etDay(ended)) break;
+        const had=rows.find(r=>r.line===line && r.date===date);
+        if(had) had.pending||=ended==null;
+        else rows.push({line,part:'messages',label:'A message to your team not answered for '+answerLateHours+' hours (as the manager)',date,minutes:null,score:0,weight:answerManager,pending:ended==null,...(hit ? {again:true} : {})});
+        hit=true;
+      }
     }
   };
   const chats=grouped(lines,l=>l.chat_id);
   for(const [chat,pair] of grouped(members,m=>m.chat_id)) {
     const acked=pair.flatMap(m=>(marks.get(m.person_id+'/CHAT:'+chat)||[]).filter(e=>e.kind==='chat_acked'));
-    answersOwed(chats.get(chat)||[],pair.map(m=>m.person_id),acked,(person,first,answered,closed)=>
-      add(person,'messages','answer|'+first.id+'|'+person,closed==null ? 'Message answered' : 'Conversation closed without an answer',first.at,answered,closed,answerScore));
+    answersOwed(chats.get(chat)||[],pair.map(m=>m.person_id),acked,(person,first,answered,closed)=>{
+      managerToo(person,pair,first,answered,closed);
+      add(person,'messages','answer|'+first.id+'|'+person,closed==null ? 'Message answered' : 'Conversation closed without an answer',first.at,answered,closed,answerScore);
+    });
     // Sent before answersStart: opening it was enough, and only between two people.
     // One read per turn, including messages acknowledged separately. Closing a chat never marks it read.
     if(pair.length!==2) continue;

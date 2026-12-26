@@ -85,7 +85,7 @@ function hub(tickets=[],more={}) {
     hub_loop_events:[],hub_alert_marks:[],hub_alert_rules:[],hub_own_alerts:[],tickets,ticket_comments:[],wire_packages:[],vendor_bills:[],preload_invoice_asks_1:[],preload_invoice_drafts_27:[],...more});
 }
 const rule=(db,kind,o={})=>db.t.hub_alert_rules.push({id:db.t.hub_alert_rules.length+1,kind,is_on:true,people:null,next_people:[],on_since:iso(et('2026-12-10','09:00')),next_since:(o.next_people||[]).length ? iso(et('2026-12-10','09:00')) : null,replaces:0,changed_by:BOSS,changed_at:iso(0),...o});
-const rang=db=>db.t.hub_loop_events.filter(e=>e.kind==='rang' && e.data.what!=='setup_both'), marks=db=>db.t.hub_alert_marks.filter(m=>m.what!=='setup_both');
+const rang=db=>db.t.hub_loop_events.filter(e=>e.kind==='rang' && !['setup_both','answer_late'].includes(e.data.what)), marks=db=>db.t.hub_alert_marks.filter(m=>!['setup_both','answer_late'].includes(m.what));
 const at=async(db,date,clock,mod=W)=>{ NOW=et(date,clock); phones.length=0; const n=rang(db).length; const out=await mod.watchAlerts(db,ENV,NOW,NOW); NOW=et(DAY,'08:05'); return {out,rows:rang(db).slice(n).map(e=>names[e.person_id]+' '+e.data.what+' '+e.subject.split(':')[1]).sort().join(' | '),phones:phones.slice()}; };
 const F={today:DAY,active:Object.fromEntries(Object.keys(names).filter(id=>id!==GONE).map(id=>[id,true])),closedDay:i=>new Date(Date.parse(i)-5*HOUR).toISOString().slice(0,10)};
 const mine=(M,list,t,of,viewer=of)=>M.listTickets(list,t,{...F,of,viewer}).map(x=>x.ticket_number).join();
@@ -228,7 +228,7 @@ const BREAKS=[
   same('somebody else\'s',[T.listTitle('late',3,'Dana'),T.listTitle('today',1,'Dana'),T.listTitle('closed',1,'Dana'),T.listTitle('late',3,'team')],['Dana has 3 overdue tickets','Dana has 1 ticket due today','1 ticket opened by Dana was closed yesterday','Team: 3 overdue tickets']);
   same('the links',[T.listLink('/?tickets=late'),T.listLink('/?tickets=closed&of=team'),T.listLink('/?tickets=late&of='+LEE),T.listLink('/?tickets=lates'),T.listLink('/?tickets=late&of=x'),T.listLink('https://x.example/?tickets=late'),T.listLink('/?ticket='+LEE)],[{list:'late',of:''},{list:'closed',of:'team'},{list:'late',of:LEE},null,null,null,null]);
   check('a tapped alert opens it; the history knows the list',P.alertOpens('/?tickets=late&of='+LEE)==='/?tickets=late&of='+LEE && P.alertOpens('/?tickets=late&x=1')==='' && P.alertSubject({kind:'tickets_late',id:'late:'+LEE,url:'/?tickets=late'})==='TKTS:late:'+LEE);
-  const four=A.ALERT_ROWS.filter(x=>x.daily && x.kind!=='setup_both'); same('four rows on Alerts & messages, ON from the start',four.map(x=>x.kind+' '+x.starts+' '+x.mode+' '+x.needs),['soon','today','late','closed'].map(l=>'tickets_'+l+' true plus ticket'));
+  const four=A.ALERT_ROWS.filter(x=>x.daily && !x.alone); same('four rows on Alerts & messages, ON from the start',four.map(x=>x.kind+' '+x.starts+' '+x.mode+' '+x.needs),['soon','today','late','closed'].map(l=>'tickets_'+l+' true plus ticket'));
   check('each with its words, also in Arabic, and a name in All messages',four.every(x=>x.name && x.note && x.short && /[؀-ۿ]/.test(x.ar) && T.kindOf(T.listOf(x.kind))===x.kind) && four.every(x=>rd('src/lib/all-messages.js').includes(x.kind+':')));
   check('no closing words, no words',T.closingWords('Dana wrote something')==='' && T.closingWords('🔒 CLOSED by Lee\n\n')==='' && T.closingWords(null)==='');
 

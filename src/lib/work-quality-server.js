@@ -145,7 +145,7 @@ async function readResponses(db) {
     readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id,body').gte('at',since).order('id')),
     readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
     readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),
-    readAll(()=>db.from('users').select('id,role,active,created_at').eq('active',true).order('id'))
+    readAll(()=>db.from('users').select('id,role,active,created_at,reports_to').eq('active',true).order('id'))
   ]);
   // v55.83-AKL: an agreement that was undone is no message any more: nobody loses or earns points for it
   const undone=new Set((await readIn(new Set(every.map(l=>l.agreement_id).filter(Boolean)),part=>db.from('hub_agreement_answers').select('agreement_id').eq('answer','withdrawn').in('agreement_id',part).order('id'))).map(a=>a.agreement_id));

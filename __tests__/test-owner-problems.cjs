@@ -52,18 +52,25 @@ ok('days',()=>{
   assert.deepEqual(days(t(thu,'09:00'),null,t(mon,'12:00')),[],'nothing in the future'); });
 
 // 3. who pays: the person responsible, and a quarter for the manager
-const users=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}];
+const users=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team',reports_to:BOSS}];
 const facts=(events,env={})=>problemFacts({events,users},{now:t(wed,'12:00'),works:always,counts:always,...env});
 ok('who',()=>{
   const a=ev('chat_problem',BOSS,et(mon,'09:00'),SAM), f=facts([a]);
   assert.deepEqual([...f.keys()].sort(),[SAM,MGR].sort());
   assert.deepEqual(f.get(SAM).map(r=>[r.date,r.cost]),[[mon,50],[tue,50],[wed,50]]); assert.deepEqual(f.get(MGR).map(r=>r.cost),[12.5,12.5,12.5]);
   assert.ok(!JSON.stringify([...f]).includes(C1),'the grade names no conversation');
+  assert.equal(f.get(SAM)[0].label,'The owner had to write about a problem');
+  const own=facts([ev('chat_problem',MGR,et(mon,'09:00'),SAM)]); assert.deepEqual([[...own.keys()],own.get(SAM)[0].label],[[SAM],'The manager had to write about a problem'],'the manager who wrote it himself loses nothing');
+  assert.deepEqual([...facts([ev('chat_problem',BOSS,et(mon,'09:00'),LEE)]).keys()],[LEE],'only the manager of that person: Lee reports to the owner');
   const m=facts([ev('chat_problem',BOSS,et(mon,'09:00'),MGR)]); assert.deepEqual([[...m.keys()],m.get(MGR).map(r=>r.cost)],[[MGR],[50,50,50]],'the manager responsible: the full loss once, no quarter on top');
   assert.ok(!facts([a],{works:(p,d)=>p!==MGR}).has(MGR),'the manager on vacation loses nothing');
   assert.equal(facts([a],{counts:l=>l!=='problem|'+a.id}).size,0,'"Does not count" takes it off for both');
   assert.equal(facts([a,ev('chat_problem_off',BOSS,et(mon,'09:05'))]).size,0,'"Not a problem": nothing counts');
   assert.equal(facts([{...a,kind:'chat_acked'}]).size,0); });
+
+ok('whose manager',()=>{ const M=(b,p)=>P.managesPerson({id:MGR,role:'admin',...b},{id:SAM,role:'team',...p});
+  assert.ok(M({},{reports_to:MGR}) && M({},{}) && M({},{reports_to:MGR.toUpperCase()})); assert.ok(!M({},{reports_to:BOSS}),'reports to somebody else'); assert.ok(!M({},{id:MGR}) && !M({},{role:'super_admin'}) && !M({},{role:'admin'}));
+  assert.ok(!M({role:'team'},{}) && M({role:'team'},{reports_to:MGR}),'a person of the team manages only who reports to that person'); assert.ok(M({role:'super_admin'},{reports_to:LEE}) && M({role:'super_admin'},{role:'super_admin'})); assert.ok(!P.managesPerson(null,{id:SAM}) && !P.managesPerson({id:MGR,role:'admin'},null)); });
 
 // 4. the grade: only ever down, spread over the period, never below zero
 const good={tickets:[[mon,90,[{ticket:'TKT-0412',score:90,late:0,silent:0,closed:true}]]],items:[],good:[],bad:[],ratings:[]};
@@ -89,9 +96,9 @@ ok('screens of the grade',()=>{
   const mine=text(React.createElement(Quality,{p})); assert.match(mine,/The owner had to write about a problem · −50 that day/); assert.ok(!mine.includes('Does not count'));
   assert.ok(text(React.createElement(Quality,{p,excuse(){}})).includes('Does not count'));
   const card=buildCard(p,{days:[]},{period:{kind:'month',name:'December',from:mon,to:'2026-12-31'}});
-  const line=card.lowered.find(l=>l.area==='Problems the owner had to write about'); assert.equal(line.cost,50); assert.match(line.examples[0].line,/^problem\|\d+$/);
+  const line=card.lowered.find(l=>l.area==='Problems the owner or the manager had to write about'); assert.equal(line.cost,50); assert.match(line.examples[0].line,/^problem\|\d+$/);
   assert.ok(Math.abs(card.lowered.reduce((s,l)=>s+l.cost,0)-(100-q.score))<.2,'the list adds up to the grade'); assert.ok(card.next.some(x=>x.includes('It is solved')));
-  assert.ok(gradeReasons(p,{days:[]}).some(r=>r.text==='a problem the owner had to write about' && Math.abs(r.cost-50)<.01));
+  assert.ok(gradeReasons(p,{days:[]}).some(r=>r.text==='a problem the owner or the manager had to write about' && Math.abs(r.cost-50)<.01));
   const rules=text(React.createElement(QualityRules)); for(const w of ['From December 28, 2026','loses 50 points','eight work hours','a quarter of it (12.5 points)']) assert.ok(rules.includes(w),w); });
 
 // 6. the server: who may do what, once each, and nothing is changed or deleted
@@ -114,7 +121,7 @@ function makeDb() {
       lt:(c,v)=>w(r=>Number(get(r,c)||0)<Number(v)),gt:(c,v)=>w(r=>Number(get(r,c)||0)>Number(v)),gte:()=>api,contains:(c,l)=>w(r=>l.every(x=>(get(r,c)||[]).includes(x))),or:()=>w(()=>false),
       order:(c,o)=>{q.ord=c;q.asc=o?.ascending!==false;return api;},limit:x=>{q.lim=x;return api;},maybeSingle:async()=>{const r=run();return {data:r.data?.[0]||null,error:r.error};},then:(a,b)=>Promise.resolve().then(run).then(a,b)};
     return api; };
-  db.t.users=[[BOSS,'super_admin'],[SAM,'team'],[LEE,'team'],[MGR,'admin'],[KIM,'team']].map(([i,role])=>({id:i,name:i.slice(0,3),role,active:i!==KIM}));
+  db.t.users=[[BOSS,'super_admin'],[SAM,'team'],[LEE,'team'],[MGR,'admin'],[KIM,'team']].map(([i,role])=>({id:i,name:i.slice(0,3),role,active:i!==KIM,reports_to:i===LEE?BOSS:null}));
   db.t.hub_chats=[{id:C1,people:[BOSS,SAM,LEE,KIM].sort(),people_key:'k',started_by:BOSS,closed_at:null,last_line_id:50,subject:'Order 1002-9001'}];
   db.t.hub_chat_members=[BOSS,SAM,LEE,KIM].map(p=>({chat_id:C1,person_id:p,read_line_id:50,rang_line_id:0}));
   db.t.hub_chat_lines=[{id:50,chat_id:C1,person_id:BOSS,kind:'text',body:'Please advise on this matter.',at:'2026-12-28T14:00:00Z'}];
@@ -133,6 +140,14 @@ const nameOf=x=>({[SAM]:'Sam',[LEE]:'Lee',[BOSS]:'Boss'})[x]||'', has=(h,m)=>h.i
     const r=await mark(db,BOSS,'on',SAM); assert.deepEqual([r.ok,r.already,r.problem.person,r.problem.solved],[true,false,SAM,null]);
     assert.equal((await mark(db,BOSS,'on',SAM)).already,true); assert.deepEqual(kinds(db),['chat_problem'],'a second press is not a second problem');
     assert.equal(db.t.hub_chat_lines.length,1,'marking it writes no message'); });
+
+  await ok('a manager',async()=>{ const db=makeDb(); for(const list of [db.t.hub_chats[0].people]) list.push(MGR); db.t.hub_chat_members.push({chat_id:C1,person_id:MGR,read_line_id:50,rang_line_id:0});
+    assert.equal((await mark(db,MGR,'on',LEE)).why,'problem_boss','Lee reports to somebody else'); assert.equal((await mark(db,MGR,'on',BOSS)).why,'problem_boss'); assert.equal((await mark(db,MGR,'on',KIM)).why,'problem_who'); assert.equal((await mark(db,SAM,'on',LEE)).why,'problem_boss'); assert.deepEqual(kinds(db),[]);
+    const r=await mark(db,MGR,'on',SAM); assert.deepEqual([r.ok,r.problem.person,r.problem.by],[true,SAM,MGR]); assert.equal((await mark(db,SAM,'off')).why,'problem_boss'); await mark(db,SAM,'solved'); assert.equal((await mark(db,MGR,'not_solved')).problem.solved,null); assert.equal((await mark(db,MGR,'off')).problem,null);
+    await mark(db,BOSS,'on',SAM); for(const [what,who] of [['off'],['on',SAM]]) { const x=await mark(db,MGR,what,who); assert.equal(x.why,'problem_boss','a problem the owner wrote about stays: '+what); }
+    assert.equal((await CS.closeChat(db,MGR,C1,NOW,false)).why,'problem_open'); await mark(db,SAM,'solved'); assert.equal((await mark(db,MGR,'not_solved')).why,'problem_boss'); assert.equal((await mark(db,MGR,'on',SAM)).ok,true,'solved: a new one of the manager');
+    assert.equal((await CS.closeChat(db,MGR,C1,NOW,false)).ok,true,'the manager who wrote it may close it, and that solves it');
+    const db2=makeDb(); db2.fail['users:select']=true; assert.equal((await mark(db2,BOSS,'on',SAM)).why,'read'); });
 
   await ok('solved, not solved, taken back',async()=>{ const db=makeDb(); await mark(db,BOSS,'on',SAM);
     const both=await Promise.all([mark(db,SAM,'solved'),mark(db,LEE,'solved')]); assert.ok(both.every(r=>r.ok));
@@ -168,8 +183,8 @@ const nameOf=x=>({[SAM]:'Sam',[LEE]:'Lee',[BOSS]:'Boss'})[x]||'', has=(h,m)=>h.i
   const ppl=[{id:SAM,name:'Sam'},{id:LEE,name:'Lee'}];
   const strip=o=>renderToStaticMarkup(React.createElement(ProblemStrip,{problem:null,boss:false,me:SAM,nameOf,fmtWhen:()=>'Dec 28 9:00 AM',people:ppl,busy:false,onMark(){},...o}));
   ok('strip',()=>{ const open={id:1,person:SAM,by:BOSS,from:et(mon,'09:00'),solved:null}, done={...open,solved:{at:et(mon,'10:00'),by:SAM}};
-    assert.equal(strip({}),'','no problem: nothing for the team'); assert.ok(has(strip({boss:true,me:BOSS}),'problem-mark'));
-    const mine=strip({problem:open}); assert.ok(mine.includes('You are responsible') && has(mine,'problem-solve') && !has(mine,'problem-off') && !has(mine,'problem-again'));
+    assert.equal(strip({people:[]}),'','no problem and nobody of mine: nothing'); assert.ok(has(strip({me:MGR}),'problem-mark') && !has(strip({me:MGR}),'problem-off'),'the manager of somebody in it may say it'); assert.ok(has(strip({boss:true,me:BOSS}),'problem-mark'));
+    const mine=strip({problem:open,people:[]}); assert.ok(mine.includes('You are responsible') && has(mine,'problem-solve') && !has(mine,'problem-off') && !has(mine,'problem-again')); assert.ok(!/Quality|الجودة/.test(mine),'what it does to a grade is said only after 48 hours without an answer'); assert.ok(!has(strip({problem:open,me:MGR}),'problem-mark') && has(strip({problem:done,me:MGR}),'problem-mark'),'a manager: a new one only after the owner’s is solved');
     assert.ok(strip({problem:open,me:LEE}).includes('Responsible: Sam'));
     const boss=strip({problem:open,boss:true,me:BOSS}); for(const m of ['problem-solve','problem-who-else','problem-off']) assert.ok(has(boss,m),m);
     const d=strip({problem:done,boss:true,me:BOSS}); assert.ok(d.includes('Problem solved') && has(d,'problem-again') && !has(d,'problem-solve')); assert.ok(!has(strip({problem:done}),'problem-again')); });
@@ -178,11 +193,16 @@ const nameOf=x=>({[SAM]:'Sam',[LEE]:'Lee',[BOSS]:'Boss'})[x]||'', has=(h,m)=>h.i
   ok('new conversation',()=>{ assert.ok(!start({}).includes('problem-choice'),'only for the owner'); assert.ok(!off(start({})));
     assert.ok(off(start({problem:{on:true,person:null},onProblem(){}})),'first say who is responsible'); assert.ok(!off(start({problem:{on:true,person:LEE},onProblem(){}}))); assert.ok(!off(start({problem:{on:false,person:null},onProblem(){}})));
     assert.ok(!off(start({picked:{[SAM]:true},problem:{on:true,person:null},onProblem(){}})),'one person ticked is the one'); });
+  ok('new conversation of a manager',()=>{ const mgr=o=>start({owner:false,mayMark:id=>id===SAM,onProblem(){},problem:{on:false,person:null},...o});
+    assert.ok(mgr({}).includes('problem-choice')); assert.ok(!mgr({picked:{[LEE]:true}}).includes('problem-choice'),'nobody of his ticked: he does not see it'); assert.ok(!mgr({picked:{}}).includes('problem-choice')); assert.ok(!mgr({mayMark:()=>false}).includes('problem-choice'),'the team never sees it');
+    assert.ok(!off(mgr({problem:{on:true,person:null}})),'only Sam can be the one'); assert.ok(!off(mgr({picked:{[LEE]:true},problem:{on:true,person:null}})),'not on the screen, so it does not hold the message'); assert.ok(!mgr({problem:{on:true,person:null}}).includes('a little against the manager') && start({owner:true,onProblem(){},problem:{on:true,person:SAM}}).includes('a little against the manager'));
+    assert.ok(start({owner:true,onProblem(){},problem:{on:false,person:null},picked:{}}).includes('problem-choice')); assert.ok(!/Quality|الجودة/.test(start({owner:true,onProblem(){},problem:{on:true,person:SAM}}))); });
   ok('list',()=>{ const row=problem=>renderToStaticMarkup(React.createElement(ChatListView,{rows:[{id:C1,open:true,people:[BOSS,SAM],subject:'Order 1002-9001',fresh:0,last:null,problem}],me:SAM,nameOf,fmtWhen:()=>'',known:true,onOpen(){},onNew(){},onName(){}})); assert.ok(has(row(true),'row-problem')); assert.ok(!has(row(false),'row-problem') && !has(row(undefined),'row-problem')); });
 
   ok('wiring',()=>{ const route=rd('src/app/api/chats/route.js'), hc=rd('src/components/HubChats.jsx');
     assert.ok(route.includes("var boss = who.role === 'super_admin';"),'the role comes from the verified sign-in'); assert.ok(!/body\.boss/.test(route));
-    assert.ok(hc.includes("prob: { on: /^order:/.test(next), person: null }")); assert.ok(hc.includes('onProblem={s.boss ? setProb : null}')); });
+    assert.ok(hc.includes("prob: { on: box.boss && /^order:/.test(next), person: null }"),'ticked by itself only for the owner'); assert.ok(hc.includes('onProblem={setProb} mayMark={mayMark} owner={s.boss}')); assert.ok(hc.includes('return s.boss || managesPerson(row(myId), row(id));'));
+    assert.ok(/var resp = isProblem \? whoIsResponsible\(mark, prob\.person\) : null; if \(isProblem && !resp\) \{ return; \}\n    working\.current = true;/.test(hc),'nothing is held before it is known who is responsible'); });
   ok("What's New and the runner list",()=>{ assert.ok(rd('src/components/WhatsNewWidget.jsx').includes("v55.83-AKO")); assert.ok(rd('scripts/run-accounting-bank-regression.js').includes('test-owner-problems.cjs')); });
   console.log('PASS '+n+' groups: problems the owner writes about');
 })().catch(e=>{ console.error(e); process.exit(1); });

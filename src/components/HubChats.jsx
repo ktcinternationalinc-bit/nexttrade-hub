@@ -31,6 +31,7 @@ import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './Chat
 import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementLine } from './HubAgreements';
 import { removedLine, lineName, waitsForMe } from '../lib/agreements';
 import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; // v55.83-AKO
+import { managesPerson } from '../lib/chat-problem';
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
 var box = { call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
@@ -269,9 +270,11 @@ export function LineWords({ text, onOrder }) {
 // New conversation: tick the people, write the first line.
 // v55.83-AKF: onSubject = the subject is typed too, and no conversation starts without one.
 // v55.83-AKK: files = what goes with the first message; canFiles = false while one is still on its way or did not go up.
-export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem }) {
+export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem, mayMark, owner }) {
   var ticked = Object.keys(picked || {}).filter(function (k) { return picked[k]; }); var n = ticked.length;
-  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!onProblem || !problem.on || !!whoIsResponsible(ticked, problem.person)); // v55.83-AKO: a problem has somebody who is responsible
+  // v55.83-AKO: "This is about a problem" is for the owner, and for a manager once somebody of that manager is ticked (mayMark). It is not shown to others
+  var about = onProblem ? ticked.filter(function (id) { return !mayMark || mayMark(id); }) : []; var asksProblem = !!onProblem && (!!owner || about.length > 0);
+  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || !!whoIsResponsible(about, problem.person)); // a problem has somebody who is responsible
   return (
     <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={Object.assign({}, LBL, { color: C.gold, padding: '10px 14px 6px' })}>Who is it for? Tick one person or several</div>
@@ -299,7 +302,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
           onPaste={onAddFiles ? function (e) { var got = pastedFiles(e); if (got) { onAddFiles(got); } } : undefined}
           style={{ width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'vertical' }} />
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
-        {onProblem ? <ProblemChoice on={problem.on} person={problem.person} people={(people || []).filter(function (x) { return ticked.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
+        {asksProblem ? <ProblemChoice on={problem.on} person={problem.person} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
@@ -578,7 +581,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [prob, setProb] = useState({ on: false, person: null }); var [marking, setMarking] = useState(false); // v55.83-AKO: is the new conversation about a problem, and who is responsible
   function goSlot(next, fill) {
     var here = { picked: picked, text: newText, subject: newSubject, prob: prob };
-    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: /^order:/.test(next), person: null } }; // about an order: a problem, until it is unticked
+    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: box.boss && /^order:/.test(next), person: null } }; // the owner about an order: a problem, until it is unticked
     if (next !== slotRef.current) { otherNew.current[slotRef.current] = here; delete otherNew.current[next]; }
     if (fill) {
       var was = auto.current[next] || { text: '', subject: '' };
@@ -664,6 +667,12 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var names = {};
   (Array.isArray(teamUsers) ? teamUsers : []).forEach(function (u) { if (u && u.id) { names[String(u.id).toLowerCase()] = String(u.name || '').trim(); } });
   var nameOf = function (id) { return names[String(id || '').toLowerCase()] || ''; };
+  // v55.83-AKO: may I say that this person is responsible for a problem? The owner: of everybody. A manager: of that manager's own people. The Hub looks it up again.
+  var mayMark = function (id) {
+    if (String(id).toLowerCase() === String(myId || '').toLowerCase()) { return false; }
+    var row = function (v) { return (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && String(u.id).toLowerCase() === String(v || '').toLowerCase(); })[0]; };
+    return s.boss || managesPerson(row(myId), row(id));
+  };
   var people = (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && u.id && u.id !== myId && u.active !== false && u.active !== null && String(u.name || '').trim(); })
     .map(function (u) { return { id: String(u.id).toLowerCase(), name: String(u.name).trim() }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
 
@@ -966,7 +975,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     Promise.resolve().then(function () { return callRef.current({ action: 'close', id: id }); }).then(function (j) {
       working.current = false; setBusy(false);
       if (j && j.ok) {
-        if (box.boss) { setThread(function (old) { return old && old.id === id && old.problem && !old.problem.solved ? Object.assign({}, old, { problem: Object.assign({}, old.problem, { solved: { at: new Date().toISOString(), by: String(myId).toLowerCase() } }) }) : old; }); } // v55.83-AKO: the owner closing it = solved
+        setThread(function (old) { return old && old.id === id && old.problem && !old.problem.solved && (box.boss || old.problem.by === String(myId).toLowerCase()) ? Object.assign({}, old, { problem: Object.assign({}, old.problem, { solved: { at: new Date().toISOString(), by: String(myId).toLowerCase() } }) }) : old; }); // v55.83-AKO: the one who wrote about it closing it = solved
         if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); } loadMyChats(true); return;
       }
       if (live.current.id === id) { setError((j && j.error) || 'The conversation could not be closed. Try again.'); }
@@ -984,10 +993,11 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var mySlot = slotRef.current; var body = cleanLine(newText); var with_ = tray.ready(mySlot);
     var subject = s.more ? cleanSubject(newSubject) : '';
     if (!ids.length || !with_ || (!body && !with_.length) || busy || (s.more && !subject) || working.current) { return; }
+    var mark = ids.filter(mayMark); var isProblem = prob.on && (s.boss || mark.length > 0); // v55.83-AKO
+    var resp = isProblem ? whoIsResponsible(mark, prob.person) : null; if (isProblem && !resp) { return; }
     working.current = true;
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
-    var resp = s.boss && prob.on ? whoIsResponsible(ids, prob.person) : null; if (s.boss && prob.on && !resp) { working.current = false; return; }
     var onNewView = function () { return box.panel && viewRef.current === 'new' && slotRef.current === mySlot; };
     var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent(mySlot, { text: body, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
@@ -1088,7 +1098,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   if (s.panel) {
     var bodyView;
     if (view === 'new') {
-      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={s.boss ? setProb : null}
+      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss}
         onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
     } else if (view === 'agree' && writing) {
@@ -1109,8 +1119,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           </div>
         );
       } else {
-        var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }); });
-        bodyView = <ChatThreadView problemBox={thread.problem || (s.boss && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
+        var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }) && mayMark(u.id); });
+        bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
           onOrder={onOrder ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onOrder(v); } : null}

@@ -6,6 +6,7 @@
 import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
 import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
+import { answeredNow } from './answer-waiting'; // v55.83-AKO
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
@@ -73,13 +74,14 @@ export async function noteRing(db, people, payload, per, actorId, ring) {
 // did this person acknowledge that team message. Read only, and only when such an alert waits. Never throws: what cannot be read
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
-  var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null };
-  var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = [];
+  var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null, answered: {} };
+  var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
     var closes = alertCloses(a.what);
     if (closes === 'setup') { setup = true; } // v55.83-AKN
+    if (closes === 'answered' && userId) { late.push(id); } // v55.83-AKO
     if (closes === 'answer' && /^[1-9][0-9]{0,14}$/.test(id) && orders.indexOf(Number(id)) === -1) { orders.push(Number(id)); }
     // a team message is named by its id in the messages table (a uuid): anything else is left out, so one odd name cannot spoil the read
     if (closes === 'ack' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && msgs.indexOf(id) === -1) { msgs.push(id); }
@@ -89,6 +91,7 @@ export async function alertFacts(db, userId, list) {
     if (closes === 'read' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && chatIds.indexOf(id.toLowerCase()) === -1) { chatIds.push(id.toLowerCase()); }
   });
   if (setup) { var mine = await devicesOf(db, [userId]); if (mine.ok) { facts.places = placesOn(mine.subs); } }
+  if (late.length) { try { facts.answered = await answeredNow(db, userId, late, Date.now()); } catch (e0) { /* not known */ } }
   if (orders.length) {
     try {
       var q = await db.from(ASK_TABLE).select('order_id, asked_at, answer, answered_at, closed_at, closed_reason').in('order_id', orders).order('asked_at', { ascending: false }).limit(300);

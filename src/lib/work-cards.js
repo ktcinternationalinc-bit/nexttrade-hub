@@ -68,16 +68,16 @@ function dayLines(p,key,cost) {
     .map(d=>({text:dayWords(d.date)+': '+({missed:'no login on a workday',quiet:'signed in, but no recorded work'}[d.metrics[key].nothing] ?? rounded(d.metrics[key].points)+' out of 100'),cost:cost*(100-d.metrics[key].points)/lost}));
 }
 
-const problemArea='Problems the owner had to write about';
+const problemArea='Problems the owner or the manager had to write about';
 const problemLines=(q,cost)=>({area:problemArea,note:'On the day of the message, and every workday it was still not solved',cost,
   examples:q.problems.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label,cost:cost*r.cost/q.problems.reduce((sum,x)=>sum+x.cost,0)}))});
 function qualityLines(q,cost,missedDays) {
   const out=[], part=key=>cost*((q.shares||qualityParts)[key]/q.weight)*(100-q.parts[key])/(100-q.score);
   for(const key of ['alerts','messages']) if(q.parts[key]!=null) {
     const rows=q.responses.filter(r=>r.part===key && r.score<100);
-    const lost=rows.reduce((sum,r)=>sum+100-r.score,15);
+    const down=r=>(100-r.score)*(r.weight??1), lost=rows.reduce((sum,r)=>sum+down(r),15);
     if(rows.length) out.push({area:key==='alerts'?'Alert updates':'Messages',note:'Time to act during work hours',cost:part(key),
-      examples:rows.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label+' · '+r.minutes+' work minutes'+(r.pending?' waiting':''),cost:part(key)*(100-r.score)/lost}))});
+      examples:rows.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label+(r.minutes==null?'':' · '+r.minutes+' work minutes')+(r.pending?' waiting':''),cost:part(key)*down(r)/lost}))});
   }
   if(q.parts.duties!=null) {
     const total=q.lines.reduce((sum,l)=>sum+l.share*(100-l.score),0);
@@ -174,7 +174,7 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
     if(task) next.push(l.area+': '+(advice[task.rule.done]??'Finish it in time.'));
     else if(l.area==='Alert updates') next.push('Act on assigned alerts promptly. Opening an alert alone leaves the work waiting.');
     else if(l.area==='Messages') next.push('Answer messages within a work hour, in groups too: write back or press Acknowledge.');
-    else if(l.area===problemArea) next.push('Solve a problem the owner writes about the same day, then press "It is solved" in that conversation.');
+    else if(l.area===problemArea) next.push('Solve a problem the owner or the manager writes about the same day, then press "It is solved" in that conversation.');
     else if(l.area===names.attendance) next.push('Start by 9 AM, stay signed in for 8 hours, and check in to meetings so they count as active time.');
     else if(l.area==='Workdays without a login') next.push('Sign in on every workday. If you are away, ask for the day to be marked as vacation in the weekly calendar.');
     else if(l.area==='Mistakes') next.push('Check the numbers once more before you validate or approve. One mistake costs as much as '+mistakeCost.bill_reopened+' good pieces of work.');

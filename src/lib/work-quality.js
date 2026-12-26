@@ -13,6 +13,11 @@ export const responseShares={alerts:10,messages:5};
 // For messages sent from this day (Eastern) on; earlier ones keep the rule they were sent under, so nobody loses for a rule that did not exist.
 export const answersStart='2026-12-28';
 export const answersShare=15;
+// Max, the same day: "It should continue to lose points until resolved. Manager who received message should also be punished if not answered
+// within 48 hours". A message that is still not answered is one more zero on every further workday. After 48 hours (by the clock) the manager
+// of that person, when the message went to the manager too, gets a zero as well, with a quarter of the weight of a message.
+export const answerLateHours=48;
+export const answerManager=0.25;
 // Max, 26 December 2026: "if I have to send a message because of issue with order or bill or whatever, it is a negative to the owner and
 // slightly affects the manager". Points off Quality on the day of the message, and again on each further workday once a full workday of eight
 // work hours has passed, until it is solved. The manager loses his share of the same points.
@@ -467,14 +472,16 @@ export function qualityPeriod(q,from,to,workdays=0) {
     mistakes:good+bad.length>=minimumChecks ? 100*good/(good+cost) :
       reopens ? 100*(minimumChecks-1)/(minimumChecks-1+5*reopens) : null
   };
-  const responses=[...new Map((q.responses||[]).filter(r=>inside(r.date,from,to)).map(r=>[r.line,r])).values()];
+  const responses=[...new Map((q.responses||[]).filter(r=>inside(r.date,from,to)).map(r=>[r.again ? r.line+' '+r.date : r.line,r])).values()];
   const shares={...qualityParts};
-  const core=weighted(parts,qualityParts).weight;
+  const {weight:core,points:others}=weighted(parts,qualityParts);
   let reserve=0;
   for(const [key,w] of Object.entries(responseShares)) {
     const rows=responses.filter(r=>r.part===key);
     if(!rows.length) continue;
-    parts[key]=withOkay(rows.map(r=>r.score));
+    // A manager's zero for somebody else's message has a part of the weight and can only lower the grade.
+    const own=rows.filter(r=>r.weight==null), light=rows.reduce((sum,r)=>sum+(r.weight??0),0);
+    parts[key]=(own.length ? withOkay(own.map(r=>r.score)) : Math.min(okayScore,others??okayScore))*(own.length+1)/(own.length+1+light);
     shares[key]=key==='messages' && rows.some(r=>r.date>=answersStart) ? answersShare : w;
     reserve+=shares[key];
   }

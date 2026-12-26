@@ -262,6 +262,19 @@ export function setupPush(places) {
   return { kind: 'setup_both', title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'setup-both', urgent: false, url: '/?setup=both' };
 }
 
+// v55.83-AKO — a message nobody answered for 48 hours (answer-late-server.js): to the person who has to answer it, or (team) to that person's
+// manager, who received it too. x = { id, chat, team, from, late, more, counts }. counts = the grade counts this message: only then it says so.
+// Names only, nothing a person typed.
+export function answerLatePush(x) {
+  var short = function (v) { return personName(v).substring(0, 20).trim(); };
+  var from = short(x.from) || 'your team'; var late = (short(x.late) || 'Your team') + (x.more > 0 ? ' and ' + x.more + ' more' : '');
+  var w = x.team ? ['Your team did not answer a message for 48 hours', late + ' did not answer a message from ' + from + '. You received it too.' + (x.counts ? ' It lowers your Quality grade.' : ''),
+      'فريقك ما ردش على رسالة وصلتك كمان.' + (x.counts ? ' ده بيقلل درجة الجودة بتاعتك.' : '')]
+    : ['You did not answer a message for 48 hours', 'A message from ' + from + ' still waits for your answer.' + (x.counts ? ' Until you answer, it lowers your Quality grade.' : ''),
+      'فيه رسالة لسه مستنية ردك من 48 ساعة.' + (x.counts ? ' عدم الرد بيقلل درجة الجودة بتاعتك.' : '')];
+  return { kind: 'answer_late', id: x.id, title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'answer-' + x.id, urgent: false, url: '/?chat=' + String(x.chat).toLowerCase() };
+}
+
 // Who can be reached. One line per active person, problems first:
 //   reach 'none' (no device rings) → 'computer_only' (rings only on a desk) → 'phone' (a phone or tablet rings)
 // devices = the lines that are on (never the address or the keys); lastEnded = the newest switched-off line, to say why nobody is reached.
@@ -458,6 +471,8 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'setup_both') { // v55.83-AKN — one entry, always the newest
     s = 'SETUP:both';
+  } else if (kind === 'answer_late') { // v55.83-AKO — ANSW:<conversation>:<message>, and :team for the manager's one
+    s = p.id ? 'ANSW:' + String(p.id) : '';
   } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
     s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
   } else if (/^own_[a-z0-9]{6,12}$/.test(kind)) { // v55.83-AIP — OWN:<the owner's own alert>:<order, bill or day>
@@ -635,7 +650,9 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   // v55.83-AJK — an alert the owner put to sleep: the piece of work it was about is finished
   task_done: 'Closed: the task is no longer open',
   // v55.83-AKN
-  both_on: 'Done: your phone and your computer both get alerts' };
+  both_on: 'Done: your phone and your computer both get alerts',
+  // v55.83-AKO
+  answered: 'Done: it no longer waits for an answer' };
 
 // v55.83-AJK — Sleep. Max 24 Dec 2026: "if I'm getting something as a super admin ... I can sleep, like a sleep button, so it doesn't
 // come up again ... it remains on the open until the other person closes it. That's only for the super admin. So if I get a pop-up, I
@@ -662,6 +679,8 @@ export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes
 //   read   — a new line in a conversation (v55.83-AIH): when the person has read the conversation up to that line, wherever they
 //            read it (the alert, the Messages tab, another device).
 //   setup  — alerts are not on in both places (v55.83-AKN): when a phone AND a computer of this person get alerts. Opening it is not enough.
+//   answered — a message without an answer for 48 hours (v55.83-AKO): when it no longer waits for this person (answered, acknowledged, or the
+//            conversation is closed); the manager's one when the manager's people have answered. Opening it is not enough.
 //   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
 export function alertCloses(what) {
   var w = String(what || '');
@@ -671,6 +690,7 @@ export function alertCloses(what) {
   if (w === 'team_message') { return 'ack'; }
   if (w === 'test') { return 'now'; }
   if (w === 'setup_both') { return 'setup'; }
+  if (w === 'answer_late') { return 'answered'; }
   return 'open';
 }
 
@@ -681,6 +701,7 @@ export function alertWaitWords(what) {
   if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
   if (c === 'read') { return 'You opened it. It still has lines you have not read.'; }
   if (c === 'setup') { return 'It stays until your phone and your computer both get alerts.'; }
+  if (c === 'answered') { return 'It stays until the message is answered.'; }
   return '';
 }
 
@@ -690,6 +711,7 @@ export function alertWaitWords(what) {
 //   facts.wires = those wires as they are now: [{ id, status, signoff1_at, signoff2_at, updated_at }] (v55.83-AIG)
 //   facts.wires_asked = the wire ids that were looked for and read without a fault (one that is not among facts.wires is gone)
 //   facts.places = where alerts reach this person now: { phone, computer } (v55.83-AKN)
+//   facts.answered = the messages of those alerts that no longer wait: { '<conversation>:<message>': true } (v55.83-AKO)
 //   facts.chats = how far this person has read those conversations: [{ chat_id, read_line_id, read_at }] (v55.83-AIH)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
 // A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).
@@ -725,6 +747,7 @@ export function settleAlerts(list, facts) {
       return a;
     }
     if (closes === 'setup') { return f.places && f.places.phone && f.places.computer ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.both_on }) : a; }
+    if (closes === 'answered') { return f.answered && f.answered[id] === true ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.answered }) : a; }
     if (closes === 'read') { // v55.83-AIH — completed once the person has read the conversation up to the line the alert rang for
       var cm = chats[id.toLowerCase()];
       if (cm && Number(a.line) > 0 && Number(cm.read_line_id) >= Number(a.line)) { return Object.assign({}, a, { done_at: cm.read_at || a.at, done_how: ALERT_DONE.read }); }

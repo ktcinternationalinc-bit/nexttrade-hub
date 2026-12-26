@@ -17,7 +17,7 @@ import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from '
 import { AGREE_ANSWERS } from './agreements';
 import { bodyWithFiles } from './chat-files'; // v55.83-AKK
 import { keepFiles, withFiles } from './chat-files-server';
-import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf } from './chat-problem'; // v55.83-AKO
+import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson } from './chat-problem'; // v55.83-AKO
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
@@ -649,11 +649,11 @@ export async function closeChat(db, me, chatId, nowMs, boss) {
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   if (chat.closed_at) { return { ok: true, already: true }; }
-  // v55.83-AKO: a problem ends with "It is solved", not with closing the conversation. The super admin closing it means it is solved.
+  // v55.83-AKO: a problem ends with "It is solved", not with closing the conversation. The super admin, or the manager who wrote it, closing it means it is solved.
   var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
   var prob = problemNow(evs);
   if (prob && !prob.solved) {
-    if (!boss) { return { ok: false, why: 'problem_open' }; }
+    if (!boss && prob.by !== String(me).toLowerCase()) { return { ok: false, why: 'problem_open' }; }
     var sv = await ask(db.from(ALERT_RECORD).insert(problemRow(PROBLEM_SOLVED, chat.id, me, null, newestOf(evs))));
     if (sv.error && !twice(sv.error)) { return { ok: false, why: 'write' }; }
   }
@@ -671,12 +671,12 @@ function problemOnce(kind, chatId, person, last) { return createHash('sha256').u
 function problemRow(kind, chatId, me, person, last) {
   return { subject: 'CHAT:' + String(chatId).toLowerCase(), kind: kind, actor_id: me, person_id: me, token_hash: problemOnce(kind, chatId, person, last), data: person ? { person: String(person).toLowerCase() } : {} };
 }
-// what = 'on' (person is responsible for it), 'off' (it is no problem after all), 'not_solved': only the super admin (boss). 'solved': anybody
+// what = 'on' (person is responsible for it), 'off' (it is no problem after all), 'not_solved': the super admin (boss), or the
+// manager of the person responsible, who then handles only what that manager wrote (never one the super admin wrote). 'solved': anybody
 // in the conversation. Solved and not solved also write a line, so the others hear about it. Answers { ok, why, already, problem, line }.
 export async function markProblem(db, me, boss, chatId, what, person, env, nowMs, f) {
   var kind = { on: PROBLEM_ON, off: PROBLEM_OFF, solved: PROBLEM_SOLVED, not_solved: PROBLEM_NOT_SOLVED }[what];
   if (!kind) { return { ok: false, why: 'bad' }; }
-  if (what !== 'solved' && !boss) { return { ok: false, why: 'problem_boss' }; }
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
@@ -684,12 +684,16 @@ export async function markProblem(db, me, boss, chatId, what, person, env, nowMs
   var who = what === 'on' ? String(person || '').toLowerCase() : null;
   if (what === 'on') {
     if (!isMember(chat, who) || who === String(me).toLowerCase()) { return { ok: false, why: 'problem_who' }; }
-    var team = await teamOf(db, [who]);
-    if (!team.known) { return { ok: false, why: 'read' }; }
-    if (team.active[who] !== true) { return { ok: false, why: 'problem_who' }; }
+    var u = await ask(db.from('users').select('id, name, role, active, reports_to').in('id', [String(me).toLowerCase(), who]).limit(10));
+    if (u.error || !Array.isArray(u.data)) { return { ok: false, why: 'read' }; }
+    var row = function (id) { return u.data.filter(function (x) { return x && String(x.id).toLowerCase() === id; })[0]; };
+    if (!row(who) || !isActiveUser(row(who))) { return { ok: false, why: 'problem_who' }; }
+    if (!boss && !managesPerson(row(String(me).toLowerCase()), row(who))) { return { ok: false, why: 'problem_boss' }; }
   }
   var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
   var now = problemNow(evs); var last = newestOf(evs);
+  var own = !!now && now.by === String(me).toLowerCase();
+  if (!boss && what !== 'solved' && !own && !(what === 'on' && (!now || now.solved))) { return { ok: false, why: 'problem_boss' }; }
   if (what !== 'on' && what !== 'off' && !now) { return { ok: false, why: 'problem_none' }; }
   var already = what === 'on' ? !!now && !now.solved && now.person === who : what === 'off' ? !now : what === 'solved' ? !!now.solved : !now.solved;
   if (!already) {

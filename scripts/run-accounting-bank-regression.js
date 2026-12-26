@@ -35,6 +35,7 @@ var MANIFEST = [
   // Work grades: the database test (test-work-quality-db-32.cjs) runs the script on a real PostgreSQL and needs NODE_PATH, so it is run by hand beside this runner.
   { f: 'test-work-quality-32.cjs', label: 'new', why: 'Work grades from December 14 (35/30/35), clocks, tickets, shares, mistakes and daily ratings.' },
   { f: 'test-owner-problems.cjs', label: 'new', why: 'v55.83-AKO (Max 26 Dec): a problem he has to write about, who is responsible, solved or not, and what it costs in Quality' },
+  { f: 'test-answer-late.cjs', label: 'new', why: 'v55.83-AKO (Max 26 Dec): a message without an answer costs every workday, and after 48 hours the person and the manager are told' },
   { f: 'test-alerts-both-places.js', label: 'new', why: 'v55.83-AKN (Max 26 Dec): alerts on the phone and on the computer, the line on Home and a daily reminder in English and Arabic until both are on' },
   { f: 'test-order-message.js', label: 'new', why: 'v55.83-AKM (Max 26 Dec): a message from the page of an order, Acknowledge inside a conversation, shipments in a wrong status with the other matters untouched' },
   { f: 'test-message-answers.cjs', label: 'new', why: 'v55.83-AKM (Max 26 Dec): answers to messages in Quality, groups too, 15% from 28 December; earlier messages keep their rule; no word reaches the grade' },

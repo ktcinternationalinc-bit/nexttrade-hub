@@ -48,6 +48,10 @@ export function boxWords(alert) {
   var a = alert || {}; var body = String(a.body || ''); var how = pointHow(alertPoint(a));
   if (how) { return { body: body.replace(/ ?Open it to finish it\.$/, ''), how: how }; }
   if (a.what === 'setup_both') { return { body: body, how: 'Press Open it: the steps are there.\nاضغط Open it: الخطوات موجودة هناك.' }; } // v55.83-AKN
+  if (a.what === 'answer_late') { // v55.83-AKO
+    return { body: body, how: /:team$/.test(String(a.subject || '')) ? 'Press Open it. Make sure they write back or press Acknowledge.\nاضغط Open it، واتأكد إنهم يردوا أو يضغطوا Acknowledge.'
+      : 'Press Open it. Write back, or press Acknowledge.\nاضغط Open it واكتب ردك، أو اضغط Acknowledge.' };
+  }
   var m = body.match(/^(|.*[.:] )Open (?:it|the list) to ([^.]+\.)$/);
   if (m && m[2] !== 'finish it.') { return { body: m[1].trim(), how: m[2].charAt(0).toUpperCase() + m[2].slice(1) }; }
   return { body: body, how: a.what === 'wire_sign_2' ? 'Check the bills and sign.' : '' };

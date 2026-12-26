@@ -27,7 +27,7 @@
 //   POST { action: 'file', name, size }                   -> { ok, bucket, path, token }        v55.83-AKK: a place to upload one file to
 // say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
 //   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved'
-// start also takes problem: the person who is responsible (super admin only). open / look then say problem, list says it per row, and boss.
+// start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
@@ -82,7 +82,7 @@ var WHY = {
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
   agree_done: ['Everybody agreed already, so it cannot be undone. Write a new version instead.', 409],
-  problem_boss: ['Only the owner can do that.', 403],
+  problem_boss: ['Only the owner, or the manager of that person, can do that.', 403],
   problem_who: ['Pick the person who is responsible: somebody else in this conversation who is active in the Hub.', 400],
   problem_none: ['This conversation is not about a problem any more.', 409],
   problem_open: ['This is about a problem that is not solved yet. Press "It is solved" first, then close it.', 409],
@@ -114,7 +114,7 @@ export async function POST(req) {
   var action = String(body.action || 'list');
   var db = who.db;
   var me = who.userId;
-  var boss = who.role === 'super_admin'; // v55.83-AKO: only a super admin says that a conversation is about a problem
+  var boss = who.role === 'super_admin'; // v55.83-AKO: says that a conversation is about a problem, of anybody; a manager only of the manager's own people (markProblem looks it up)
 
   if (action === 'list') {
     var asked = body.asks === true ? agreementsForMe(db, me) : []; // v55.83-AKF: a page from before it does not know them
@@ -161,7 +161,7 @@ export async function POST(req) {
   if (action === 'start') {
     var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files });
     if (!st.ok) { return refused(st); }
-    var pr = body.problem && boss ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now()) : null; // the message is sent either way
+    var pr = body.problem ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now()) : null; // the message is sent either way
     return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang, problem_failed: !!pr && !pr.ok });
   }
   if (action === 'reply') {

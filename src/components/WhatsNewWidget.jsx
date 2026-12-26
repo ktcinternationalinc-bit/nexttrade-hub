@@ -32,17 +32,18 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-AKO', date: '2026-12-26', label: 'Problems the owner writes about: who is responsible, solved or not, and Quality', items: [
-    'When the owner has to write about a problem with an order, a bill or anything else, the conversation shows it on top: the problem is not solved yet, who is responsible, and since when. The list of messages shows PROBLEM until it is solved.',
-    'When it is solved, press "It is solved" in that conversation. Everybody in it can do that. If the owner answers "Not solved", it is open again, from the start.',
+  { version: 'v55.83-AKO', date: '2026-12-26', label: 'Problems: who is responsible, solved or not; an alert when a message has no answer for 48 hours', items: [
+    'When the owner or your manager writes to you about a problem with an order, a bill or anything else, the conversation shows it on top: the problem is not solved yet, who is responsible, and since when. The list of messages shows PROBLEM until it is solved.',
+    'When it is solved, press "It is solved" in that conversation. Everybody in it can do that. If the answer is "Not solved", it is open again.',
     'A conversation about an open problem cannot be closed before "It is solved" is pressed.',
-    'From Monday, December 28, it counts in Quality: 50 points off that day for the person responsible, and 50 again on every workday it is still not solved after eight work hours. The manager loses a quarter of that. In a week or a month it is spread over the workdays.',
-    'Answering the message is separate: that is the 15% for messages.',
-    'لو صاحب الشركة اضطر يكتب عن مشكلة في طلب أو فاتورة أو أي حاجة، المحادثة بتوضح فوق: المشكلة لسه ماتحلتش، ومين المسؤول، ومن إمتى.',
-    'لما المشكلة تتحل اضغط "It is solved" في نفس المحادثة. لو كان الرد "Not solved" تبقى مفتوحة تاني من الأول.',
-    'من يوم الاثنين 28 ديسمبر ده بيتحسب في الجودة: 50 نقطة من اليوم على المسؤول، و50 تاني عن كل يوم شغل تفضل فيه من غير حل بعد 8 ساعات شغل. المدير عليه ربع ده.',
+    'New alert: a message you did not answer for 48 hours. Press "Open it", then write back or press "Acknowledge". It stays until you answered.',
+    'لو صاحب الشركة أو مديرك كتب لك عن مشكلة في طلب أو فاتورة أو أي حاجة، المحادثة بتوضح فوق: المشكلة لسه ماتحلتش، ومين المسؤول، ومن إمتى.',
+    'لما المشكلة تتحل اضغط "It is solved" في نفس المحادثة. لو الرد "Not solved" تبقى مفتوحة تاني.',
+    'تنبيه جديد: رسالة من غير رد منك من 48 ساعة. اضغط "Open it" واكتب ردك، أو اضغط "Acknowledge". التنبيه بيفضل لحد ما ترد.',
     { superAdminOnly: true, text: 'Max 26 Dec 2026: “Issues I send dealing with problems to be resolved. Must be answered and resolved promptly.” and “it is a negative to the owner and slightly affects the manager”. How: open an order → “Send a message about this” → tick the people → “This is about a problem” is ticked already → choose who is responsible → Start. In Messages → + New conversation you tick it yourself. In a conversation that is already open: “This is a problem”.' },
-    { superAdminOnly: true, text: 'You can change who is responsible, press “Not a problem” (then nothing counts), press “Not solved”, or take it off in Work grades with “Does not count”. Closing the conversation yourself means it is solved. No database script is needed.' },
+    { superAdminOnly: true, text: 'Who sees the box “This is about a problem”: you, for everybody. A manager, only after ticking somebody who reports to that manager (Settings of the person, “reports to”; when nothing is filled in there, the manager is the one with the role admin). Nobody else. A manager cannot take away a problem you wrote about.' },
+    { superAdminOnly: true, text: 'What it costs, from Monday, December 28: 50 points of that day’s Quality for the person responsible, and 50 again on every workday it is still not solved after eight work hours. That person’s manager loses a quarter of it when you had to write, and nothing when the manager wrote. You can change who is responsible, press “Not a problem” (then nothing counts), press “Not solved”, or take it off in Work grades with “Does not count”. Closing the conversation yourself means it is solved.' },
+    { superAdminOnly: true, text: 'Messages without an answer: full marks within one work hour, then down to zero at eight. New: after that it is one more zero on every further workday until it is answered. After 48 hours that person’s manager, if the message went to the manager too, gets a zero with a quarter of the weight on every workday until it is answered, and the same alert. The alert says that it lowers their Quality grade; nothing before it does. It never goes to you. Switch it OFF in Alerts & messages → “A message is not answered for 48 hours”. No database script is needed.' },
   ] },
   { version: 'v55.83-AKN', date: '2026-12-26', label: 'Alerts on your phone and on your computer: steps and a daily reminder', items: [
     'The line on top of your work feed now asks for both places: your phone and your computer. Each one says Done or Not yet, with a button that shows the steps. The line stays until both get alerts.',
