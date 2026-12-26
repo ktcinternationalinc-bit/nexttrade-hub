@@ -50,10 +50,15 @@ function stamp(v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; }
 // v55.83-AKM — a message about an order ends with the door to it (order-message.js). Only the Hub's own two addresses, only an order.
 export function orderLinkLine(id) { return 'Open the order: https://hub.ktcus.com/?order=' + id; }
 var ORDER_LINK = /(?:Open the order: )?https:\/\/(?:hub\.ktcus\.com|nexttrade-hub\.vercel\.app)\/\?order=([1-9][0-9]{0,9})(?![0-9A-Za-z&%#=])/g;
-// the words of a line cut at those links: [{ text }, { order: '1724' }, ...]. Without a link: one piece, the words as they are.
+// v55.83-AKR — and a message about a bill with the door to the bill (bill-message.js)
+export function billLinkLine(id) { return 'Open the bill: https://hub.ktcus.com/?bill=' + id; }
+var BILL_LINK = new RegExp('(?:Open the bill: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?bill=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
+// the words of a line cut at those links: [{ text }, { order: '1724' }, { bill: its id }, ...]. Without a link: one piece, the words as they are.
 export function linkParts(text) {
-  var s = String(text || ''); var parts = []; var at = 0;
-  s.replace(ORDER_LINK, function (all, id, from) { if (from > at) { parts.push({ text: s.substring(at, from) }); } parts.push({ order: id }); at = from + all.length; return all; });
+  var s = String(text || ''); var parts = []; var at = 0; var doors = [];
+  s.replace(ORDER_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { order: id } }); return all; });
+  s.replace(BILL_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { bill: id.toLowerCase() } }); return all; });
+  doors.sort(function (a, b) { return a.from - b.from; }).forEach(function (d) { if (d.from > at) { parts.push({ text: s.substring(at, d.from) }); } parts.push(d.door); at = d.to; });
   if (at < s.length || !parts.length) { parts.push({ text: s.substring(at) }); }
   return parts;
 }

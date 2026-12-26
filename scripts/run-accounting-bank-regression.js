@@ -36,6 +36,7 @@ var MANIFEST = [
   { f: 'test-work-quality-32.cjs', label: 'new', why: 'Work grades from December 14 (35/30/35), clocks, tickets, shares, mistakes and daily ratings.' },
   { f: 'test-owner-problems.cjs', label: 'new', why: 'v55.83-AKO (Max 26 Dec): a problem he has to write about, who is responsible, solved or not, and what it costs in Quality' },
   { f: 'test-answer-late.cjs', label: 'new', why: 'v55.83-AKO (Max 26 Dec): a message without an answer costs every workday, and after 48 hours the person and the manager are told' },
+  { f: 'test-bill-message.cjs', label: 'new', why: 'v55.83-AKR (Max 26 Dec): a message from a bill with a problem, and the look at the bill before it counts as solved' },
   { f: 'test-problem-check.cjs', label: 'new', why: 'v55.83-AKP (Max 26 Dec): a problem from a check is solved when the Hub sees it: on the press, and every 3 hours' },
   { f: 'test-alerts-both-places.js', label: 'new', why: 'v55.83-AKN (Max 26 Dec): alerts on the phone and on the computer, the line on Home and a daily reminder in English and Arabic until both are on' },
   { f: 'test-order-message.js', label: 'new', why: 'v55.83-AKM (Max 26 Dec): a message from the page of an order, Acknowledge inside a conversation, shipments in a wrong status with the other matters untouched' },

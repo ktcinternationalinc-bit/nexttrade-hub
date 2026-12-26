@@ -86,7 +86,7 @@ export function ProblemStrip({ problem, boss, me, nameOf, fmtWhen, people, busy,
       {!done && problem.check ? <div data-hub-chats="problem-check" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{'It is solved when ' + mustWords(problem.check) + '. The Hub checks it when somebody presses the button, and by itself every 3 hours.'} <Ar>السيستم بيراجعها لما تضغط الزر، ولوحده كل 3 ساعات.</Ar></div> : null}
       {waits ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{boss ? 'Is it solved?' : 'Waiting for ' + name(problem.by) + ' to confirm it.'} <Ar>{boss ? 'هل اتحلت؟' : 'في انتظار التأكيد.'}</Ar></div> : null}
       <div style={row}>
-        {!done ? <MiniBtn mark="problem-solve" gold disabled={busy} onClick={function () { onMark('solved'); }}>{busy && problem.check && !boss ? 'Checking the order…' : '✓ It is solved'} <Ar>{busy && problem.check && !boss ? 'جاري المراجعة' : 'اتحلت'}</Ar></MiniBtn> : null}
+        {!done ? <MiniBtn mark="problem-solve" gold disabled={busy} onClick={function () { onMark('solved'); }}>{busy && problem.check && !boss ? (problem.check.bill ? 'Checking the bill…' : 'Checking the order…') : '✓ It is solved'} <Ar>{busy && problem.check && !boss ? 'جاري المراجعة' : 'اتحلت'}</Ar></MiniBtn> : null}
         {boss && waits ? <MiniBtn mark="problem-confirm" gold disabled={busy} onClick={function () { onMark('confirm'); }}>✓ Yes, it is solved</MiniBtn> : null}
         {boss && done ? <MiniBtn mark="problem-again" disabled={busy} onClick={function () { onMark('not_solved'); }}>✗ Not solved</MiniBtn> : null}
         {boss && !done && list.length > 1 ? <MiniBtn mark="problem-who-else" disabled={busy} onClick={function () { setChoosing(!choosing); }}>Change who</MiniBtn> : null}

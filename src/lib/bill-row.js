@@ -7,7 +7,7 @@ function owed(b) { return b.open > 0.005; }
 // "🚚 Trucking" → "Trucking", "⬅ Inbound" → "Inbound": the words without the little pictures
 export function plainWord(s) { return String(s || '').replace(/^[^A-Za-z]+|[^A-Za-z)]+$/g, ''); }
 
-// x: { canManage, payNt (a validated open NexTrade bill), hasPayment (a payment that is not undone) } → the buttons, in the order they stand
+// x: { canManage, payNt (a validated open NexTrade bill), hasPayment (a payment that is not undone), canWrite (Messages is on for this person) } → the buttons, in the order they stand
 export function billActions(b, x) {
   var m = !!(x && x.canManage); var active = b.record_status === 'active'; var out = [];
   if (m && b.disputed === true) { out.push('resolve'); }
@@ -20,6 +20,7 @@ export function billActions(b, x) {
   if (m && active && b.validation_status === 'validated') { out.push('reopen'); }
   if (m && x.hasPayment) { out.push('undo_pay'); }
   out.push('history');
+  if (x && x.canWrite) { out.push('message'); } // v55.83-AKR
   if (m && active) { out.push('void'); }
   if (m && b.record_status !== 'deleted') { out.push('delete'); }
   return out;

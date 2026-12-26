@@ -2309,6 +2309,14 @@ function HubApp() {
     } else if (billsToCheck) { setAcctDeepLink({ sub: 'waiting' }); } else { setAcctDeepLink({ sub: 'wires', wire: { id: rid } }); }
     if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
   };
+  // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
+  const openBillHere = (id) => {
+    setSidebarOpen(false); setFeedReturn(null);
+    const from = tab === 'accounting' ? 'dashboard' : tab;
+    setAcctReturn({ tab: from, y: (typeof window !== 'undefined' && window.scrollY) || 0, label: from === 'dashboard' ? 'Home' : 'where you were', note: '' });
+    setAcctDeepLink({ sub: 'bills', bill: { id: id, bill_number: '', title: '', section: '', fromLink: true } });
+    if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
+  };
   // v55.83-AJG (Max 24 Dec 2026: "if I close it, I should be able to go back and open that so I can look at all the tickets that were
   // closed") — the daily ticket lists. box = the list that is open; back = the ticket on the screen was opened from this list: Back on the
   // ticket opens the list again. from = the screen the person was on; closing the list after that brings them back there.
@@ -5943,7 +5951,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKQ — newest build (agreements: one press, never twice, edit and delete; boxes stay on the iPhone screen; on AKP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKR — newest build (a message from a bill with a problem, checked by the Hub; on AKQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKQ — (agreements: one press, never twice, edit and delete; boxes stay on the iPhone screen; on AKP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKP — (the Hub checks the original issue before a problem counts as solved; on AKO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKO — (problems the owner or a manager writes about, who is responsible, solved or not; the alert after 48 hours without an answer; on AKN). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKN — earlier build (alerts in both places, phone and computer: the line, the steps and a daily reminder in English and Arabic; on AKM). The badge reads BUILD_HISTORY[0]. */}
@@ -6285,7 +6294,7 @@ function HubApp() {
           It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
-        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere}
         onAll={isSuperAdmin && alertsOwner ? () => { showEveryMessage(); setTab('alertsmessages'); } : null}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}

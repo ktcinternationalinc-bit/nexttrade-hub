@@ -201,7 +201,7 @@ const nameOf=x=>({[SAM]:'Sam',[LEE]:'Lee',[BOSS]:'Boss'})[x]||'', has=(h,m)=>h.i
 
   ok('wiring',()=>{ const route=rd('src/app/api/chats/route.js'), hc=rd('src/components/HubChats.jsx');
     assert.ok(route.includes("var boss = who.role === 'super_admin';"),'the role comes from the verified sign-in'); assert.ok(!/body\.boss/.test(route));
-    assert.ok(hc.includes("prob: { on: box.boss && /^order:/.test(next), person: null }"),'ticked by itself only for the owner'); assert.ok(hc.includes('onProblem={setProb} mayMark={mayMark} owner={s.boss}')); assert.ok(hc.includes('return s.boss || managesPerson(row(myId), row(id));'));
+    assert.ok(hc.includes("prob: { on: box.boss && /^(order|bill):/.test(next), person: null }"),'ticked by itself only for the owner'); assert.ok(hc.includes('onProblem={setProb} mayMark={mayMark} owner={s.boss}')); assert.ok(hc.includes('return s.boss || managesPerson(row(myId), row(id));'));
     assert.ok(/var resp = isProblem \? whoIsResponsible\(mark, prob\.person\) : null; if \(isProblem && !resp\) \{ return; \}\n    working\.current = true;/.test(hc),'nothing is held before it is known who is responsible'); });
   ok("What's New and the runner list",()=>{ assert.ok(rd('src/components/WhatsNewWidget.jsx').includes("v55.83-AKO")); assert.ok(rd('scripts/run-accounting-bank-regression.js').includes('test-owner-problems.cjs')); });
   console.log('PASS '+n+' groups: problems the owner writes about');

@@ -8,6 +8,9 @@ import { searchBills, sortBills, groupByVendor, groupBillsByStatus, BILL_SORTS }
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
 import { billServiceDate, notesWithServiceDate, shipmentEvidenceText } from '../lib/bill-shipment-evidence';
+import { openNewMessage, chatsAreReady } from './HubChats'; // v55.83-AKR — a message about this bill
+import { billMessage } from '../lib/bill-message';
+import { issueFigures } from '../lib/price-issue-notes';
 import { oneBillLine, noBillsAccess } from '../lib/one-bill'; // Max 25 Dec — a click on a bill anywhere shows that one bill
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
@@ -758,9 +761,20 @@ export default function BillsTab(props) {
     if (key === 'dispute') { return { label: 'Dispute', title: 'Dispute this bill — a High ticket with a follow-up date is made', go: function () { closePanels(); setDisputing({ bill: b }); } }; }
     if (key === 'reopen') { return { label: 'Reopen validation', title: 'Reopen the validation to fix this bill (it must be validated again before it can be wired)', go: function () { closePanels(); setRowAsk({ kind: 'reopen', bill: b, text: '' }); } }; }
     if (key === 'undo_pay') { return { label: 'Undo payment', title: 'Undo a payment on this bill — it is kept on record as undone, the bill opens again and its bank line is free again', go: function () { closePanels(); setRowAsk({ kind: 'undo_pay', bill: b, text: '', payment: null }); } }; }
+    if (key === 'message') { return { label: '✉ Send a message about this', title: 'Opens Messages with this bill and what is wrong with it already written. You choose who it goes to.', go: function () { writeAbout(b); } }; }
     if (key === 'history') { return { label: 'History', title: 'Everything that happened to this bill, in plain words', go: function () { if (history && history.bill.id === b.id) { setHistory(null); } else { openHistory(b); } } }; }
     if (key === 'void') { return { label: 'Void', title: 'Void — for a real bill that was cancelled. It stays visible as Void.', go: function () { closePanels(); setRowAsk({ kind: 'void_bill', bill: b }); } }; }
     return { label: 'Delete', title: 'Delete — for a bill that should never have been in the Hub (e.g. imported twice). Its history is kept.', go: function () { closePanels(); setRowAsk({ kind: 'delete', bill: b, text: '' }); } };
+  }
+  // v55.83-AKR (Max 26 Dec 2026: "if I open a bill and I see an issue I could send a message to someone in regards to that error, right from
+  // there") — Messages opens on a new conversation with the bill as its subject and what the Hub found on it in the words. Nothing is sent
+  // before the person ticks who it is for and presses Start.
+  function writeAbout(b) {
+    var dup = b.dup_flag && b.dup_flag.level !== 'unlikely' ? b.dup_flag.others.map(function (id) { var o = bills.filter(function (x) { return x.id === id; })[0]; return o && o.bill_number; }).filter(Boolean) : null;
+    openNewMessage(billMessage({ bill: b, day: niceDate, note: oneBill && oneBill.id === b.id ? oneBill.note : '',
+      extra: b.extra && !b.extra.answer && data && data.extras_ready ? b.extra : null,
+      issues: (b.price_check_status === 'flagged' && !b.price_resolved_note ? ((b.price_check && b.price_check.flags) || []).map(function (f) { return [issuePlainTitle(f), issueFigures(f)].filter(Boolean).join(': '); }) : [])
+        .concat(dup ? ['It may be the same bill twice' + (dup.length ? ': see bill ' + dup.join(', ') : '') + '.'] : [], b.disputed === true ? ['The bill is disputed.'] : [], needsFile(b) ? ['The bill has no file.'] : [], dueLine(b, TODAY).late ? ['It is ' + dueLine(b, TODAY).late + '.'] : []) }));
   }
   function actionButton(key, b, className, short) { var a = billAction(key, b); return <button type="button" key={key} className={className} title={a.title} data-action={key} onClick={a.go}>{(short && a.short) || a.label}</button>; }
   // v55.83-WT — "Show it in the Bills list" from the statement check: every filter cleared, that bill number searched, the bill
@@ -976,7 +990,7 @@ export default function BillsTab(props) {
     {oneBill && <div id="nt-one-bill" className={tableStyles.oneBill} data-tone={oneLine.tone}>
       <span role="status">{oneLine.text}</span>
       <button type="button" className={tableStyles.control} onClick={function () { setOneBill(null); }}>Show all bills</button>
-      {oneBill.note && oneRow && oneRow.record_status === 'active' && <p className={tableStyles.oneNote}><b>What to do here:</b>{' ' + oneBill.note}</p>}
+      {oneBill.note && oneRow && oneRow.record_status === 'active' && <p className={tableStyles.oneNote}><b>What to do here:</b>{' ' + oneBill.note}{chatsAreReady() && <><br /><button type="button" data-action="message-top" className={tableStyles.control} style={{ marginTop: 8 }} onClick={function () { writeAbout(oneRow); }}>✉ Send a message about this</button></>}</p>}
     </div>}
     {!oneBill && <>
     <header className={tableStyles.header}>
@@ -1283,7 +1297,7 @@ export default function BillsTab(props) {
             const suggestion = releaseSuggestion?.billId === b.id && releaseSuggestion.path === b.attachment_path ? releaseSuggestion : null;
             const canCheckInvoice = !release && direction === 'outbound' && canManage && b.record_status === 'active' && !!b.attachment_path;
             const otherRef = direction !== 'inbound' ? b.other_reference : null; // any other number on the bill
-            const actions = billActions(b, { canManage: canManage, payNt: b.nextrade_bill === true && payableIds([b]).length > 0, hasPayment: paysOf(b.id).some(function (p0) { return !p0.voided; }) });
+            const actions = billActions(b, { canManage: canManage, payNt: b.nextrade_bill === true && payableIds([b]).length > 0, hasPayment: paysOf(b.id).some(function (p0) { return !p0.voided; }), canWrite: chatsAreReady() && !(oneBill && oneBill.note && oneBill.id === b.id && b.record_status === 'active') });
             const main = mainAction(b, actions); const bar = barActions(actions, main);
             const due = dueLine(b, TODAY); const block = statusBlock(b); const valid = validationLine(b, isPayrollAutoValidated(b)); const price = priceLine(b);
             const facts = vendorFacts(b, { category: b.category ? (catLabelOf[b.category] || b.category) : '', categoryTitle: b.category_source === 'rule' ? 'Category set by a bill category rule (Bills → Tools → Category rules). Change it on the bill and it becomes yours.' : 'Category',

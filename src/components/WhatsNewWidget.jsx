@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKR', date: '2026-12-26', label: 'Send a message from a bill with a problem', items: [
+    'A bill has the button “✉ Send a message about this” (Accounting → Bills → View). Messages opens with the bill as the subject, “Please advise on this matter.”, the amount and what is wrong with it. You can change the words, then tick who it goes to and press Start.',
+    'The message has a button “Open the bill”. It opens that one bill.',
+    'If it is marked as a problem, the Hub looks at the bill when somebody presses “It is solved”, and by itself every 3 hours: is it validated, and is it answered who paid the extra?',
+    'في كل فاتورة مورد فيه زرار “Send a message about this”: الرسالة بتتكتب لوحدها بالمشكلة، وإنت تختار تروح لمين. وفيها زرار بيفتح الفاتورة نفسها.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “if I open a bill and I see an issue I could send a message to someone in regards to that error, right from there”. The same as on orders (AKM). For you “This is about a problem” is ticked from the start; untick it when it is not.' },
+  ] },
   { version: 'v55.83-AKQ', date: '2026-12-26', label: 'Agreements: one press agrees, never the same one twice, edit and delete', items: [
     'When somebody asks you to agree, one press on “I agree” is enough. The Hub then shows who agreed and when.',
     'The Hub does not send the same agreement twice. If it was asked before, it tells you when, and who still has to answer. After sending, it says “Sent” and who is asked.',

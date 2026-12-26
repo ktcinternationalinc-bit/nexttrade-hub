@@ -9,6 +9,7 @@ import { POINTS } from './alert-point';
 import { stageRank } from './order-lifecycle';
 import { loadPassed } from './order-status-watch';
 import { LATE_SAY } from './order-message';
+import { NOT_VALIDATED_SAY, EXTRA_SAY } from './bill-message';
 import { linkParts } from './chats';
 
 // must = when it is solved. The papers go out with the invoice, so both sentences about them ask for both.
@@ -24,22 +25,34 @@ export var CHECKS = {
   boxes: { must: 'every open box of the order is filled in' },
   te: { must: 'the 7512 T&E number is filled in' },
 };
+// v55.83-AKR: the same for a message written from a bill (bill-message.js): { bill: its id, keys }. The bill is read in the Hub itself.
+export var BILL_CHECKS = {
+  bill_validated: { must: 'the bill is validated, or taken out (void or deleted)' },
+  bill_extra: { must: 'it is answered who paid the extra' },
+};
+function knownBill(key) { return Object.prototype.hasOwnProperty.call(BILL_CHECKS, key); }
+var BILL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function known(key) { return Object.prototype.hasOwnProperty.call(CHECKS, key); }
 
-// { order: '1724', keys: ['shipped', 'in_process'] } or null: not written from a check, or the sentence was taken out
+// { order: '1724', keys: ['shipped', 'in_process'] }, { bill: its id, keys: ['bill_validated'] } or null: not written from a check, or the sentence was taken out
 export function issuesIn(text) {
-  var s = String(text || ''); var door = linkParts(s).filter(function (p) { return p.order; }).pop();
+  var s = String(text || ''); var door = linkParts(s).filter(function (p) { return p.order || p.bill; }).pop();
   if (!door) { return null; }
+  if (door.bill) {
+    var found = (s.indexOf(NOT_VALIDATED_SAY) !== -1 ? ['bill_validated'] : []).concat(s.indexOf(EXTRA_SAY) !== -1 ? ['bill_extra'] : []);
+    return found.length ? { bill: door.bill, keys: found } : null;
+  }
   var keys = Object.keys(POINTS).filter(function (k) { return known(k) && s.indexOf(POINTS[k].say) !== -1; });
   if (s.indexOf(LATE_SAY) !== -1 && keys.indexOf('shipped') === -1) { keys.unshift('shipped'); }
   return keys.length ? { order: door.order, keys: keys } : null;
 }
 // what is kept in the record, read back: only an order number and checks the Hub knows
 export function cleanCheck(c) {
+  if (c && BILL_ID.test(String(c.bill || '')) && Array.isArray(c.keys)) { var bk = c.keys.filter(knownBill); return bk.length && bk.length === c.keys.length ? { bill: String(c.bill), keys: bk, line: Number(c.line) || 0 } : null; }
   if (!c || !/^[1-9][0-9]{0,9}$/.test(String(c.order || '')) || !Array.isArray(c.keys)) { return null; }
   var keys = c.keys.filter(known); return keys.length && keys.length === c.keys.length ? { order: String(c.order), keys: keys, line: Number(c.line) || 0 } : null;
 }
-export function mustWords(check) { return check ? check.keys.map(function (k) { return CHECKS[k].must; }).join('; and ') : ''; }
+export function mustWords(check) { return check ? check.keys.map(function (k) { return (CHECKS[k] || BILL_CHECKS[k]).must; }).join('; and ') : ''; }
 
 // { state: 'open' | 'done' | 'unknown', words }
 export function issueNow(key, o, nowMs) {
@@ -68,9 +81,18 @@ export function issueNow(key, o, nowMs) {
   if (x.docs === 'no') { return open('The papers are not marked as sent to the client.'); }
   return x.invoice === 'yes' && x.docs === 'yes' ? done('The KTC invoice is approved and the papers are marked as sent to the client.') : not;
 }
+// o = the bill as the Hub has it now: { status: 'active' | 'void' | 'gone', validated, extra: 'none' | 'asked' | 'answered' }, a missing one = not known.
+export function billIssueNow(key, o) {
+  var x = o || {};
+  if (x.status === 'void' || x.status === 'gone') { return { state: 'done', words: x.status === 'void' ? 'The bill is void.' : 'The bill was deleted.' }; }
+  if (x.status !== 'active') { return { state: 'unknown', words: '' }; }
+  if (key === 'bill_validated') { return x.validated ? { state: 'done', words: 'The bill is validated.' } : { state: 'open', words: 'The bill is still not validated.' }; }
+  if (key === 'bill_extra') { return x.extra === 'answered' || x.extra === 'none' ? { state: 'done', words: x.extra === 'none' ? 'The bill is not above its estimate any more.' : 'It is answered who paid the extra.' } : x.extra === 'asked' ? { state: 'open', words: 'Nobody has said yet who paid the extra.' } : { state: 'unknown', words: '' }; }
+  return { state: 'unknown', words: '' };
+}
 // All of them together: still there as soon as one is; solved only when every one is; else the Hub cannot know.
 export function checkState(check, o, nowMs) {
-  var all = (check ? check.keys : []).map(function (k) { return issueNow(k, o, nowMs); });
+  var all = (check ? check.keys : []).map(function (k) { return check.bill ? billIssueNow(k, o) : issueNow(k, o, nowMs); });
   var words = function (st) { return all.filter(function (a) { return a.state === st; }).map(function (a) { return a.words; }).filter(function (w, i, l) { return l.indexOf(w) === i; }); };
   if (words('open').length) { return { state: 'open', words: words('open') }; }
   return all.length && all.every(function (a) { return a.state === 'done'; }) ? { state: 'done', words: words('done') } : { state: 'unknown', words: [] };

@@ -261,11 +261,12 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
 }
 
 // v55.83-AKM — the words of a line; a link to an order of the Hub is a button that opens it (onOrder), never the long address.
-export function LineWords({ text, onOrder }) {
+export function LineWords({ text, onOrder, onBill }) {
   return linkParts(text).map(function (x, i) {
-    if (!x.order) { return <React.Fragment key={i}>{x.text}</React.Fragment>; }
-    return <a key={i} data-hub-chats="open-order" href={'/?order=' + x.order} onClick={onOrder ? function (e) { e.preventDefault(); onOrder(x.order); } : undefined}
-      style={{ display: 'inline-block', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 12px', margin: '4px 0', font: '700 13px ' + SANS, textDecoration: 'none' }}>Open the order ↗</a>;
+    var go = x.bill ? onBill : onOrder; // v55.83-AKR: a bill too
+    if (!x.order && !x.bill) { return <React.Fragment key={i}>{x.text}</React.Fragment>; }
+    return <a key={i} data-hub-chats={x.bill ? 'open-bill' : 'open-order'} href={x.bill ? '/?bill=' + x.bill : '/?order=' + x.order} onClick={go ? function (e) { e.preventDefault(); go(x.bill || x.order); } : undefined}
+      style={{ display: 'inline-block', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 12px', margin: '4px 0', font: '700 13px ' + SANS, textDecoration: 'none' }}>{x.bill ? 'Open the bill ↗' : 'Open the order ↗'}</a>;
   });
 }
 
@@ -469,7 +470,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder, onBill }) {
   lines = shownLines(lines); // v55.83-AKL: an agreement that was removed is only a note
   var group = isGroup(chat);
   var subject = String(chat.subject || '') || (onName ? 'No subject' : ''); // v55.83-AKF: the subject always on top, the people under it; onName = it can be added or changed
@@ -518,7 +519,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
               {onAgree && !l.agreement_id ? <button type="button" data-hub-chats="agree-on-this" aria-label="Ask the others to agree to this message" title="Ask the others to agree to this message" onClick={function () { onAgree(l); }} style={{ float: 'right', background: 'transparent', color: C.gold, border: 0, padding: '7px 10px 9px 12px', margin: '-7px -10px 0 6px', font: '600 12px ' + SANS, cursor: 'pointer' }}>Ask others to agree</button> : null}
               <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}</div>
               {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} boss={box.boss} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} call={agreeCall} onChanged={onAgreeChanged} onDone={onAgreeDone} onMove={onAgreeMove} onEdit={onAgreeEdit} />
-                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} /></div> : null}<LineFiles line={l} /></>}
+                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} onBill={onBill} /></div> : null}<LineFiles line={l} /></>}
               {ackNow && ackNow.line.id === l.id ? (ackNow.acked
                 ? <div data-hub-chats="ack-said" style={{ font: '600 12px/1.4 ' + SANS, color: C.sub, marginTop: 8 }}>✓ You acknowledged this{ackNow.at && fmtWhen ? ' · ' + fmtWhen(ackNow.at) : ''}</div>
                 : <div style={{ marginTop: 8 }}><MiniBtn mark="ack-here" disabled={!!acking} onClick={function () { onAck(l); }}>{acking ? 'Saving…' : '✓ Acknowledge'} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR }}>تأكيد الاستلام</span></MiniBtn></div>) : null}
@@ -560,8 +561,8 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
 // The whole thing, fed from the page's one store. The page draws it once, beside the pop-ups.
 //   call(body) → the answer of /api/chats · signedIn · myId · teamUsers = [{ id, name, active }] · fmtWhen(iso) → words
 //   onShown(id) = that conversation is on the screen now (the page marks the alert about it as opened)
-//   onOrder(id) = open that order (v55.83-AKM)
-export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onAll }) {
+//   onOrder(id) = open that order (v55.83-AKM); onBill(id) = open that bill (v55.83-AKR)
+export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onBill, onAll }) {
   var s = useChats();
   var [mounted, setMounted] = useState(false);
   var [view, setView] = useState('list'); // 'list' | 'new' | 'thread'
@@ -583,7 +584,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [prob, setProb] = useState({ on: false, person: null }); var [marking, setMarking] = useState(false); // v55.83-AKO: is the new conversation about a problem, and who is responsible
   function goSlot(next, fill) {
     var here = { picked: picked, text: newText, subject: newSubject, prob: prob };
-    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: box.boss && /^order:/.test(next), person: null } }; // the owner about an order: a problem, until it is unticked
+    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: box.boss && /^(order|bill):/.test(next), person: null } }; // the owner about an order or a bill: a problem, until it is unticked
     if (next !== slotRef.current) { otherNew.current[slotRef.current] = here; delete otherNew.current[next]; }
     if (fill) {
       var was = auto.current[next] || { text: '', subject: '' };
@@ -598,7 +599,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var back = which === 'new' ? null : otherNew.current.new; delete otherNew.current.new;
     slotRef.current = 'new'; setSlot('new'); setPicked((back && back.picked) || {}); setNewText((back && back.text) || ''); setNewSubject((back && back.subject) || ''); setProb((back && back.prob) || { on: false, person: null });
   }
-  function isNew(id) { return id === 'new' || /^order:|^other$/.test(String(id || '')); }
+  function isNew(id) { return id === 'new' || /^(order|bill):|^other$/.test(String(id || '')); }
   var [naming, setNaming] = useState(null);       // the conversation whose subject is being typed
   var [tab, setTab] = useState('chats');          // 'chats' | 'agreements'
   var [agreeSet, setAgreeSet] = useState('all');  // which of my agreements show: 'all' | 'me' | 'others'
@@ -1140,6 +1141,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
           onOrder={onOrder ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onOrder(v); } : null}
+          onBill={onBill ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onBill(v); } : null}
           files={tray.of(thread.id)} canFiles={!!tray.ready(thread.id)} onAddFiles={function (l) { tray.add(thread.id, l); }} onRemoveFile={function (f) { tray.remove(thread.id, f); }} onAgainFile={function (f) { tray.again(thread.id, f); }}
           onAgree={s.more ? function (l) { writeAgreement(thread.chat, l, null); } : null} agreeRow={s.more ? function (id) { return ag.by[String(id).toLowerCase()] || null; } : null} onAgreeOpen={openAgreement} onAgreeAnswer={function (row) { ag.read(row.id).then(function (j) { if (j && j.ok) { askNow(j.agreement); } else { openAgreement(row.id); } }).catch(function () { openAgreement(row.id); }); }}
           agreeCall={doCall} onAgreeChanged={agreeChanged} onAgreeMove={function (a) { moveAgreement(a, viewRef.current === 'thread' && live.current.id === thread.id); }} onAgreeEdit={function (a) { var at = thread.id; editAgreement(a, function () { return viewRef.current === 'thread' && live.current.id === at; }); }}
