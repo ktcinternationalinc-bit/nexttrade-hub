@@ -5,7 +5,7 @@
 // Everything is decided by the Hub server (/api/chats, src/lib/agreements-server.js); here it is only shown.
 import React, { useEffect, useRef, useState } from 'react';
 import { keyForSend, chatTitle, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
-import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, canUndo, canEdit, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState, agreementLine, lineName } from '../lib/agreements';
+import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, canUndo, canMove, needsReason, canEdit, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState, agreementLine, lineName } from '../lib/agreements';
 import { mayAskChange } from '../lib/agreement-extras'; // v55.83-AKS
 import { Attached, AttachFields, ChangesAsked, AskChange } from './AgreementExtras';
 import { markParts } from '../lib/chat-find';
@@ -113,40 +113,52 @@ export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, on
   );
 }
 
-// v55.83-AKL — Undo agreement, for whoever wrote it (Max 26 Dec 2026: "I should have an undo agreement button if I created the agreement. I put in
-// wrong chat"; "Should be totally removed. Only by the creator."). It asks once more. Then it is gone from every screen, for everybody, and the
-// conversation keeps a note that it was removed: onDone(id, that line). Or it moves: onMove(agreement with its words) has the other conversation
-// chosen, and it is removed here once it is sent there.
-// v55.83-AKQ: its name is Delete agreement, and beside it stands Edit until somebody agreed: onEdit(agreement with its words).
+// v55.83-AKX — under an agreement. Delete agreement: only for a super admin, on every agreement (Max 26 Dec 2026: "Only the super admins can
+// delete it"). It asks once more, with the reason when everybody agreed or somebody else wrote it. Then it is gone from every screen, for
+// everybody, and the conversation keeps a note that it was removed: onDone(id, that line). Its writer has Edit until somebody agreed, or once a
+// change was asked for: onEdit(agreement with its words); and Move: onMove(agreement with its words) has the other conversation chosen ("I put in
+// wrong chat"), and it is removed here once it is sent there.
 export function UndoAgreement({ row, me, boss, call, onDone, onChanged, onMove, onEdit }) {
-  var [sure, setSure] = useState(false); var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState(''); var [reason, setReason] = useState(''); var one = useRef(false); var asks = useRef(null); var why = row.state === 'agreed'; // everybody agreed: only with a reason
+  var [sure, setSure] = useState(false); var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState(''); var [reason, setReason] = useState(''); var one = useRef(false); var asks = useRef(null);
+  var mine = low(row.by) === low(me); var why = needsReason(row, me); // everybody agreed, or somebody else wrote it: only with a reason
+  var del = canUndo(row, me, boss); var edit = canEdit(row, me) && !!onEdit; var move = canMove(row, me) && !!onMove; // for a super admin it stands beside Yes, delete it
   useEffect(function () { if (sure && asks.current && asks.current.scrollIntoView) { asks.current.scrollIntoView({ block: 'nearest' }); } }, [sure]); // on a phone it opens under the edge
-  if (!canUndo(row, me, boss)) { return wrong || (row.state === 'agreed' && low(row.by) === low(me)) ? <div style={{ marginTop: 8 }}><Wrong mark="agree-undo-wrong">{wrong}</Wrong>{row.state === 'agreed' ? <div data-hub-chats="agree-done-locked" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub }}>Everybody agreed, so it is locked. Only a super admin can delete it. After that you can write a new one. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>الكل وافق، فالاتفاق اتقفل. السوبر أدمن بس يقدر يحذفه.</span></div> : null}</div> : null; }
   var end = function (why) { one.current = false; setBusy(''); setSure(false); setWrong(why || ''); };
   var press = function (what) {
     if (one.current) { return; }
     one.current = true; setBusy(what); setWrong('');
     soon(call, what === 'undo' ? Object.assign({ action: 'agree_back', id: row.id }, why ? { reason: reason.trim() } : {}) : { action: 'agreement', id: row.id }).then(function (j) {
-      if (what === 'edit' && j && j.ok && j.agreement) { if (canEdit(j.agreement, me)) { end(''); onEdit(j.agreement); } else { end('Somebody agreed to it in the meantime, so its words are locked. Delete it and write a new one.'); onChanged(); } return; }
+      if (what === 'edit' && j && j.ok && j.agreement) { if (canEdit(j.agreement, me)) { end(''); onEdit(j.agreement); } else { end('Somebody agreed to it in the meantime, so its words are locked. ' + (del ? 'Delete it and write a new one.' : 'They can be changed once somebody asks for a change.')); onChanged(); } return; }
       if (j && j.ok && (what !== 'move' || j.agreement)) { end(''); if (what === 'move') { onMove(j.agreement); } else { onDone(row.id, j.line || null); } return; }
       end((j && j.error) || (what !== 'undo' ? 'Its words could not be read right now. Try again.' : 'It could not be deleted. Try again.')); if (j && (j.why === 'agree_done' || j.why === 'agree_reason')) { onChanged(); }
     }).catch(function () { end((what !== 'undo' ? 'Its words could not be read right now.' : 'We could not see if it was deleted.') + NO_NET); });
   };
+  var small = { font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 };
+  if (!del && !edit && !move && !mine) { return wrong ? <div style={{ marginTop: 8 }}><Wrong mark="agree-undo-wrong">{wrong}</Wrong></div> : null; }
+  if (row.state === 'replaced') { return null; }
+  var moveBtn = <Btn mark="agree-back-move" gold={sure} flex={sure ? '1 1 220px' : '1 1 190px'} disabled={!!busy} onClick={function () { press('move'); }} ar="انقله لمحادثة تانية">{busy === 'move' ? 'Reading…' : 'Move it to another chat'}</Btn>;
   return (
     <div data-hub-chats="agree-undo-part" style={{ marginTop: 8 }}>
       <Wrong mark="agree-undo-wrong">{wrong}</Wrong>
-      {!sure ? <><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{canEdit(row, me) && onEdit ? <Btn mark="agree-edit" flex="1 1 110px" disabled={!!busy} onClick={function () { press('edit'); }} ar="عدل الاتفاق">{busy === 'edit' ? 'Reading…' : row.approved > 0 ? 'Open again and change' : 'Edit'}</Btn> : null}<Btn mark="agree-back" flex="1 1 150px" disabled={!!busy} onClick={function () { setWrong(''); setSure(true); }} ar="احذف الاتفاق">Delete agreement</Btn></div>
-        {row.approved > 0 && row.state !== 'agreed' ? <div data-hub-chats="agree-locked" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 }}>{canEdit(row, me) ? 'A change was asked for, so you can open it again. The older answers are removed, and everybody is asked to agree again.' : 'Somebody agreed already, so the words are locked. You can delete it and write a new one, or change it once somebody asks for a change.'}</div> : null}</> : (
+      {sure && del ? (
         <div ref={asks} data-hub-chats="agree-back-sure" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: 12, background: C.bg }}>
-          <div style={{ font: '600 14px/1.5 ' + SANS, color: C.text, marginBottom: 10 }}>Delete this agreement? It is removed for everybody. The chat keeps a small note that it was removed{why ? ', with your name and the reason. Everybody agreed to it: after this it does not count any more' : ''}.</div>
+          <div style={{ font: '600 14px/1.5 ' + SANS, color: C.text, marginBottom: 10 }}>Delete this agreement? It is removed for everybody. The chat keeps a small note that it was removed{why ? ', with your name and the reason. ' + (row.state === 'agreed' ? 'Everybody agreed to it: after this it does not count any more' : 'Nobody is asked to agree to it any more') : ''}.</div>
           {why ? <textarea data-hub-chats="agree-back-reason" dir="auto" aria-label="Reason" placeholder="Why is it deleted? / السبب" value={reason} maxLength={AGREE_NOTE_MAX} rows={2} onChange={function (e) { setReason(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} /> : null}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Btn mark="agree-back-yes" red flex="1 1 150px" disabled={!!busy || (why && !reason.trim())} onClick={function () { press('undo'); }} ar="احذف الاتفاق">{busy === 'undo' ? 'Deleting…' : 'Yes, delete it'}</Btn>
-            {why ? null : <Btn mark="agree-back-move" gold flex="1 1 220px" disabled={!!busy} onClick={function () { press('move'); }} ar="انقله لمحادثة تانية">{busy === 'move' ? 'Reading…' : 'Move it to another chat'}</Btn>}
+            {move ? moveBtn : null}
             <Btn mark="agree-back-no" flex="1 1 110px" disabled={!!busy} onClick={function () { setSure(false); }} ar="لا">No, keep it</Btn>
           </div>
         </div>
-      )}
+      ) : <>
+        {edit || move || del ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {edit ? <Btn mark="agree-edit" flex="1 1 110px" disabled={!!busy} onClick={function () { press('edit'); }} ar="عدل الاتفاق">{busy === 'edit' ? 'Reading…' : row.approved > 0 ? 'Open again and change' : 'Edit'}</Btn> : null}
+          {move && !del ? moveBtn : null}
+          {del ? <Btn mark="agree-back" flex="1 1 150px" disabled={!!busy} onClick={function () { setWrong(''); setSure(true); }} ar="احذف الاتفاق">Delete agreement</Btn> : null}
+        </div> : null}
+        {mine && row.approved > 0 && row.state !== 'agreed' ? <div data-hub-chats="agree-locked" style={small}>{edit ? 'A change was asked for, so you can open it again. The older answers are removed, and everybody is asked to agree again.' : 'Somebody agreed already, so the words are locked. They can be changed once somebody asks for a change.'}</div> : null}
+        {mine && !del ? <div data-hub-chats="agree-boss-only" style={small}>{row.state === 'agreed' ? 'Everybody agreed, so it is locked. ' : ''}Only a super admin can delete it. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{row.state === 'agreed' ? 'الكل وافق، فالاتفاق اتقفل. ' : ''}السوبر أدمن بس يقدر يحذفه.</span></div> : null}
+      </>}
     </div>
   );
 }

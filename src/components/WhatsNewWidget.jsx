@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKX', date: '2026-12-26', label: 'Agreements: only a super admin deletes, and any agreement', items: [
+    'Only a super admin can delete an agreement, whoever wrote it. The button “Delete agreement” asks for the reason. After that the agreement is gone for everybody, and the conversation keeps a small note with the name and the reason.',
+    'An agreement you wrote yourself: until somebody agrees you can press “Edit”, or “Move it to another chat” when it is in the wrong conversation. After that its words are locked. They can be changed once somebody asks for a change.',
+    'السوبر أدمن بس يقدر يحذف أي اتفاق، ولازم يكتب السبب. بعدها الاتفاق بيختفي من عند الكل وبتفضل ملاحظة صغيرة في المحادثة.',
+    'الاتفاق اللي إنت كتبته: لحد ما حد يوافق تقدر تعدله “Edit” أو تنقله لمحادثة تانية “Move it to another chat”. بعد كده الكلام بيتقفل.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “Why can\'t I delete any of the agreements?” Until now you could delete only what everybody had agreed to; one that still waited belonged to its writer. For those your button waits for one small database script (sql/v55-83-AKX-super-admin-deletes-any.sql). Agreements that everybody agreed to, and your own, you can delete already.' },
+  ] },
   { version: 'v55.83-AKW', date: '2026-12-26', label: 'Shipped Canadian orders are no longer asked for an America number', items: [
     'A shipped order that starts with 1001- and has no America number: the Orders screen, the Work Feed and the closing list no longer ask for “America Reference Number”. Its invoice uses the order number.',
     'Everything else that is still open on the order is asked for as before. An order that is not shipped yet still waits for its number: the Warehouse gives it by itself.',

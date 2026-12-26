@@ -21,7 +21,7 @@
 //   POST { action: 'agree_make', chat, line, subject, words, people, belongs, replaces, moves, edits, files, links, invoices, key } -> { ok, id, number, chat, stays, same }  write one down and ask the others (same = it was asked before, so it was not sent again)
 //   POST { action: 'agree_answer', id, answer, note }     -> { ok, state, already }             my own answer: 'agreed' or 'not_agreed', once
 //   POST { action: 'agree_change', id, note }             -> { ok, already, chat, agreement }   ask whoever wrote it for a change (v55.83-AKS)
-//   POST { action: 'agree_back', id, reason }             -> { ok, already, line }              delete one that I wrote (a super admin: one that everybody agreed to): it is removed for everybody
+//   POST { action: 'agree_back', id, reason }             -> { ok, already, line }              a super admin deletes any agreement, with a reason: it is removed for everybody
 //   POST { action: 'agree_seen', id }                     -> { ok }                             I read how one that I wrote ended: its box does not come again
 // list then also says asks: the agreements that wait for my answer (null = could not be read this time).
 // start also takes subject.
@@ -84,8 +84,10 @@ var WHY = {
   agree_refused: ['Somebody else did not agree, so this agreement is over. Nothing was saved.', 409],
   agree_already: ['You already gave the other answer. An answer cannot be changed.', 409],
   agree_done: ['Everybody agreed already, so it is locked. Only a super admin can delete it. After that you can write a new one.', 409],
-  agree_reason: ['Everybody agreed to it, so write the reason why it is deleted. Nothing was changed.', 400],
-  agree_edit: ['Somebody agreed to it already, so its words are locked. Delete it and write a new one, or let somebody ask for a change.', 409],
+  agree_reason: ['Write the reason why it is deleted. Nothing was changed.', 400],
+  agree_move: ['Somebody agreed to it already, so it stays in this conversation. A super admin can delete it. Nothing was sent.', 409],
+  agree_boss: ['Only a super admin can delete an agreement. Nothing was changed.', 403],
+  agree_edit: ['Somebody agreed to it already, so its words are locked. They can be changed once somebody asks for a change.', 409],
   agree_change_words: ['Write what should be changed.', 400],
   agree_change_long: ['That is too long: at most 1,000 letters. Nothing was sent.', 400],
   agree_change_had: ['You already asked for a change of this agreement. Write the rest in the conversation.', 409],
@@ -239,7 +241,8 @@ export async function POST(req) {
     return as.ok ? answer(as) : refused(as, { not_yours: 'agree_not_yours' });
   }
   if (action === 'agree_back') {
-    var ab = await takeAgreementBack(db, me, body.id, false, boss, body.reason);
+    if (!boss) { return refused({ ok: false, why: 'agree_boss' }); } // v55.83-AKX (Max: "Only the super admins can delete it")
+    var ab = await takeAgreementBack(db, me, body.id, false, true, body.reason);
     return ab.ok ? answer(ab) : refused(ab, { not_yours: 'agree_not_yours' });
   }
   if (action === 'subject') {
