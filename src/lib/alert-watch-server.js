@@ -15,6 +15,7 @@ import { etDateStr, etHour } from './et-time';
 import { readOwn, asRules, ringOwn, ownStillOpen, quiet, inTime } from './own-alerts-server'; // v55.83-AIP — the owner's own alerts
 import { ownNeeds } from './own-alerts';
 import { ticketMorning, listsStillOpen } from './ticket-reminders-server'; // v55.83-AJG — the four daily ticket lists
+import { setupMorning } from './setup-reminder-server'; // v55.83-AKN — alerts are not on yet on the phone and the computer
 import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
@@ -291,6 +292,7 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
     var rules = withStarts(saved.rules); // v55.83-AJG: the four daily ticket lists are ON from the start
     var ring = function (m, to, push) { return ringOnce(db, m, to, push, env, null, tooLate); };
     var morning = ticketMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
+    var setup = setupMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
     var others = !has ? [] : [
       passOn(db, rules, env, now, tooLate).catch(function () { return 0; }),
       newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
@@ -298,9 +300,10 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
       taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
     ];
     var mine = inTime(ownAlerts(db, env, now, tooLate), Math.max(1000, WATCH_WAIT_MS - 5000 - (Date.now() - began))).catch(function () { return { any: true, passed: 0, rang: 0, slow: true }; });
-    var done = await Promise.all(others); var own = await mine; var lists = await morning;
+    var done = await Promise.all(others); var own = await mine; var lists = await morning; var asked = await setup;
     if (lists) { out.lists = lists; }
-    if (!has && !own.any && !lists) { out.note = 'no_rules'; return out; }
+    if (asked) { out.setup = asked; }
+    if (!has && !own.any && !lists && !asked) { out.note = 'no_rules'; return out; }
     out.passed = (done[0] || 0) + own.passed; out.bills = done[1] || 0; out.late = done[2] || 0;
     if (done[3]) { out.tasks = done[3]; }
     if (own.rang) { out.own = own.rang; }

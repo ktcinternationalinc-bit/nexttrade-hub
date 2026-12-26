@@ -18,8 +18,8 @@ import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, 
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
-import { askForPhone, openByItself, feedLink } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
-import { GetPhoneTab, GetPhoneBox, PhoneCode, lastAsked, noteAsked, sayPhoneLink, onOpenGetPhone } from './GetPhoneApp';
+import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
+import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
 import { useChats, putMessageBoxesOff, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
@@ -27,7 +27,7 @@ import { useChats, putMessageBoxesOff, showMessageBox, tappedMessageWaits } from
 // on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
 // front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
 // the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
-var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {}, maySleep: false, slept: {}, front: null, frontAt: 0, why: null }; // front, why (v55.83-AKC): the tapped alert, its box comes first; the alert that brought the person to a record // maySleep, slept (v55.83-AJK): the owner may put an alert to sleep; the ones put to sleep on this page, until the Hub's own answer says so too // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {}, maySleep: false, slept: {}, asking: false, front: null, frontAt: 0, why: null }; // front, why (v55.83-AKC): the tapped alert, its box comes first; the alert that brought the person to a record // maySleep, slept (v55.83-AJK): the owner may put an alert to sleep; the ones put to sleep on this page, until the Hub's own answer says so too // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
 function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 function settleOpened() {
   if (!alertsBox.list) { return; }
@@ -178,6 +178,16 @@ export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; al
 var LOGIN_NOTE = 'hub.alerts.login';
 var wasSignedIn = false; // this page had somebody signed in (a page that only just loaded has not)
 function forgetLoginNote() { try { window.sessionStorage.removeItem(LOGIN_NOTE); } catch (e) { /* no storage: it shows at every page load */ } }
+// v55.83-AKN — the steps were on the screen and were put away: the daily reminder about the same thing does not pop up right behind them.
+// It counts as opened, so it waits on Home and pops up again at the next sign-in, until both places are on.
+function setupSeen() {
+  (alertsBox.list || []).forEach(function (a) {
+    if (!a || a.what !== 'setup_both' || a.done_at) { return; }
+    delete alertsBox.again[a.id];
+    if (!a.opened_at && !alertsBox.done[a.id]) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); }
+  });
+  tellAlerts();
+}
 function remindAtLogin(list) {
   var last = 0;
   try { last = Number(window.sessionStorage.getItem(LOGIN_NOTE)) || 0; } catch (e) { last = 0; }
@@ -216,6 +226,7 @@ export function keepAddressTap() {
     if (!m && !m2 && /[?&]bills=check(?:&|$)/i.test(String(window.location.search || ''))) { m2 = ['', 'bills', 'check']; } // v55.83-AIJ: the bills that wait to be checked
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](order)=([1-9][0-9]{0,9})(?:&|$)/i) || String(window.location.search || '').match(/[?&](work)=(today)(?:&|$)/i); } // an order, or My tasks (task alerts)
     if (!m && !m2) { var tl = listLink('/' + String(window.location.search || '')); if (tl) { m2 = ['', 'tickets', tl.list + (tl.of ? '&of=' + tl.of : '')]; } } // v55.83-AJG: a ticket list
+    if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](setup)=(both)(?:&|$)/i); } // v55.83-AKN
     if (!m && !m2) { return ''; }
     var url = m ? '/?ask=' + m[1] : '/?' + m2[1].toLowerCase() + '=' + m2[2].toLowerCase();
     window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));
@@ -364,6 +375,7 @@ export function ReachList({ reach, armed, onRemoveDevice }) {
                   </div>
                 );
               })}
+              {(p.missing || []).length ? <div data-phone-alerts="person-missing" style={{ font: '600 13px/1.4 ' + SANS, color: C.amber, marginTop: 6 }}>Not set up yet: {p.missing.join(' and ')}. The Hub reminds this person every day.</div> : null}
               {!(p.devices || []).length ? (
                 <div data-phone-alerts="no-device" style={{ font: '500 13px/1.4 ' + SANS, color: C.sub, marginTop: 6 }}>
                   No device rings for this person.{p.lastEnded ? ' Last one: ' + p.lastEnded.label + ', ' + (ENDED_WORDS[p.lastEnded.reason] || 'switched off') + ' ' + dayWords(p.lastEnded.at) + '.' : ' Alerts were never turned on.'}
@@ -617,8 +629,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
         </div>
         <div style={{ padding: '16px 16px 4px', overflowY: 'auto', minHeight: 0 }}>
           <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{String(a.title || '').replace(/^KTC Hub · /, '')}</h2>
-          {words.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{words.body}</div> : null}
-          {how ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4 }}>{how}</div></div> : null}
+          {words.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ whiteSpace: 'pre-line', font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{words.body}</div> : null}
+          {how ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4, whiteSpace: 'pre-line' }}>{how}</div></div> : null}
           <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>
           {seen ? <div data-phone-alerts="pop-seen" style={{ font: '600 13px/1.45 ' + SANS, color: C.green, marginTop: 6 }}>{a.slept_at && !a.done_at ? 'You put this alert to sleep. It stays open until the task is finished.' : alertCloses(a.what) === 'open' && a.done_how !== ALERT_DONE.task_done ? 'You opened this alert before.' : a.done_how}</div> : null}
           {!seen && a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again" style={{ font: '600 13px/1.45 ' + SANS, color: C.amber, marginTop: 6 }}>{alertWaitWords(a.what)}</div> : null}
@@ -678,6 +690,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists }) {
   var front = alertsBox.front && alertsBox.list ? alertsBox.list.filter(function (x) { return x && x.id === alertsBox.front; })[0] || null : null;
   if (front) { due = [front].concat(due.filter(function (x) { return x.id !== front.id; })); }
   if (ticketLists && ticketLists.busy) { due = due.filter(function (x) { return !listLink(x.url); }); } // v55.83-AJG: one ticket list at a time; the next one comes when this one is put away
+  if (alertsBox.asking) { due = due.filter(function (x) { return x.what !== 'setup_both'; }); } // v55.83-AKN
   var a = !front && tappedMessageWaits() ? null : due[0] || null; // the message that was tapped is read first
   var aId = a ? a.id : null;
   var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
@@ -889,6 +902,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [publicKey, setPublicKey] = useState('');
   var [subscribed, setSubscribed] = useState(false);
   var [mine, setMine] = useState(null);
+  var [computerOn, setComputerOn] = useState(null); // v55.83-AKN: the same for a computer; null = the Hub did not say yet
   var [phoneOn, setPhoneOn] = useState(false); // v55.83-AIC.2: the Hub's record says a phone or tablet of this person already rings
   var [busy, setBusy] = useState('');
   var [error, setError] = useState('');
@@ -1020,6 +1034,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       var key = j && j.publicKey ? j.publicKey : '';
       setServerReady(ready); setPublicKey(key); setMine(j && typeof j.mine === 'number' ? j.mine : null);
       setPhoneOn(!!(j && typeof j.minePhones === 'number' && j.minePhones > 0));
+      setComputerOn(j && typeof j.mineComputers === 'number' ? j.mineComputers > 0 : null);
       if (!ready || !key || !d.hasSW || !d.hasPush || d.permission !== 'granted') { return currentSub().then(function (sub) { setSubscribed(!!sub); }); }
       return ensureSub(key).then(function (sub) {
         if (!sub) { setSubscribed(false); return null; }
@@ -1171,7 +1186,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   };
 
   var known = device !== null && serverReady !== null;
-  var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn });
+  var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn, computerOn: computerOn });
   var state = known ? alertState(facts) : 'checking';
   var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
   var showBar = gate !== 'none' && mounted;
@@ -1209,9 +1224,40 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   }, [wantsPhone, getBox]);
   useEffect(function () { if (!signedIn) { setGetBox(''); } }, [signedIn]);
   // v55.83-AKH — the same on Home: the line on top of the work feed, and "Get the phone app" under Also here (for everybody, always).
-  // On a computer both open the message with the code; on a phone they go to the download page itself.
-  var phoneLink = mounted && known && settled ? feedLink(facts) : '';
-  useEffect(function () { sayPhoneLink(phoneLink); return function () { sayPhoneLink(''); }; }, [phoneLink]);
+  // v55.83-AKN — the line asks for BOTH places, a phone and a computer, and stays until both get alerts: placesLeft in get-app.js.
+  var places = mounted && known && settled ? placesLeft(facts) : null;
+  var bothOn = mounted && known && settled && !places && !facts.ownerOff && phoneOn && (computerOn === true || (!(device.isIos || device.isAndroid) && subscribed === true)); // only then "All set"
+  var placesKey = places ? [places.phone, places.computer, places.here].join() : '';
+  useEffect(function () { sayPlaces(places); return function () { sayPlaces(null); }; }, [placesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  var steps = useRef(null);
+  steps.current = function (place) {
+    if (!place) { setGetBox('both'); return; }
+    if (place === 'phone') {
+      if (!onAPhone) { noteAsked(); setGetBox('ask'); return; }
+      setGetBox('');
+      if (feedLink(facts) === 'page') { window.location.assign('/phone'); } else if (onOpen) { onOpen(); } // the app itself: its own box has Turn on
+      return;
+    }
+    if (onAPhone) { setGetBox('pc'); return; }
+    setGetBox(''); setHidden(false); setError('');
+    if (deskGateState(facts) === 'none' && onOpen) { onOpen(); }
+  };
+  useEffect(function () { return onOpenSetup(function (place) { steps.current(place); }); }, []);
+  // read on the phone: is the computer there now? Every 10 seconds with its steps open, else every 5 minutes, and only in front
+  var wantsComputer = !!places && !places.computer && places.here === 'phone';
+  useEffect(function () {
+    if (!wantsComputer) { return undefined; }
+    var t = setInterval(function () {
+      if (document.visibilityState === 'hidden' || !callRef.current) { return; }
+      Promise.resolve(callRef.current({ action: 'config' })).then(function (j) {
+        if (j && j.ok && j.mineComputers > 0) { setComputerOn(true); setGetBox(function (b) { return b === 'pc' ? 'pcdone' : b; }); }
+      }, function () { /* the next look asks again */ });
+    }, getBox === 'pc' ? 10000 : 300000);
+    return function () { clearInterval(t); };
+  }, [wantsComputer, getBox]);
+  // the Hub's own box for this device is on the screen: the daily reminder about the same thing waits behind it
+  var asking = desk !== 'none' || !!getBox;
+  useEffect(function () { alertsBox.asking = asking; tellAlerts(); return function () { alertsBox.asking = false; }; }, [asking]);
   var onAPhone = !!(device && (device.isIos || device.isAndroid));
   useEffect(function () {
     return onOpenGetPhone(function () { if (onAPhone) { window.location.assign('/phone'); return; } noteAsked(); setGetBox('ask'); });
@@ -1233,12 +1279,16 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
           deskAsk.current = true; setDeskSlow(false);
           turnOn();
         }}
-        onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); }}
+        onHide={desk === 'turn_on' && !error && !deskSlow ? null : function () { setHidden(true); setError(''); setDeskSlow(false); setupSeen(); }}
         onTest={test} onClose={function () { setDeskDone(false); setNote(''); setError(''); }} />;
       return createPortal(box, document.body);
     }
     if (typeof document !== 'undefined' && document.body && (wantsPhone || getBox)) { // v55.83-AKG
-      return createPortal(getBox ? <GetPhoneBox done={getBox === 'done'} more={phoneOn} onClose={function () { setGetBox(''); }} /> : <GetPhoneTab onClick={function () { setGetBox('ask'); }} />, document.body);
+      var shut = function () { setGetBox(''); setupSeen(); };
+      if (getBox === 'both' && !places && !bothOn) { return null; } // the Hub did not say yet
+      return createPortal(getBox === 'both' ? <PlacesBox places={places} onSteps={function (k) { steps.current(k); }} onClose={shut} />
+        : getBox === 'pc' || getBox === 'pcdone' ? <ComputerBox done={getBox === 'pcdone'} onClose={shut} />
+        : getBox ? <GetPhoneBox done={getBox === 'done'} more={phoneOn} onClose={shut} /> : <GetPhoneTab onClick={function () { setGetBox('ask'); }} />, document.body);
     }
     if (!showBar || typeof document === 'undefined' || !document.body) { return null; }
     // one tap is all 'turn_on' needs, so it cannot be put away, unless that tap just failed (a browser that cannot make an alert

@@ -52,7 +52,7 @@ export async function readRules(db) {
 }
 
 // Can this person get this alert at all? The same switches the record itself asks for, so an alert never leads to a closed door.
-var OUTSIDE = ['accountant', 'client', 'customer', 'vendor'];
+export var OUTSIDE = ['accountant', 'client', 'customer', 'vendor'];
 export function canGet(needs, ctx) {
   if (!ctx || !ctx.role || OUTSIDE.indexOf(ctx.role) !== -1) { return false; }
   if (ctx.readError && ctx.isSuperAdmin !== true) { return false; }

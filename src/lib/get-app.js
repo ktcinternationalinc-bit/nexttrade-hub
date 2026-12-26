@@ -54,3 +54,14 @@ export function openByItself(lastMs, nowMs) {
   if (!(last > 0) || last > nowMs) { return true; }
   return nowMs - last >= ASK_AGAIN_MS;
 }
+
+// v55.83-AKN — BOTH places. Max 26 Dec 2026: "gets alerts and instructions until he has downloaded in both places". Where this person
+// gets alerts now, and which kind of screen this is: { phone, computer, here }. null = nothing to ask: both are on, the Hub did not say,
+// or the owner switched this device off.
+export function placesLeft(d) {
+  var x = d || {};
+  if (!x.signedIn || x.serverReady !== true || x.ownerOff || typeof x.phoneOn !== 'boolean' || typeof x.computerOn !== 'boolean') { return null; }
+  var carried = !!(x.isIos || x.isAndroid);
+  var p = { phone: x.phoneOn || (carried && x.subscribed === true), computer: x.computerOn || (!carried && x.subscribed === true), here: carried ? 'phone' : 'computer' };
+  return p.phone && p.computer ? null : p;
+}

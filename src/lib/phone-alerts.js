@@ -103,6 +103,9 @@ export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <h
 // team, or the person whose list nobody opened. In the history: TKTS:<list>:<person or team>, one entry, always the newest.
 export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
 export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
+// v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
+// downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
+export var SETUP_LINK = /^\/\?setup=both$/i;
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -245,6 +248,20 @@ export var ENDED_WORDS = { turned_off: 'switched off', gone: 'no longer answers'
 // a device a person carries (a phone or a tablet), as opposed to a computer on a desk
 export function isCarried(label) { return /iPhone|iPad|Android/i.test(String(label || '')); }
 
+// v55.83-AKN — where alerts reach a person: on a phone (or tablet), on a computer. devices = the lines of that person that are on.
+export function placesOn(devices) {
+  var on = (devices || []).filter(function (s) { return s && s.active !== false; });
+  return { phone: on.some(function (s) { return isCarried(s.device_label); }), computer: on.some(function (s) { return !isCarried(s.device_label); }) };
+}
+// the daily reminder: what is missing, and the steps behind it
+export function setupPush(places) {
+  var x = places || {}; // Max 26 Dec 2026: "Reminder should be in English and Arabic to download these alerts on phone and computer"
+  var w = !x.phone && !x.computer ? ['your phone and your computer do not get alerts yet', 'Download the KTC Hub on your phone, and turn on alerts on your computer.', 'نزّل KTC Hub على موبايلك، وشغّل التنبيهات على الكمبيوتر.']
+    : !x.phone ? ['your phone does not get alerts yet', 'Download the KTC Hub on your phone and turn on alerts there. Your computer is done.', 'نزّل KTC Hub على موبايلك وشغّل التنبيهات عليه. الكمبيوتر جاهز.']
+      : ['your computer does not get alerts yet', 'Turn on the KTC Hub alerts on your computer. Your phone is done.', 'شغّل تنبيهات KTC Hub على الكمبيوتر. الموبايل جاهز.'];
+  return { kind: 'setup_both', title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'setup-both', urgent: false, url: '/?setup=both' };
+}
+
 // Who can be reached. One line per active person, problems first:
 //   reach 'none' (no device rings) → 'computer_only' (rings only on a desk) → 'phone' (a phone or tablet rings)
 // devices = the lines that are on (never the address or the keys); lastEnded = the newest switched-off line, to say why nobody is reached.
@@ -265,6 +282,7 @@ export function reachList(users, subs) {
     return {
       id: u.id, name: String(u.name || '').trim() || 'No name',
       reach: !on.length ? 'none' : (carried ? 'phone' : 'computer_only'),
+      missing: (carried ? [] : ['phone']).concat(placesOn(on).computer ? [] : ['computer']), // v55.83-AKN: reminded every day until both are on
       devices: on.map(function (s) {
         return { id: s.id, label: s.device_label || 'Device', carried: isCarried(s.device_label), last_seen_at: s.last_seen_at || null, last_ok_at: s.last_ok_at || null, last_error_at: s.last_error_at || null };
       }).sort(function (a, b) { return String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')); }),
@@ -438,6 +456,8 @@ export function alertSubject(payload) {
   } else if (kind === 'chat_line') { // v55.83-AIH — CHAT:<conversation id>
     var ch = String(p.url || '').match(CHAT_LINK);
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
+  } else if (kind === 'setup_both') { // v55.83-AKN — one entry, always the newest
+    s = 'SETUP:both';
   } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
     s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
   } else if (/^own_[a-z0-9]{6,12}$/.test(kind)) { // v55.83-AIP — OWN:<the owner's own alert>:<order, bill or day>
@@ -452,7 +472,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
@@ -613,7 +633,9 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   // v55.83-AIH — a new line in a conversation
   read: 'Read',
   // v55.83-AJK — an alert the owner put to sleep: the piece of work it was about is finished
-  task_done: 'Closed: the task is no longer open' };
+  task_done: 'Closed: the task is no longer open',
+  // v55.83-AKN
+  both_on: 'Done: your phone and your computer both get alerts' };
 
 // v55.83-AJK — Sleep. Max 24 Dec 2026: "if I'm getting something as a super admin ... I can sleep, like a sleep button, so it doesn't
 // come up again ... it remains on the open until the other person closes it. That's only for the super admin. So if I get a pop-up, I
@@ -639,6 +661,7 @@ export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes
 //            cancelled, sent or removed. Opening it is not enough.
 //   read   — a new line in a conversation (v55.83-AIH): when the person has read the conversation up to that line, wherever they
 //            read it (the alert, the Messages tab, another device).
+//   setup  — alerts are not on in both places (v55.83-AKN): when a phone AND a computer of this person get alerts. Opening it is not enough.
 //   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
 export function alertCloses(what) {
   var w = String(what || '');
@@ -647,6 +670,7 @@ export function alertCloses(what) {
   if (w === 'wire_sign_1' || w === 'wire_sign_2') { return 'sign'; }
   if (w === 'team_message') { return 'ack'; }
   if (w === 'test') { return 'now'; }
+  if (w === 'setup_both') { return 'setup'; }
   return 'open';
 }
 
@@ -656,6 +680,7 @@ export function alertWaitWords(what) {
   if (c === 'answer') { return 'You opened it. It still waits for an answer.'; }
   if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
   if (c === 'read') { return 'You opened it. It still has lines you have not read.'; }
+  if (c === 'setup') { return 'It stays until your phone and your computer both get alerts.'; }
   return '';
 }
 
@@ -664,6 +689,7 @@ export function alertWaitWords(what) {
 //   facts.acks = this person's acknowledgements of those team messages: [{ announcement_id, acked_at }]
 //   facts.wires = those wires as they are now: [{ id, status, signoff1_at, signoff2_at, updated_at }] (v55.83-AIG)
 //   facts.wires_asked = the wire ids that were looked for and read without a fault (one that is not among facts.wires is gone)
+//   facts.places = where alerts reach this person now: { phone, computer } (v55.83-AKN)
 //   facts.chats = how far this person has read those conversations: [{ chat_id, read_line_id, read_at }] (v55.83-AIH)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
 // A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).
@@ -698,6 +724,7 @@ export function settleAlerts(list, facts) {
       if (String(w.status || '') !== 'draft') { return Object.assign({}, a, { done_at: w.updated_at || a.at, done_how: ALERT_DONE.wire_off }); }
       return a;
     }
+    if (closes === 'setup') { return f.places && f.places.phone && f.places.computer ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.both_on }) : a; }
     if (closes === 'read') { // v55.83-AIH — completed once the person has read the conversation up to the line the alert rang for
       var cm = chats[id.toLowerCase()];
       if (cm && Number(a.line) > 0 && Number(cm.read_line_id) >= Number(a.line)) { return Object.assign({}, a, { done_at: cm.read_at || a.at, done_how: ALERT_DONE.read }); }

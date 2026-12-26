@@ -5,6 +5,7 @@
 //     scan, and a gold tab on the right edge of every screen that stays until a phone of that person rings. Then both are gone.
 //   • On the phone: the page hub.ktcus.com/phone (app/phone/page.jsx), open to everybody, no sign-in and nothing to read there.
 // Android phones install it with one press. Apple gives web apps no install button, so an iPhone gets the three taps, spelled out.
+// v55.83-AKN — both places: the line on top of the work feed, its box and the steps for the computer (Max 26 Dec 2026, see lib/get-app.js placesLeft).
 // Look: the approved sharp black — true black, square corners, one gold accent. Every colour is set inline.
 import React, { useEffect, useState } from 'react';
 import { PHONE_PAGE, PHONE_PAGE_WORDS, QR_SIZE, QR_PATH, CHROME_LINK, ASKED_KEY } from '../lib/get-app';
@@ -48,38 +49,56 @@ function Btn({ mark, onClick, href, gold, children, ar, wide, big }) {
 }
 
 // v55.83-AKH — one small store for the page: PhoneAlerts.jsx knows whether a phone of this person rings, the line on Home shows it.
-var want = { link: '', openers: [], listeners: [] };
-export function sayPhoneLink(link) {
-  var v = link || '';
-  if (want.link === v) { return; }
-  want.link = v; want.listeners.forEach(function (fn) { fn(); });
-}
+var want = { places: null, openers: [], setupOpeners: [], listeners: [] };
+export function sayPlaces(places) { want.places = places || null; want.listeners.forEach(function (fn) { fn(); }); }
+// v55.83-AKN — the steps for one place ('phone' | 'computer'), or the box with both (''): asked by the line on Home, by the daily reminder and by its link
+export function onOpenSetup(fn) { want.setupOpeners.push(fn); return function () { want.setupOpeners = want.setupOpeners.filter(function (x) { return x !== fn; }); }; }
+export function openSetup(place) { want.setupOpeners.forEach(function (fn) { fn(place || ''); }); }
 export function onOpenGetPhone(fn) { want.openers.push(fn); return function () { want.openers = want.openers.filter(function (x) { return x !== fn; }); }; }
 export function openGetPhone() { want.openers.forEach(function (fn) { fn(); }); }
 
-// The line on top of the work feed on Home. It stays until a phone of this person rings.
-export function PhoneFeedLine({ link, onOpen }) {
-  if (link !== 'box' && link !== 'page') { return null; }
-  return (
-    <div data-get-app="feed-line" data-link={link} role="region" aria-label="Get the KTC Hub on your phone"
-      style={{ background: C.bg, border: '1px solid ' + C.gold, borderLeft: '5px solid ' + C.gold, borderRadius: 2, marginBottom: 12, padding: '12px 14px', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', fontFamily: SANS }}>
-      <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-        <div style={{ font: '700 15px/1.35 ' + SANS, color: C.text }}>Get the KTC Hub on your phone</div>
-        <div dir="rtl" lang="ar" style={{ font: '600 13px/1.6 ' + AR, color: C.gold, textAlign: 'left' }}>نزّل تطبيق KTC Hub على موبايلك</div>
-        <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2 }}>Your phone is not connected yet. This line stays here until it is.</div>
+// One place: is it on, and the button to its steps.
+var PLACE = {
+  phone: { name: 'Your phone', ar: 'موبايلك', todo: 'Download the KTC Hub and turn on alerts', todoAr: 'نزّل KTC Hub وشغّل التنبيهات', btn: 'Show me the phone steps', btnAr: 'خطوات الموبايل' },
+  computer: { name: 'Your computer', ar: 'الكمبيوتر', todo: 'Turn on alerts in the browser', todoAr: 'شغّل التنبيهات في المتصفح', btn: 'Show me the computer steps', btnAr: 'خطوات الكمبيوتر' },
+};
+export function PlaceRows({ places, onSteps }) {
+  return ['phone', 'computer'].map(function (k) {
+    var w = PLACE[k]; var on = !!places[k];
+    return (
+      <div key={k} data-get-app="place" data-place={k} data-on={on ? '1' : '0'} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', borderTop: '1px solid ' + C.line, padding: '10px 0' }}>
+        <span style={Object.assign({}, LBL, { background: on ? C.green : C.amber, color: '#000000', padding: '5px 8px', borderRadius: 2, minWidth: 70, textAlign: 'center', boxSizing: 'border-box' })}>{on ? 'Done' : 'Not yet'}</span>
+        <div style={{ flex: '1 1 210px', minWidth: 0 }}>
+          <div style={{ font: '700 14.5px/1.35 ' + SANS, color: C.text }}>{w.name} <span dir="rtl" lang="ar" style={{ font: '600 13px ' + AR, color: C.gold, marginLeft: 6 }}>{w.ar}</span></div>
+          <div style={{ font: '400 13px/1.45 ' + SANS, color: on ? C.green : C.sub, marginTop: 2 }}>{on ? 'Alerts are on.' : w.todo + '.'}</div>
+          {on ? null : <div dir="rtl" lang="ar" style={{ font: '500 13px/1.6 ' + AR, color: C.sub, textAlign: 'left' }}>{w.todoAr}</div>}
+        </div>
+        {on ? null : <Btn mark={'steps-' + k} gold onClick={function () { onSteps(k); }} ar={w.btnAr}>{w.btn}</Btn>}
       </div>
-      <Btn mark="feed-get" gold onClick={onOpen} ar="نزّل التطبيق">Get the phone app</Btn>
+    );
+  });
+}
+// The line on top of the work feed on Home. It stays until a phone and a computer of this person get alerts.
+export function PlacesFeedLine({ places, onSteps }) {
+  if (!places) { return null; }
+  return (
+    <div data-get-app="feed-line" role="region" aria-label="Turn on your alerts on your phone and your computer"
+      style={{ background: C.bg, border: '1px solid ' + C.gold, borderLeft: '5px solid ' + C.gold, borderRadius: 2, marginBottom: 12, padding: '12px 14px 4px', fontFamily: SANS }}>
+      <div style={{ font: '700 15.5px/1.35 ' + SANS, color: C.text }}>Turn on your alerts in both places: phone and computer</div>
+      <div dir="rtl" lang="ar" style={{ font: '600 13.5px/1.6 ' + AR, color: C.gold, textAlign: 'left' }}>شغّل التنبيهات في المكانين: الموبايل والكمبيوتر</div>
+      <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, margin: '2px 0 8px' }}>This stays here, with a reminder every day, until both are done. <span dir="rtl" lang="ar" style={{ font: '500 13px ' + AR }}>هيفضل هنا لحد ما الاتنين يشتغلوا.</span></div>
+      <PlaceRows places={places} onSteps={onSteps} />
     </div>
   );
 }
 export function GetPhoneFeedLine() {
-  var [link, setLink] = useState('');
+  var [places, setPlaces] = useState(null);
   useEffect(function () {
-    var fn = function () { setLink(want.link); };
+    var fn = function () { setPlaces(want.places); };
     want.listeners.push(fn); fn();
     return function () { want.listeners = want.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
-  return <PhoneFeedLine link={link} onOpen={openGetPhone} />;
+  return <PlacesFeedLine places={places} onSteps={openSetup} />;
 }
 
 // The tab on the right edge of every screen, right above MESSAGES. It stays until a phone of this person rings.
@@ -127,10 +146,50 @@ export function GetPhoneBox({ done, more, onClose }) {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
             <Btn mark="close" gold={!!done} onClick={onClose} ar={done || more ? 'إغلاق' : 'لاحقاً'}>{done || more ? 'Close' : 'Later'}</Btn>
           </div>
-          {done || more ? null : <div style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>The yellow tab on the right edge of the screen, and the line on top of your work feed, open this again. Both go away by themselves when your phone is connected.</div>}
+          {done || more ? null : <div style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>The yellow tab on the right edge of the screen, and the line on top of your work feed, open this again until your phone is connected.</div>}
         </div>
       </div>
     </div>
+  );
+}
+
+// v55.83-AKN — a box in the middle of the screen: both places (places), or the steps for the computer read on a phone (computer).
+function SetupFrame({ mark, done, top, topAr, title, titleAr, onClose, children }) {
+  return (
+    <div data-get-app="veil" style={{ position: 'fixed', inset: 0, zIndex: 870, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
+      <div data-get-app={mark} role="dialog" aria-modal="true" aria-labelledby="setup-title"
+        style={{ background: C.bg, color: C.text, border: '1px solid ' + (done ? C.green : C.gold), borderRadius: 2, width: '100%', maxWidth: 640, margin: '32px 0', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', fontFamily: SANS }}>
+        <div style={{ background: done ? C.green : C.gold, color: '#000000', padding: '8px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <span style={Object.assign({}, LBL, { color: '#000000' })}>{top}</span>
+          <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, color: '#000000' }}>{topAr}</span>
+        </div>
+        <div style={{ padding: '16px 18px 18px' }}>
+          <h2 id="setup-title" style={{ font: '700 21px/1.3 ' + SANS, color: C.text, margin: 0 }}>{title}</h2>
+          <div dir="rtl" lang="ar" style={{ font: '600 14px/1.6 ' + AR, color: done ? C.green : C.gold, margin: '4px 0 12px' }}>{titleAr}</div>
+          {children}
+          <div style={{ marginTop: 16 }}><Btn mark="close" gold={!!done} onClick={onClose} ar={done ? 'إغلاق' : 'لاحقاً'}>{done ? 'Close' : 'Later'}</Btn></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+export function PlacesBox({ places, onSteps, onClose }) {
+  if (!places) { return <SetupFrame mark="places-box" done top="Alerts" topAr="التنبيهات" title="All set. Your phone and your computer both get alerts." titleAr="تمام. التنبيهات شغالة على الموبايل والكمبيوتر." onClose={onClose} />; }
+  return (
+    <SetupFrame mark="places-box" top="Alerts · required in both places" topAr="مطلوب" title="Turn on your alerts: phone and computer" titleAr="شغّل التنبيهات على الموبايل والكمبيوتر" onClose={onClose}>
+      <PlaceRows places={places} onSteps={onSteps} />
+    </SetupFrame>
+  );
+}
+export function ComputerBox({ done, onClose }) {
+  if (done) { return <SetupFrame mark="computer-box" done top="Your computer is connected" topAr="الكمبيوتر متوصل" title="All set. Alerts reach your computer now." titleAr="تمام. التنبيهات هتوصلك على الكمبيوتر." onClose={onClose} />; }
+  return (
+    <SetupFrame mark="computer-box" top="Alerts · your computer" topAr="الكمبيوتر" title="Do this on your computer" titleAr="اعمل ده على الكمبيوتر" onClose={onClose}>
+      <Step n="1" ar="افتح Chrome أو Edge على الكمبيوتر">On the computer, open Google Chrome or Microsoft Edge.</Step>
+      <Step n="2" ar="اكتب hub.ktcus.com وسجّل دخول">Go to <b style={{ color: C.gold }}>hub.ktcus.com</b> and sign in.</Step>
+      <Step n="3" ar="هيظهر مربع في نص الشاشة. اضغط الزرار الأصفر Turn on alerts">A box opens in the middle of the screen. Press the yellow button <b>Turn on alerts</b>.</Step>
+      <Step n="4" ar="المتصفح هيسأل فوق عند العنوان. اضغط Allow">The browser asks at the top, near the address. Press <b>Allow</b>.</Step>
+    </SetupFrame>
   );
 }
 

@@ -37,6 +37,8 @@ export var ALERT_ROWS = [
   { kind: 'tickets_today', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who has the ticket', name: 'Tickets due today', ar: 'تذاكر ميعادها النهارده', note: 'one list at 8 AM; an added name gets the list of the whole team', short: 'due today' },
   { kind: 'tickets_late', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, nextOf: 'ticket_late', fixed: 'the person who has the ticket', name: 'All overdue tickets, every day', ar: 'كل التذاكر المتأخرة، كل يوم', note: 'one list at 8 AM, every day but Sunday, until they are closed or get a new date; an added name gets the list of the whole team', short: 'overdue tickets' },
   { kind: 'tickets_closed', mode: 'plus', needs: 'ticket', starts: true, isNew: true, daily: true, fixed: 'the person who opened the ticket', name: 'Tickets somebody else closed yesterday', ar: 'تذاكر حد تاني قفلها امبارح', note: 'one list at 8 AM for the person who opened them; an added name gets the list of the whole team', short: 'closed yesterday' },
+  // v55.83-AKN — alone: only the person it is about gets it, so no names can be added (setup-reminder-server.js)
+  { kind: 'setup_both', mode: 'plus', alone: true, needs: 'work', starts: true, isNew: true, daily: true, fixed: 'each person who does not have both yet', name: 'Alerts are not on yet, on the phone and on the computer', ar: 'التنبيهات لسه مش شغالة على الموبايل والكمبيوتر', note: 'once a day at 8 AM, every day but Sunday, with a button to the steps, until both are on', short: 'set up alerts' },
   // The tasks of Attendance & Idle Time → Tasks and rules (work-alerts-server.js): the hours and the people are set there, only ON / OFF and more names are set here.
   { kind: 'task_started', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task starts (for example: a load date was typed)', ar: 'مهمة بدأت', note: 'once per task, in the daytime; who is responsible is set in Tasks and rules', short: 'task started' },
   { kind: 'task_due_soon', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task is due in 2 hours', ar: 'مهمة فاضل عليها ساعتين', note: 'once per task, in the daytime', short: 'task due soon' },
@@ -117,6 +119,7 @@ export function checkChange(change, may) {
   var next = idList(c.next);
   if ((people && people.length !== c.people.length) || next.length !== c.next.length) { return { ok: false, error: 'One of these is not a person of the Hub. Nothing was changed.' }; }
   if ((people && people.length > RULE_PEOPLE_MAX) || next.length > RULE_NEXT_MAX) { return { ok: false, error: 'That is too many names.' }; }
+  if (row.alone && ((people && people.length) || next.length)) { return { ok: false, error: 'Only the person it is about gets this alert. You can switch it ON or OFF.' }; }
   if (row.mode === 'plus' && people && !people.length) { people = null; } // nobody added = only the people of the record
   if (row.mode === 'list' && people && !people.length) { return { ok: false, error: 'Somebody must stay on the list. To stop this alert, switch it OFF.' }; }
   if (row.kind === 'bill_check' && c.on && !people) { return { ok: false, error: 'Add at least one person first, then switch it ON.' }; }

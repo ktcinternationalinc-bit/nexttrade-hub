@@ -60,7 +60,7 @@ export function RuleRow({ r, view, busy, error, undo, nameOf, fmtWhen, onChange,
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {plus ? <Chip fixed mark="fixed" name={row.fixed} /> : null}
             {chipsFor(shown, function (id) { send({ people: without(shown, id) }); }, 'who')}
-            <Add mark="add-who" busy={busy} people={pick(shown)} onPick={function (id) { send({ people: shown.concat([id]) }); }} />
+            {row.alone ? null : <Add mark="add-who" busy={busy} people={pick(shown)} onPick={function (id) { send({ people: shown.concat([id]) }); }} />}
           </div>
           {!plus && r.people === null && r.kind !== 'bill_check' ? <div data-am="picked" style={{ font: '400 12.5px/1.45 ' + SANS, color: C.sub, marginTop: 4 }}>Everyone the Hub picks by itself, as until now.</div> : null}
           {!plus && r.people !== null && r.kind !== 'bill_check' ? <button type="button" data-am="as-before" disabled={!!busy} onClick={function () { send({ people: null }); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0 0', font: '600 12.5px ' + SANS, textDecoration: 'underline', cursor: 'pointer' }}>Back to everyone the Hub picks</button> : null}
@@ -69,7 +69,7 @@ export function RuleRow({ r, view, busy, error, undo, nameOf, fmtWhen, onChange,
           <div data-am="small" style={Object.assign({}, LBL, { color: C.gold, marginBottom: 4 })}>If nobody opens it in 2 hours</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {r.next.length ? chipsFor(r.next, function (id) { send({ next: without(r.next, id) }); }, 'next') : <Chip mark="nobody" name="nobody" />}
-            <Add mark="add-next" busy={busy} people={pick(shown.concat(r.next))} onPick={function (id) { send({ next: r.next.concat([id]) }); }} />
+            {row.alone ? null : <Add mark="add-next" busy={busy} people={pick(shown.concat(r.next))} onPick={function (id) { send({ next: r.next.concat([id]) }); }} />}
           </div>
         </div>
         <div>

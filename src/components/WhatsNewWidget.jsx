@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKN', date: '2026-12-26', label: 'Alerts on your phone and on your computer: steps and a daily reminder', items: [
+    'The line on top of your work feed now asks for both places: your phone and your computer. Each one says Done or Not yet, with a button that shows the steps. The line stays until both get alerts.',
+    'If one of them is missing, the Hub reminds you once a day at 8 AM, every day but Sunday. Press "Open it" to see the steps. It stops by itself when both are on.',
+    'The reminder and the steps are in English and in Arabic.',
+    'السطر اللي فوق شغلك بقى بيطلب المكانين: الموبايل والكمبيوتر. كل واحد مكتوب جنبه Done أو Not yet ومعاه زرار بالخطوات، وبيفضل موجود لحد ما الاتنين يشتغلوا.',
+    'لو واحد منهم ناقص، الهب هيفكرك كل يوم الساعة 8 الصبح ما عدا الأحد. اضغط "Open it" عشان تشوف الخطوات. التذكير بيقف لوحده لما الاتنين يشتغلوا.',
+  ] },
   { version: 'v55.83-AKM', date: '2026-12-26', label: 'Send a message from an order; answers to messages count in Quality', items: [
     'The page of an order, opened from an alert or a link, has a new button: “Send a message about this”. The subject is the shipment, and the message already says “Please advise on this matter.”, what is wrong and what is still missing. Change or add words, tick the people, and press Start.',
     'Such a message has the button “Open the order”. It takes you to that order.',

@@ -69,7 +69,7 @@ import MyTasks from '../components/MyTasks'; // My tasks: a person's own open ta
 import AlertsMessages from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
 import { listLink, linkOf } from '../lib/ticket-reminders';
-import { GetPhoneFeedLine, openGetPhone } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
+import { GetPhoneFeedLine, openGetPhone, openSetup } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup, showAlertBox } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
@@ -2364,6 +2364,10 @@ function HubApp() {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?bills=check'); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert('bills', 'check'); return;
     }
+    if (/^\/\?setup=both$/i.test(String(link || ''))) { // v55.83-AKN — the daily reminder: the steps for the phone and the computer
+      if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?setup=both'); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      openSetup(''); return;
+    }
     const task = String(link || '').match(/^\/\?(order|work)=([1-9][0-9]{0,9}|today)$/i); // an order, or My tasks
     if (task) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', String(link)); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
@@ -2392,6 +2396,14 @@ function HubApp() {
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete('ask'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     boxThenOpen('/?ask=' + m[1]);
+  }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-AKN — the same for the daily reminder about alerts: <hub>/?setup=both
+  useEffect(() => {
+    if (!userProfile?.id) return;
+    let m = false; try { m = /[?&]setup=both(?:&|$)/i.test(String(window.location.search || '')); } catch (e) { m = false; }
+    if (!m) return;
+    try { const u = new URL(window.location.href); u.searchParams.delete('setup'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
+    boxThenOpen('/?setup=both');
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
@@ -5931,7 +5943,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKM — newest build (a message from the page of an order, Acknowledge inside a conversation, answers to messages in Quality, shipments in a wrong status under Out of the ordinary; on AKL). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKN — newest build (alerts in both places, phone and computer: the line, the steps and a daily reminder in English and Arabic; on AKM). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKM — (a message from the page of an order, Acknowledge inside a conversation, answers to messages in Quality, shipments in a wrong status under Out of the ordinary; on AKL). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKL — (Messages: undo an agreement or move it to the right conversation, its title everywhere; an agreement goes into an open conversation; on AKK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKK — (Messages: a file or a photo with a message; on AKJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKJ — (Messages: search, a subject for every conversation, agreements; on AKI). The badge reads BUILD_HISTORY[0]. */}

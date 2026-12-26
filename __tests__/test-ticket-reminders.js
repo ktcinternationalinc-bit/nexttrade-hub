@@ -70,7 +70,8 @@ function database(t) {
 }
 const jwk=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({format:'jwk'});
 const ENV={HUB_PUSH_PRIVATE_KEY:jwk.d,HUB_PUSH_PUBLIC_KEY:WP.b64u(Buffer.concat([Buffer.from([4]),WP.fromB64u(jwk.x),WP.fromB64u(jwk.y)]))};
-const phones=[]; WP.sendWebPush=async(sub,text)=>{ phones.push({to:sub.endpoint.split('/').pop(),text:String(text)}); return {ok:true,status:201}; };
+// v55.83-AKN: the daily reminder to set up alerts rings in the same minute; it has its own test (test-alerts-both-places.js) and is left out here
+const phones=[]; WP.sendWebPush=async(sub,text)=>{ if(!String(text).includes('setup=both')) phones.push({to:sub.endpoint.split('/').pop(),text:String(text)}); return {ok:true,status:201}; };
 let made=0;
 const ticket=(o={})=>{ made++; return {id:'10000000-0000-4000-8000-'+String(made).padStart(12,'0'),ticket_number:'TKT-0'+(400+made),title:'Fix the blue forklift',status:'In Progress',priority:'high',due_date:null,assigned_to:LEE,additional_assignees:'[]',created_by:DANA,
   closed_by:null,closed_at:null,is_private:false,is_confidential:false,created_at:iso(et('2026-11-01','09:00')),...o}; };
@@ -84,7 +85,7 @@ function hub(tickets=[],more={}) {
     hub_loop_events:[],hub_alert_marks:[],hub_alert_rules:[],hub_own_alerts:[],tickets,ticket_comments:[],wire_packages:[],vendor_bills:[],preload_invoice_asks_1:[],preload_invoice_drafts_27:[],...more});
 }
 const rule=(db,kind,o={})=>db.t.hub_alert_rules.push({id:db.t.hub_alert_rules.length+1,kind,is_on:true,people:null,next_people:[],on_since:iso(et('2026-12-10','09:00')),next_since:(o.next_people||[]).length ? iso(et('2026-12-10','09:00')) : null,replaces:0,changed_by:BOSS,changed_at:iso(0),...o});
-const rang=db=>db.t.hub_loop_events.filter(e=>e.kind==='rang');
+const rang=db=>db.t.hub_loop_events.filter(e=>e.kind==='rang' && e.data.what!=='setup_both'), marks=db=>db.t.hub_alert_marks.filter(m=>m.what!=='setup_both');
 const at=async(db,date,clock,mod=W)=>{ NOW=et(date,clock); phones.length=0; const n=rang(db).length; const out=await mod.watchAlerts(db,ENV,NOW,NOW); NOW=et(DAY,'08:05'); return {out,rows:rang(db).slice(n).map(e=>names[e.person_id]+' '+e.data.what+' '+e.subject.split(':')[1]).sort().join(' | '),phones:phones.slice()}; };
 const F={today:DAY,active:Object.fromEntries(Object.keys(names).filter(id=>id!==GONE).map(id=>[id,true])),closedDay:i=>new Date(Date.parse(i)-5*HOUR).toISOString().slice(0,10)};
 const mine=(M,list,t,of,viewer=of)=>M.listTickets(list,t,{...F,of,viewer}).map(x=>x.ticket_number).join();
@@ -128,7 +129,7 @@ async function run(m={rules:T,server:S,watch:W}) {
   db=hub([ticket({due_date:'2026-12-28'}),ticket({due_date:'2026-12-27',assigned_to:SAM})]); r=await at(db,'2026-12-27','08:05',WA); ok('Sunday: due today and tomorrow still ring',r.rows==='Lee tickets_soon soon | Sam tickets_today today',r.rows);
   db=hub(team()); r=await at(db,DAY,'11:50',WA); ok('held up: until noon',r.out.lists===4,r.out); db=hub(team()); r=await at(db,DAY,'12:05',WA); ok('not after noon',!r.rows,r.rows);
   db=hub([closed({closed_at:iso(et('2026-12-18','10:00'))})]); r=await at(db,DAY,'08:05',WA); ok('closed days ago: no new alert',!r.rows,r.rows);
-  db=hub([ticket({due_date:'2026-12-01',assigned_to:KIM})]); r=await at(db,DAY,'08:05',WA); ok('no alert for somebody whose Tickets screen is switched off',!r.rows && !db.t.hub_alert_marks.length,r.rows);
+  db=hub([ticket({due_date:'2026-12-01',assigned_to:KIM})]); r=await at(db,DAY,'08:05',WA); ok('no alert for somebody whose Tickets screen is switched off',!r.rows && !marks(db).length,r.rows);
   db=hub(team()); db.broken=['tickets']; r=await at(db,DAY,'08:05',WA); ok('tickets cannot be read: nothing',!r.rows); db.broken=[]; r=await at(db,DAY,'08:15',WA); ok('and ten minutes later all of them',r.out.lists===4,r.out);
   db=hub(team()); db.broken=['hub_push_subscriptions']; r=await at(db,DAY,'08:05',WA); ok('phones cannot be read: nothing written down',!db.t.hub_alert_marks.length); db.broken=[]; r=await at(db,DAY,'08:15',WA); ok('and they ring after that',r.out.lists===4,r.out);
   db=hub(team()); { NOW=et(DAY,'08:05'); const two=await Promise.all([WA.watchAlerts(db,ENV,NOW,NOW),WA.watchAlerts(db,ENV,NOW,NOW)]); ok('two jobs at the same moment: once',rang(db).length===4,[two,rang(db).length]); }
@@ -227,7 +228,7 @@ const BREAKS=[
   same('somebody else\'s',[T.listTitle('late',3,'Dana'),T.listTitle('today',1,'Dana'),T.listTitle('closed',1,'Dana'),T.listTitle('late',3,'team')],['Dana has 3 overdue tickets','Dana has 1 ticket due today','1 ticket opened by Dana was closed yesterday','Team: 3 overdue tickets']);
   same('the links',[T.listLink('/?tickets=late'),T.listLink('/?tickets=closed&of=team'),T.listLink('/?tickets=late&of='+LEE),T.listLink('/?tickets=lates'),T.listLink('/?tickets=late&of=x'),T.listLink('https://x.example/?tickets=late'),T.listLink('/?ticket='+LEE)],[{list:'late',of:''},{list:'closed',of:'team'},{list:'late',of:LEE},null,null,null,null]);
   check('a tapped alert opens it; the history knows the list',P.alertOpens('/?tickets=late&of='+LEE)==='/?tickets=late&of='+LEE && P.alertOpens('/?tickets=late&x=1')==='' && P.alertSubject({kind:'tickets_late',id:'late:'+LEE,url:'/?tickets=late'})==='TKTS:late:'+LEE);
-  const four=A.ALERT_ROWS.filter(x=>x.daily); same('four rows on Alerts & messages, ON from the start',four.map(x=>x.kind+' '+x.starts+' '+x.mode+' '+x.needs),['soon','today','late','closed'].map(l=>'tickets_'+l+' true plus ticket'));
+  const four=A.ALERT_ROWS.filter(x=>x.daily && x.kind!=='setup_both'); same('four rows on Alerts & messages, ON from the start',four.map(x=>x.kind+' '+x.starts+' '+x.mode+' '+x.needs),['soon','today','late','closed'].map(l=>'tickets_'+l+' true plus ticket'));
   check('each with its words, also in Arabic, and a name in All messages',four.every(x=>x.name && x.note && x.short && /[؀-ۿ]/.test(x.ar) && T.kindOf(T.listOf(x.kind))===x.kind) && four.every(x=>rd('src/lib/all-messages.js').includes(x.kind+':')));
   check('no closing words, no words',T.closingWords('Dana wrote something')==='' && T.closingWords('🔒 CLOSED by Lee\n\n')==='' && T.closingWords(null)==='');
 

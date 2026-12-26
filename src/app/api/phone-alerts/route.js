@@ -56,7 +56,7 @@ export async function POST(req) {
 
   if (action === 'config') {
     var mine = await myDevices(db, who.userId);
-    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n, minePhones: mine.phones, mayTurnOff: mayTurnOff(who.role) });
+    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n, minePhones: mine.phones, mineComputers: mine.n - mine.phones, mayTurnOff: mayTurnOff(who.role) });
   }
 
   // v55.83-AIC.2 — my own alerts, as the Hub wrote them down. They need no alert keys, so they sit before the "switched on" check.
