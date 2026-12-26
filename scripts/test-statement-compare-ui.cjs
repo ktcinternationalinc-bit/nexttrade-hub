@@ -1,7 +1,7 @@
 // v55.83-AHG — the statement compared with the Hub, on the real statement panel with synthetic API/PDF boundaries (made-up data; no live records, no outside requests).
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), assert = require('node:assert/strict'), crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..'), output = path.join(root, '.qa-statement-compare');
-const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js', 'src/lib/statement-compare.js'];
+const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js', 'src/lib/statement-compare.js', 'src/lib/statement-additions.js'];
 const modules = files.map(file => {
   let source = fs.readFileSync(path.join(root, file), 'utf8');
   if (file.endsWith('.jsx')) source += '\nexport { StatementPanel };';
@@ -62,7 +62,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());await page.goto(origin);
  const box=page.locator('[data-compare="1"]');await page.getByText(/2 lines match\. To look at:/).waitFor();
- await check('the comparison runs by itself on opening: detail, the PDF, the Hub lines; nothing written',async()=>{const a=await page.evaluate(()=>calls.map(x=>x.action));assert.ok(a.includes('compare_lines')&&a.includes('open_start'));assert.deepEqual(a.filter(x=>['detail','compare_lines','open_start','open_part'].indexOf(x)<0),[]);});
+ await check('the comparison runs by itself on opening: detail, the PDF, the Hub lines; nothing written',async()=>{const a=await page.evaluate(()=>calls.map(x=>x.action));assert.ok(a.includes('compare_lines')&&a.includes('open_start'));assert.deepEqual(a.filter(x=>['detail','compare_lines','open_start','open_part','other_side'].indexOf(x)<0),[]);});
  await check('headline names what to look at and the difference',async()=>{const t=await box.innerText();assert.match(t,/1 on the statement but not in the Hub; 1 in the Hub but not on the statement; 1 close but different/);assert.match(t,/difference 9\.00/);});
  await check('the Hub side is named: KTC Wave record with the account',async()=>assert.match(await box.innerText(),/KTC’s Wave record kept in the Hub \(FIXTURE CHECKING \(101\)\)/));
  await check('summary: opening agrees with the Hub balance, net change differs by 9.00',async()=>{const t=await box.locator('table').innerText();assert.match(t,/Opening\s+1,000\.00\s+1,000\.00\s+0\.00/);assert.match(t,/Net change\s+60\.00\s+51\.00\s+9\.00/);});
@@ -88,26 +88,22 @@ try{
      can_add_line:true,hub_opening:100000,hub:d.lines.slice(),bank_lines:d.lines.slice(),cross:[]};
    mount();
  });
- const addButton=page.getByRole('button',{name:'Add missing line',exact:true});
+ const addButton=page.getByRole('button',{name:'Confirm: add this line',exact:true});
  await check('switch to the bank without note permissions before adding',async()=>{
    const useBank=page.getByRole('button',{name:'Use bank transactions',exact:true});
    await useBank.waitFor({timeout:8000});assert.equal(await addButton.count(),0);await useBank.click();
    await addButton.waitFor({timeout:8000});
  });
- await check('cancel leaves the data unchanged',async()=>{
-   page.once('dialog',dg=>dg.dismiss());await addButton.click();
-   assert.equal(await page.evaluate(()=>calls.filter(x=>x.action==='add_statement_line').length),0);
- });
- await check('confirmation sends one missing fee, checks the refreshed ledger and leaves the month open',async()=>{
-   page.once('dialog',dg=>dg.accept());await addButton.click();
+ await check('v55.83-ALA: one press on Confirm sends one missing fee, asks no second question, checks the refreshed ledger and locks the month at 0.00',async()=>{
+   let asked=0;const count1=()=>{asked++;};page.on('dialog',count1);await addButton.click();
    await page.getByText(/^Agrees: all 2 statement lines match/).waitFor({timeout:8000});
    const result=await page.evaluate(()=>({adds:calls.filter(x=>x.action==='add_statement_line'),status:d.statement.status}));
    assert.equal(result.adds.length,1);const b=result.adds[0];assert.equal(b.amount,-4000);assert.equal(b.file_id,'pdf1');
-   assert.equal(b.bank_view,true);assert.equal(b.description,'FIXTURE CARD WORDS');assert.equal(b.confirmed,true);assert.equal(result.status,'open');
+   assert.equal(b.bank_view,true);assert.equal(b.description,'FIXTURE CARD WORDS');assert.equal(b.confirmed,true);page.off('dialog',count1);assert.equal(asked,0);assert.equal(result.status,'reconciled');
    assert.ok(b.read.lines.every(l=>Object.keys(l).join()==='date,amount'));assert.equal(await addButton.count(),0);
  });
  await page.evaluate(()=>{
-   cmp.bank_available=true;
+   d.statement.status=d.statement.effective='open';cmp.bank_available=true;
    d.lines[1].amount=-3960;cmp.bank_lines=d.lines.slice();mount();
  });
  const apply=page.getByRole('button',{name:'Apply suggestion',exact:true});

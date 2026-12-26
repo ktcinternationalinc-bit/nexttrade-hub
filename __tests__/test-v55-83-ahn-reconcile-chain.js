@@ -21,7 +21,7 @@ check('the confirm box names the months it accepts first', /First it accepts ' \
 console.log('3. the answer is seen');
 check('the answer shows under the pressed button (fixMsg) and at the bottom (msg)', /function say\(text\) \{ setFixMsg\(text\); setMsg\(text\); setMsgBad/.test(UI));
 check('a refusal is red at the bottom too (was grey)', /color: msgBad \? '#fca5a5'/.test(UI) && /setMsgBad\(true\); setMsg\(\(j && j\.error\) \|\| 'Not done\.'\);/.test(UI));
-check('Working… is grey, Done green, anything else red; a refusal has an Open that statement button', /\/\^Working\/\.test\(props\.fixMsg\) \? C\.dim : '#fca5a5'/.test(UI) && /data-open-blocker="1"/.test(UI) && /onOpenStatement=\{props\.onOpen\}/.test(UI));
+check('Working… is grey, Done green, anything else red; a refusal has an Open that statement button', /\/\^Done\/\.test\(t\) \? '#86efac' : \/\^Working\/\.test\(t\) \? C\.dim : '#fca5a5'/.test(UI) && (UI.match(/fixColor\(props\.fixMsg\)/g) || []).length === 2 && /data-open-blocker="1"/.test(UI) && /onOpenStatement=\{props\.onOpen\}/.test(UI));
 check('the header tells it: Reconcile accepts those months first', /data-chain-note="1"/.test(UI) && /Reconcile does that for you: it first accepts/.test(UI));
 console.log('4. the browser run covers it');
 check('browser run: a refused Nov is red, nothing reconciled, Open that statement opens Nov', /a month before that cannot be accepted: the answer is RED next to the button/.test(UIT));

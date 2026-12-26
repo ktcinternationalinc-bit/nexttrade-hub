@@ -1,7 +1,7 @@
 // v55.83-AHH + AHN — why + suggested fix + the fix buttons + Reconcile accepting the 2025 archive months first, on the real statement panel with synthetic API/PDF boundaries (made-up data; no live records, no outside requests).
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), assert = require('node:assert/strict'), crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..'), output = path.join(root, '.qa-statement-fixes');
-const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js', 'src/lib/statement-compare.js'];
+const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js', 'src/lib/statement-compare.js', 'src/lib/statement-additions.js'];
 const modules = files.map(file => {
   let source = fs.readFileSync(path.join(root, file), 'utf8');
   if (file.endsWith('.jsx')) source += '\nexport { StatementPanel };';

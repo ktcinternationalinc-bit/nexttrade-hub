@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALA', date: '2026-12-26', label: 'Bank statements: press Confirm and the Hub does the fix', items: [
+    'Tax portal → Bank reconciliation & statements → open a month. When the bank’s PDF has lines that the Hub does not have, a green box lists them. Press Confirm once: the Hub adds the lines, checks the statement again, and locks the month when the difference is 0.00. If it is not 0.00, the month stays open and the reason is shown.',
+    'The first statement of an account: the same press also saves and approves the opening balance from the PDF. This now works for every company: KTC, Nextrade, RTM and the other bank companies.',
+    'Under each line the Hub shows the other side of the money when it finds it, for example the transfer out of another company account on the same day. If the same amount is already on another account of the same company, the line starts without a tick.',
+    'When a line cannot be added, the screen now says exactly why (ticks not saved, a statement missing in between, the previous closing is different, no right), with a button to the statement to fix where there is one.',
+    'كشوف البنك: لو فيه حركات في كشف البنك مش موجودة في الـ Hub، اضغط Confirm مرة واحدة: الـ Hub يضيفها ويراجع الكشف تاني، ويقفل الشهر لو الفرق صفر.',
+    { superAdminOnly: true, text: 'Built on Codex’s “Suggested fix” box (AKY). The Hub reads the stored PDF again before it saves, so only lines that are on the bank’s own PDF can be added. New lines have no category yet. A KTC line that the Wave record already has is not added again. If a press stops half way, the answer says what was saved and what was not.' },
+  ] },
   { version: 'v55.83-AKZ', date: '2026-12-26', label: 'Three daily lists: what is still open, new bills, Egypt invoices', items: [
     'Still open: an alert about late orders now also comes as one list every morning, except on Sundays, until the orders are done. An order that was late before the alert was switched on is on it too. A new late order still rings alone the first time.',
     'New bills: every morning at 8 (Eastern) one list of the vendor bills entered the day before that are not validated yet, with vendor, number, release and amount. On Monday it has Saturday and Sunday. Each bill is on it one morning only.',

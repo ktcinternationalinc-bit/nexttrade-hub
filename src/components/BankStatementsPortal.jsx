@@ -18,7 +18,7 @@ import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statemen
 import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, STATUS_LABELS, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { exactStatementFix, sameStatementFix } from '../lib/statement-reconcile';
-import { statementAdditions } from '../lib/statement-additions';
+import { statementAdditions, selectedAdditions, otherSideOf } from '../lib/statement-additions';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { todayET } from '../lib/et-time';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped, assignBatchAccount, isMissingStatementPdf } from '../lib/statement-multi';
@@ -250,7 +250,7 @@ export async function reconcileAccountStatements(queue, onProgress, call, readPd
 
 function needsFirstOpening(d) {
   var s = d.statement;
-  var verifiedStart = d.company === 'ktc' && s.closing_source === 'read' && d.files.length === 1;
+  var verifiedStart = s.closing_source === 'read' && d.files.length === 1; // v55.83-ALA — every company, not KTC alone
   return d.first_statement && !d.prior && !s.reopened && (verifiedStart || s.period_from === '2025-01-01') &&
     s.opening_minor === null && !s.opening_source && !s.opening_approved_at && !s.opening_approved_by_name &&
     !(d.archive && d.archive.reconciled);
@@ -308,6 +308,138 @@ async function startFirstAccount(d, read, ask) {
     throw new Error('Refresh the first statement to verify its opening and approval.');
   }
   return current;
+}
+
+// ── v55.83-ALA — Max 26 Dec 2026, on two lines "On the statement, not in the Hub": "if it's asking me to confirm on the statement and I
+// confirm … it should update it on the hub … your AI should do it for me", and "KTC, RTM, Premiere, Next Trade, everything should have the
+// same functionality". ONE press now does the whole job, for every company:
+//   1. a first statement: its opening is saved from the PDF and approved   2. the missing lines are added (the server reads the stored PDF
+//   again itself and refuses anything that is not on it)   3. everything is compared again; the month locks only at 0.00.
+// Every step is checked by the server; when one is refused the answer says what was done and what was not.
+
+// an opening somebody typed, equal to the PDF's, that only waits for the approval this person may give
+function canApproveOpening(d, pdf) {
+  var s = d.statement;
+  return !!(d.first_statement && !d.prior && s.status === 'open' && s.opening_source === 'typed' && !s.opening_approved_by_name && s.opening_minor === pdf.opening &&
+    d.rights.approve && (d.rights.manage || !s.opening_typed_by_me) && verifiedSegment(d, pdf));
+}
+// the statement as it will be once the first opening is saved and approved (the Confirm button does that first)
+function withPdfOpening(d, pdf, file) {
+  if (d.prior || d.statement.opening_approved_by_name || !pdf || !(canStartMonth(d, pdf, file) || canApproveOpening(d, pdf))) { return d; }
+  return Object.assign({}, d, { statement: Object.assign({}, d.statement, { opening_minor: pdf.opening, opening_approved_by_name: 'the first PDF' }) });
+}
+function openingKnown(d) { return d.prior ? d.prior.closing_minor : d.statement.opening_approved_by_name ? d.statement.opening_minor : null; }
+
+var ADD_BLOCK = {
+  right: 'Adding bank lines is for the people who may import bank lines and reconcile this company. The super admin gives that right.',
+  currency: 'This account is not in US dollars, so its lines are not added from a statement. Add them under Bank transactions.',
+  not_linked: 'This account is not in the Hub’s bank list, so there is no place to add the line to. Add the account in the Bank screen first.',
+  link_unclear: 'This account is linked to the Hub more than once and no link can take the line. Check the links in the Bank screen.',
+};
+// why a line cannot be added right now, in the words of the thing that is really in the way; statement_id = the statement to open for it.
+// null = nothing is in the way (the server still checks everything)
+export function addBlockOf(d, read, view, file, busy) {
+  var s = d.statement; var prior = d.prior;
+  if (d.archive && d.archive.reconciled) { return { label: 'This month is reconciled in the 2025 archive, so nothing is added to it.' }; }
+  if (busy && busy.ticks) { return { label: 'You have ticks that are not saved. Save or undo them first, then the Hub can add this line.' }; }
+  if (busy && busy.editing) { return { label: 'You are correcting a line. Finish or cancel that first, then the Hub can add this line.' }; }
+  if (s.changed_lines) { return { label: 'Lines ticked on this statement changed at the bank afterwards. Untick and tick them again first.' }; }
+  if (d.gap && prior) { return { label: 'A statement is missing between ' + prior.period_to + ' and ' + s.period_from + '. Add that PDF first.' }; }
+  if (!read || !read.checked || read.unread) { return { label: 'The PDF could not be read in full, so the Hub does not add lines from it. Open the PDF and add the line under Bank transactions.' }; }
+  if (read.closing !== s.closing_minor) { return { label: 'The closing saved here (' + money(s.closing_minor) + ') is not the PDF’s closing (' + money(read.closing) + '). Correct the closing first.' }; }
+  if (!verifiedSegment(d, read)) { return { label: 'The account or the dates on the PDF are not the ones of this statement, so the Hub does not add lines from it.' }; }
+  if (prior && (d.chain_break || read.opening !== prior.closing_minor)) {
+    return { label: 'The PDF opens at ' + money(read.opening) + ', but the statement before it (ending ' + prior.period_to + ') closes at ' + money(prior.closing_minor) + '. Check that statement first.', statement_id: prior.id };
+  }
+  if (!prior && openingKnown(withPdfOpening(d, read, file)) !== read.opening) {
+    if (s.opening_minor !== null && s.opening_minor !== read.opening) { return { label: 'The opening saved here is ' + money(s.opening_minor) + ', the PDF opens at ' + money(read.opening) + '. Type the PDF’s opening first.' }; }
+    if (!d.rights.approve || !d.rights.manage) { return { label: 'This is the first statement of the account. The super admin approves its opening (' + money(read.opening) + ') first.' }; }
+    return { label: 'This is the first statement of the account. Type its opening (' + money(read.opening) + ') below and approve it first.' };
+  }
+  if (view && view.add_block) { return { label: ADD_BLOCK[view.add_block] || 'The Hub cannot add lines to this account.' }; }
+  return null;
+}
+
+function linesOf(pdf) { return pdf.lines.map(function (l) { return l.date + '/' + l.amount; }).sort().join(','); }
+function linesWord(n) { return n + (n === 1 ? ' line' : ' lines'); }
+
+// The whole job of the Confirm button. d + preview + file: what the person saw; selected: the lines left ticked ({ date, amount, text, count,
+// ids, missing }). → { ok, locked, changed, text }. changed = something was saved, even when a later step was refused.
+export async function confirmStatementLines(d, preview, file, selected, bankView, send, readPdf, tell) {
+  var say = tell || function () {}; var done = []; var halfOpening = false; var unsure = false;
+  // every write is watched, so the answer never says "nothing was changed" when something was saved, or may have been
+  async function ask(body) {
+    var reads = body.action === 'detail' || body.action === 'compare_lines'; var r;
+    try { r = await send(body); } catch (e) { if (!reads) { unsure = true; } throw e; }
+    if (!reads && (!r || r.lost)) { unsure = true; }
+    if (r && r.ok && body.action === 'set_opening') { halfOpening = true; }
+    if (r && r.ok && body.action === 'approve_opening') { halfOpening = false; }
+    return r;
+  }
+  function stop(why) {
+    if (halfOpening) { done.push('the opening is saved, but not approved'); }
+    return { ok: false, locked: false, changed: done.length > 0 || unsure, text: (done.length ? 'Not finished. Done: ' + done.join('; ') + '. Not done: ' : unsure ? 'Not confirmed. ' : 'Nothing was changed. ') + why +
+      (unsure && !/Check again/.test(why) ? ' Press Check again to see what was saved.' : '') };
+  }
+  var old = 'The statement, its PDF or the bank lines changed in the meantime. Look at the new list, then confirm again.';
+  try {
+    if (!selected || !selected.length) { return stop('Tick at least one line.'); }
+    say('Working: reading the bank’s PDF again…');
+    var now = await ask({ action: 'detail', statement_id: d.statement.id });
+    if (!now || !now.ok || now.statement.id !== d.statement.id || now.statement.revision !== d.statement.revision) { return stop((now && !now.ok && now.error) || old); }
+    var pdf = await readPdf(now);
+    if (!pdf || pdf.fileId !== file || !verifiedSegment(now, pdf) || pdf.opening !== preview.opening || linesOf(pdf) !== linesOf(preview)) { return stop(old); }
+    // 1. the first opening
+    if (!now.prior && !now.statement.opening_approved_by_name) {
+      say('Working: saving the opening ' + money(pdf.opening) + '…');
+      if (canStartMonth(now, pdf, file)) { now = await startFirstAccount(now, pdf, ask); }
+      else if (canApproveOpening(now, pdf)) {
+        var yes = await ask({ action: 'approve_opening', statement_id: now.statement.id, revision: now.statement.revision });
+        if (!yes || !yes.ok) { return stop((yes && yes.error) || 'The opening could not be approved.'); }
+        now = await ask({ action: 'detail', statement_id: d.statement.id });
+        if (!now || !now.ok || !now.statement.opening_approved_by_name) { return stop('The opening could not be read back. Press Check again.'); }
+      } else { return stop((addBlockOf(now, pdf, null, file) || { label: old }).label); }
+      done.push('the opening ' + money(pdf.opening) + ' is saved and approved');
+    }
+    if (openingKnown(now) !== pdf.opening) { return stop(old); }
+    // 2. the lines
+    var view = await ask({ action: 'compare_lines', statement_id: d.statement.id });
+    if (!view || !view.ok) { return stop((view && view.error) || 'The Hub’s own lines could not be read.'); }
+    if (view.add_block || !view.can_add_line) { return stop(ADD_BLOCK[view.add_block] || old); }
+    var groups = statementAdditions(now, pdf, view); var total = selected.reduce(function (n, g) { return n + g.missing; }, 0); var oneByOne = !groups.length;
+    if (groups.length) {
+      var approved = selectedAdditions(groups, selected);
+      if (!approved) { return stop(old); }
+      say('Working: adding ' + linesWord(total) + '…');
+      var saved = await ask({ action: 'add_statement_lines', statement_id: d.statement.id, revision: now.statement.revision, file_id: file, selected: selected, confirmed: true });
+      if (saved && saved.ok) { done.push(linesWord(saved.imported) + ' added'); }
+      else if (saved && saved.code === 'pdf_unread') { oneByOne = true; }
+      else { return stop((saved && saved.error) || 'The answer was lost. Press Check again to see whether the lines were added.'); }
+    }
+    if (oneByOne) {
+      // other differences are left on this statement, or the server could not read the PDF by itself: each line on its own, checked on its own
+      if (selected.some(function (g) { return g.missing !== 1 || g.count !== 1; })) { return stop('The same amount is more than once on this day, so it is not added line by line. Fix the other differences first.'); }
+      var words = lineWordsOff(pdf); var added = 0;
+      for (var g of selected) {
+        say('Working: adding line ' + (added + 1) + ' of ' + selected.length + '…');
+        var one = await ask({ action: 'add_statement_line', statement_id: d.statement.id, revision: now.statement.revision, file_id: file, bank_view: bankView === true,
+          date: g.date, amount: g.amount, description: String(g.text || '').trim() || 'Statement transaction', confirmed: true,
+          read: { lastFour: words.lastFour, kind: words.kind, periodFrom: words.periodFrom, periodTo: words.periodTo, opening: words.opening, closing: words.closing,
+            checked: words.checked, unread: words.unread, lines: words.lines } });
+        if (!one || !one.ok) { if (added) { done.push(linesWord(added) + ' added'); } return stop(g.date + ' ' + money(Math.abs(g.amount)) + ': ' + ((one && one.error) || 'the answer was lost. Press Check again to see whether it was added.')); }
+        added++;
+      }
+      done.push(linesWord(added) + ' added');
+    }
+    // 3. the month
+    say('Working: checking the whole statement again…');
+    now = await ask({ action: 'detail', statement_id: d.statement.id });
+    if (!now || !now.ok) { return stop('The statement could not be read back. Press Check again.'); }
+    var end = await reconcileReadyMonth(now, pdf, ask);
+    var locked = end.kind === 'reconciled';
+    return { ok: true, locked: locked, changed: true, text: 'Done: ' + done.join('; ') + '. ' + (locked ? 'The statement and the Hub agree, difference 0.00. The month is reconciled and locked.' :
+      'The month stays open. ' + String(end.text || '').replace(/^Not reconciled automatically — nothing was ticked\. /, '')) + ' New lines have no category yet: give them one under Bank transactions.' };
+  } catch (e) { return stop((e && e.message) || 'The answer was lost. Press Check again to see what was saved.'); }
 }
 
 async function reconcileReadyMonth(d, read, ask) {
@@ -695,8 +827,7 @@ function Grid(props) {
                 <span style={{ color: C.dim, fontSize: 11 }}>{r.kind === 'card' ? ' card' : ''}{r.source === 'manual' ? ' (added by hand)' : ''}</span>
                 {queue.length > 0 && <div style={{ marginTop: 4 }}><button type="button" style={Object.assign({}, btn, { padding: '5px 9px', fontSize: 12, fontWeight: 700, background: '#1d4ed8', color: '#fff' })}
                   disabled={props.bulkBusy} onClick={function () { props.onReconcile(r, queue); }}>{run && !run.results ? 'Reconciling…' : 'Reconcile all months (' + queue.length + ')'}</button></div>}
-                {rights.manage && rights.approve && queue.length > 0 && (r.company === 'ktc' || queue.some(function (s) { return s.period_from === '2025-01-01'; })) &&
-                  <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves the verified {r.company === 'ktc' ? 'first' : 'Jan 1, 2025'} PDF opening.</div>}
+                {rights.manage && rights.approve && queue.length > 0 &&                   <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves the verified first PDF opening.</div>}
                 {run && <BulkReconcileResults run={run} statements={g.statements} onOpen={props.onOpen} />}
               </td>
               {ms.map(function (ym) {
@@ -1088,6 +1219,8 @@ function StatementPanel(props) {
   var recheckBank = useRef(null);
   var [neighbourReads, setNeighbourReads] = useState({}); // v55.83-AHH — the statements before / after, read here (their words stay in this browser)
   var [fixBusy, setFixBusy] = useState(false);
+  var [sides, setSides] = useState(null); // v55.83-ALA — { id, rows }: the same amounts on the other accounts, for the lines the Hub does not have
+  var sidesFor = useRef(0);
   var [fixMsg, setFixMsg] = useState('');
   var [fixOpen, setFixOpen] = useState(null); // v55.83-AHN — the statement to open when Reconcile was refused because of it
   var [msgBad, setMsgBad] = useState(false);  // v55.83-AHN — a refusal shows in red, never grey
@@ -1277,8 +1410,22 @@ function StatementPanel(props) {
       var c = view.c;
       setCmp(Object.assign(view, { read: seg, file: newest.id, at: new Date().toISOString() })); setCmpMsg('');
       if (c.groups.extra.length && (j.neighbours || []).length) { readNeighbours(j.neighbours, dd.account.last_four); }
+      findOtherSides(dd, c);
     }).catch(function (e) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((e && e.message) || 'the PDF could not be read') + '.'); })
       .finally(function () { setCmpBusy(false); });
+  }
+  // only the dates and the amounts go to the Hub, never the PDF's words; without an answer the lines simply show no other side
+  function findOtherSides(dd, c) {
+    var turn = ++sidesFor.current; setSides(null);
+    var seen = {}; var ask = [];
+    c.rows.forEach(function (r) {
+      var p = r.type === 'missing' && r.pdf[0]; if (!p || !p.amount || seen[p.date + '/' + p.amount]) { return; }
+      seen[p.date + '/' + p.amount] = true; ask.push({ date: p.date, amount: p.amount });
+    });
+    if (!ask.length || ask.length > 60 || dd.statement.status !== 'open') { return; }
+    api({ action: 'other_side', statement_id: dd.statement.id, lines: ask }).then(function (j) {
+      if (j && j.ok && sidesFor.current === turn) { setSides({ id: dd.statement.id, rows: j.rows || [] }); }
+    }, function () {});
   }
   function switchBook() {
     if (!cmp || !cmp.alternate) return;
@@ -1286,48 +1433,20 @@ function StatementPanel(props) {
     setCmp(Object.assign({}, cmp, next, { alternate: { c: cmp.c, j: cmp.j } }));
     if (next.c.groups.extra.length && next.j.neighbours) readNeighbours(next.j.neighbours, d.account.last_four);
   }
+  // v55.83-ALA — the Confirm button: the box (or the line) already shows everything it will do, so there is no second question
   async function addSelected(selected) {
-    if (!selected.length || !cmp || fixBusy || working || pendingCount || editLine || cmpBusy || opening || closing) return;
-    const rows = selected.map(g => g.date + ' · ' + g.text + ' · ' + lineKind(g.amount, card) + ' ' +
-      g.missing + ' × ' + money(Math.abs(g.amount)));
-    if (!window.confirm('Add these entries to ' + accountTitle(d) + '?\n' + rows.join('\n') +
-      '\nThe Hub will recheck the PDF and bank entries. The statement stays open.')) return;
-    setFixBusy(true); setFixMsg('Working…');
+    if (!selected.length || !cmp || !cmp.read || fixBusy || working || pendingCount || editLine || cmpBusy || opening || closing) return;
+    setFixBusy(true); setFixOpen(null); say('Working…');
     try {
-      const result = await api({ action: 'add_statement_lines', statement_id: st.id, revision: st.revision,
-        file_id: cmp.file, selected, confirmed: true });
-      if (result?.ok) {
-        say('Done. Added ' + result.imported + (result.imported === 1 ? ' entry.' : ' entries.') +
-          ' Review the updated difference before reconciling.');
-        props.onChanged();
-      } else say(result?.error || 'Could not confirm the import. Check the comparison before retrying.');
+      const result = await confirmStatementLines(d, cmp.read, cmp.file, selected, cmp.j.bank_view === true, api, readSavedStatement, say);
+      say(result.text);
+      if (cmp.j.bank_view === true) recheckBank.current = props.id; // the new comparison stays on the side that was just fixed
+      if (result.changed) props.onChanged();
     } catch (_) { say('Could not verify the result. Check again before retrying.'); }
     finally {
       comparedFor.current = null; setCmp(null); delete props.readCache.current[props.id];
       try { await load(); } finally { setFixBusy(false); }
     }
-  }
-  async function addLine(line) {
-    if (!cmp || !cmp.j.can_add_line || !line || fixBusy || working || pendingCount || !verifiedSegment(d, cmp.read)) return;
-    var label = (line.text || 'Statement transaction').trim();
-    if (!window.confirm('Add one bank transaction to ' + accountTitle(d) + '?\n' + line.date + ' · ' +
-      lineKind(line.amount, card) + ' ' + money(Math.abs(line.amount)) + ' · ' + label +
-      '\nThe Hub checks again for duplicates. This does not change Wave or close the month.')) return;
-    setFixBusy(true); setFixMsg('Working…');
-    try {
-      var result = await api({ action: 'add_statement_line', statement_id: st.id, revision: st.revision,
-        file_id: cmp.file, bank_view: cmp.j.bank_view === true, date: line.date, amount: line.amount, description: label, confirmed: true,
-        read: { lastFour: cmp.read.lastFour, kind: cmp.read.kind, periodFrom: cmp.read.periodFrom,
-          periodTo: cmp.read.periodTo, opening: cmp.read.opening, closing: cmp.read.closing, checked: cmp.read.checked,
-          unread: cmp.read.unread, lines: cmp.read.lines.map(function (l) { return { date: l.date, amount: l.amount }; }) } });
-      var success = result && result.ok;
-      say(success ? 'Done. One bank line added. Check the refreshed comparison before reconciling.' :
-        (result && result.error) || 'Could not confirm the addition. Check again before retrying.');
-      comparedFor.current = null; setCmp(null); delete props.readCache.current[props.id];
-      if (success) props.onChanged();
-      await load();
-    } catch (_) { say('Could not verify the result. Check again before retrying.'); }
-    finally { setFixBusy(false); }
   }
   function compareExcel() {
     if (!cmp) { return; }
@@ -1380,7 +1499,7 @@ function StatementPanel(props) {
   }
   function doFix(s) {
     if (!s || fixBusy) { return; }
-    if (s.action === 'add_line') { addLine(s.line); return; }
+    if (s.action === 'add_line') { addSelected([{ date: s.line.date, amount: s.line.amount, text: String(s.line.text || ''), count: 1, ids: [], missing: 1 }]); return; }
     if (s.action === 'bank_view') { switchBook(); return; }
     if (s.action === 'open_prior') { if (props.onOpen && s.statement_id) { props.onOpen(s.statement_id); } return; }
     if (s.action === 'note') { noteReconcile(); return; }
@@ -1482,11 +1601,10 @@ function StatementPanel(props) {
     ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending && l.correction !== 'removed'; })],
     ['Removed from reconciliation', d.lines.filter(function (l) { return l.correction === 'removed'; })],
   ];
+  var editing = !!(editLine || opening || closing);
+  var addBlock = cmp && st.status === 'open' ? addBlockOf(d, cmp.read, cmp.j, cmp.file, { ticks: pendingCount > 0, editing: editing }) : null;
   var diag = cmp ? diagnose(cmp.c, {
-    canAdd: cmp.j.can_add_line && verifiedSegment(d, cmp.read) && !pendingCount && !st.changed_lines &&
-      !d.gap && !d.chain_break && cmp.read.opening === (d.prior ? d.prior.closing_minor :
-        st.opening_approved_by_name ? st.opening_minor : null) &&
-      !(d.archive && d.archive.reconciled) && !cmpBusy,
+    canAdd: cmp.j.can_add_line && !addBlock && !cmpBusy, addBlock: addBlock,
     importView: cmp.j.bank_view && cmp.alternate ? cmp.alternate.j : cmp.j,
     bankView: cmp.j.bank_view === true,
     alternate: cmp.alternate && cmp.alternate.j.hub,
@@ -1494,12 +1612,13 @@ function StatementPanel(props) {
     own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
     neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
     prior: d.prior && !canVerifyAfterOpen(d) && st.status === 'open' ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
-  const additions = cmp && !cmp.alternate && !pendingCount && !editLine && !opening && !closing && !cmpBusy &&
+  // v55.83-ALA — every missing line the Hub can add goes into one Confirm box (one line too); KTC's bank side the same way
+  const grouped = cmp && !addBlock && !cmpBusy && (!cmp.alternate || cmp.j.bank_view) &&
     cmp.c.counts.missing && !cmp.c.counts.extra && !cmp.c.counts.close
-    ? statementAdditions(d, cmp.read, cmp.j) : [];
-  const grouped = additions.length > 1 || additions.some(g => g.count > 1) ? additions : [];
+    ? statementAdditions(withPdfOpening(d, cmp.read, cmp.file), cmp.read, cmp.alternate ? cmp.alternate.j : cmp.j) : [];
   if (grouped.length) diag = diag.filter(x => x.kind !== 'missing' || !grouped.some(g =>
     x.row?.pdf[0]?.date === g.date && x.row.pdf[0].amount === g.amount));
+  function sideOf(line) { return line && sides && sides.id === st.id ? otherSideOf(line, sides.rows, { company: d.company, last_four: d.account.last_four }) : null; }
   var diff = live.difference;
   var allowEdits = canTick && rights.payroll && !(d.archive && d.archive.reconciled);
   var editable = new Map();
@@ -1514,7 +1633,8 @@ function StatementPanel(props) {
   var missingOpening = firstOpen && st.opening_minor === null;
   var awaitingApproval = firstOpen && st.opening_source === 'typed' && !st.opening_approved_by_name;
   var mayReconcile = rights.reconcile && !locked && !awaitingApproval && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
-  var offerOpening = missingOpening && cmp && canStartMonth(d, cmp.read, cmp.file);
+  var offerOpening = missingOpening && !grouped.length && cmp && canStartMonth(d, cmp.read, cmp.file);
+  var firstOpening = grouped.length && !d.prior && !st.opening_approved_by_name ? cmp.read.opening : null;
   return (
     <div style={panel}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
@@ -1567,7 +1687,7 @@ function StatementPanel(props) {
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
         detail={d} offerOpening={offerOpening} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
-        additions={grouped} onAddSelected={addSelected}
+        additions={grouped} onAddSelected={addSelected} sideOf={sideOf} firstOpening={firstOpening}
         onConfirmMatches={!opening && !closing && !editLine && !cmpBusy && !working && !fixBusy ? confirmMatches : null}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
@@ -1659,26 +1779,48 @@ export function ClearingAdvice({ detail, read, pendingCount, onConfirmMatches })
   </div>;
 }
 
-export function SuggestedAdditions({ groups, card, busy, onAdd }) {
-  const [skip, setSkip] = useState([]);
-  const selected = groups.filter((g, i) => !skip.includes(i));
+// v55.83-ALA — where the other side of a missing line is, so a person can say yes without searching
+function OtherSide({ side, indent }) {
+  var hit = side && (side.other || side.again); if (!hit) { return null; }
+  var words = hit.company_name + ' ••' + (hit.last_four || '?') + ' · ' + hit.date + ' · ' + (hit.amount < 0 ? 'money out ' : 'money in ') + money(Math.abs(hit.amount)) + (hit.text ? ' · ' + hit.text : '');
+  return <span data-other-side={side.other ? (side.other.sure ? 'sure' : 'probably') : 'again'} style={{ display: 'block', marginLeft: indent || 0, overflowWrap: 'anywhere', color: side.other ? '#86efac' : '#fcd34d' }}>
+    {side.other ? (side.other.sure ? 'The other side is in the Hub: ' : 'Probably the other side: ') : 'Careful, the same amount is already on another account: '}{words}</span>;
+}
+
+// v55.83-ALA — the Confirm box: which lines, and everything that one press does
+export function SuggestedAdditions({ groups, card, busy, onAdd, sideOf, firstOpening, account }) {
+  const [pick, setPick] = useState({});
+  const sides = groups.map(g => sideOf ? sideOf(g) : null);
+  // a line that may already be on another account of the same company starts unticked
+  const isOn = i => pick[i] === undefined ? !(sides[i] && sides[i].again) : pick[i];
+  const selected = groups.filter((g, i) => isOn(i));
   const count = selected.reduce((n, g) => n + g.missing, 0);
+  const all = groups.reduce((n, g) => n + g.missing, 0);
   const net = selected.reduce((n, g) => n + g.missing * g.amount, 0);
-  return <fieldset disabled={busy} style={{ border: '1px solid ' + C.line, padding: 10, margin: '10px 0', minWidth: 0 }}>
-    <legend style={{ fontWeight: 700 }}>Suggested fix · Add missing entries to the Hub</legend>
-    <div>Choose which entries to add. Each occurrence on the statement counts separately.</div>
-    {groups.map((g, i) => <label key={g.date + '/' + g.amount} style={{ display: 'block', margin: '8px 0' }}>
-      <input type="checkbox" checked={!skip.includes(i)} onChange={e =>
-        setSkip(e.target.checked ? skip.filter(n => n !== i) : [...skip, i])} />{' '}
-      {g.date} · {g.text} · {lineKind(g.amount, card)} {money(Math.abs(g.amount))}
-      <span style={{ display: 'block', marginLeft: 22 }}>{g.count} on statement · {g.ids.length} in Hub · <b>Add {g.missing}</b></span>
+  const steps = [];
+  if (Number.isSafeInteger(firstOpening)) steps.push('Saves ' + money(firstOpening) + ' as the opening balance of this first statement, and approves it.');
+  steps.push('Adds ' + linesWord(count) + (account ? ' to ' + account : ' to this account') + ' (net ' + money(net) + ').');
+  steps.push(count < all ? 'Checks the statement again. The month stays open, because not every line is ticked.' : 'Checks the statement again, and locks the month only if the difference is 0.00.');
+  return <fieldset data-confirm-lines="1" disabled={busy} style={{ border: '1px solid ' + C.green, borderLeft: '6px solid ' + C.green, background: '#0d1a12', padding: 12, margin: '10px 0', minWidth: 0 }}>
+    <legend style={{ fontWeight: 700, fontSize: 14, padding: '0 6px' }}>Suggested fix</legend>
+    <div style={{ fontWeight: 700, fontSize: 15 }}>The bank has {linesWord(all)} that the Hub does not have. Press Confirm and the Hub fixes it.</div>
+    {groups.map((g, i) => <label key={g.date + '/' + g.amount} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '8px 0', borderBottom: '1px solid ' + C.line, cursor: 'pointer', fontSize: 14 }}>
+      <input type="checkbox" checked={isOn(i)} style={{ width: 18, height: 18, flex: '0 0 auto', marginTop: 1 }} onChange={e => { const v = e.target.checked; setPick(p => ({ ...p, [i]: v })); }} />
+      <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+        <span style={{ whiteSpace: 'nowrap' }}>{g.date}</span> · <b style={{ whiteSpace: 'nowrap' }}>{lineKind(g.amount, card)} {money(Math.abs(g.amount))}</b> · {g.text}
+        {g.count > 1 && <span style={{ display: 'block', color: C.dim }}>{g.count} on the statement, {g.ids.length} in the Hub: adds {g.missing}</span>}
+        <OtherSide side={sides[i]} />
+      </span>
     </label>)}
-    <button type="button" style={GREEN_BTN} disabled={!count || busy} onClick={() => onAdd(selected)}>
-      Add {count} selected {count === 1 ? 'entry' : 'entries'} to Hub
-    </button>{' '}Net change {money(net)} · Review and reconcile after adding.
+    <div style={{ marginTop: 10, fontSize: 13 }}>When you press Confirm, the Hub:</div>
+    <ol style={{ margin: '4px 0 10px', paddingLeft: 22, fontSize: 13, listStyle: 'decimal' }}>{steps.map(t => <li key={t} style={{ padding: '2px 0' }}>{t}</li>)}</ol>
+    <button type="button" data-confirm-btn="1" style={{ ...GREEN_BTN, fontSize: 15, padding: '11px 22px', whiteSpace: 'normal' }} disabled={!count || busy} onClick={() => onAdd(selected)}>
+      {busy ? 'Working…' : 'Confirm: add ' + linesWord(count)}
+    </button>
   </fieldset>;
 }
 
+function fixColor(t) { return /^Done/.test(t) ? '#86efac' : /^Working/.test(t) ? C.dim : '#fca5a5'; }
 function CompareView(props) {
   var [showMatch, setShowMatch] = useState(false);
   var cm = props.cmp; var c = cm && cm.c; var j = cm && cm.j; var card = props.card;
@@ -1693,6 +1835,7 @@ function CompareView(props) {
   if (!c) {
     return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>{top}
       <div style={{ color: C.dim, fontSize: 13, marginTop: 4 }}>{props.msg || (!props.canPdf ? 'The comparison reads the statement PDF, which shows payroll: it runs only for the people who may open the PDF.' : !props.hasPdf ? 'Add the statement PDF to compare it with the Hub.' : 'Comparing the statement with the Hub…')}</div>
+      {props.fixMsg ? <div data-fix-msg="1" role="status" style={{ fontSize: 14, marginTop: 6, fontWeight: 700, color: fixColor(props.fixMsg) }}>{props.fixMsg}</div> : null}
     </div>;
   }
   var color = c.status === 'agrees' ? C.green : c.status === 'unreadable' ? C.grey : C.red;
@@ -1721,15 +1864,16 @@ function CompareView(props) {
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
     {props.additions?.length > 0 && <SuggestedAdditions key={cm.file + '/' + cm.at} groups={props.additions}
-      card={card} busy={props.fixBusy || props.busy} onAdd={props.onAddSelected} />}
-    {!props.offerOpening && props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
+      card={card} busy={props.fixBusy || props.busy} onAdd={props.onAddSelected}
+      sideOf={props.sideOf} firstOpening={props.firstOpening} account={accountTitle(props.detail)} />}
+    {!props.offerOpening && !props.additions?.length && props.open && props.detail && props.detail.first_statement && props.detail.statement.opening_minor === null &&
        verifiedSegment(props.detail, cm.read) ? <div style={{ color: '#fde68a', fontSize: 13, marginTop: 4 }}>
         First statement. The PDF opens at {money(cm.read.opening)}. Save and approve that opening before closing the month.
       </div> : null}
     {!props.offerOpening && c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
       <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} onConfirmMatches={props.onConfirmMatches} />
     </div> : null}
-    {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : /^Working/.test(props.fixMsg) ? C.dim : '#fca5a5' }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
+    {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 14, marginTop: 6, fontWeight: 700, color: fixColor(props.fixMsg) }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
     {!props.offerOpening && c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
       <span style={{ color: '#86efac' }}>Everything matches KTC’s Wave record for this month.</span>
       <button type="button" style={GREEN_BTN} disabled={props.fixBusy} onClick={props.onReconcileWave}>Reconcile (Wave record)</button>
@@ -1756,7 +1900,7 @@ function CompareView(props) {
     </div>
     {(props.diag || []).length > 0 && <div style={{ marginTop: 10 }}>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({props.diag.length}) — biggest first, each with why and the suggested fix</div>
-      {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix}
+      {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} side={x.kind === 'missing' && props.sideOf && x.row ? props.sideOf(x.row.pdf[0]) : null} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix}
         offer={statementOffer(x, props.detail, cm, props.editable, card)} onApply={props.onApply}
         alternatives={j.source === 'feed' && x.kind === 'missing' && !x.editTarget ? c.groups.extra.map(r => r.hub[0])
           .filter(h => { var l = props.editable.get(h.id); return l && l.amount === h.amount && l.date === h.date; }) : []}
@@ -1849,6 +1993,7 @@ function DiagItem(props) {
       <span style={Object.assign({}, block(ls.bg), { flex: '0 0 auto', color: ls.bg === C.amber ? '#000' : '#fff' })}>{ls.text}</span><span style={{ minWidth: 0 }}>{x.what}</span>
     </div>
     {x.why ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><b>Why: </b>{x.why}</div> : null}
+    {props.side ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><OtherSide side={props.side} /></div> : null}
     {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
     {props.open && props.alternatives?.length > 0 && <div style={{ marginTop: 6 }}>
       <select style={{...ctl,maxWidth:'100%'}} value="" aria-label="Correct an existing unmatched transaction" disabled={props.busy || !!props.editBusy}
@@ -1865,7 +2010,7 @@ function DiagItem(props) {
     </div>}
     {(canEdit || canDo || (s && (s.action === 'open_prior' || s.action === 'bank_view' || (props.open && s.action === 'add_line'))) || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
       {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line · My correction</button>}
-      {s && s.action === 'add_line' && props.open ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Add missing line</button> : null}
+      {s && s.action === 'add_line' && props.open ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Confirm: add this line</button> : null}
       {s && s.action === 'bank_view' ? <button type="button" style={btn} disabled={props.busy} onClick={function () { props.onFix(s); }}>Use bank transactions</button> : null}
       {canDo ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Do the suggested fix</button> : null}
       {s && s.action === 'open_prior' ? <button type="button" style={btn} onClick={function () { props.onFix(s); }}>Open the previous statement</button> : null}
@@ -1999,7 +2144,7 @@ function LineGroup(props) {
   var card = props.card;
   return <div style={{ marginTop: 12 }}>
     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>{props.title} ({props.lines.length})</div>
-    <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+    <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse', width: '100%' }}>
       <thead><tr>
         <th style={Object.assign({}, head, { width: 34 })}>✓</th><th style={Object.assign({}, head, { width: 96 })}>Date</th><th style={head}>Description</th>
         <th style={Object.assign({}, head, { textAlign: 'right', width: 120 })}>{card ? 'Payment / credit' : 'Money in'}</th><th style={Object.assign({}, head, { textAlign: 'right', width: 120 })}>{card ? 'Charge' : 'Money out'}</th><th style={Object.assign({}, head, { width: 210 })}>Note</th>
@@ -2029,7 +2174,7 @@ function LineGroup(props) {
           </tr>;
         })}
       </tbody>
-    </table>
+    </table></div>
   </div>;
 }
 

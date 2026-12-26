@@ -454,9 +454,10 @@ export function diagnose(c, ctx) {
         return it;
       }
       it.suggest = x.canAdd && !exists && p.amount && within(p.date, c.period.from, c.period.to)
-        ? { action: 'add_line', line: p, label: 'Add this dated amount once to the bank account and check the comparison again.' }
+        ? { action: 'add_line', line: p, label: 'Press Confirm: the Hub adds this line to the bank account and checks the statement again.' }
         : { action: 'none', label: exists ? 'Review the similar bank entries before adding another.' :
-          'Check the saved PDF, account link and import permissions. Use Bank transactions for a manual review.' };
+          (x.addBlock && x.addBlock.label) || 'It cannot be added from here. Add it under Bank transactions.' };
+      if (!exists && !x.canAdd && x.addBlock && x.addBlock.statement_id) { it.suggest.action = 'open_prior'; it.suggest.statement_id = x.addBlock.statement_id; }
       it.alts = [noteAlt];
       return it;
     }

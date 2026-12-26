@@ -254,7 +254,7 @@ test('statement counts and additions remain separate, including after a partial 
   assert.deepEqual(groups.map(g=>[g.count,g.ids.length,g.missing]),[[3,1,2],[2,1,1]]);
   const React=require('react');
   const html=require('react-dom/server').renderToStaticMarkup(React.createElement(ui.SuggestedAdditions,{groups}));
-  assert.match(html,/Add 3 selected entries to Hub/);assert.match(html,/2,500.00/);
+  assert.match(html,/Confirm: add 3 lines/);assert.match(html,/2,500.00/);
   assert.equal((html.match(/type="checkbox"/g)||[]).length,2);
   assert.equal(selectedAdditions(groups,[groups[1]])[0].missing,1);
   assert.equal(selectedAdditions(groups,[groups[1],groups[1]]),null);
@@ -332,7 +332,8 @@ test('batch endpoint recounts the stored PDF, rechecks linked accounts, and inse
   for(const patch of [{confirmed:false},{file_id:'other'},{revision:2},{selected:[{...groups[0],missing:3}]}])
     assert.equal((await run(patch)).status,409);
   allowed=false;assert.equal((await run()).status,403);allowed=true;
-  stored={...read,lines:read.lines.slice(1)};assert.equal((await run()).status,409);stored=read;
+  stored={...read,lines:read.lines.slice(1)};assert.equal((await run()).status,409);
+  stored=null;const unread=await run();assert.equal(unread.status,409);assert.equal((await unread.json()).code,'pdf_unread');stored=read;
   nearby.push({...nearby[0],id:'pending',pending:true});assert.equal((await run()).status,409);nearby.pop();
   open=false;assert.equal((await run()).status,409);open=true;
   assert.equal(inserted.length,0);

@@ -23,7 +23,7 @@
 // SWC-safe: var + string concatenation.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { accountTwins } from './account-twins-server';
-import { selectedAdditions, statementAdditions } from './statement-additions';
+import { OTHER_SIDE_DAYS, selectedAdditions, statementAdditions } from './statement-additions';
 import { statementGroupRecords, statementImportRecord } from './statement-import-record';
 import { readStatement } from './statement-reader';
 import { audit } from './audit-server';
@@ -43,6 +43,7 @@ import { bankCompanyId, bankCompanyLabel } from './bank-company-directory';
 export var STATEMENT_BUCKET = 'bank-statements';
 export var MAX_PDF_BYTES = 52428800;               // 50 MB — the bucket's own limit too
 export var OPEN_PART_BYTES = 3 * 1024 * 1024;      // one answer stays well under Vercel's ~4.5 MB limit
+var OTHER_SIDE_MAX = 60;                          // v55.83-ALA: missing lines looked up on the other accounts at one time
 export var GRID_FROM = '2025-01-01';
 export var GRID_TO = '2026-12-31';
 export var NOT_INSTALLED = 'Database step not installed yet — the super admin runs sql/accounting-portal-statements.sql. Nothing was shown or changed.';
@@ -969,7 +970,7 @@ async function prepareAdditions(who, body, d, file) {
     const parsed = readStatement(await readPdfPagesInBrowser(obj.buf));
     const matches = parsed.accounts.filter(p => p.lastFour === d.account.last_four);
     if (matches.length === 1) pdf = matches[0];
-  } catch (_) { return { fail: fail('The original statement could not be read again. Nothing added.', 409) }; }
+  } catch (_) { return { fail: fail('The original statement could not be read again. Nothing added.', 409, { code: 'pdf_unread' }) }; }
   if (!pdf || !pdf.lines?.length || pdf.lines.length > MAX_TICK || pdf.lines.some(l => !realDate(l.date)))
     return { fail: fail('Check the PDF account and dates before importing.', 409) };
   const target = {};
@@ -1056,6 +1057,54 @@ async function addStatementLine(who, body, req) {
   return json({ ok: true, imported: 1, id: saved.data.id });
 }
 
+// v55.83-ALA — one bank account can be linked more than once (a renewed bank sign-in, a second login). A line that is added goes to ONE of
+// those links: of this company, not archived, the one that holds the most of the account's lines. null = none fits, or it could not be read.
+async function addTarget(db, cid, ids, four) {
+  if (ids.length === 1) { return ids[0]; }
+  var a = await db.from('plaid_accounts').select('plaid_account_id, connection_id, mask, wave_business_id, excluded_wave_business_id, iso_currency').in('plaid_account_id', ids);
+  if (a.error || !a.data) { return null; }
+  var c = await db.from('bank_connections').select('id, status, wave_business_id').in('id', a.data.map(function (x) { return x.connection_id; }));
+  if (c.error || !c.data) { return null; }
+  var fits = a.data.filter(function (x) {
+    var link = c.data.filter(function (y) { return y.id === x.connection_id; })[0];
+    return link && link.status !== 'archived' && x.mask === four && x.excluded_wave_business_id !== cid && (x.wave_business_id || link.wave_business_id) === cid &&
+      (!x.iso_currency || x.iso_currency === 'USD');
+  });
+  var counts = await Promise.all(fits.map(function (x) { return db.from('bank_transactions').select('id', { count: 'exact', head: true }).eq('account_id', x.plaid_account_id); }));
+  if (counts.some(function (r) { return r.error || typeof r.count !== 'number'; })) { return null; }
+  var best = fits.map(function (x, i) { return { id: x.plaid_account_id, n: counts[i].count }; }).sort(function (x, y) { return y.n - x.n || (x.id < y.id ? -1 : 1); })[0];
+  return best ? best.id : null;
+}
+
+// v55.83-ALA — where the other side of a missing statement line is (Max 26 Dec: "your AI should do it for me"): the same amounts near those
+// days on the other US bank accounts this person may see in full. Only dates and amounts come from the browser, never the PDF's words.
+// Reads only. who.companies never holds the Egypt books, and holds the private bank companies for the super admin alone.
+async function otherSideAction(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
+  var lines = Array.isArray(body.lines) ? body.lines : [];
+  if (!lines.length || lines.length > OTHER_SIDE_MAX || lines.some(function (l) { return !l || !realDate(l.date) || !Number.isSafeInteger(l.amount) || !l.amount || Math.abs(l.amount) > 10000000000; })) { return fail('Choose the statement lines to look for.', 400); }
+  var mine = who.companies.filter(function (c) { return who.rights[c] && who.rights[c].payroll; });
+  var days = lines.map(function (l) { return l.date; }).sort();
+  var lo = addDays(days[0], -OTHER_SIDE_DAYS); if (who.floor && lo < who.floor) { lo = who.floor; }
+  var amounts = Array.from(new Set(lines.map(function (l) { return Math.abs(l.amount) / 100; })));
+  var t = await who.db.from('bank_transactions').select('account_id, wave_business_id, date, direction, amount_abs, name, merchant_name, pending, review_status')
+    .in('wave_business_id', mine.map(function (c) { return who.ids[c]; })).in('amount_abs', amounts).gte('date', lo).lte('date', addDays(days[days.length - 1], OTHER_SIDE_DAYS)).limit(500);
+  if (t.error || !t.data) { return fail('The other accounts could not be read.', 503); }
+  if (!t.data.length) { return json({ ok: true, rows: [] }); }
+  var a = await who.db.from('plaid_accounts').select('plaid_account_id, mask, is_private').in('plaid_account_id', Array.from(new Set(t.data.map(function (x) { return x.account_id; }))));
+  if (a.error || !a.data) { return fail('The other accounts could not be read.', 503); }
+  var rows = [];
+  t.data.forEach(function (x) {
+    var acc = a.data.filter(function (y) { return y.plaid_account_id === x.account_id; })[0];
+    if (!acc || x.pending === true || x.review_status === 'duplicate' || (acc.is_private === true && !who.privateAll)) { return; }
+    var co = mine.filter(function (c) { return who.ids[c] === x.wave_business_id; })[0];
+    rows.push({ company: co, company_name: who.names[co], last_four: acc.mask || null, date: String(x.date).substring(0, 10), amount: Math.round(Number(x.amount_abs) * 100) * (x.direction === 'out' ? -1 : 1),
+      text: maskDigits([x.name, x.merchant_name && x.merchant_name !== x.name ? x.merchant_name : ''].filter(Boolean).join(' · ')).substring(0, 120) });
+  });
+  return json({ ok: true, rows: rows });
+}
+
 async function compareLinesAction(who, body, target) {
   var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
   if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
@@ -1077,9 +1126,15 @@ async function compareLinesAction(who, body, target) {
   var feed = [];
   var ids = (acc.feed_ids || []).filter(function (x) { return !!x; });
   out.bank_available = ids.length > 0;
-  out.can_add_line = !!(ids.length === 1 && s.status === 'open' && sr.rights.reconcile &&
-    sr.rights.upload && !bankCompanyId(co) && (!acc.currency || acc.currency === 'USD') && who.canImport);
-  if (target && out.can_add_line) { target.id = ids[0]; target.revision = Number(s.revision); }
+  // v55.83-ALA — why a missing line cannot be added, in a word the screen turns into a sentence. The same for every company (Max 26 Dec:
+  // "KTC, RTM, Premiere, Next Trade, everything should have the same functionality"): a private bank company is open to the super admin
+  // only, and an account linked more than once gets its lines on one of its links (addTarget); neither is refused any more.
+  out.add_block = s.status !== 'open' ? 'closed' : !sr.rights.reconcile || !sr.rights.upload || !who.canImport ? 'right' :
+    acc.currency && acc.currency !== 'USD' ? 'currency' : !ids.length ? 'not_linked' : null;
+  var targetId = out.add_block ? null : await addTarget(who.db, cid, ids, acc.last_four);
+  if (!out.add_block && !targetId) { out.add_block = 'link_unclear'; }
+  out.can_add_line = !!targetId;
+  if (target && out.can_add_line) { target.id = targetId; target.revision = Number(s.revision); }
   if (ids.length) {
     var fr = await compareFeed(who.db, cid, ids, addDays(wlo, -5), addDays(whi, 5));
     if (fr.error) { return fail('The bank feed could not be read. Nothing was compared.', 503); }
@@ -1309,6 +1364,7 @@ export async function statementsRequest(req, access) {
     if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
     if (action === 'add_statement_line' || action === 'add_statement_lines') return await addStatementLine(who, body, req);
     if (action === 'compare_lines') { return await compareLinesAction(who, body); }
+    if (action === 'other_side') { return await otherSideAction(who, body); }
     if (action === 'fix_date' || action === 'fix_exclude' || action === 'fix_undo') { return await fixAction(who, body, action); }
     if (action === 'reconcile_wave') { return await reconcileWaveAction(who, body); }
     if (action === 'reconcile_note') { return await reconcileNoteAction(who, body); }
