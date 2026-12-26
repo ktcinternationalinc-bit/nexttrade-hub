@@ -19,6 +19,7 @@
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { ownerCheck, rulesView, saveRule, ruleChanges } from '../../../lib/alert-rules-server';
+import { takeAgreementBack } from '../../../lib/agreements-server';
 import { listMessages, oneMessage } from '../../../lib/all-messages-server';
 import { ownView, saveOwn, tryOwn, ownChanges } from '../../../lib/own-alerts-server'; // v55.83-AIP
 
@@ -91,6 +92,10 @@ export async function POST(req) {
     var o = await oneMessage(db, body.key, body.earlier);
     if (!o.ok) { return answer({ ok: false, error: o.why === 'gone' ? 'That message is not there.' : o.why === 'bad' ? 'That is not a message.' : SORRY }, o.why === 'gone' ? 404 : o.why === 'bad' ? 400 : 503); }
     return answer({ ok: true, me: me, one: o.one, names: o.names, now: Date.now() });
+  }
+  if (action === 'agree_back') { // v55.83-AKQ: an agreement that everybody agreed to is deleted by the owner; its conversation keeps the note
+    var ab = await takeAgreementBack(db, me, body.id, false, true, body.reason);
+    return ab.ok ? answer({ ok: true }) : answer({ ok: false, error: ab.why === 'agree_done' || ab.why === 'not_yours' ? 'This one cannot be deleted here.' : ab.why === 'agree_replaced' ? 'A newer agreement took its place already.' : ab.why === 'agree_reason' ? 'Write the reason why it is deleted.' : ab.why === 'agree_note' ? 'The reason is too long: at most 1,000 letters.' : SORRY }, ab.why === 'read' || ab.why === 'write' ? 503 : 409);
   }
   return answer({ ok: false, error: 'Unknown action.' }, 400);
 }

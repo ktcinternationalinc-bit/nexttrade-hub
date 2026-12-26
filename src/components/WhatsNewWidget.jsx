@@ -32,6 +32,20 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKQ', date: '2026-12-26', label: 'Agreements: one press agrees, never the same one twice, edit and delete', items: [
+    'When somebody asks you to agree, one press on “I agree” is enough. The Hub then shows who agreed and when.',
+    'The Hub does not send the same agreement twice. If it was asked before, it tells you when, and who still has to answer. After sending, it says “Sent” and who is asked.',
+    'An agreement you wrote has the button “Edit” until somebody agrees to it. After that its words are locked: press “Delete agreement” and write a new one. When everybody agreed, it is locked: only a super admin can delete it, with a reason that stays in the conversation.',
+    'The button on a message is now called “Ask others to agree”. It asks the others. To answer a message yourself, write back or press “Acknowledge”.',
+    'On an iPhone, typing no longer enlarges the whole page, so boxes and buttons stay on the screen.',
+    'لما حد يطلب موافقتك، ضغطة واحدة على “I agree” تكفي، وبعدها بيظهر مين وافق وإمتى.',
+    'نفس الاتفاق مش بيتبعت مرتين. بعد الإرسال بيظهر “Sent” ومين اتسأل.',
+    'الاتفاق اللي إنت كتبته تقدر تعدله بزرار “Edit” لحد ما حد يوافق. بعد كده الكلام بيتقفل: اضغط “Delete agreement” واكتب واحد جديد. ولو الكل وافق، السوبر أدمن بس يقدر يحذفه، ولازم يكتب السبب.',
+    'زرار “Ask others to agree” بيسأل الباقيين. لو عايز ترد على الرسالة، اكتب ردك أو اضغط “Acknowledge”.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “it takes me back to this box in this unending cycle” and “it needs to prevent you from sending the same agreement multiple times”. Three copies of one agreement each asked with their own box. Copies from before now ask once, and one answer counts for all of them.' },
+    { superAdminOnly: true, text: '“Once all the parties agree to it, you cannot delete it unless a super admin comes in and deletes it” and “he\'d have to put a reason why he deleted it”. Your button for that waits for one small database script (sql/v55-83-AKQ-delete-agreed.sql). Until it is run, nobody can delete one that everybody agreed to.' },
+    { superAdminOnly: true, text: 'Every conversation of the team, for your own sign-in only: Messages → “Team conversations”, then choose the name. It is the list you have had since AIJ (left menu → Set-up → Alerts & messages, part 3). New there: the words of each agreement with who agreed and when, and the photos and files.' },
+  ] },
   { version: 'v55.83-AKP', date: '2026-12-26', label: 'The Hub checks that a problem is really solved', items: [
     'A message about a problem that was written from the page of an order: when you press “It is solved”, the Hub now looks at that order in the Warehouse. If it is fixed, the problem closes. If not, the Hub tells you what is still wrong. It takes about 15 seconds.',
     'The Hub also looks by itself every 3 hours, and closes the problem when the order is fixed.',

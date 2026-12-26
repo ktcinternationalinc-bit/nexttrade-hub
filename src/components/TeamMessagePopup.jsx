@@ -14,6 +14,7 @@
 // "Remind me later" (the drawing Max approved): the box closes and comes back in 30 minutes; never on an URGENT message.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
+import { useSeen } from './chat-look'; // v55.83-AKQ
 import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
 import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
@@ -34,7 +35,7 @@ export var REPLY_SENT_NOT_ACKED = 'Your reply was sent. The acknowledgement coul
 
 // The pop-up itself (no timers, no portal): exported so the tests can render it.
 export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen, armed, busy, error, onAcknowledge, onCloseForNow, canReply, replyText, onReplyText, onReply, onRemindLater }) {
-  var a = message;
+  var part = useSeen(); var a = message;
   if (!a) return null;
   var level = teamMessageLevel(a.priority);
   // A message somebody sends to themself shows the way everybody else sees one (a safe way to try it out).
@@ -52,7 +53,7 @@ export function TeamMessageCard({ message, count, acks, teamUsers, myId, fmtWhen
   var later = !own && a.priority !== 'urgent' && !!onRemindLater;
   var typed = !!cleanLine(replyText);
   return (
-    <div data-team-popup="veil" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
+    <div data-team-popup="veil" style={Object.assign({ position: 'fixed', zIndex: 1000, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box', overflow: 'auto' }, part)}>
       <div data-team-popup="box" role="dialog" aria-modal="true" aria-labelledby="team-popup-title" tabIndex={-1}
         style={{ background: C.bg, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, width: '100%', maxWidth: 560, maxHeight: '100%', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', outline: 'none', fontFamily: SANS }}>
         <div style={{ background: C.gold, color: '#000000', padding: '8px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>

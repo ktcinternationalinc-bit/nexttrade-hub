@@ -8,6 +8,7 @@
 // It never talks to the database itself: everything goes through /api/ticket-lists (the `call` the page gives it).
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
+import { useSeen } from './chat-look'; // v55.83-AKQ
 import { createPortal } from 'react-dom';
 import { C, SANS, AR, LBL } from './alerts-ui';
 import { LIST_HEAD, MY_HEAD, listTitle, listArabic, lateWords, dueWords, addDays, linkOf } from '../lib/ticket-reminders';
@@ -58,7 +59,7 @@ var NOTE = {
 // The drawing alone (no reading), so the tests can render it. pop = it waits for this person: "Remind me in 30 minutes" puts it off, and
 // "Close for today" ends it for the day (the alert counts as opened; the next one comes the next morning).
 export function TicketListCard({ list, of, data, error, pop, count, when, ready, seen, fmtWhen, onOpen, onAll, onDone, onLater, onClose, onAgain }) {
-  var d = data; var rows = d ? d.rows : []; var closed = list === 'closed';
+  var part = useSeen(); var d = data; var rows = d ? d.rows : []; var closed = list === 'closed';
   var today = d ? d.today : '';
   var n = closed ? rows.filter(function (r) { return r.day === addDays(today, -1); }).length : rows.length;
   var more = Math.max(0, Number(count || 1) - 1); var s = seen || {}; var ok = ready !== false;
@@ -75,7 +76,7 @@ export function TicketListCard({ list, of, data, error, pop, count, when, ready,
     );
   };
   return (
-    <div data-tl={pop ? 'pop-veil' : 'box-veil'} style={{ position: 'fixed', inset: 0, zIndex: pop ? 990 : 985, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12, overflow: 'auto' }}>
+    <div data-tl={pop ? 'pop-veil' : 'box-veil'} style={Object.assign({ position: 'fixed', zIndex: pop ? 990 : 985, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12, boxSizing: 'border-box', overflow: 'auto' }, part)}>
       <style>{CSS}</style>
       <div data-tl="card" data-phone-alerts="pop" data-list={list} role="dialog" aria-modal="true" aria-labelledby="ticket-list-title" tabIndex={-1}
         style={{ background: C.bg, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, width: '100%', maxWidth: 780, maxHeight: '100%', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', outline: 'none', fontFamily: SANS }}>

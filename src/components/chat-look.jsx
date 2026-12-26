@@ -1,13 +1,32 @@
 'use client';
 // The look of Messages in one place (moved out of HubChats.jsx in v55.83-AKF, unchanged): true black, square corners, one gold accent,
 // solid status blocks with black letters. Every colour is set inline, so no other style of the Hub changes it.
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 export var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff', mine: '#1c2530', theirs: '#11161d', goldDark: '#2b2203' };
 export var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
 export var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
 export var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: 'uppercase' };
+// v55.83-AKQ — an iPhone that enlarged the page shows only a part of it, and a box on the whole page is cut off on the right (Max's screen of
+// 26 Dec 2026). The veil lies on exactly the part that shows. Enlarged further than that = with two fingers, on purpose: nothing moves.
+export function useSeen() {
+  var [part, setPart] = useState(null);
+  useEffect(function () {
+    var v = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!v || !v.addEventListener) { return undefined; }
+    var read = function () {
+      var n = Number(v.scale) > 1.01 && Number(v.scale) < 1.6 ? { left: v.offsetLeft, top: v.offsetTop, width: v.width, height: v.height } : null;
+      setPart(function (old) { return JSON.stringify(old) === JSON.stringify(n) ? old : n; });
+    };
+    read(); v.addEventListener('resize', read); v.addEventListener('scroll', read);
+    return function () { v.removeEventListener('resize', read); v.removeEventListener('scroll', read); };
+  }, []);
+  return part ? { left: part.left, top: part.top, width: part.width, height: part.height, right: 'auto', bottom: 'auto' } : { left: 0, top: 0, right: 0, bottom: 0, width: 'auto', height: 'auto' };
+}
+export function Veil({ mark, children }) {
+  return <div data-hub-chats={mark} style={Object.assign({ position: 'fixed', zIndex: 980, background: 'rgba(0,0,0,0.72)', display: 'flex', padding: 16, boxSizing: 'border-box', overflow: 'auto' }, useSeen())}>{children}</div>;
+}
 export var TONE = { red: C.red, blue: C.blue, amber: C.amber, green: C.green, grey: C.mute };
 
 // wrap = long words (a full name) go on a second line instead of pushing what stands beside it away

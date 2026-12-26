@@ -633,7 +633,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('one message: the lines, the five columns, and no box to write in', ['First sent to', 'Sent', 'On the phone', 'Opened', 'Answered'].every(function (x) { return card.indexOf('>' + x + '</th>') > 0; }) && card.indexOf(TYPED) > 0 && !/<textarea|<input|contenteditable/i.test(card));
   var jsx = rd('src/components/AlertsMessages.jsx');
   check('the screen has no timer: it reads when opened, on a filter and on Refresh', !/setInterval|setTimeout|pollWhenVisible/.test(jsx) && jsx.indexOf('data-am') > 0 && (jsx.match(/go\(\{ action: 'rules' \}\)/g) || []).length === 1);
-  check('no button edits or deletes a message', !/Delete|Remove message|Edit message/.test(jsx) && !/action: '(delete|edit|update)'/.test(jsx));
+  check('no button edits or deletes a message (v55.83-AKQ: only an agreement that everybody agreed to, with a reason)', !/Delete|Remove message|Edit message/.test(jsx.replace(/Delete (this )?agreement/g, '')) && (jsx.match(/action: 'agree_back'/g) || []).length === 1 && /row\.state === 'agreed' && row\.free/.test(jsx) && !/action: '(delete|edit|update)'/.test(jsx));
   check('no near-white text on white: this screen has no white box', !/#ffffff'?, color: '?#f|background: '#fff/.test(jsx) && jsx.indexOf('nt-light') < 0);
   var page = rd('src/app/page.jsx');
   check('the page asks the server who the owner is, once per sign-in, and only for a super admin', /if \(!userProfile\?\.id \|\| userProfile\?\.role !== 'super_admin'\) return undefined;[\s\S]{0,300}\/api\/alerts-messages[\s\S]{0,260}j\.owner === true/.test(page) && (page.match(/setAlertsOwner\(!!/g) || []).length === 1);

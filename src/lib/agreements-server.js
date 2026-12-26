@@ -5,10 +5,10 @@
 // checks who may answer once more by itself).
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
-import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey } from './chats-server';
+import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey, deletesAgreed } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
-import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, cleanWords, tooLong, agreementLine, agreementState, canUndo } from './agreements';
+import { AGREE_TABLE, AGREE_ANSWERS, AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, AGREE_PAGE, cleanWords, tooLong, agreementLine, agreementState, canUndo, canEdit, sameAgreement, CHANGED, REASON } from './agreements';
 
 var ROW_COLS = 'id, number, chat_id, made_by, people, names, subject, belongs_to, replaces, made_at';
 var RING_WAIT_MS = 6000;
@@ -29,6 +29,13 @@ async function answersOf(db, ids, cols) {
   got.forEach(function (r) { (r.data || []).forEach(function (a) { var k = low(a.agreement_id); (out[k] = out[k] || []).push(a); }); });
   return out;
 }
+// v55.83-AKQ — the others that are the same agreement as a (a = its row with words, people, belongs_to), with where each stands (rowsOf), the
+// oldest first; or null when that could not be read. inside = also one that asks more people than a.
+async function copiesOf(db, a, inside) {
+  var r = await ask(db.from(AGREE_TABLE).select(ROW_COLS + ', words').eq('chat_id', a.chat_id).eq('subject', a.subject).order('number', { ascending: true }).limit(50));
+  if (r.error || !Array.isArray(r.data)) { return null; }
+  return rowsOf(db, r.data.filter(function (x) { return low(x.id) !== low(a.id) && sameAgreement(x, a, inside); }));
+}
 // The rows of a list: each agreement with where it stands. Null when it could not be read.
 async function rowsOf(db, list) {
   if (!list.length) { return []; }
@@ -37,13 +44,14 @@ async function rowsOf(db, list) {
   if (!got[0] || got[1].error || got[2].error) { return null; }
   var next = got[1].data || []; var theirs = next.length ? await answersOf(db, next.map(function (n) { return n.id; })) : {};
   if (!theirs) { return null; }
+  var free = await deletesAgreed(db);
   return list.map(function (a) {
     var after = function (state) { return next.filter(function (n) { return low(n.replaces) === low(a.id) && agreementState(n.people, theirs[low(n.id)], null).state === state; })[0] || null; };
     var newer = after('agreed'); var coming = after('waiting');
     var old = (got[2].data || []).filter(function (o) { return low(o.id) === low(a.replaces); })[0] || null;
     var st = agreementState(a.people, got[0][low(a.id)], newer && newer.number);
     return { id: String(a.id), number: Number(a.number), chat: String(a.chat_id), by: a.made_by, at: a.made_at, subject: a.subject, belongs: a.belongs_to || '', people: a.people || [], names: a.names || {},
-      state: st.state, waiting: st.waiting, newer: newer ? Number(newer.number) : null, newerId: newer ? String(newer.id) : null, coming: coming ? Number(coming.number) : null, replaces: old ? Number(old.number) : null, replacesId: old ? String(old.id) : null };
+      approved: (got[0][low(a.id)] || []).filter(function (x) { return x.answer === 'agreed' && low(x.person_id) !== low(a.made_by); }).length, free: free, state: st.state, waiting: st.waiting, newer: newer ? Number(newer.number) : null, newerId: newer ? String(newer.id) : null, coming: coming ? Number(coming.number) : null, replaces: old ? Number(old.number) : null, replacesId: old ? String(old.id) : null };
   });
 }
 
@@ -77,9 +85,12 @@ export async function agreementsForMe(db, me) {
   if (off) { return off === 'read' ? null : []; }
   var r = await ask(db.rpc('hub_agreements_for_me', { p_me: me }));
   if (r.error || !Array.isArray(r.data)) { return null; }
-  return r.data.filter(function (a) { return named(a, me); }).map(function (a) {
+  // v55.83-AKQ: the same agreement sent more than once asks once (copies = how many), and the answer counts for all of them
+  var mine = r.data.filter(function (a) { return named(a, me); }); var first = []; var n = {};
+  mine.forEach(function (a) { var f = first.filter(function (x) { return (x.ended || '') === (a.ended || '') && sameAgreement(x, a); })[0]; if (f) { n[f.id]++; } else { first.push(a); n[a.id] = 1; } });
+  return first.map(function (a) {
     return { id: String(a.id), number: Number(a.number), chat: String(a.chat_id), by: a.made_by, at: a.made_at, subject: a.subject, words: a.words, belongs: a.belongs_to || '', people: a.people || [], names: a.names || {},
-      ended: a.ended || null, endedBy: a.ended_by || null, note: a.ended_note || '', endedAt: a.ended_at || null };
+      copies: n[a.id], ended: a.ended || null, endedBy: a.ended_by || null, note: a.ended_note || '', endedAt: a.ended_at || null };
   });
 }
 // The writer has read how it ended: its box does not come again. Answers { ok, why }.
@@ -87,7 +98,11 @@ export async function agreementSeen(db, me, id) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id)) { return { ok: false, why: 'bad' }; }
   var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: low(id), person_id: me, answer: 'seen', note: '' }));
-  return !w.error || twice(w.error) ? { ok: true } : { ok: false, why: said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' };
+  if (w.error && !twice(w.error)) { return { ok: false, why: said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
+  var r = await ask(db.from(AGREE_TABLE).select('id, chat_id, people, subject, words, belongs_to').eq('id', low(id)).limit(1)); // v55.83-AKQ: its copies that ended too
+  var same = !r.error && (r.data || [])[0] ? await copiesOf(db, r.data[0]) : null;
+  await Promise.all((same || []).filter(function (c) { return low(c.by) === low(me) && (c.state === 'agreed' || c.state === 'not_agreed'); }).map(function (c) { return ask(db.from(AGREE_ANSWERS).insert({ agreement_id: c.id, person_id: me, answer: 'seen', note: '' })); }));
+  return { ok: true };
 }
 // One agreement in full: its words, every answer, who left. Only for a person named in it.
 export async function oneAgreement(db, me, id) {
@@ -97,6 +112,20 @@ export async function oneAgreement(db, me, id) {
   if (r.error) { return { ok: false, why: 'read' }; }
   var a = (r.data || [])[0];
   if (!named(a, me)) { return { ok: false, why: 'not_yours' }; }
+  return inFull(db, a);
+}
+// v55.83-AKQ — agreements in full for the owner's own screen "Every message sent in the Hub" (its route lets only the owner through; nothing here
+// asks who reads): { id: agreement }, or null. One that was deleted is left out.
+export async function readAgreements(db, ids) {
+  if (!ids.length) { return {}; }
+  var r = await ask(db.from(AGREE_TABLE).select(ROW_COLS + ', words, from_line_id').in('id', ids).limit(200));
+  if (r.error) { return null; }
+  var got = await Promise.all((r.data || []).map(function (a) { return inFull(db, a); })); var out = {};
+  if (got.some(function (g) { return !g.ok && g.why === 'read'; })) { return null; }
+  got.forEach(function (g) { if (g.ok) { out[low(g.agreement.id)] = g.agreement; } });
+  return out;
+}
+async function inFull(db, a) {
   var got = await Promise.all([rowsOf(db, [a]), answersOf(db, [a.id], 'agreement_id, person_id, answer, note, at'), ask(db.from('users').select('id, name, active').in('id', a.people).limit(100))]);
   if (!got[0] || !got[1] || got[2].error) { return { ok: false, why: 'read' }; }
   if (!stands(got[0][0])) { return { ok: false, why: 'agree_undone' }; }
@@ -106,7 +135,8 @@ export async function oneAgreement(db, me, id) {
 
 // Write an agreement down and ask the others. f = { chat, line: the message its words came from, subject, words, people: who must agree
 // (without me), belongs, replaces: the id of the one it is a new version of, moves: the id of one of mine that is undone once this one is saved (it was put in
-// the wrong conversation; the answer says stays: true when that did not work), key: the key of this send }. A line "Agreement - its title" goes in the
+// the wrong conversation; the answer says stays: true when that did not work), edits: the id of one of mine that nobody agreed to yet, and that this one
+// takes the place of (v55.83-AKQ), key: the key of this send }. A line "Agreement - its title" goes in the
 // conversation, and the phones of the people asked say who asks (never the subject, never the words). The same send arriving twice is saved
 // once, and the second time finishes what the first left undone. Answers { ok, why, id, number, chat, other }.
 // v55.83-AKL (Max 26 Dec 2026: "I should be able to add an agreement to an open existing conversation"): written in a closed conversation
@@ -129,12 +159,14 @@ export async function makeAgreement(db, me, f, env, nowMs) {
   var people = peopleSorted(others, me);
   var had = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); // this very send, already saved
   if (had.error) { return { ok: false, why: 'read' }; }
-  var made = (had.data || [])[0] || null; var moved = false;
-  if (!made && x.moves) { // one of mine that is in the wrong conversation: it is removed there once this one is saved
-    var wrong = await oneAgreement(db, me, x.moves);
+  var made = (had.data || [])[0] || null; var moved = false; var same = null;
+  var out = x.moves || x.edits || null; var wrong = null;
+  if (!made && out) { // one of mine that is in the wrong conversation, or that I edit: it is removed once this one is saved
+    wrong = await oneAgreement(db, me, out);
     if (!wrong.ok && wrong.why !== 'agree_undone') { return wrong; }
     if (wrong.ok && low(wrong.agreement.by) !== low(me)) { return { ok: false, why: 'not_yours' }; }
-    if (wrong.ok && !canUndo(wrong.agreement, me)) { return { ok: false, why: 'agree_done' }; }
+    if (wrong.ok && x.edits && !canEdit(wrong.agreement, me)) { return { ok: false, why: 'agree_edit' }; }
+    if (wrong.ok && (wrong.agreement.state === 'agreed' || !canUndo(wrong.agreement, me))) { return { ok: false, why: 'agree_done' }; }
   }
   if (!made) {
     if (chat.closed_at) { // writing opens it again, unless the same people have another open one with this subject
@@ -145,6 +177,17 @@ export async function makeAgreement(db, me, f, env, nowMs) {
     }
     var u = await ask(db.from('users').select('id, name, active').in('id', chat.people).limit(100));
     if (u.error) { return { ok: false, why: 'read' }; }
+    // v55.83-AKQ (Max 26 Dec 2026: "it needs to prevent you from sending the same agreement multiple times. It should not let you do that"): the same one
+    // waits for answers, or was agreed: it is not sent a second time. One that was refused or deleted can be asked again.
+    var asked = { id: '', chat_id: chat.id, subject: subject, words: words, belongs_to: belongs || null, people: people };
+    if (x.edits && wrong.ok && sameAgreement(wrong.agreement, asked)) { return { ok: true, id: wrong.agreement.id, number: wrong.agreement.number, chat: wrong.agreement.chat, stays: false, same: { unchanged: true } }; }
+    var before = await copiesOf(db, asked, true);
+    if (!before) { return { ok: false, why: 'read' }; }
+    same = before.filter(function (c) { return low(c.id) !== low(x.edits) && (c.state === 'waiting' || c.state === 'agreed'); })[0] || null;
+    if (same) {
+      var gone = x.moves && low(same.id) !== low(x.moves) ? await takeAgreementBack(db, me, x.moves) : null;
+      return { ok: true, id: same.id, number: same.number, chat: same.chat, stays: !!gone && !gone.ok, same: { by: same.by, at: same.at, waiting: same.waiting } };
+    }
     var names = {}; var here = {};
     (u.data || []).forEach(function (p) { var k = low(p.id); names[k] = String(p.name || '').trim(); if (isActiveUser(p)) { here[k] = true; } });
     if (people.some(function (p) { return !here[low(p)]; })) { return { ok: false, why: 'inactive' }; }
@@ -156,17 +199,20 @@ export async function makeAgreement(db, me, f, env, nowMs) {
       if (!old.ok) { return old; }
       if (old.agreement.chat !== String(chat.id)) { return { ok: false, why: 'not_yours' }; }
       if (old.agreement.state === 'waiting') { return { ok: false, why: 'agree_waits' }; }
+      if (old.agreement.state === 'agreed') { return { ok: false, why: 'agree_done' }; } // v55.83-AKQ: locked, until a super admin deletes it
       if (old.agreement.state === 'replaced') { return { ok: false, why: 'agree_replaced' }; }
       // everybody of the old one has to be asked again (who left the Hub cannot be): nobody's agreement is replaced behind their back
       if (old.agreement.people.some(function (p) { return here[low(p)] && !named({ people: people }, p); })) { return { ok: false, why: 'agree_all' }; }
       row.replaces = old.agreement.id;
     }
+    // a new version that is edited: the database never keeps two newer versions side by side, so the old words go first
+    if (x.edits && x.replaces && wrong.ok) { var first = await takeAgreementBack(db, me, x.edits, true); if (!first.ok) { return first; } }
     var w = await ask(db.from(AGREE_TABLE).insert(row).select('id, number, subject, chat_id'));
     made = !w.error && (w.data || [])[0];
     if (!made && twice(w.error)) { var again = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); made = !again.error && (again.data || [])[0]; }
     if (!made) { return { ok: false, why: said(w.error, 'agreement_people') ? 'agree_people' : said(w.error, 'agreement_newer') ? 'agree_newer' : said(w.error, 'agreement_line') || said(w.error, 'agreement_replaces') ? 'bad' : 'write' }; }
   }
-  var off9 = x.moves ? await takeAgreementBack(db, me, x.moves) : null;
+  var off9 = out ? await takeAgreementBack(db, me, out, !!x.edits) : null;
   var home = String(made.chat_id || chat.id); // where it was saved, also when this is the second time the same send comes
   var told = await sayInChat(db, me, home, agreementLine(made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
   // the agreement is saved and its box waits for everybody asked, also when the line did not get in: the same send again puts it in
@@ -175,7 +221,7 @@ export async function makeAgreement(db, me, f, env, nowMs) {
 }
 
 // "Sam agreed. Agreement 14: ..." in the conversation, once per person and agreement
-function smallLine(a, me, kind) { return { chat_id: a.chat_id, person_id: me, kind: kind, body: agreementLine(a.subject), agreement_id: a.id, send_key: (kind === 'withdrawn' ? 'back-' : 'answer-') + low(a.id) }; }
+function smallLine(a, me, kind, changed, why) { return { chat_id: a.chat_id, person_id: me, kind: kind, body: (changed ? CHANGED : '') + agreementLine(a.subject) + (why ? REASON + why : ''), agreement_id: a.id, send_key: (kind === 'withdrawn' ? 'back-' : 'answer-') + low(a.id) }; }
 
 function ringMaker(db, a, me, how, line, env) {
   var t = null; var cap = new Promise(function (resolve) { t = setTimeout(resolve, RING_WAIT_MS); });
@@ -188,13 +234,14 @@ function ringMaker(db, a, me, how, line, env) {
 }
 
 // My answer: answer = 'agreed' or 'not_agreed' (then note = why, if they want to say). Once, for good. The conversation gets a small line,
-// and the writer's phone rings when somebody does not agree, or when the last one agreed. Answers { ok, why, state, already }.
+// and the writer's phone rings when somebody does not agree, or when the last one agreed. v55.83-AKQ: the same agreement sent more than once gets
+// the same answer everywhere, without another line. Answers { ok, why, state, already, agreement: who answered and when }.
 export async function answerAgreement(db, me, id, answer, note, env) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id) || (answer !== 'agreed' && answer !== 'not_agreed')) { return { ok: false, why: 'bad' }; }
   var why = answer === 'not_agreed' ? cleanWords(note) : '';
   if (tooLong(why, AGREE_NOTE_MAX)) { return { ok: false, why: 'agree_note' }; }
-  var r = await ask(db.from(AGREE_TABLE).select('id, number, chat_id, made_by, people, subject').eq('id', low(id)).limit(1));
+  var r = await ask(db.from(AGREE_TABLE).select('id, number, chat_id, made_by, people, subject, words, belongs_to').eq('id', low(id)).limit(1));
   if (r.error) { return { ok: false, why: 'read' }; }
   var a = (r.data || [])[0];
   if (!named(a, me)) { return { ok: false, why: 'not_yours' }; }
@@ -222,23 +269,52 @@ export async function answerAgreement(db, me, id, answer, note, env) {
   var mineAt = (all.filter(function (x) { return low(x.person_id) === low(me); })[0] || {}).at;
   var last = answer === 'agreed' && !!mineAt && !all.some(function (x) { return String(x.at) > String(mineAt); });
   if ((!already || !after[1].error) && state === answer && (answer === 'not_agreed' || last)) { await ringMaker(db, a, me, state, line, env); }
-  return { ok: true, state: state, already: already };
+  await answerCopies(db, a, me, answer, why);
+  var now = await oneAgreement(db, me, a.id);
+  return { ok: true, state: state, already: already, agreement: now.ok ? now.agreement : null };
+}
+// my answer on the copies of a that still wait for me; their messages are answered too. One that fails asks again by itself.
+async function answerCopies(db, a, me, answer, note) {
+  var same = ((await copiesOf(db, a)) || []).filter(function (c) { return c.state === 'waiting' && c.waiting.indexOf(low(me)) !== -1; });
+  if (!same.length) { return; }
+  var l = await ask(db.from(CHAT_LINES).select('id, agreement_id').eq('chat_id', a.chat_id).eq('kind', 'text').in('agreement_id', same.map(function (c) { return c.id; })).order('id', { ascending: true }).limit(50));
+  await Promise.all(same.map(async function (c) {
+    var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: c.id, person_id: me, answer: answer, note: note }));
+    var line = !w.error && !l.error && (l.data || []).filter(function (x) { return low(x.agreement_id) === low(c.id); })[0];
+    if (line) { await ackLine(db, me, a.chat_id, Number(line.id)); }
+  }));
 }
 
-// Undo agreement: whoever wrote it, while somebody still has to answer or after somebody did not agree. From then on no screen shows it (undoneOf,
+// Delete agreement: whoever wrote it, while somebody still has to answer or after somebody did not agree; a super admin (boss) when everybody agreed. From then on no screen shows it (undoneOf,
 // stands); the record stays in the database, locked. Its line 'withdrawn' is the note that stays in the conversation: "Agreement -
-// its title, removed by ..." (Max 26 Dec 2026: "Agreement removed. As like an audit in the chat tree"). Answers { ok, why, already, line: that note }.
-export async function takeAgreementBack(db, me, id) {
+// its title, removed by ..." (Max 26 Dec 2026: "Agreement removed. As like an audit in the chat tree"). changed = it is edited, and the note says so.
+// Answers { ok, why, already, line: that note }.
+export async function takeAgreementBack(db, me, id, changed, boss, reason) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   if (!me || !isChatId(id)) { return { ok: false, why: 'bad' }; }
   var r = await ask(db.from(AGREE_TABLE).select('id, number, chat_id, made_by, people, subject').eq('id', low(id)).limit(1));
   if (r.error) { return { ok: false, why: 'read' }; }
   var a = (r.data || [])[0];
-  if (!named(a, me) || low(a.made_by) !== low(me)) { return { ok: false, why: 'not_yours' }; }
-  var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: a.id, person_id: me, answer: 'withdrawn', note: '' }));
+  var mine = named(a, me) && low(a.made_by) === low(me);
+  if (!a || (!mine && boss !== true)) { return { ok: false, why: 'not_yours' }; }
+  // v55.83-AKQ (Max 26 Dec 2026: "once all the parties agree to it, you cannot delete it unless a super admin comes in and deletes it"): the database
+  // checks both once more. A super admin deletes only one that everybody agreed to; any other one belongs to its writer.
+  var at = await rowsOf(db, [a]);
+  if (!at) { return { ok: false, why: 'read' }; }
+  if (at[0].state === 'replaced') { return { ok: false, why: 'agree_replaced' }; }
+  if (at[0].state === 'agreed' ? !(at[0].free && boss === true) : !mine && at[0].state !== 'withdrawn') { return { ok: false, why: at[0].state === 'agreed' ? 'agree_done' : 'not_yours' }; }
+  var why = at[0].state === 'agreed' ? cleanWords(reason) : '';
+  if (at[0].state === 'agreed' && !why) { return { ok: false, why: 'agree_reason' }; }
+  if (tooLong(why, AGREE_NOTE_MAX)) { return { ok: false, why: 'agree_note' }; }
+  var w = await ask(db.from(AGREE_ANSWERS).insert({ agreement_id: a.id, person_id: me, answer: 'withdrawn', note: why }));
   var already = !!w.error && (said(w.error, 'agreement_withdrawn') || twice(w.error));
-  if (w.error && !already) { return { ok: false, why: said(w.error, 'agreement_done') ? 'agree_done' : said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
-  var note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')).select(CHAT_LINE_COLS_MORE));
-  if (note.error && !twice(note.error)) { note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn')).select(CHAT_LINE_COLS_MORE)); } // the note must be there: once more
+  if (w.error && !already) { return { ok: false, why: said(w.error, 'agreement_reason') ? 'agree_reason' : said(w.error, 'agreement_done') ? 'agree_done' : said(w.error, 'agreement_not_yours') ? 'not_yours' : 'write' }; }
+  if (already) { // somebody else was first: their note is there, and it stays the only one
+    var all = await answersOf(db, [a.id], 'agreement_id, person_id, answer, note, at'); var first = all && (all[low(a.id)] || []).filter(function (x) { return x.answer === 'withdrawn'; })[0];
+    if (first && low(first.person_id) !== low(me)) { return { ok: true, already: true, line: null }; }
+    if (first) { why = String(first.note || ''); }
+  }
+  var note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn', changed, why)).select(CHAT_LINE_COLS_MORE));
+  if (note.error && !twice(note.error)) { note = await ask(db.from(CHAT_LINES).insert(smallLine(a, me, 'withdrawn', changed, why)).select(CHAT_LINE_COLS_MORE)); } // the note must be there: once more
   return { ok: true, already: already, line: (!note.error && (note.data || [])[0]) || null };
 }

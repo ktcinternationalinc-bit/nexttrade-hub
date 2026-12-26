@@ -197,7 +197,7 @@ function makeDb() {
   check('the page still draws the team message box and the alert box, each once', (page.match(/<TeamMessagePopup/g) || []).length === 1 && (page.match(/<PhoneAlertsPopup /g) || []).length === 1 && (page.match(/<HubChats /g) || []).length === 1);
   check('who gets which alert is decided without these boxes', ['src/lib/alert-rules.js', 'src/lib/alert-rules-server.js', 'src/lib/alert-watch-server.js', 'src/lib/own-alerts.js', 'src/lib/own-alerts-server.js', 'src/lib/record-alerts-server.js', 'src/lib/work-alerts-server.js'].every(function (f) { return !/chat_acked|chat_opened|boxesToShow|chats-server/.test(rd(f)); }));
   var hc = rd('src/components/HubChats.jsx');
-  check('they lie UNDER a signature, a ticket or a team message, never over it', hc.indexOf("data-hub-chats=\"boxes-veil\" style={{ position: 'fixed', inset: 0, zIndex: 980,") > 0 && /zIndex: 990/.test(pop) && /zIndex: 1000/.test(rd('src/components/TeamMessagePopup.jsx')));
+  check('they lie UNDER a signature, a ticket or a team message, never over it', hc.indexOf('<Veil mark="boxes-veil">') > 0 && /export function Veil[^]*?position: 'fixed', zIndex: 980,/.test(rd('src/components/chat-look.jsx')) && /zIndex: 990/.test(pop) && /zIndex: 1000/.test(rd('src/components/TeamMessagePopup.jsx')));
   check('the phone still shows who wrote and never the words', JSON.stringify(CH.chatPush({ id: C1, people: [DANA, SAM] }, 'Dana', 5)).indexOf('open orders') < 0 && rd('src/lib/chats-server.js').indexOf('lineStart(l.body)') > 0 && (rd('src/lib/chats-server.js').match(/lineStart\(/g) || []).length === 1);
 
   await screen();

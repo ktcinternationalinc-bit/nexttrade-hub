@@ -27,6 +27,14 @@ export function tooLong(text, max) { return Array.from(String(text || '')).lengt
 // stays small on its paper and in the list: a new version often has the same title.
 export function agreementLine(subject) { return 'Agreement - ' + String(subject || ''); }
 
+// v55.83-AKQ (Max 26 Dec 2026: the same agreement was sent to him three times, and each copy asked again): the same words, for the same people,
+// in the same conversation = one agreement. Who wrote it does not matter. inside = b only has to be for some of the people of a.
+export function sameAgreement(a, b, inside) {
+  var key = function (x) { return JSON.stringify([low(x.chat_id || x.chat), String(x.subject || '').trim(), cleanWords(x.words), String(x.belongs_to || x.belongs || '').trim()]); };
+  var covers = function (x, y) { return (y.people || []).every(function (q) { return has(x.people, q); }); };
+  return !!a && !!b && key(a) === key(b) && covers(a, b) && (!!inside || covers(b, a));
+}
+
 // Where an agreement stands. people = everybody named in it; answers = [{ person_id, answer }]; newer = the number of a new version of it
 // that everybody agreed to, or nothing. Answers { state, by, waiting }: waiting | agreed | not_agreed | withdrawn | replaced;
 // by = who did not agree; waiting = who has not answered (only while it waits).
@@ -70,8 +78,15 @@ export function stateWords(row, me, nameOf) {
 // Only a small note stays in the conversation, "like an audit": removedLine. The record itself stays locked in the database, as undone.
 // a line written before ("Agreement 1: its title") reads the same as the ones written now
 export function lineName(body) { return String(body || 'Agreement').replace(/^Agreement [0-9]+: /, 'Agreement - '); }
-export function removedLine(body, who) { return lineName(body) + ' · removed by ' + (who === 'You' ? 'you' : who); }
-export function canUndo(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me); }
+export var CHANGED = 'Changed: '; // v55.83-AKQ: the note says that it was edited, not that it is gone
+export var REASON = '\nReason: '; // and why, when a super admin deleted one that everybody agreed to ("he'd have to put a reason why he deleted it")
+export function removedLine(body, who) { var b = String(body || ''); var ch = b.indexOf(CHANGED) === 0; var cut = b.indexOf(REASON); var why = cut === -1 ? '' : b.substring(cut + REASON.length); if (cut !== -1) { b = b.substring(0, cut); } return lineName(ch ? b.substring(CHANGED.length) : b) + (ch ? ' · changed by ' : ' · removed by ') + (who === 'You' ? 'you' : who) + (why ? '. Reason: ' + why : ''); }
+// v55.83-AKQ (Max 26 Dec 2026: "I can delete an agreement, or I can edit an agreement as long as no one has approved it. Once someone's approved it,
+// you can't edit it. You can only delete it and send another one." and "once all the parties agree to it, you cannot delete it unless a super admin
+// comes in and deletes it"). approved = how many others agreed; free = the database lets a super admin delete one that everybody agreed to
+// (sql/v55-83-AKQ-delete-agreed.sql was run); boss = I am a super admin.
+export function canUndo(row, me, boss) { return !!row && (row.state === 'agreed' ? row.free === true && boss === true : (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me)); }
+export function canEdit(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me) && row.approved === 0; }
 export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
 export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
 

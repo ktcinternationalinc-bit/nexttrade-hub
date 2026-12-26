@@ -9,6 +9,8 @@ import { ALERT_LOG, settleAlerts } from './phone-alerts';
 import { ASK_TABLE, DRAFT_TABLE } from './preload-ask';
 import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_COLS_MORE, CHAT_LINE_COLS, CHAT_LINE_COLS_MORE } from './chats';
 import { tablesMissing, hasMore, undoneOf, keptLines } from './chats-server'; // v55.83-AKF: hasMore = conversations have a subject
+import { withFiles } from './chat-files-server'; // v55.83-AKQ: the photos and files of a message
+import { readAgreements } from './agreements-server'; // v55.83-AKQ: the words of an agreement, who agreed and when
 import { RULES_TABLE } from './alert-rules';
 import { MSG_PAGE, MSG_KINDS, messageKey, cleanQuery, wanted, chatItem, teamItem, teamPeople, askItem, ringsOfAsk, autoItem, ringGroups, openedBy, phoneCell, ms } from './all-messages';
 
@@ -122,7 +124,7 @@ function person(id, sent, rang, opened, answered, words) { var p = phoneCell(ran
 async function oneChat(db, id, beforeLine, users) {
   var c = (await rows(db.from(CHAT_TABLE).select((await hasMore(db)) ? CHAT_COLS_MORE : CHAT_COLS).eq('id', id).limit(1)))[0];
   if (!c) { return null; }
-  var lq = db.from(CHAT_LINES).select((await hasMore(db)) ? CHAT_LINE_COLS_MORE : CHAT_LINE_COLS).eq('chat_id', id);
+  var lq = db.from(CHAT_LINES).select(((await hasMore(db)) ? CHAT_LINE_COLS_MORE : CHAT_LINE_COLS) + ', send_key').eq('chat_id', id); // send_key: only to find its files
   var b = Number(beforeLine); if (Number.isSafeInteger(b) && b > 0) { lq = lq.lt('id', b); }
   var got = await Promise.all([
     rows(lq.order('id', { ascending: false }).limit(DETAIL_LINES)),
@@ -132,10 +134,12 @@ async function oneChat(db, id, beforeLine, users) {
     c.about_message ? rows(db.from('announcements').select('id, title, body, posted_by, created_at').eq('id', String(c.about_message)).limit(1)) : [],
   ]);
   var gone = await undoneOf(db, got[0]); if (!gone) { throw new Unread(); } // v55.83-AKL: an agreement that was undone is removed here too
+  var shown = await withFiles(db, id, keptLines(got[0], gone).reverse());
+  var agrees = await readAgreements(db, inList(shown.map(function (l) { return l.kind === 'text' && l.agreement_id ? String(l.agreement_id).toLowerCase() : null; }))); if (!agrees) { throw new Unread(); }
   var to = (c.people || []).filter(function (p) { return p !== c.started_by; });
   var about = got[4][0];
   return { kind: 'chat', from: c.started_by, to: to, at: c.started_at, title: String(c.subject || ''), closed_at: c.closed_at || null, closed_by: c.closed_by || null, last_line_id: Number(c.last_line_id) || 0,
-    lines: keptLines(got[0], gone).reverse().map(function (l) { return { id: Number(l.id), by: l.person_id, at: l.at, kind: l.kind, text: String(l.body || '') }; }), more: got[0].length === DETAIL_LINES,
+    lines: shown.map(function (l) { return { id: Number(l.id), by: l.person_id, at: l.at, kind: l.kind, text: String(l.body || ''), files: l.files, files_failed: l.files_failed, agreement: (l.kind === 'text' && l.agreement_id && agrees[String(l.agreement_id).toLowerCase()]) || undefined }; }), more: got[0].length === DETAIL_LINES,
     about: about ? { by: about.posted_by, at: about.created_at, title: String(about.title || ''), text: String(about.body || '') } : null,
     table: to.map(function (p) {
       var m = got[1].filter(function (x) { return x.person_id === p; })[0] || {};

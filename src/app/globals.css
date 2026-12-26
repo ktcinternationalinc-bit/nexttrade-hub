@@ -664,3 +664,10 @@ input.nt-light:focus, select.nt-light:focus, textarea.nt-light:focus {
 .nt-paper .text-slate-900, .nt-paper .text-slate-800, .nt-paper .text-slate-700 { color: #0f172a !important; }
 .nt-paper .text-slate-600 { color: #334155 !important; }
 .nt-paper .text-slate-500, .nt-paper .text-slate-400 { color: #475569 !important; }
+
+/* v55.83-AKQ — an iPhone or iPad enlarges the whole page when a person types in a box with letters under 16px, and leaves it enlarged: then
+   every screen hangs off the right edge (Max, 26 Dec 2026). -webkit-touch-callout is known only there, so nothing changes on a computer or on
+   an Android phone. :not(#_) makes the rule stronger than every other size rule in the Hub. */
+@supports (-webkit-touch-callout: none) {
+  input:not(#_):not([type="checkbox"]):not([type="radio"]), select:not(#_), textarea:not(#_) { font-size: 16px !important; }
+}

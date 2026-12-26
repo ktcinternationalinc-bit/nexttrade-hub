@@ -11,6 +11,7 @@
 // a device that keeps itself ringing after signing out and in again, and Sign out stops the device it is pressed on.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
+import { useSeen } from './chat-look'; // v55.83-AKQ
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
   alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue,
@@ -610,6 +611,7 @@ export var ALERT_POP_ARM_MS = 900;
 // onSleep (v55.83-AJK) = the owner's third button, only on an alert about work somebody else has to finish; null = no such button.
 // seen (v55.83-AKC) = the alert was tapped again after it was opened: the box says so, and its second button only closes it.
 export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
+  var part = useSeen();
   var a = alert;
   if (!a) { return null; }
   var seen = !!(a.done_at || a.slept_at);
@@ -620,7 +622,7 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
   var goes = !!a.url;
   var ready = !!armed;
   return (
-    <div data-phone-alerts="pop-veil" style={{ position: 'fixed', inset: 0, zIndex: 990, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
+    <div data-phone-alerts="pop-veil" style={Object.assign({ position: 'fixed', zIndex: 990, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box', overflow: 'auto' }, part)}>
       <div data-phone-alerts="pop" role="dialog" aria-modal="true" aria-labelledby="alert-pop-title" tabIndex={-1}
         style={{ background: C.bg, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, width: '100%', maxWidth: 540, maxHeight: '100%', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', outline: 'none', fontFamily: SANS }}>
         <div style={{ background: C.gold, color: '#000000', padding: '8px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>

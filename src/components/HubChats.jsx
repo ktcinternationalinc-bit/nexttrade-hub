@@ -24,11 +24,11 @@ import { createPortal } from 'react-dom';
 import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
   newestLine, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_KEPT_KEY_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend,
   newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, lineFates, fateNote, FATE_WORDS, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject, openHomes, shownLines, linkParts, toAck } from '../lib/chats';
-import { C, SANS, AR, LBL, TONE, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
+import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
 import { useFind, FindBar, FindTabs, FindResults, FoundView, SubjectBox } from './ChatFind';
 import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFiles } from '../lib/chat-files'; // v55.83-AKK — a file or a photo with a message (Max 26 Dec 2026)
 import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './ChatFiles';
-import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementLine } from './HubAgreements';
+import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementSigned, AgreementLine } from './HubAgreements';
 import { removedLine, lineName, waitsForMe } from '../lib/agreements';
 import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; // v55.83-AKO
 import { managesPerson } from '../lib/chat-problem';
@@ -236,15 +236,16 @@ function ListRow({ row, me, nameOf, fmtWhen, onOpen, onName }) {
 
 // The list: Open on top, Closed below.
 // v55.83-AKF: onName(id) = give that conversation a subject; naming = the one whose subject is being typed, nameBox = the box for it.
-export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, onName, naming, nameBox }) {
+export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, onName, naming, nameBox, onAll }) {
   var line = function (r) { return <React.Fragment key={r.id}><ListRow row={r} me={me} nameOf={nameOf} fmtWhen={fmtWhen} onOpen={onOpen} onName={onName} />{naming === r.id ? nameBox : null}</React.Fragment>; };
   var open = (rows || []).filter(function (r) { return r.open; });
   var closed = (rows || []).filter(function (r) { return !r.open; });
   var head = function (label, n) { return <div style={Object.assign({}, LBL, { background: '#000000', color: C.gold, padding: '7px 14px', borderTop: '1px solid ' + C.line })}>{label} · {n}</div>; };
   return (
     <div data-hub-chats="list" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-      <div style={{ padding: '12px 14px' }}>
+      <div style={{ padding: '12px 14px', display: onAll ? 'flex' : undefined, gap: 8, flexWrap: 'wrap' }}>
         <Btn mark="new" gold onClick={onNew} ar="محادثة جديدة" flex="1 1 auto">+ New conversation</Btn>
+        {onAll ? <Btn mark="all-people" onClick={onAll} ar="رسائل الفريق" flex="1 1 auto">Team conversations</Btn> : null}
       </div>
       <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
         {head('Open', open.length)}
@@ -359,7 +360,7 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
   var lbl = { display: 'block', font: '700 13.5px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' };
   var ar = { display: 'block', font: '500 12px ' + AR, marginTop: 2 };
   return (
-    <div data-hub-chats="boxes-veil" style={{ position: 'fixed', inset: 0, zIndex: 980, background: 'rgba(0,0,0,0.72)', display: 'flex', padding: 16, overflow: 'auto' }}>
+    <Veil mark="boxes-veil">
       <div data-hub-chats="boxes" role="dialog" aria-modal="true" aria-labelledby="chat-box-title" tabIndex={-1}
         style={{ position: 'relative', margin: 'auto', width: '100%', maxWidth: 600, boxSizing: 'border-box', paddingTop: n * 44, paddingLeft: 'calc(' + n + ' * ' + DX + ')', outline: 'none', fontFamily: SANS }}>
         {back.map(function (b, i) {
@@ -387,7 +388,7 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
           </div>
         </div>
       </div>
-    </div>
+    </Veil>
   );
 }
 // The stack itself, fed from the store. The one in front stays in front until it is answered (or another is picked): a message that
@@ -468,7 +469,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, onOrder }) {
   lines = shownLines(lines); // v55.83-AKL: an agreement that was removed is only a note
   var group = isGroup(chat);
   var subject = String(chat.subject || '') || (onName ? 'No subject' : ''); // v55.83-AKF: the subject always on top, the people under it; onName = it can be added or changed
@@ -514,9 +515,9 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
           }
           return (
             <div key={l.id} data-hub-chats={mineLine ? 'line-mine' : 'line-theirs'} style={{ maxWidth: '84%', marginLeft: mineLine ? 'auto' : 0, marginBottom: 8, background: mineLine ? C.mine : C.theirs, border: '1px solid ' + (mineLine ? C.gold : C.line2), borderRadius: 2, padding: '7px 10px' }}>
-              {onAgree && !l.agreement_id ? <button type="button" data-hub-chats="agree-on-this" aria-label="Make an agreement from this message" title="Make an agreement from this message" onClick={function () { onAgree(l); }} style={{ float: 'right', background: 'transparent', color: C.gold, border: 0, padding: '7px 10px 9px 12px', margin: '-7px -10px 0 6px', font: '600 12px ' + SANS, cursor: 'pointer' }}>+ Agreement</button> : null}
+              {onAgree && !l.agreement_id ? <button type="button" data-hub-chats="agree-on-this" aria-label="Ask the others to agree to this message" title="Ask the others to agree to this message" onClick={function () { onAgree(l); }} style={{ float: 'right', background: 'transparent', color: C.gold, border: 0, padding: '7px 10px 9px 12px', margin: '-7px -10px 0 6px', font: '600 12px ' + SANS, cursor: 'pointer' }}>Ask others to agree</button> : null}
               <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}</div>
-              {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} call={agreeCall} onChanged={onAgreeChanged} onDone={onAgreeDone} onMove={onAgreeMove} />
+              {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} boss={box.boss} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} call={agreeCall} onChanged={onAgreeChanged} onDone={onAgreeDone} onMove={onAgreeMove} onEdit={onAgreeEdit} />
                 : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} /></div> : null}<LineFiles line={l} /></>}
               {ackNow && ackNow.line.id === l.id ? (ackNow.acked
                 ? <div data-hub-chats="ack-said" style={{ font: '600 12px/1.4 ' + SANS, color: C.sub, marginTop: 8 }}>✓ You acknowledged this{ackNow.at && fmtWhen ? ' · ' + fmtWhen(ackNow.at) : ''}</div>
@@ -560,7 +561,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
 //   call(body) → the answer of /api/chats · signedIn · myId · teamUsers = [{ id, name, active }] · fmtWhen(iso) → words
 //   onShown(id) = that conversation is on the screen now (the page marks the alert about it as opened)
 //   onOrder(id) = open that order (v55.83-AKM)
-export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder }) {
+export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onAll }) {
   var s = useChats();
   var [mounted, setMounted] = useState(false);
   var [view, setView] = useState('list'); // 'list' | 'new' | 'thread'
@@ -914,7 +915,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   // v55.83-AKF: the box of an agreement that waits for me; one that was put off comes back by itself
   var ask = signedIn && myId && s.more ? askInFront(Date.now()) : null;
   var askAt = signedIn && myId && s.more && !ask ? askNextAt(Date.now()) : 0;
-  var [, setAskTick] = useState(0);
+  var [, setAskTick] = useState(0); var [signed, setSigned] = useState(null); // v55.83-AKQ: the agreement I just answered, until I press OK
   useEffect(function () {
     if (!askAt) { return undefined; }
     var t = setTimeout(function () { setAskTick(function (k) { return k + 1; }); }, Math.max(0, askAt - Date.now()) + 50);
@@ -1052,6 +1053,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var askWaits = box.asks.filter(function (a) { return a && !a.ended && box.askDone[a.id] !== true; }).length;
   var askOff = function (id) { if (box.askUp === id) { box.askUp = null; } if (box.askFront === id) { box.askFront = null; } }; // never another one that came meanwhile
   var askOver = function (id) { box.askDone[id] = true; askOff(id); agreeChanged(); };
+  var answered = function (id, done) { askOver(id); setSigned(done ? Object.assign({ who: myId }, done) : null); }; // v55.83-AKQ: then the box says who agreed and when
   // an answer that comes back when somebody else is signed in on this page is not theirs: nothing is done with it
   var doCall = function (b) { var c = box.call; return callRef.current(b).then(function (j) { return box.call === c ? j : new Promise(function () {}); }); };
   var agreeChanged = function () { box.agreeN++; tell(); loadMyChats(true); };
@@ -1059,15 +1061,17 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   // write one: from a conversation (line = the message its words come from), or a new version of an older one. from = 'list': it was started
   // in the Agreements tab, and Back goes there. v55.83-AKL: in a closed conversation it can go in the open ones of the same people
   // copy = one of mine that is in the wrong conversation: its words are filled in here, and it is removed there once this one is sent
-  var writeAgreement = function (chat, line, old, from, copy) {
-    var homes = !chat.closed_at || old ? [] : openHomes(s.list, chat).map(function (r) {
+  // edit = one of mine that nobody agreed to yet (v55.83-AKQ): what is typed here takes its place
+  var writeAgreement = function (chat, line, old, from, copy, edit) {
+    if (edit) { copy = edit; }
+    var homes = !chat.closed_at || old || edit ? [] : openHomes(s.list, chat).map(function (r) {
       var when = ''; try { when = !r.closed && fmtWhen && r.last_line_at ? fmtWhen(r.last_line_at) : ''; } catch (e) { when = ''; }
       return { id: r.id, title: r.subject || 'No subject', note: r.closed ? 'Closed. It opens again.' : 'Open' + (when ? ' · last message ' + when : '') };
     });
     var there = (chat.people || []).filter(function (p) { return String(p).toLowerCase() !== String(myId).toLowerCase(); }).map(function (p) { return people.filter(function (u) { return u.id === String(p).toLowerCase(); })[0]; }).filter(Boolean);
-    var slot = String(chat.id) + '|' + (old ? old.id : copy ? 'copy' + copy.id : line ? line.id : ''); var kept = agreeKept.current[slot] || {};
-    var must = old ? there.filter(function (u) { return (old.people || []).some(function (p) { return String(p).toLowerCase() === u.id; }); }).map(function (u) { return u.id; }) : [];
-    setWriting({ slot: slot, chat: String(chat.id), homes: homes, home: kept.home || null, from: from || null, copied: copy ? { id: copy.id, subject: copy.subject } : null, title: chatTitle(chat, myId, nameOf), people: there, must: must, picked: kept.picked || (old ? must : there.map(function (u) { return u.id; })), line: line ? line.id : null, replaces: old ? { id: old.id, number: old.number, subject: old.subject } : null,
+    var slot = String(chat.id) + '|' + (old ? old.id : edit ? 'edit' + edit.id : copy ? 'copy' + copy.id : line ? line.id : ''); var kept = agreeKept.current[slot] || {};
+    var named = old || edit; var asks = named ? there.filter(function (u) { return (named.people || []).some(function (p) { return String(p).toLowerCase() === u.id; }); }).map(function (u) { return u.id; }) : []; var must = old || (edit && edit.replacesId) ? asks : [];
+    setWriting({ slot: slot, chat: String(chat.id), homes: homes, home: kept.home || null, from: from || null, copied: copy && !edit ? { id: copy.id, subject: copy.subject } : null, edits: edit ? { id: edit.id } : null, title: chatTitle(chat, myId, nameOf), people: there, must: must, picked: kept.picked || (named ? asks : there.map(function (u) { return u.id; })), line: line ? line.id : null, replaces: old ? { id: old.id, number: old.number, subject: old.subject } : edit && edit.replacesId ? { id: edit.replacesId, number: edit.replaces, subject: edit.subject } : null,
       subject: kept.subject !== undefined ? kept.subject : old ? old.subject : copy ? copy.subject : String(chat.subject || ''), key: kept.key || null, words: kept.words !== undefined ? kept.words : old ? old.words : copy ? copy.words : line ? wordsOfLine(line) : '', belongs: kept.belongs !== undefined ? kept.belongs : old ? old.belongs : copy ? copy.belongs : '' });
     setView('agree'); keepFailed(live.current.id); stopLooking();
   };
@@ -1077,6 +1081,15 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (!box.panel || !here) { return; }
     setCopying({ id: a.id, number: a.number, chat: String(a.chat), subject: a.subject, words: a.words, belongs: a.belongs || '' });
     keepFailed(live.current.id); stopLooking(); setView('agree-pick');
+  };
+  // v55.83-AKQ — Edit: the form with its own words, in its own conversation. here() = the person is still where they pressed it.
+  var editAgreement = function (a, here) {
+    var stay = 'This agreement could not be opened to edit right now. Try again.';
+    Promise.resolve().then(function () { return doCall({ action: 'open', id: a.chat }); }).then(function (j) {
+      if (!box.panel || !here()) { return; }
+      if (!j || !j.ok || !j.chat) { setError(stay); return; }
+      writeAgreement(j.chat, null, null, viewRef.current === 'list' ? 'list' : null, null, a);
+    }).catch(function () { if (box.panel && here()) { setError(stay); } });
   };
   // is this form still on the screen? Another one, another view or a closed panel is not disturbed by an answer that comes late
   var formShows = function (w) { return box.panel && viewRef.current === 'agree' && onForm.current === w.slot; };
@@ -1104,9 +1117,11 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
     } else if (view === 'agree' && writing) {
       bodyView = <AgreementForm key={writing.slot} start={Object.assign({}, writing, agreeKept.current[writing.slot] || {})} call={doCall} onKeep={function (f) { agreeKept.current[writing.slot] = f; }} onBack={function () { if (writing.from === 'list') { toList(); } else { openChatHere(writing.chat); } }} onOther={openChatHere}
-        onDone={function (j) { var here = formShows(writing); delete agreeKept.current[writing.slot]; agreeChanged();
-          var stays = j.stays && writing.copied ? 'Sent. But it could not be removed from the other conversation. Open it there and look: if it still waits, press Undo agreement.' : '';
-          if (here) { setWriting(null); if (stays) { carry.current = { text: '', note: stays }; } openChatHere(j.chat); } }}
+        onDone={function (j, asked) { var here = formShows(writing); delete agreeKept.current[writing.slot]; agreeChanged();
+          var stays = !j.stays ? '' : writing.copied ? 'Sent. But it could not be removed from the other conversation. Open it there and look: if it still waits, press Delete agreement.' : 'Sent. But the older words could not be removed. Look at them in this conversation: if they still wait, press Delete agreement.';
+          var list = function (names) { return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]; }; // v55.83-AKQ: sent, or the same one was sent before
+          var said = j.same && j.same.unchanged ? 'Nothing was changed, so nothing was sent.' : j.same ? (String(j.same.by).toLowerCase() === String(myId).toLowerCase() ? 'You' : nameOf(j.same.by) || 'Somebody') + ' asked this already' + (fmtWhen && j.same.at ? ', ' + fmtWhen(j.same.at) : '') + '. It was not sent again. ' + (!(j.same.waiting || []).length ? 'Everybody agreed to it.' : 'It waits for ' + list(j.same.waiting.map(function (p) { return String(p).toLowerCase() === String(myId).toLowerCase() ? 'you' : nameOf(p) || 'someone'; })) + '.') : (writing.edits ? 'Changed. ' : 'Sent. ') + list(asked || []) + (asked && asked.length === 1 ? ' is' : ' are') + ' asked to agree. / تم الإرسال';
+          if (here) { setWriting(null); carry.current = { text: '', note: stays || said }; openChatHere(j.chat); } }}
         onFailed={function (why) { if (!formShows(writing)) { setAgreeLost({ writing: writing, wrong: why }); } }} />;
     } else if (view === 'agree-pick') {
       bodyView = <AgreementPick rows={(s.list || []).filter(function (r) { return r && r.open && !(copying && String(r.id) === copying.chat); })} copy={copying} me={myId} nameOf={nameOf} onBack={toList} onNew={openNew}
@@ -1127,15 +1142,15 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           onOrder={onOrder ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onOrder(v); } : null}
           files={tray.of(thread.id)} canFiles={!!tray.ready(thread.id)} onAddFiles={function (l) { tray.add(thread.id, l); }} onRemoveFile={function (f) { tray.remove(thread.id, f); }} onAgainFile={function (f) { tray.again(thread.id, f); }}
           onAgree={s.more ? function (l) { writeAgreement(thread.chat, l, null); } : null} agreeRow={s.more ? function (id) { return ag.by[String(id).toLowerCase()] || null; } : null} onAgreeOpen={openAgreement} onAgreeAnswer={function (row) { ag.read(row.id).then(function (j) { if (j && j.ok) { askNow(j.agreement); } else { openAgreement(row.id); } }).catch(function () { openAgreement(row.id); }); }}
-          agreeCall={doCall} onAgreeChanged={agreeChanged} onAgreeMove={function (a) { moveAgreement(a, viewRef.current === 'thread' && live.current.id === thread.id); }}
+          agreeCall={doCall} onAgreeChanged={agreeChanged} onAgreeMove={function (a) { moveAgreement(a, viewRef.current === 'thread' && live.current.id === thread.id); }} onAgreeEdit={function (a) { var at = thread.id; editAgreement(a, function () { return viewRef.current === 'thread' && live.current.id === at; }); }}
           onAgreeDone={function (id, line) { var at = thread.id; if (line) { setThread(function (old) { return old && old.id === at ? Object.assign({}, old, { lines: mergeLines(old.lines, [line]) }) : old; }); } if (live.current.id === at && live.current.looking !== live.current.token) { look(at, live.current.token); } agreeChanged(); }}
           onName={s.more ? function () { setNaming(thread.id); } : null} nameBox={s.more && naming === thread.id ? nameBox(thread.id, thread.chat.subject || '') : null} />;
       }
     } else {
-      var listView = <ChatListView rows={s.list} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} known={box.list !== null} onOpen={openChatHere}
+      var listView = <ChatListView onAll={onAll ? function () { closeChatsPanel(); onAll(); } : null} rows={s.list} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} known={box.list !== null} onOpen={openChatHere}
         onNew={openNew} onName={s.more ? setNaming : null} naming={naming} nameBox={naming ? nameBox(naming, '') : null} />;
       var found = finding && (side || find.view) ? <FoundView find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={function (v) { if (!side) { find.back(); } openChatHere(v); }} systemLine={systemLine} /> : null;
-      var paper = agreeing && (side || ag.show) ? <AgreementPaper key={ag.show ? ag.show.id : 'none'} ag={ag} me={myId} nameOf={nameOf} call={doCall} wide={side} onBack={ag.close} onChat={openChatHere} onAnswer={askNow} onNew={newVersion} onChanged={agreeChanged} onMove={function (a) { moveAgreement(a, viewRef.current === 'list' && paperOf.current === a.id); }} /> : null;
+      var paper = agreeing && (side || ag.show) ? <AgreementPaper key={ag.show ? ag.show.id : 'none'} ag={ag} me={myId} boss={s.boss} nameOf={nameOf} call={doCall} wide={side} onBack={ag.close} onChat={openChatHere} onAnswer={askNow} onNew={newVersion} onChanged={agreeChanged} onMove={function (a) { moveAgreement(a, viewRef.current === 'list' && paperOf.current === a.id); }} onEdit={function (a) { editAgreement(a, function () { return viewRef.current === 'list' && paperOf.current === a.id; }); }} /> : null;
       if (agreeing) { found = null; }
       var res = find.res; var gotN = finding && res;
       var tabs = finding ? [['chats', 'Messages', gotN ? res.total : null], ['agreements', 'Agreements', gotN ? (res.agreements || []).length : null]] : [['chats', 'Conversations', null], ['agreements', 'Agreements', null, askWaits ? askWaits + (askWaits === 1 ? ' waits' : ' wait') : '']];
@@ -1190,9 +1205,10 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       <style>{BLINK + PHONE_BOXES}</style>
       {!s.panel ? <ChatsTab count={count} notSent={!!lostId || !!agreeLost} blink={others.length > 0} onClick={openChatsPanel} /> : null}
       {inner}
-      {ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />
+      {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />
+        : ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />
         : ask ? <AgreementBox key={myId + ask.id} ask={ask} waiting={askWaits} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall}
-        onDone={askOver}
+        onDone={answered}
         onLater={function (id) { box.askLater[id] = Date.now() + CHAT_BOX_LATER_MS; askOff(id); tell(); }}
         onAskFirst={function (a) { box.askLater[a.id] = Date.now() + CHAT_BOX_LATER_MS; askOff(a.id); box.typeIn = a.chat; openChatHere(a.chat); }} /> : <MessageBoxes nameOf={nameOf} fmtWhen={fmtWhen} />}
     </div>

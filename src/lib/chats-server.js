@@ -48,8 +48,16 @@ export async function hasMore(db) {
   if (more.at && Date.now() - more.at < MORE_AGAIN_MS) { return false; }
   var r = await ask(db.rpc('hub_messages_version'));
   if (r.error && !functionMissing(r.error)) { return null; }
-  more = { yes: !r.error && Number(r.data) >= 1, at: Date.now() };
+  more = { yes: !r.error && Number(r.data) >= 1, at: Date.now(), n: Number(r.data) || 0 };
   return more.yes;
+}
+// v55.83-AKQ: may a super admin delete an agreement that everybody agreed to? Yes once sql/v55-83-AKQ-delete-agreed.sql was run (version 2). A no is asked again after a minute.
+export async function deletesAgreed(db) {
+  if (!(await hasMore(db))) { return false; }
+  if (more.n >= 2 || Date.now() - more.at < MORE_AGAIN_MS) { return more.n >= 2; }
+  var r = await ask(db.rpc('hub_messages_version'));
+  if (!r.error) { more = { yes: true, at: Date.now(), n: Number(r.data) || 0 }; }
+  return more.n >= 2;
 }
 function functionMissing(e) { return /^(PGRST202|42883)$/.test(String((e && e.code) || '')) || /could not find the function|function .*does not exist/i.test(String((e && e.message) || '')); }
 // '' when search, subjects and agreements are there; else why not: 'more_off' (the script was not run) or 'read' (could not be asked now)

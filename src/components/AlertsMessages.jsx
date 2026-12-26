@@ -12,9 +12,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ALERT_ROWS, alertRow } from '../lib/alert-rules';
 import { MSG_KIND_WORDS, waitWords } from '../lib/all-messages';
-import { removedLine } from '../lib/agreements';
+import { removedLine, paperState, answerRows, agreementTime, AGREE_NOTE_MAX } from '../lib/agreements';
+import { wordsOfLine } from '../lib/chat-files';
+import { LineFiles } from './ChatFiles'; // v55.83-AKQ: photos and files, and agreements in full (Max 26 Dec 2026)
 import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
 import OwnAlerts from './OwnAlerts'; // v55.83-AIP
+
+// v55.83-AKQ — from Messages straight to box 3, on the conversations (Max 26 Dec 2026: "I'll go into someone's drop down and see their
+// conversations"). want = it was pressed and is not shown yet.
+var toAll = { want: false, tell: null };
+export function showEveryMessage() { toAll.want = true; if (toAll.tell) { toAll.tell(); } }
+var TONE_ANSWER = { green: C.green, red: C.red, amber: C.amber, grey: C.grey };
+// an agreement as it stands: its exact words, and each person with the answer and the time
+export function AgreementShown({ row, nameOf, go, onDone }) {
+  var st = paperState(row); var [ask, setAsk] = useState(''); var [bad, setBad] = useState(''); var [reason, setReason] = useState('');
+  var end = function () { if (ask === 'busy') { return; } setAsk('busy'); setBad(''); go({ action: 'agree_back', id: row.id, reason: reason.trim() }).then(function (j) { setAsk(''); if (j && j.ok) { onDone(); } else { setBad((j && j.error) || LOST); } }); };
+  return (
+    <div data-am="one-agreement" style={{ borderTop: '1px solid ' + C.line, marginTop: 6, paddingTop: 6 }}>
+      <div dir="auto" style={{ font: '400 14px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.words}</div>
+      {row.belongs ? <div dir="auto" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub }}>Belongs to: {row.belongs}</div> : null}
+      <div data-am="agreement-state" style={Object.assign({}, LBL, { color: row.state === 'agreed' ? C.green : row.state === 'not_agreed' ? C.red : row.state === 'waiting' ? C.amber : C.grey, margin: '8px 0 4px' })}>{st.label}</div>
+      {answerRows(row, null, nameOf).map(function (r) { return <div key={r.id} data-am="agreement-person" style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, font: '400 13px/1.6 ' + SANS, color: C.body }}><b dir="auto" style={{ color: C.text }}>{r.name}</b><span style={{ color: TONE_ANSWER[r.tone] || C.sub }}>{r.what}</span>{r.at ? <span style={{ color: C.sub }}>{agreementTime(r.at)}</span> : null}{r.note ? <span dir="auto" style={{ flex: '1 1 100%', color: C.sub, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{r.note}</span> : null}</div>; })}
+      {go && row.state === 'agreed' && row.free ? <div data-am="agreement-delete" style={{ marginTop: 8 }}><Err text={bad} />
+        {ask ? <><div style={{ font: '600 13px/1.5 ' + SANS, color: C.text, marginBottom: 8 }}>Delete this agreement? Everybody agreed to it. After this it does not count any more and nobody sees it. The chat keeps a small note that you removed it, with the reason.</div><textarea data-am="agreement-delete-reason" dir="auto" aria-label="Reason" placeholder="Why is it deleted?" value={reason} maxLength={AGREE_NOTE_MAX} rows={2} onChange={function (e) { setReason(e.target.value); }} style={{ width: '100%', boxSizing: 'border-box', background: C.bg, color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 16px/1.4 ' + SANS, marginBottom: 8, resize: 'vertical' }} /><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Btn small mark="agreement-delete-yes" disabled={ask === 'busy' || !reason.trim()} onClick={end}>{ask === 'busy' ? 'Deleting…' : 'Yes, delete it'}</Btn><Btn small mark="agreement-delete-no" disabled={ask === 'busy'} onClick={function () { setAsk(''); }}>No, keep it</Btn></div></>
+          : <Btn small mark="agreement-delete-ask" onClick={function () { setAsk('sure'); }}>Delete agreement</Btn>}</div> : null}
+    </div>
+  );
+}
 
 var TONE = { green: C.green, amber: C.amber, red: C.red, grey: C.grey };
 // columns that stay in line on a desk; on a phone the same cells stand under each other
@@ -115,7 +139,7 @@ function Cell({ at, why, words, fmtWhen }) {
   return <span style={{ color: why ? C.amber : C.grey }}>{why || 'not yet'}</span>;
 }
 // One message in full. Read only.
-export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy }) {
+export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy, go }) {
   var d = one.detail || {};
   var item = { kind: one.kind, from: one.from, to: one.to, title: one.title, detail: Object.assign({ lines: 0 }, d) };
   var top = one.kind === 'auto' ? one.title : nameOf(one.from) + ' → ' + toWords(item, nameOf);
@@ -140,7 +164,9 @@ export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy }
           return (
             <div key={l.id} data-am="one-line" style={{ background: C.panel2, border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 11px', marginBottom: 8 }}>
               <div style={{ font: '700 13px/1.4 ' + SANS, color: C.text }}>{l.by ? nameOf(l.by) : 'The Hub'} <span style={{ fontWeight: 400, color: C.sub }}>{fmtWhen(l.at)}</span></div>
-              <div dir="auto" style={{ font: '400 14px/1.5 ' + SANS, color: C.body, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{l.text}</div>
+              <div dir="auto" style={{ font: '400 14px/1.5 ' + SANS, color: C.body, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{l.files || l.files_failed ? wordsOfLine({ body: l.text, files: l.files, files_failed: l.files_failed }) : l.text}</div>
+              <LineFiles line={l} />
+              {l.agreement ? <AgreementShown row={l.agreement} nameOf={nameOf} go={go} onDone={function () { onOpenKey(one.key); }} /> : null}
             </div>
           );
         })}
@@ -186,6 +212,16 @@ export default function AlertsMessages({ call, fmtWhen }) {
   var [now, setNow] = useState(0); var [turn, setTurn] = useState(0); // turn: Refresh was pressed
   var [one, setOne] = useState(null); var [oneKey, setOneKey] = useState(''); var [oneBusy, setOneBusy] = useState(false); var [oneError, setOneError] = useState('');
   var callRef = useRef(call); callRef.current = call;
+  var partRef = useRef(null); // box 3
+  useEffect(function () {
+    var take3 = function () { if (toAll.want) { setQ(function (o) { return o.kind === 'chat' ? o : Object.assign({}, o, { kind: 'chat' }); }); setOneKey(''); setOne(null); } if (toAll.want && partRef.current && partRef.current.scrollIntoView) { partRef.current.scrollIntoView({ block: 'start' }); } };
+    toAll.tell = take3; take3();
+    return function () { if (toAll.tell === take3) { toAll.tell = null; } };
+  }, []);
+  useEffect(function () { // the boxes above it grow when they were read: then it is brought into view for good
+    if (!toAll.want || !view || !list) { return; }
+    toAll.want = false; if (partRef.current && partRef.current.scrollIntoView) { partRef.current.scrollIntoView({ block: 'start' }); }
+  }, [view, list]);
   var saving = useRef(false); var alive = useRef(true); var asked = useRef(0); var opened = useRef(0);
   useEffect(function () { alive.current = true; return function () { alive.current = false; }; }, []);
   var go = useCallback(function (b) { return Promise.resolve().then(function () { return callRef.current(b); }).then(function (j) { return j && typeof j === 'object' ? j : { ok: false, error: LOST }; }, function () { return { ok: false, error: LOST }; }); }, []);
@@ -288,7 +324,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
         ) : null}
       </section>
 
-      <section data-am="messages" style={BOX}>
+      <section ref={partRef} data-am="messages" style={BOX}>
         <h2 style={H2}>3 · Every message sent in the Hub</h2>
         <p style={SUB}>Team messages, conversations, Ask Max and automatic alerts, in one list. You read them here; nobody is told and nothing changes.</p>
         <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>كل الرسائل اللي اتبعتت في الهَب، للقراية بس: محدش بيعرف إنك قريتها.</p>
@@ -328,7 +364,7 @@ export default function AlertsMessages({ call, fmtWhen }) {
             {!oneKey ? <p style={Object.assign({}, SUB, { margin: 0 })}>Press a message to read it here, and to see how far it got with each person.</p> : null}
             {oneBusy && !one ? <p style={Object.assign({}, SUB, { margin: 0 })}>Loading…</p> : null}
             <Err text={oneError} />
-            {one ? <MessageCard one={one} nameOf={nameOf} fmtWhen={when} busy={oneBusy} onEarlier={function () { openOne(one.key, one.lines[0] && one.lines[0].id); }} onOpenKey={function (k) { openOne(k); }} /> : null}
+            {one ? <MessageCard one={one} go={go} nameOf={nameOf} fmtWhen={when} busy={oneBusy} onEarlier={function () { openOne(one.key, one.lines[0] && one.lines[0].id); }} onOpenKey={function (k) { openOne(k); }} /> : null}
           </div>
         </div>
       </section>
