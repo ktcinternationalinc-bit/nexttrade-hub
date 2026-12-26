@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKL', date: '2026-12-26', label: 'Messages: put an agreement in a conversation that is already open', items: [
+    'Messages, then the Agreements tab, has a new button on top: “+ New agreement”. Press it, then press the open conversation the agreement goes in.',
+    'If you press “+ Agreement” in a closed conversation, you now choose where it goes: the open conversations with the same people are listed. The Hub no longer refuses it.',
+    'On a phone, the boxes in Messages have bigger letters, so an iPhone should no longer enlarge the page and push it to the side when you type.',
+    'الاتفاقات: في تبويب Agreements فيه زرار جديد “+ New agreement”. اضغطه واختار المحادثة المفتوحة اللي الاتفاق يتحط فيها.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “I should be able to add an agreement to an open existing conversation.” No database script. Written in a closed conversation that cannot open again (the same people have an open one with this subject), the Hub server puts the agreement in that open one, also for a page from before this build. A new version of an older agreement stays beside the older one and is refused with the way out. Rules: openHomes in src/lib/chats.js, makeAgreement in src/lib/agreements-server.js.' },
+  ] },
   { version: 'v55.83-AKK', date: '2026-12-26', label: 'Messages: send a photo or a file', items: [
     'In a conversation, under the box where you type, there are two new buttons: “+ Photo” and “+ File”. On a phone, “+ Photo” also opens the camera. You can also copy a picture and paste it into the box.',
     'The photo or file shows above the box while it uploads. When it says “Ready”, press Send. You can send it with or without words, and up to 10 in one message.',

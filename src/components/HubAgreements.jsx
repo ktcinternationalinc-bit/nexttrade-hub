@@ -4,7 +4,7 @@
 // a change is a new version. The screens: the form, the box that asks, the list, the paper to read and print, the line in a conversation.
 // Everything is decided by the Hub server (/api/chats, src/lib/agreements-server.js); here it is only shown.
 import React, { useEffect, useRef, useState } from 'react';
-import { keyForSend, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
+import { keyForSend, chatTitle, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
 import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState } from '../lib/agreements';
 import { markParts } from '../lib/chat-find';
 import { C, SANS, AR, LBL, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
@@ -76,7 +76,7 @@ export function useAgreements(callRef, myId, on, seen) {
 function Lead({ children }) { return <div style={{ font: '400 14px/1.5 ' + SANS, color: C.sub, padding: '16px 14px' }}>{children}</div>; }
 
 // The list. rows = what the search found (then without the buttons on top), or nothing: all of mine. compact = one narrow column.
-export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, onFilter, onOpen, words, near }) {
+export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, onFilter, onOpen, words, near, onNew }) {
   var all = rows || ag.list;
   if (!all) { return ag.state === 'failed' ? <div style={{ padding: 14 }}><Wrong mark="agree-failed">Your agreements could not be read right now.</Wrong><Btn mark="agree-again" onClick={ag.load} ar="حاول تاني">Try again</Btn></div> : <Lead>Reading your agreements…</Lead>; }
   var sets = { all: all, me: all.filter(function (a) { return waitsForMe(a, me); }), others: all.filter(function (a) { return waitsForOthers(a, me); }) };
@@ -88,8 +88,9 @@ export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, on
   var mark = function (t) { return words && words.length ? markParts(t, words, near).map(function (p, i) { return p.on ? <mark key={i} style={{ background: C.gold, color: '#000000', padding: '0 2px' }}>{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>; }) : t; };
   return (
     <div data-hub-chats="agree-list">
+      {!rows && onNew ? <div style={{ padding: '12px 14px 0', display: 'flex' }}><Btn mark="agree-start" gold flex="1 1 auto" onClick={onNew} ar="اتفاق جديد">+ New agreement</Btn></div> : null}
       {!rows ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '12px 14px' }}>{pick('all', 'All')}{pick('me', 'Waiting for me')}{pick('others', 'Waiting for others')}</div> : null}
-      {!shown.length ? <Lead>{rows ? 'No agreement has this.' : on === 'me' ? 'No agreement waits for you.' : on === 'others' ? 'No agreement waits for others.' : 'No agreement yet. Open a conversation and press + Agreement.'}</Lead> : null}
+      {!shown.length ? <Lead>{rows ? 'No agreement has this.' : on === 'me' ? 'No agreement waits for you.' : on === 'others' ? 'No agreement waits for others.' : onNew ? 'No agreement yet. Press + New agreement.' : 'No agreement yet. Open a conversation and press + Agreement.'}</Lead> : null}
       {shown.map(function (a) {
         var st = stateWords(a, me, nameOf); var is = ag.show && low(ag.show.id) === low(a.id);
         var block = <Block color={TONE[st.tone]} mark="agree-state" wrap>{st.label}</Block>; var day = <span style={{ font: '500 13px ' + SANS, color: C.sub, whiteSpace: 'nowrap' }}>{agreementDay(a.at, nowMs)}</span>;
@@ -186,8 +187,12 @@ export function AgreementPaper({ ag, me, nameOf, call, wide, onBack, onChat, onA
 // unticked, line, subject, words, belongs, replaces: { id, number }, key }. onKeep(what is typed, and the key of the last send) keeps it while
 // another screen shows: sending the same words again after a lost answer is the same send, never a second agreement.
 // onFailed(why, other) = it was not sent: when the form is not on the screen any more, the caller says so somewhere else.
+// v55.83-AKL: homes = where it can go when it is written from a closed conversation ({ id, title, note }, the first one is taken): the open
+// conversations of the same people, and the closed one itself when it can open again. None = it goes where it is written.
 export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, onFailed }) {
-  var [f, setF] = useState({ subject: start.subject || '', words: start.words || '', belongs: start.belongs || '', picked: start.picked || [] });
+  var homes = start.homes || [];
+  var [f, setF] = useState({ subject: start.subject || '', words: start.words || '', belongs: start.belongs || '', picked: start.picked || [], home: start.home || null });
+  var home = (homes.filter(function (h) { return h.id === f.home; })[0] || homes[0] || { id: start.chat }).id;
   var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(start.wrong || ''); var [other, setOther] = useState(null); var one = useRef(false); var key = useRef(start.key || null);
   var set = function (part) { var n = Object.assign({}, f, part); setF(n); if (onKeep) { onKeep(Object.assign({ key: key.current }, n)); } };
   var isMust = function (id) { return (start.must || []).some(function (x) { return low(x) === low(id); }); };
@@ -196,7 +201,7 @@ export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, on
   var can = !!f.subject.trim() && !!cleanWords(f.words) && who.length > 0 && !busy;
   var send = function () {
     if (!can || one.current) { return; }
-    var body = { chat: start.chat, line: start.line || null, subject: f.subject, words: f.words, people: who, belongs: f.belongs, replaces: start.replaces ? start.replaces.id : null };
+    var body = { chat: home, line: home === start.chat ? start.line || null : null, subject: f.subject, words: f.words, people: who, belongs: f.belongs, replaces: start.replaces ? start.replaces.id : null };
     key.current = keyForSend(key.current, JSON.stringify(body), Date.now(), CHAT_KEPT_KEY_MS); // the same words after a lost answer are the same send
     if (onKeep) { onKeep(Object.assign({ key: key.current }, f)); }
     var failed = function (why, elsewhere) { one.current = false; setBusy(false); setWrong(why); setOther(elsewhere || null); if (onFailed) { onFailed(why); } };
@@ -214,6 +219,22 @@ export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, on
         <span style={{ minWidth: 0 }}><span style={{ display: 'block', font: '700 15px/1.3 ' + SANS, color: C.text }}>{start.replaces ? 'New version of Agreement ' + start.replaces.number : 'New agreement'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اتفاق جديد</span></span><span dir="auto" style={{ display: 'block', font: '400 13px/1.35 ' + SANS, color: C.sub }}>{start.title}</span></span>
       </div>
       <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: 14 }}>
+        {homes.length ? (
+          <div data-hub-chats="agree-homes" role="radiogroup" aria-label="Goes in" style={{ marginBottom: 14 }}>
+            <Label ar="يتحط في أنهي محادثة">Goes in</Label>
+            <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, margin: '0 0 8px' }}>{homes.length > 1 ? 'The conversation you came from is closed. Choose where the agreement goes.' : 'The conversation you came from is closed. The agreement goes in the open one with the same people.'}</div>
+            <div style={{ borderBottom: '1px solid ' + C.line }}>
+              {homes.map(function (h) {
+                return (
+                  <label key={h.id} data-hub-chats="agree-home" data-id={h.id} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, padding: '6px 0', boxSizing: 'border-box', borderTop: '1px solid ' + C.line, cursor: 'pointer', color: C.text }}>
+                    <input type="radio" name="agree-home" checked={h.id === home} onChange={function () { set({ home: h.id }); }} style={{ flex: '0 0 auto', width: 20, height: 20, minHeight: 20, accentColor: C.gold }} />
+                    <span style={{ minWidth: 0 }}><span dir="auto" style={{ display: 'block', font: '600 15px/1.35 ' + SANS, overflowWrap: 'anywhere' }}>{h.title}</span><span style={{ display: 'block', font: '400 13px/1.4 ' + SANS, color: C.sub }}>{h.note}</span></span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         <Label ar="الموضوع">Subject</Label>
         <input data-hub-chats="agree-subject" type="text" dir="auto" aria-label="Subject of the agreement" value={f.subject} maxLength={AGREE_SUBJECT_MAX} onChange={function (e) { set({ subject: e.target.value }); }} style={Object.assign({}, field, { fontWeight: 700 })} />
         <Label ar="نص الاتفاق">What we agree, exact words</Label>
@@ -239,6 +260,30 @@ export function AgreementForm({ start, call, onKeep, onDone, onBack, onOther, on
         {other ? <div style={{ marginBottom: 8 }}><MiniBtn mark="agree-form-other" gold onClick={function () { onOther(other); }}>Open that conversation</MiniBtn></div> : null}
         <div style={{ display: 'flex' }}><Btn mark="agree-send" gold flex="1 1 auto" disabled={!can} onClick={send} ar="اطلب الموافقة">{busy ? 'Sending…' : 'Ask them to agree'}</Btn></div>
         <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, textAlign: 'center', marginTop: 8 }}>After you send it, the words are locked. Sending it means that you agree.</div>
+      </div>
+    </div>
+  );
+}
+
+// v55.83-AKL — + Agreement in the Agreements tab: which of my open conversations does it go in?
+export function AgreementPick({ rows, me, nameOf, onPick, onBack, onNew }) {
+  return (
+    <div data-hub-chats="agree-pick" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>
+        <MiniBtn mark="agree-pick-back" onClick={onBack}>‹ Back</MiniBtn>
+        <span style={{ minWidth: 0 }}><span style={{ display: 'block', font: '700 15px/1.3 ' + SANS, color: C.text }}>New agreement <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اتفاق جديد</span></span><span style={{ display: 'block', font: '400 13px/1.35 ' + SANS, color: C.sub }}>Press the conversation it goes in. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اختار المحادثة</span></span></span>
+      </div>
+      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
+        {rows.map(function (r) {
+          return (
+            <button key={r.id} type="button" data-hub-chats="agree-pick-row" data-id={r.id} onClick={function () { onPick(r); }} style={{ display: 'block', width: '100%', textAlign: 'left', background: 'transparent', color: C.text, border: 0, borderBottom: '1px solid ' + C.line, borderRadius: 0, padding: '11px 14px', minHeight: 52, cursor: 'pointer', fontFamily: SANS }}>
+              <span dir="auto" style={{ display: 'block', font: '700 15px/1.35 ' + SANS, color: r.subject ? C.text : C.sub, overflowWrap: 'anywhere' }}>{r.subject || 'No subject'}</span>
+              <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, overflowWrap: 'anywhere' }}>{chatTitle(r, me, nameOf)}</span>
+            </button>
+          );
+        })}
+        <Lead>{rows.length ? 'Not with these people yet? Start a conversation with them first.' : 'You have no open conversation. Start one first, then ask for the agreement in it.'}</Lead>
+        <div style={{ padding: '0 14px 16px', display: 'flex' }}><Btn mark="agree-pick-new" onClick={onNew} ar="محادثة جديدة">+ New conversation</Btn></div>
       </div>
     </div>
   );

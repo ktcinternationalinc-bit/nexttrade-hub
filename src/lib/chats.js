@@ -111,6 +111,18 @@ export function isMember(chat, personId) {
   return !!p && !!chat && Array.isArray(chat.people) && chat.people.some(function (x) { return String(x || '').toLowerCase() === p; });
 }
 
+// v55.83-AKL — a closed conversation, and an agreement is written in it: where can it go? The open ones of exactly the same people, the one
+// written in last first. The closed one itself comes on top while it can open again (closed: true), so not when the same people have an open
+// one with its subject. Nothing open = [] (it simply opens again). list = my conversations (chatRows).
+export function openHomes(list, chat) {
+  var key = function (c) { return peopleSorted((c && c.people) || [], null).join(','); };
+  var about = !!chat.about_message;
+  var open = (list || []).filter(function (r) { return r && r.open && String(r.id) !== String(chat.id) && key(r) === key(chat); }).sort(function (a, b) { return stamp(b.last_line_at) - stamp(a.last_line_at); });
+  if (!open.length) { return []; }
+  var taken = open.some(function (r) { return !about && !r.about && sameSubject(r.subject, chat.subject); });
+  return (taken ? [] : [{ id: String(chat.id), subject: String(chat.subject || ''), closed: true }]).concat(open);
+}
+
 // Whose phone rings for a new line. Never the writer; never a person who has the conversation on their screen right now (they see
 // the line in a few seconds); never a person who was already rung for this conversation and has not read it yet (one alert covers
 // everything they have not read: a second line does not ring again).

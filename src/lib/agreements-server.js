@@ -103,6 +103,9 @@ export async function oneAgreement(db, me, id) {
 // (without me), belongs, replaces: the id of the one it is a new version of, key: the key of this send }. A line "Agreement 14: ..." goes in the
 // conversation, and the phones of the people asked say who asks (never the subject, never the words). The same send arriving twice is saved
 // once, and the second time finishes what the first left undone. Answers { ok, why, id, number, chat, other }.
+// v55.83-AKL (Max 26 Dec 2026: "I should be able to add an agreement to an open existing conversation"): written in a closed conversation
+// that cannot open again, because the same people have an open one with this subject, it goes into that open one (chat in the answer says
+// where it is). A new version has to stay beside the older agreement, so that one is refused with the way out (agree_other).
 export async function makeAgreement(db, me, f, env, nowMs) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var x = f || {}; var key = cleanKey(x.key); var words = cleanWords(x.words); var subject = cleanSubject(x.subject, AGREE_SUBJECT_MAX); var belongs = cleanSubject(x.belongs, AGREE_BELONGS_MAX);
@@ -118,14 +121,15 @@ export async function makeAgreement(db, me, f, env, nowMs) {
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   if (others.some(function (p) { return !named(chat, p); })) { return { ok: false, why: 'agree_people' }; }
   var people = peopleSorted(others, me);
-  var had = await ask(db.from(AGREE_TABLE).select('id, number, subject').eq('made_by', me).eq('send_key', key).limit(1)); // this very send, already saved
+  var had = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); // this very send, already saved
   if (had.error) { return { ok: false, why: 'read' }; }
-  var made = (had.data || [])[0] || null;
+  var made = (had.data || [])[0] || null; var moved = false;
   if (!made) {
     if (chat.closed_at) { // writing opens it again, unless the same people have another open one with this subject
       var twin = await openTwin(db, peopleKey(chat.people), chat.about_message, chat.subject);
       if (twin.error) { return { ok: false, why: 'read' }; }
-      if (twin.chat) { return { ok: false, why: 'other_open', other: twin.chat.id }; }
+      if (twin.chat && x.replaces) { return { ok: false, why: 'agree_other', other: twin.chat.id }; }
+      if (twin.chat) { chat = twin.chat; moved = true; }
     }
     var u = await ask(db.from('users').select('id, name, active').in('id', chat.people).limit(100));
     if (u.error) { return { ok: false, why: 'read' }; }
@@ -134,7 +138,7 @@ export async function makeAgreement(db, me, f, env, nowMs) {
     if (people.some(function (p) { return !here[low(p)]; })) { return { ok: false, why: 'inactive' }; }
     var only = {}; people.forEach(function (p) { only[low(p)] = names[low(p)] || 'Someone'; });
     var row = { chat_id: chat.id, made_by: me, people: people, names: only, subject: subject, words: words, belongs_to: belongs || null, send_key: key };
-    var line = Number(x.line); if (Number.isSafeInteger(line) && line > 0) { row.from_line_id = line; }
+    var line = Number(x.line); if (!moved && Number.isSafeInteger(line) && line > 0) { row.from_line_id = line; } // a line of the closed one is not in this one
     if (x.replaces) {
       var old = await oneAgreement(db, me, x.replaces);
       if (!old.ok) { return old; }
@@ -145,15 +149,16 @@ export async function makeAgreement(db, me, f, env, nowMs) {
       if (old.agreement.people.some(function (p) { return here[low(p)] && !named({ people: people }, p); })) { return { ok: false, why: 'agree_all' }; }
       row.replaces = old.agreement.id;
     }
-    var w = await ask(db.from(AGREE_TABLE).insert(row).select('id, number, subject'));
+    var w = await ask(db.from(AGREE_TABLE).insert(row).select('id, number, subject, chat_id'));
     made = !w.error && (w.data || [])[0];
-    if (!made && twice(w.error)) { var again = await ask(db.from(AGREE_TABLE).select('id, number, subject').eq('made_by', me).eq('send_key', key).limit(1)); made = !again.error && (again.data || [])[0]; }
+    if (!made && twice(w.error)) { var again = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); made = !again.error && (again.data || [])[0]; }
     if (!made) { return { ok: false, why: said(w.error, 'agreement_people') ? 'agree_people' : said(w.error, 'agreement_newer') ? 'agree_newer' : said(w.error, 'agreement_line') || said(w.error, 'agreement_replaces') ? 'bad' : 'write' }; }
   }
-  var told = await sayInChat(db, me, chat.id, agreementLine(made.number, made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
+  var home = String(made.chat_id || chat.id); // where it was saved, also when this is the second time the same send comes
+  var told = await sayInChat(db, me, home, agreementLine(made.number, made.subject), env, nowMs, { key: key, seen: x.seen, agreement: made.id, asked: people });
   // the agreement is saved and its box waits for everybody asked, also when the line did not get in: the same send again puts it in
   if (!told.ok) { return { ok: false, why: told.why === 'unlisted' || told.why === 'other_open' ? told.why : 'agree_line', id: made.id, other: told.other || null }; }
-  return { ok: true, id: String(made.id), number: Number(made.number), chat: String(chat.id) };
+  return { ok: true, id: String(made.id), number: Number(made.number), chat: home };
 }
 
 // "Sam agreed. Agreement 14: ..." in the conversation, once per person and agreement

@@ -5,7 +5,8 @@
 //   1. the rules: where an agreement stands, the names, the page to print;
 //   2. the server: who may write, read, answer and take back; an answer counts once; a new version; nothing typed in a phone alert;
 //   3. the box that asks: two presses for an answer, not while typing, put off, ask first, taken back meanwhile;
-//   4. the list, the paper, the form, the line in a conversation; one send is one agreement.
+//   4. the list, the paper, the form, the line in a conversation; one send is one agreement;
+//   5. v55.83-AKL: an agreement goes into an open conversation that exists (Max 26 Dec 2026).
 // The database script (locked words, answers for good) is checked on a real local database outside the repo (see the head of the script).
 //   node __tests__/test-agreements.js
 var fs = require('fs'); var path = require('path'); var Module = require('module');
@@ -114,14 +115,14 @@ function resetHub() {
 }
 function answer(b) {
   var one = hub.list.filter(function (a) { return a.id === b.id; })[0];
-  if (b.action === 'list') { return { ok: true, ready: true, more: hub.more, list: [{ id: C1, open: true, people: [DANA, SAM, LEE, KIM], subject: 'Prices', fresh: 0, last: { person_id: SAM, kind: 'text', text: 'x' }, last_line_at: '2026-12-22T15:31:00Z' }].concat(hub.rows || []), boxes: hub.boxes, waiting: hub.boxes.length, asks: hub.asks }; }
+  if (b.action === 'list') { return { ok: true, ready: true, more: hub.more, list: [{ id: C1, open: !hub.closed, closed_at: hub.closed || null, people: [DANA, SAM, LEE, KIM], subject: 'Prices', fresh: 0, last: { person_id: SAM, kind: 'text', text: 'x' }, last_line_at: '2026-12-22T15:31:00Z' }].concat(hub.rows || []), boxes: hub.boxes, waiting: hub.boxes.length, asks: hub.asks }; }
   if (b.action === 'agreements') { return { ok: true, list: hub.list, more: false }; }
   if (b.action === 'agreement') { return one ? { ok: true, agreement: one } : { ok: false, why: 'agree_not_yours', error: 'x' }; }
   if (b.action === 'agree_make') { return hub.make ? hub.make(b) : { ok: true, id: aid(9), number: 9, chat: b.chat }; }
   if (b.action === 'agree_answer') { if (hub.no) { return hub.no; } hub.asks = hub.asks.filter(function (a) { return a.id !== b.id; }); return { ok: true, state: 'agreed' }; }
   if (b.action === 'agree_back') { one.state = 'withdrawn'; one.waiting = []; return { ok: true }; }
   if (b.action === 'agree_seen') { hub.asks = hub.asks.filter(function (a) { return a.id !== b.id; }); return { ok: true }; }
-  if (b.action === 'open' || b.action === 'look') { return { ok: true, chat: { id: C1, people: [DANA, SAM, LEE, KIM], subject: 'Prices', closed_at: null }, members: [], lines: b.after ? [] : hub.lines, more: false, marks: [] }; }
+  if (b.action === 'open' || b.action === 'look') { return { ok: true, chat: { id: b.id, people: [DANA, SAM, LEE, KIM], subject: b.id === C1 ? 'Prices' : 'News', closed_at: b.id === C1 && hub.closed ? hub.closed : null }, members: [], lines: b.after ? [] : hub.lines, more: false, marks: [] }; }
   if (b.action === 'find') { return { ok: true, words: ['container'], near: false, chats: [], agreements: [hub.list[2]], messages: [], total: 0, more: false }; }
   return { ok: true };
 }
@@ -230,6 +231,43 @@ var sent = function (a) { return calls.filter(function (c) { return c.action ===
   check('in the conversation: a card with where it stands; one I am not named in is only its line', /Agreement 2AgreedContainer price/.test(say('agree-line')) && say('agree-line-plain') === 'Agreement 8: Between them' && /Lee agreed\. Agreement 2/.test(say('system-line')), [say('agree-line'), say('system-line')]);
   await press('agree-line-open'); check('Read it opens the paper', /Exact words of 2/.test(say('agree-paper') || ''), say('agree-paper'));
   await fresh(); await type('find-text', 'container'); await later(600); await press('tab-agreements'); check('the search shows agreements in their own tab, with the found word marked', all('agree-row').length === 1 && /Agreements 1/.test(say('tab-agreements')) && !all('agree-all').length, say('tab-agreements'));
+
+  console.log('\n5. Into an open conversation that exists (v55.83-AKL)');
+  var C3 = '33333333-3333-4333-8333-333333333333'; var ALL4 = [DANA, SAM, LEE, KIM]; var shut = '2026-12-25T09:00:00Z';
+  var twins = function (subject) { CS.forgetMore(); db = makeDb(); var k = CS.peopleKey(CH.peopleSorted(ALL4, null)); Object.assign(db.t.hub_chats[0], { people_key: k, closed_at: shut, closed_by: DANA });
+    db.t.hub_chats.push({ id: C2, started_by: DANA, people: ALL4.slice().reverse(), people_key: k, about_message: null, subject: subject, closed_at: null, last_line_id: 6, last_line_at: new Date(clock).toISOString() });
+    ALL4.forEach(function (p) { db.t.hub_chat_members.push({ chat_id: C2, person_id: p, read_line_id: 6, rang_line_id: 0, seen_at: null }); }); };
+  var asked4 = function () { return db.t.hub_chat_lines.filter(function (l) { return l.agreement_id; }); }; var first = function () { return db.t.hub_chats[0]; };
+  twins('prices'); r = await make(DANA, { line: 5 }); again = await make(DANA, { line: 5 });
+  check('written in a closed conversation while the same people have an open one: it goes into the open one', r.ok && r.chat === C2 && db.t.hub_agreements.length === 1 && db.t.hub_agreements[0].chat_id === C2 && eq(asked4().map(function (l) { return [l.chat_id, l.body]; }), [[C2, 'Agreement 1: Container price']]), [r, db.t.hub_agreements]);
+  check('the line of the closed one is not named in it, and the closed one stays closed, with nothing new in it', db.t.hub_agreements[0].from_line_id === undefined && first().closed_at === shut && !db.t.hub_chat_lines.some(function (l) { return l.kind === 'reopened'; }));
+  check('the same send twice: one agreement, one line, and it says where it is', again.ok && again.id === r.id && again.chat === C2 && asked4().length === 1, again);
+  check('the others are asked as always', (await AS.agreementsForMe(db, SAM)).length === 1 && (await AS.agreementsForMe(db, LEE)).length === 1);
+  twins('News'); r = await make(DANA, { line: 5 }); check('no open one with this subject: the closed one opens again, as before', r.ok && r.chat === C1 && !first().closed_at && db.t.hub_agreements[0].from_line_id === 5 && db.t.hub_chat_lines.some(function (l) { return l.kind === 'reopened' && l.chat_id === C1; }), r);
+  twins('News'); r = await make(DANA, { chat: C2 }); check('another open conversation is chosen: it goes there', r.ok && r.chat === C2 && first().closed_at === shut);
+  await AS.answerAgreement(db, SAM, r.id, 'agreed', '', {}); await AS.answerAgreement(db, LEE, r.id, 'agreed', '', {}); db.t.hub_agreements[0].chat_id = C1; db.t.hub_chats[1].subject = 'Prices'; var ver = await make(DANA, { key: 'a0b1c2d3-0000-4000-8000-000000000009', replaces: r.id });
+  check('a new version stays beside the older one: it is refused with the way out, and nothing is written', ver.why === 'agree_other' && ver.other === C2 && db.t.hub_agreements.length === 1 && /close the other conversation first/.test(rd('src/app/api/chats/route.js')), ver);
+  twins('Prices'); db.t.hub_chats[1].people = ALL4.concat(['ffffffff-ffff-4fff-8fff-ffffffffffff']); db.t.hub_chats[1].people_key = 'other'; r = await make(DANA); check('an open one with other people is never taken', r.ok && r.chat === C1, r);
+
+  var row = function (id, subject, people, at, o) { return Object.assign({ id: id, open: true, people: people, subject: subject, about: false, last_line_at: at }, o); }; var ids = function (l) { return l.map(function (x) { return x.id; }); };
+  var shutChat = { id: C1, people: ALL4, subject: 'Prices', about_message: null, closed_at: shut }; var back4 = ALL4.slice().reverse();
+  check('where it can go: the open ones of exactly the same people, the one written in last first', eq(ids(CH.openHomes([row(C2, 'prices', back4, '2026-12-20T10:00:00Z'), row(C3, 'News', back4, '2026-12-24T10:00:00Z'), row(aid(1), 'Other', [DANA, SAM], '2026-12-25T10:00:00Z'), row(aid(2), 'Old', ALL4, shut, { open: false })], shutChat)), [C3, C2]));
+  check('the closed one itself too, on top, while no open one has its subject; and nothing to choose when none is open', eq(ids(CH.openHomes([row(C3, 'News', back4, '2026-12-24T10:00:00Z')], shutChat)), [C1, C3]) && eq(CH.openHomes([row(aid(1), 'Other', [DANA, SAM], shut)], shutChat), []));
+
+  var two4 = function () { hub.closed = shut; hub.rows = [Object.assign(row(C2, 'Prices', back4, '2026-12-20T10:00:00Z'), { fresh: 0 }), Object.assign(row(C3, 'Shipping bills', ALL4, '2026-12-24T10:00:00Z'), { fresh: 0 })]; };
+  var rowAt = function (id) { return all('row').map(function (x) { return x.props['data-chat-id']; }).indexOf(id); }; var ticked = function () { return all('agree-home').filter(function (x) { return x.props.children[0].props.checked; }).map(function (x) { return x.props['data-id']; }); };
+  await fresh(two4); await press('row', rowAt(C1)); await press('agree-on-this');
+  check('the form in a closed conversation: it says so, and shows the open ones, the newest ticked', /came from is closed\. Choose where/.test(say('agree-homes')) && eq(all('agree-home').map(function (x) { return x.props['data-id']; }), [C3, C2]) && eq(ticked(), [C3]) && /Shipping billsOpen · last message 12-24T10:00/.test(say('agree-home')), say('agree-homes'));
+  all('agree-home')[1].props.children[0].props.onChange(); await settle(); await type('agree-words', 'In the open one.'); await press('agree-form-back'); await press('agree-on-this'); check('another one is ticked, and that is kept with the words', eq(ticked(), [C2]) && all('agree-words')[0].props.value === 'In the open one.');
+  await press('agree-send'); m = sent('agree_make'); check('it is sent to the one that is ticked, without the line of the closed one, and that conversation opens', m.length === 1 && m[0].chat === C2 && m[0].line === null && !all('agree-form').length && sent('open').slice(-1)[0].id === C2, [m, sent('open').slice(-1)]);
+  await fresh(function () { hub.closed = shut; }); await press('row', rowAt(C1)); await press('agree-new'); check('no open one with these people: nothing to choose', !all('agree-homes').length && all('agree-form').length === 1);
+  await fresh(two4); await press('row', rowAt(C2)); await press('agree-new'); check('nothing to choose in an open conversation: it goes where it is written', !all('agree-homes').length); await type('agree-words', 'Here'); await press('agree-send'); check('there it is', sent('agree_make')[0].chat === C2);
+
+  await fresh(two4); await press('tab-agreements'); await press('agree-start'); check('+ New agreement in the Agreements tab: only my open conversations', eq(all('agree-pick-row').map(function (x) { return x.props['data-id']; }), [C2, C3]) && /Shipping billsSam, Lee/.test(words(all('agree-pick-row')[1])), all('agree-pick-row').map(words));
+  await press('agree-pick-row', 1); check('press one: the form, with its people and its subject', all('agree-who').length === 3 && all('agree-subject')[0].props.value === 'Shipping bills' && !all('agree-homes').length); await type('agree-words', 'Picked'); await press('agree-form-back'); check('Back goes to the agreements again', all('agree-list').length === 1 && !all('thread').length);
+  await press('agree-start'); await press('agree-pick-row', 1); check('the words are still there', all('agree-words')[0].props.value === 'Picked'); await press('agree-send'); check('it goes into that conversation', sent('agree_make')[0].chat === C3 && sent('open').slice(-1)[0].id === C3);
+  await fresh(function () { hub.closed = shut; }); await press('tab-agreements'); await press('agree-start'); check('no open conversation: it says so, and one can be started', !all('agree-pick-row').length && /no open conversation/.test(say('agree-pick'))); await press('agree-pick-new'); check('there', all('new-view').length === 1);
+  check('on a phone the boxes of Messages have letters of 16px, so an iPhone does not enlarge the page', /pointer:coarse\)\{\[data-hub-chats="host"\] input,.*textarea,.*select\{font-size:16px !important\}/.test(rd('src/components/HubChats.jsx')) && /<style>\{BLINK \+ PHONE_BOXES\}<\/style>/.test(rd('src/components/HubChats.jsx')));
 
   var seen = ['src/components/HubAgreements.jsx', 'src/lib/agreements.js', 'src/lib/agreements-server.js'].map(rd).join('\n').replace(/^\s*\/\/.*$/gm, '');
   check('no line promises that messages are private or legally binding, and nothing is written to a log', !/\b(private|confidential|encrypted|legally|binding|signature|only you can|admin can read|can be read by)\b/i.test(seen) && !/console\./.test(seen));

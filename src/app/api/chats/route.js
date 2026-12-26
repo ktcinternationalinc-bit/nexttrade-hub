@@ -69,6 +69,7 @@ var WHY = {
   agree_nobody: ['Pick at least one person who must agree.', 400],
   agree_people: ['Somebody you picked is not in this conversation.', 400],
   agree_all: ['Everybody of the older agreement has to be asked again.', 400],
+  agree_other: ['This conversation is closed, and the same people have another open one. A new version stays beside the older agreement: close the other conversation first, then press the button again. Your words are kept here.', 409],
   agree_waits: ['The older agreement still waits for answers. It has to be answered or taken back first.', 409],
   agree_replaced: ['That agreement was already replaced by a newer one. Write the new version from the newest one.', 409],
   agree_newer: ['A newer version of this agreement already exists. Open that one: answer it, take it back, or write the new version from there.', 409],
