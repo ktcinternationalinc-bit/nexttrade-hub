@@ -234,7 +234,7 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   var boxHtml = RDS.renderToStaticMarkup(React.createElement(BOX.PhoneAlertsPanel, { state: 'on_phone', device: { isIos: true, standalone: false }, mine: 1, busy: '', error: '', note: '', canInstall: false, canTurnOff: true, reach: null, armed: '', onClose: function () {} }));
   check('the box: "On for your phone", nothing to set up, where the alerts come from, and the test button', BOX.ALERT_STATES.on_phone.label === 'On for your phone' && /Alerts are already on for your phone \(1 device of yours rings\)\. There is nothing to set up here\./.test(boxHtml) && /open the Hub from that icon/.test(boxHtml) && boxHtml.indexOf('data-phone-alerts="test"') > 0 && boxHtml.indexOf('data-phone-alerts="ios-steps"') < 0, boxHtml.slice(0, 400));
   var boxText = rd('src/components/PhoneAlerts.jsx');
-  check('the box takes the phone count from the Hub\'s answer and hands it to the rules', boxText.indexOf("setPhoneOn(!!(j && typeof j.minePhones === 'number' && j.minePhones > 0));") > 0 && boxText.indexOf("ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn });") > 0);
+  check('the box takes the phone count from the Hub\'s answer and hands it to the rules', boxText.indexOf("setPhoneOn(!!(j && typeof j.minePhones === 'number' && j.minePhones > 0));") > 0 && boxText.indexOf("ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn, computerOn: computerOn });") > 0 && boxText.indexOf("setComputerOn(j && typeof j.mineComputers === 'number' ? j.mineComputers > 0 : null);") > 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n7. Home → Phone alerts, and the page');
