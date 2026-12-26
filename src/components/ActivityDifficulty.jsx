@@ -27,7 +27,7 @@ const units={
   tax_journal:'One submitted journal entry.',
   tax_review:'One approval, rejection or cancellation per journal entry per day.',
   tax_document:'One confirmed open per distinct document per day. Refreshes earn no additional credit.',
-  order_status:'The primary owner’s timeliness score reflects the 30-hour Shipping In Process deadline on verified future loads.',
+  order_status:'The primary owner’s timeliness score reflects the deadlines in Tasks and rules: Shipping In Process within 12 hours after the load date is typed, unless that was changed there.',
   egypt_sale:'Verified manual entries and edits count once per sales record per person each day.',
   egypt_treasury:'Verified manual entries and edits count once per treasury record per person each day.',
   egypt_bank_match:'Each confirmed Egypt bank match counts once.',
@@ -192,7 +192,7 @@ export default function ActivityDifficulty({ratings={},owners={},coOwners={},mem
           <legend style={{color:'#a6daff',fontWeight:700,marginBottom:6}}>{title}</legend>
           {teamActivities.includes(keys[0]) && <p style={{...muted,marginBottom:8}}>
             Each person earns credit for the tickets they create, work on or close, the Work Feed tasks they resolve and the approvals they complete.
-            From December 16, only the primary assignee is graded on public ticket deadlines and updates.
+            From December 14, only the primary assignee is graded on public ticket deadlines and updates.
             Anyone can close the ticket on time. While it stays open, the assignee must comment or make a substantive change at least every two workdays, even without a due date. Workdays run Monday through Saturday, Eastern time.
           </p>}
           <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,325px),1fr))',gap:6}}>

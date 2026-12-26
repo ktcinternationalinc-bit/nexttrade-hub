@@ -50,7 +50,7 @@ export function combine(scores,shares=weights) {
   return { coverage, overall:coverage>0
     ? rounded(Math.min(100,Math.max(0,weighted/coverage))) : null };
 }
-// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is 30%
+// The grade with the manager's score in it. The score moves the whole grade, not one of the parts: Quality alone is 35%
 // of the grade and stops at 0 and 100, so most of a strong score would be lost there. The grade itself stays between 0 and 100.
 export function scoredGrade(scores,quality) {
   const plain=combine(scores,quality ? qualityWeights : weights);

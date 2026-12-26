@@ -30,6 +30,7 @@ import { referenceBadges } from '../../../../lib/america-reference-25';
 import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
 import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-delivery-24';
 import { alertFacts, observeOrderFacts } from '../../../../lib/work-order-facts';
+import { checkProblems } from '../../../../lib/problem-check-server'; // v55.83-AKP
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { orderPulse } from '../../../../lib/category-hub-server';
@@ -402,6 +403,14 @@ export async function GET(req) {
   if (!process.env.CRON_SECRET || authH !== 'Bearer ' + process.env.CRON_SECRET) { return NextResponse.json({ error: 'unauthorized' }, { status: 401 }); }
   var db = admin(); var job = new URL(req.url).searchParams.get('job') || 'deadline';
   try {
+    // v55.83-AKP — look: the orders are read and written down as every 15 minutes, nothing else. problems: every 3 hours, are the issues people were written to about gone?
+    if (job === 'look') {
+      var now = await loadAll(db); if (now.error) { throw new Error(now.error); }
+      try { await observeOrderTiming(db, now); } catch (eT) { console.warn('Delivery timing unavailable'); }
+      await observeOrderFacts(db, now);
+      return NextResponse.json({ ok: true, job: job });
+    }
+    if (job === 'problems') { return NextResponse.json(Object.assign({ ok: true, job: job }, await checkProblems(db, Date.now()))); }
     var out = job === 'nightly' ? await runNightly(db, 'nightly', null) : await runDeadline(db, 'deadline');
     return NextResponse.json(Object.assign({ api_build_marker: API_BUILD_MARKER, job: job }, out), { status: out.ok ? 200 : 502 });
   } catch (e) { return NextResponse.json({ ok: false, error: missingTable(e && e.message) ? SQL_HINT : ((e && e.message) || 'failed'), api_build_marker: API_BUILD_MARKER }, { status: 500 }); }

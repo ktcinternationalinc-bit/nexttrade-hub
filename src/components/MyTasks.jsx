@@ -95,7 +95,7 @@ export default function MyTasks({onOpen=()=>{}}) {
   const {today}=data, week=monday(today);
   const range={week:[week,today],last:[shift(week,-7),shift(week,-1)],month:[today.slice(0,8)+'01',today]}[period].map(d=>d<qualityStart?qualityStart:d);
   const within=days=>(days||[]).filter(d=>d>=range[0] && d<=range[1]).length;
-  const quality=data.quality && range[1]>=range[0] ? qualityWithout(qualityPeriod(data.quality,range[0],range[1]),within(data.quality.missed),within(data.quality.scheduled)) : null;
+  const quality=data.quality && range[1]>=range[0] ? qualityWithout(qualityPeriod(data.quality,range[0],range[1],within(data.quality.scheduled)),within(data.quality.missed),within(data.quality.scheduled)) : null;
   const late=data.open.filter(i=>i.late).length;
   const list={listStyle:'none',margin:0,padding:0};
   return <div className="nt-my-tasks" style={{background:'#000',color:C.text,fontSize:14,lineHeight:1.5,padding:'4px 0'}}>

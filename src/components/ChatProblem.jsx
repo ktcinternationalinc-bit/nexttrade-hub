@@ -5,6 +5,7 @@
 //   ProblemStrip   on top of the conversation: what is open, who is responsible, since when, and the buttons
 import React, { useState } from 'react';
 import { C, SANS, AR, Block, MiniBtn } from './chat-look';
+import { mustWords } from '../lib/problem-check'; // v55.83-AKP
 
 function Ar({ children }) { return <span dir="rtl" lang="ar" style={{ font: '600 12.5px ' + AR }}>{children}</span>; }
 
@@ -28,7 +29,8 @@ function PeoplePick({ people, person, onPick, name, disabled }) {
 }
 
 // people = the ticked ones this person may say it about. manager = a manager writes it, not the owner. onChange({ on, person })
-export function ProblemChoice({ on, person, people, onChange, manager }) {
+// check = the message comes from a check of the Hub (problem-check.js issuesIn): the Hub confirms it
+export function ProblemChoice({ on, person, people, onChange, manager, check }) {
   var list = people || []; var who = whoIsResponsible(list.map(function (p) { return p.id; }), person);
   return (
     <div data-hub-chats="problem-choice" style={{ marginTop: 10, border: '1px solid ' + (on ? C.red : C.line2), borderRadius: 2, background: '#000000', padding: '8px 12px' }}>
@@ -39,6 +41,7 @@ export function ProblemChoice({ on, person, people, onChange, manager }) {
       {on ? (
         <div style={{ paddingBottom: 4 }}>
           <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub }}>{manager ? 'It counts against the person responsible until it is solved.' : 'It counts against the person responsible, and a little against the manager, until it is solved.'}</div>
+          <div data-hub-chats="problem-who-confirms" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 4 }}>{check ? 'The Hub checks it by itself. It is solved when ' + mustWords(check) + '.' : 'When somebody presses “It is solved”, you confirm it.'}</div>
           {list.length > 1 ? <><div style={{ font: '700 13px/1.4 ' + SANS, color: who ? C.text : C.amber, marginTop: 8 }}>Who is responsible for it?</div><PeoplePick name="problem-new" people={list} person={who} onPick={function (id) { onChange({ on: true, person: id }); }} /></>
             : <div style={{ font: '700 13px/1.4 ' + SANS, color: who ? C.text : C.amber, marginTop: 6 }}>{who ? <>Responsible: <span dir="auto">{list[0].name}</span></> : 'Tick who it is for. That person is responsible.'}</div>}
         </div>
@@ -71,15 +74,20 @@ export function ProblemStrip({ problem, boss, me, nameOf, fmtWhen, people, busy,
   }
   var mine = problem.person === String(me || '').toLowerCase(); var done = problem.solved;
   var when = time(done ? done.at : problem.from);
+  var waits = !!done && done.how === 'waiting'; var tone = waits ? C.amber : done ? C.green : C.red; // v55.83-AKP: pressed, not confirmed yet
+  var said = !done ? (mine ? 'You are responsible' : 'Responsible: ' + name(problem.person)) : !done.by ? 'The Hub checked it' : name(done.by) + ' pressed "It is solved"' + (done.how === 'hub' ? ', and the Hub checked it' : '');
   return (
-    <div data-hub-chats={done ? 'problem-solved' : 'problem-open'} style={Object.assign({}, bar, { borderLeft: '4px solid ' + (done ? C.green : C.red) })}>
+    <div data-hub-chats={waits ? 'problem-waits' : done ? 'problem-solved' : 'problem-open'} style={Object.assign({}, bar, { borderLeft: '4px solid ' + tone })}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-        <Block color={done ? C.green : C.red}>{done ? 'Problem solved' : 'Problem not solved'}</Block>
-        <span dir="auto" style={{ font: '600 13px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{done ? name(done.by) + ' pressed "It is solved"' : mine ? 'You are responsible' : 'Responsible: ' + name(problem.person)}{when ? (done ? ' · ' : ' · since ') + when : ''}</span>
+        <Block color={tone}>{waits ? 'Waiting to be confirmed' : done ? 'Problem solved' : 'Problem not solved'}</Block>
+        <span dir="auto" style={{ font: '600 13px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{said}{when ? (done ? ' · ' : ' · since ') + when : ''}</span>
       </div>
       {!done && !boss ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{mine ? 'Answer it and solve it the same day.' : 'When it is solved, press the button.'} <Ar>{mine ? 'رد عليها وحلها في نفس اليوم.' : 'لما تتحل اضغط الزر.'}</Ar></div> : null}
+      {!done && problem.check ? <div data-hub-chats="problem-check" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{'It is solved when ' + mustWords(problem.check) + '. The Hub checks it when somebody presses the button, and by itself every 3 hours.'} <Ar>السيستم بيراجعها لما تضغط الزر، ولوحده كل 3 ساعات.</Ar></div> : null}
+      {waits ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{boss ? 'Is it solved?' : 'Waiting for ' + name(problem.by) + ' to confirm it.'} <Ar>{boss ? 'هل اتحلت؟' : 'في انتظار التأكيد.'}</Ar></div> : null}
       <div style={row}>
-        {!done ? <MiniBtn mark="problem-solve" gold disabled={busy} onClick={function () { onMark('solved'); }}>✓ It is solved <Ar>اتحلت</Ar></MiniBtn> : null}
+        {!done ? <MiniBtn mark="problem-solve" gold disabled={busy} onClick={function () { onMark('solved'); }}>{busy && problem.check && !boss ? 'Checking the order…' : '✓ It is solved'} <Ar>{busy && problem.check && !boss ? 'جاري المراجعة' : 'اتحلت'}</Ar></MiniBtn> : null}
+        {boss && waits ? <MiniBtn mark="problem-confirm" gold disabled={busy} onClick={function () { onMark('confirm'); }}>✓ Yes, it is solved</MiniBtn> : null}
         {boss && done ? <MiniBtn mark="problem-again" disabled={busy} onClick={function () { onMark('not_solved'); }}>✗ Not solved</MiniBtn> : null}
         {boss && !done && list.length > 1 ? <MiniBtn mark="problem-who-else" disabled={busy} onClick={function () { setChoosing(!choosing); }}>Change who</MiniBtn> : null}
         {done && !boss && list.length ? markIt : null}

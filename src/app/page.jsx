@@ -5943,7 +5943,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AKO — newest build (problems the owner or a manager writes about, who is responsible, solved or not; the alert after 48 hours without an answer; on AKN). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKP — newest build (the Hub checks the original issue before a problem counts as solved; on AKO). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AKO — (problems the owner or a manager writes about, who is responsible, solved or not; the alert after 48 hours without an answer; on AKN). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKN — earlier build (alerts in both places, phone and computer: the line, the steps and a daily reminder in English and Arabic; on AKM). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKM — (a message from the page of an order, Acknowledge inside a conversation, answers to messages in Quality, shipments in a wrong status under Out of the ordinary; on AKL). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKL — (Messages: undo an agreement or move it to the right conversation, its title everywhere; an agreement goes into an open conversation; on AKK). The badge reads BUILD_HISTORY[0]. */}

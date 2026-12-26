@@ -6,6 +6,7 @@
 import { CHAT_LINE_MAX, cleanSubject, orderLinkLine } from './chats';
 
 export var ADVISE = 'Please advise on this matter.';
+export var LATE_SAY = 'The load date has passed, but the order is not marked Shipped.'; // v55.83-AKP: problem-check.js finds the issue by this sentence
 
 export function orderMessage(f) {
   var F = f || {}; var r = F.report || {}; var p = F.point || null; var still = p && p.state !== 'done' ? p : null;
@@ -13,7 +14,7 @@ export function orderMessage(f) {
   var who = [r.customer, r.country].filter(Boolean).map(function (x) { return ' · ' + String(x).trim(); }).join('');
   var now = [r.stage_label ? 'Status now: ' + r.stage_label + '.' : '', F.load ? 'Load date: ' + F.load + '.' : ''].filter(Boolean).join(' ');
   // what the alert says; without an alert, what the order itself still needs; an alert that is finished has no issue left
-  var late = F.late && !(still && still.key === 'shipped') ? 'The load date has passed, but the order is not marked Shipped.' : '';
+  var late = F.late && !(still && still.key === 'shipped') ? LATE_SAY : '';
   var say = still ? still.say + (F.when ? ' ' + F.when : '') : !p && r.next_action ? 'Next step: ' + String(r.next_action).replace(/\.?$/, '.') : '';
   var open = still ? (still.still || []).map(function (i) { return i.label; }) : !p && Array.isArray(r.outstanding) ? r.outstanding : [];
   function write(n) {

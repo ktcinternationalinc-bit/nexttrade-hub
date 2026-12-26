@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AKP', date: '2026-12-26', label: 'The Hub checks that a problem is really solved', items: [
+    'A message about a problem that was written from the page of an order: when you press “It is solved”, the Hub now looks at that order in the Warehouse. If it is fixed, the problem closes. If not, the Hub tells you what is still wrong. It takes about 15 seconds.',
+    'The Hub also looks by itself every 3 hours, and closes the problem when the order is fixed.',
+    'Any other problem: after you press “It is solved”, the one who wrote about it confirms it. Until then the conversation says “Waiting to be confirmed”.',
+    'لو الرسالة عن مشكلة في طلب: لما تضغط “It is solved” الهب بيراجع الطلب بنفسه. لو اتصلح المشكلة بتتقفل، ولو لسه الهب بيقولك إيه الناقص.',
+    'لو مشكلة تانية: اللي كتب عنها هو اللي بيأكد إنها اتحلت.',
+    { superAdminOnly: true, text: 'Max 26 Dec 2026: “All messages opened from checks will be able to be confirmed by automation. You are the one who flagged issue originally.” and “Only when recipient checks solved then you will go and check. Otherwise every 3 hours.” In Messages a problem shows “Problem” (open), “Confirm” (waits for your yes) or “Solved” (for two days). If the Hub says it is solved and you press “Not solved”, it is open again and from then on you confirm it, not the Hub.' },
+    { superAdminOnly: true, text: 'What the Hub can check: marked Shipped or a new load date, Shipping In Process, Pending, the order queue, the load date, the deposit box, the invoice, the papers, the open boxes and the T&E number. The points stop when the problem is solved. While something waits for your yes, no points are taken.' },
+    { superAdminOnly: true, text: 'Two wrong texts about the grades were corrected: the day details said 40 / 30 / 30, the grade is 35 attendance and activity, 30 productivity, 35 quality. My tasks now shows a problem spread over the workdays, the same number as your screen.' },
+  ] },
   { version: 'v55.83-AKO', date: '2026-12-26', label: 'Problems: who is responsible, solved or not; an alert when a message has no answer for 48 hours', items: [
     'When the owner or your manager writes to you about a problem with an order, a bill or anything else, the conversation shows it on top: the problem is not solved yet, who is responsible, and since when. The list of messages shows PROBLEM until it is solved.',
     'When it is solved, press "It is solved" in that conversation. Everybody in it can do that. If the answer is "Not solved", it is open again.',

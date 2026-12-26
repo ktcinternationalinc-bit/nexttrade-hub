@@ -118,7 +118,7 @@ function makeDb() {
     const w=f=>{ q.f.push(f); return api; }, low=v=>v==null?v:String(v).toLowerCase();
     const api={select:()=>api,insert:p=>{q.op='insert';q.p=p;return api;},upsert:p=>{q.op='upsert';q.p=p;return api;},update:p=>{q.op='update';q.p=p;return api;},
       eq:(c,v)=>w(r=>low(get(r,c))===low(v)),neq:(c,v)=>w(r=>low(get(r,c))!==low(v)),in:(c,l)=>w(r=>l.map(low).includes(low(get(r,c)))),is:(c,v)=>w(r=>(get(r,c)??null)===v),not:(c,o,v)=>w(r=>(get(r,c)??null)!==v),
-      lt:(c,v)=>w(r=>Number(get(r,c)||0)<Number(v)),gt:(c,v)=>w(r=>Number(get(r,c)||0)>Number(v)),gte:()=>api,contains:(c,l)=>w(r=>l.every(x=>(get(r,c)||[]).includes(x))),or:()=>w(()=>false),
+      lt:(c,v)=>w(r=>Number(get(r,c)||0)<Number(v)),gt:(c,v)=>w(r=>Number(get(r,c)||0)>Number(v)),gte:()=>api,contains:(c,l)=>w(r=>l.every(x=>(get(r,c)||[]).includes(x))),ilike:(c,v)=>w(r=>new RegExp(String(v).split('%').map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('.*'),'is').test(String(get(r,c)??''))),or:()=>w(()=>false),
       order:(c,o)=>{q.ord=c;q.asc=o?.ascending!==false;return api;},limit:x=>{q.lim=x;return api;},maybeSingle:async()=>{const r=run();return {data:r.data?.[0]||null,error:r.error};},then:(a,b)=>Promise.resolve().then(run).then(a,b)};
     return api; };
   db.t.users=[[BOSS,'super_admin'],[SAM,'team'],[LEE,'team'],[MGR,'admin'],[KIM,'team']].map(([i,role])=>({id:i,name:i.slice(0,3),role,active:i!==KIM,reports_to:i===LEE?BOSS:null}));

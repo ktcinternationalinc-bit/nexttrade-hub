@@ -26,7 +26,7 @@
 // start also takes subject.
 //   POST { action: 'file', name, size }                   -> { ok, bucket, path, token }        v55.83-AKK: a place to upload one file to
 // say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
-//   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved'
+//   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved', 'confirm' (AKP)
 // start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
@@ -42,7 +42,7 @@ import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreeme
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
-export var maxDuration = 30;
+export var maxDuration = 60; // v55.83-AKP: "It is solved" looks at the order in the Warehouse first, about 15 seconds
 
 var NO_STORE = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
 function answer(obj, status) { return Response.json(obj, { status: status || 200, headers: NO_STORE }); }
@@ -84,6 +84,8 @@ var WHY = {
   agree_done: ['Everybody agreed already, so it cannot be undone. Write a new version instead.', 409],
   problem_boss: ['Only the owner, or the manager of that person, can do that.', 403],
   problem_who: ['Pick the person who is responsible: somebody else in this conversation who is active in the Hub.', 400],
+  problem_still: ['The Hub checked now, and it is not solved yet.', 409], // v55.83-AKP, with what is still wrong
+  problem_later: ['The Hub could not check it now, so nothing was changed. Press the button again in a few minutes. / السيستم ماقدرش يراجع دلوقتي. اضغط تاني بعد كام دقيقة.', 409],
   problem_none: ['This conversation is not about a problem any more.', 409],
   problem_open: ['This is about a problem that is not solved yet. Press "It is solved" first, then close it.', 409],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
@@ -99,9 +101,17 @@ function refused(r, map) {
   var w = WHY[key] || WHY.read;
   var out = { ok: false, error: w[0], why: key };
   if (key === 'not_ready') { out.ready = false; }
+  if (key === 'problem_still') { out.error = w[0] + ' ' + (r.still || []).join(' ') + ' Finish it, then press the button again. / السيستم راجع دلوقتي ولسه ماتحلتش. كمّلها واضغط تاني.'; }
   if (r.other) { out.other = r.other; }
   if (r.id) { out.id = r.id; }
   return answer(out, w[1]);
+}
+
+// v55.83-AKP — the Warehouse orders are read now, by the same part of the Hub that reads them by itself. Answers true when it was done.
+async function lookAtOrders() {
+  var m = await import('../accounting/order-monitor/route');
+  var r = await m.GET(new Request('https://hub.ktcus.com/api/accounting/order-monitor?job=look', { headers: { authorization: 'Bearer ' + process.env.CRON_SECRET } }));
+  var j = await r.json(); return r.ok && j.ok === true;
 }
 
 export async function POST(req) {
@@ -175,7 +185,7 @@ export async function POST(req) {
     return answer({ ok: true, already: c.already === true });
   }
   if (action === 'problem') {
-    var pb = await markProblem(db, me, boss, body.id, body.what, body.person, process.env, Date.now(), { seen: body.seen });
+    var pb = await markProblem(db, me, boss, body.id, body.what, body.person, process.env, Date.now(), { seen: body.seen, look: lookAtOrders });
     if (!pb.ok) { return refused(pb); }
     return answer({ ok: true, already: pb.already, problem: pb.problem || null, line: pb.line });
   }

@@ -77,6 +77,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/accounting/order-monitor?job=problems",
+      "schedule": "20 */3 * * *"
+    },
+    {
       "path": "/api/accounting/order-monitor?job=nightly",
       "schedule": "30 7 * * *"
     },
