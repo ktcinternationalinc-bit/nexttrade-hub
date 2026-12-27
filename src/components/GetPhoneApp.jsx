@@ -9,6 +9,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent. Every colour is set inline.
 import React, { useEffect, useState } from 'react';
 import { PHONE_PAGE, PHONE_PAGE_WORDS, QR_SIZE, QR_PATH, CHROME_LINK, ASKED_KEY } from '../lib/get-app';
+import { PHONE_TAB_CSS } from '../lib/side-tabs'; // v55.83-ALD
 
 var C = { bg: '#000000', line: '#303a46', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', gold: '#f5b800', amber: '#ffb020', green: '#3ddc97' };
 var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
@@ -101,13 +102,16 @@ export function GetPhoneFeedLine() {
   return <PlacesFeedLine places={places} onSteps={openSetup} />;
 }
 
-// The tab on the right edge of every screen, right above MESSAGES. It stays until a phone of this person rings.
+// The tab on the right edge of every screen, right above MESSAGES (its place and size: lib/side-tabs.js). It stays until a phone of this person rings.
 export function GetPhoneTab({ onClick }) {
   return (
-    <button type="button" data-get-app="tab" onClick={onClick} title="Get the KTC Hub on your phone" aria-label="Get the KTC Hub on your phone"
-      style={{ position: 'fixed', right: 0, bottom: 'calc(58% + 8px)', zIndex: 44, background: C.gold, color: '#000000', border: '1px solid ' + C.gold, borderRight: 0, borderRadius: 0, padding: '12px 6px', cursor: 'pointer', fontFamily: SANS }}>
-      <span style={{ writingMode: 'vertical-rl', font: '800 11px ' + SANS, letterSpacing: '.16em', color: '#000000' }}>GET THE PHONE APP</span>
-    </button>
+    <>
+      <style>{PHONE_TAB_CSS}</style>
+      <button type="button" data-get-app="tab" onClick={onClick} title="Get the KTC Hub on your phone" aria-label="Get the KTC Hub on your phone"
+        style={{ position: 'fixed', right: 0, zIndex: 44, boxSizing: 'border-box', background: C.gold, color: '#000000', border: '1px solid ' + C.gold, borderRight: 0, borderRadius: 0, cursor: 'pointer', fontFamily: SANS }}>
+        <span style={{ fontWeight: 800, color: '#000000' }}>GET THE PHONE APP</span>
+      </button>
+    </>
   );
 }
 

@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALD', date: '2026-12-27', label: 'The Messages tab is much bigger, and the whole tab blinks', items: [
+    'On a computer the Messages tab on the right edge is now big and solid gold. On a laptop it is more than twice as wide as before, on a very wide screen almost four times. The page moves over a little, so the tab covers nothing.',
+    'When something waits for you, the whole tab blinks red and gold and says how many conversations wait. It stops when you open the message, acknowledge it or answer it.',
+    'It now also blinks for an agreement that waits for your answer. When only an agreement waits, pressing the tab opens that agreement.',
+    'If you acknowledged a message but did not open it yet, the tab stays gold with the number and the word NEW.',
+    'On a phone the tab keeps its size, and the whole tab blinks there too. “Get the phone app” now stands right above the big tab.',
+    'تاب الرسايل على يمين الشاشة بقى أكبر بكتير على الكمبيوتر. لما يكون فيه رسالة أو اتفاق مستني ردك، التاب كله بينوّر أحمر ودهبي لحد ما تفتحها أو تأكد الاستلام أو ترد.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “you could see it much bigger on the side. It’s too small … it should be blinking.” Everybody gets it. Team messages keep their own box and are not counted in the tab. A person whose computer is set to less movement sees it steady red. Also fixed: a new message in the conversation you closed last did not make the tab blink.' },
+  ] },
   { version: 'v55.83-ALC', date: '2026-12-27', label: 'Bank reconciliation · choose several fixes and confirm once', items: [
     'Open a statement under Banking → Bank reconciliation & statements. When several fixes are ready, tick the ones you want under “Apply suggested fixes together” and press Confirm once.',
     'You can correct a date or amount and add a missing transaction in the same review. The Hub checks each fix before saving it. If a line changes, it stops and tells you how many fixes it saved.',

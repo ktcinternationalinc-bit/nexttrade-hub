@@ -143,7 +143,7 @@ export async function ackLine(db, me, chatId, lineId) {
 // The boxes: one for every message of somebody else that I have neither opened nor acknowledged, the newest first. unread = { conversation
 // id: the numbers of those messages }, readAt = { conversation id: when I last read there }. A message of a conversation that is going
 // back and forth gets no box (inTalk): it is only counted in news, for the side that opens and blinks.
-// Answers { boxes, waiting, news: { conversation id: { n, top } } } or null when it could not be read (the screen then keeps what it has).
+// Answers { boxes, waiting, news: { conversation id: { n, top, asks } } } or null when it could not be read (the screen then keeps what it has).
 // own (v55.83-AKF) = the agreements that wait for my answer, as the screen was given them: they have their own box. Null = not known now: no
 // box for any agreement this time. Every other line that asks for an agreement (I am not named in it) has a box like any line; one that was
 // undone never comes here (myChats).
@@ -163,6 +163,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
     var here = unread[k].filter(function (l) { return !acked[l.id]; });
     if (!here.length) { return; }
     news[k] = { n: here.length, top: Math.max.apply(null, here.map(function (l) { return l.id; })) };
+    var forMe = here.filter(ownBox).length; if (forMe) { news[k].asks = forMe; } // v55.83-ALD: that many of them ask for my answer to an agreement
     here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs) && !ownBox(l)) { open.push(l.id); } });
   });
   if (!open.length) { return { boxes: [], waiting: 0, news: news }; }

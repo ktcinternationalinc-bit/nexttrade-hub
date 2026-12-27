@@ -34,6 +34,7 @@ import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; /
 import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
+import { MESSAGES_TAB_CSS, tabState } from '../lib/side-tabs'; // v55.83-ALD
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
 var box = { call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
@@ -175,19 +176,22 @@ export function topRoom(nav, win) {
 // v55.83-AKL: an iPhone enlarges the whole page, and pushes it to the side, when the letters of a box that is tapped are smaller than 16px
 // (globals.css makes every box of the Hub smaller than that). So on a phone the boxes of Messages have letters of 16px.
 var PHONE_BOXES = '@media (max-width:640px),(pointer:coarse){[data-hub-chats="host"] input,[data-hub-chats="host"] textarea,[data-hub-chats="host"] select{font-size:16px !important}}';
-var BLINK = '@keyframes hub-chats-blink{0%,55%{background:#ff7a70}56%,100%{background:#f5b800}}@keyframes hub-chats-row{0%,55%{background:#4a3700}56%,100%{background:#0b0f14}}'
-  + '[data-hub-blink="block"]{animation:hub-chats-blink 1.1s step-end infinite}[data-hub-blink="row"]{animation:hub-chats-row 1.1s step-end infinite}'
+var BLINK = '@keyframes hub-chats-blink{0%,55%{background:#ff7a70}56%,100%{background:#f5b800}}@keyframes hub-chats-row{0%,55%{background:#4a3700}56%,100%{background:#0b0f14}}@keyframes hub-chats-tab{0%,55%{background:#ff5d5d}56%,100%{background:#f5b800}}'
+  + '[data-hub-blink="block"]{animation:hub-chats-blink 1.1s step-end infinite}[data-hub-blink="row"]{animation:hub-chats-row 1.1s step-end infinite}[data-hub-blink="tab"]{animation:hub-chats-tab 1.1s step-end infinite}'
   + '@media (prefers-reduced-motion: reduce){[data-hub-blink]{animation:none}}';
 
 // The tab on the right edge of every screen. count = conversations with something new; notSent = a message of mine did not go out.
-export function ChatsTab({ count, notSent, onClick, blink }) {
-  var n = Number(count) || 0;
+// v55.83-ALD (Max 27 Dec 2026: "much bigger on the side ... it should be blinking"): solid gold, big on a computer (sizes: lib/side-tabs.js).
+// waits = conversations where something waits for me: the WHOLE tab blinks red and gold until I open, acknowledge or answer it.
+export function ChatsTab({ count, notSent, onClick, waits }) {
+  var w = Number(waits) || 0; var n = w || Number(count) || 0;
   return (
-    <button type="button" data-hub-chats="tab" onClick={onClick} aria-label={'Messages' + (n ? ', ' + n + ' new' : '') + (notSent ? ', a message was not sent' : '')} title={notSent ? 'A message was not sent: press here' : 'Messages'}
-      style={{ position: 'fixed', right: 0, top: '42%', zIndex: 45, background: '#000000', color: C.text, border: '1px solid ' + C.gold, borderRight: 0, borderRadius: 0, padding: '10px 6px', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, fontFamily: SANS }}>
-      {notSent ? <span data-hub-chats="tab-not-sent" style={{ background: C.amber, color: '#000000', font: '800 13px ' + SANS, minWidth: 20, padding: '2px 4px', textAlign: 'center' }}>!</span> : null}
-      {n > 0 ? <span data-hub-chats="tab-new" data-hub-blink={blink ? 'block' : undefined} style={{ background: C.red, color: '#000000', font: '800 12px ' + SANS, minWidth: 20, padding: '2px 4px', textAlign: 'center' }}>{n > 99 ? '99+' : n}</span> : null}
-      <span style={{ writingMode: 'vertical-rl', font: '700 11px ' + SANS, letterSpacing: '.18em', color: n > 0 ? C.gold : C.text }}>MESSAGES</span>
+    <button type="button" data-hub-chats="tab" data-hub-blink={w ? 'tab' : undefined} onClick={onClick} aria-label={'Messages' + (w ? ', ' + w + ' waiting for you' : n ? ', ' + n + ' new' : '') + (notSent ? ', a message was not sent' : '')} title={notSent ? 'A message was not sent: press here' : w ? w + ' waiting for you: press here' : 'Messages'}
+      style={{ position: 'fixed', right: 0, zIndex: 45, boxSizing: 'border-box', background: w ? C.red : C.gold, color: '#000000', border: 0, borderRadius: 0, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', fontFamily: SANS }}>
+      <svg data-hub-chats="tab-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round"><path d="M3 4h18v13H10l-5 4v-4H3z" /><path d="M7.5 9h9M7.5 12.5h6" /></svg>
+      {notSent ? <span data-hub-chats="tab-not-sent" style={{ background: C.amber, color: '#000000', fontWeight: 800, lineHeight: 1, textAlign: 'center', boxSizing: 'border-box', border: '2px solid #000000' }}>!</span> : null}
+      {n > 0 ? <span data-hub-chats="tab-new" style={{ background: '#000000', color: C.text, fontWeight: 800, lineHeight: 1, textAlign: 'center', boxSizing: 'border-box' }}>{n > 99 ? '99+' : n}<small data-hub-chats="tab-what" style={{ fontWeight: 700, letterSpacing: '.06em', color: w ? '#ff8d8d' : C.gold }}>{w ? 'WAITING' : 'NEW'}</small></span> : null}
+      <span data-hub-chats="tab-word" style={{ writingMode: 'vertical-rl', fontWeight: 800, lineHeight: 1 }}>MESSAGES</span>
     </button>
   );
 }
@@ -1112,6 +1116,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var lostNew = isNew(lostId);
   var lostRow = lostId ? (s.list || []).filter(function (r) { return r && r.id === lostId; })[0] : null;
   var others = (s.list || []).filter(function (r) { return r && r.news && !(thread && view === 'thread' && r.id === thread.id); }); // new, and not on the screen
+  // v55.83-ALD — the tab: it blinks while something waits for me, and pressing it opens what waits: my conversations, where the new ones
+  // blink, or the agreement itself when nothing but an agreement waits
+  var edge = tabState(s.list, box.asks, box.askDone);
+  var pressTab = function () {
+    if (edge.news && tab === 'agreements') { setTab('chats'); ag.close(); }
+    openChatsPanel(); if (edge.ask) { openAgreement(edge.ask.id); }
+  };
   var touch = typeof window !== 'undefined' && ('ontouchstart' in window);
   var inner = null;
   if (s.panel) {
@@ -1209,8 +1220,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   }
   var all = (
     <div data-hub-chats="host">
-      <style>{BLINK + PHONE_BOXES}</style>
-      {!s.panel ? <ChatsTab count={count} notSent={!!lostId || !!agreeLost} blink={others.length > 0} onClick={openChatsPanel} /> : null}
+      <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
+      {!s.panel ? <ChatsTab count={edge.fresh} waits={edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
       {inner}
       {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />
         : ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />

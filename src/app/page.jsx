@@ -5998,7 +5998,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALC — newest build (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALD — newest build (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALB — (the order number is the invoice number only of an order ticked as Canadian; takes back the button of AKV and the rule of AKW; on ALA). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKV — (a shipped Canadian order without an America number: one button puts the order number on its invoice; on AKU). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKQ — (agreements: one press, never twice, edit and delete; boxes stay on the iPhone screen; on AKP). The badge reads BUILD_HISTORY[0]. */}
@@ -6592,7 +6593,7 @@ function HubApp() {
         </aside>
 
         {/* Content */}
-        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : pageIsWide(tab, acctSub, wideView) ? 'flex-1 p-4 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
+        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : pageIsWide(tab, acctSub, wideView) ? 'flex-1 p-4 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} data-tab-room={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' || pageIsWide(tab, acctSub, wideView) ? 'wide' : 'page'} style={{ minWidth: 0 }}>
 
           {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
           {newFrameOn && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" />}

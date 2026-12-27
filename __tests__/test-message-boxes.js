@@ -302,12 +302,12 @@ async function screen() {
   // the side opens by itself and blinks
   var Q = function (id, chat, from) { return Object.assign(bx(id, chat, from, 'quiet'), { quiet: true }); };
   var blinks = function (m) { return all(m).filter(function (x) { return !!x.props['data-hub-blink']; }).length; };
-  await fresh([]); check('nothing new: the side stays closed', !one('panel') && blinks('tab-new') === 0);
+  await fresh([]); check('nothing new: the side stays closed, the tab is there and does not blink', !one('panel') && !!one('tab') && blinks('tab') === 0);
   hub = [Q(81, C1, DANA)]; await later(31000);
   check('somebody writes back: the side opens by itself, on the list, the conversation blinks NEW, and no box comes', !!one('panel') && blinks('row') === 1 && blinks('row-new') === 1 && front() === null && !one('thread'));
   check('that does not count as opened', !calls.some(function (c) { return c.action === 'open' || c.action === 'look' || c.action === 'ack'; }));
   one('close-panel').props.onClick(); draw(); await settle(); await later(65000);
-  check('closed by hand: it stays closed for that message, and the Messages tab blinks', !one('panel') && blinks('tab-new') === 1);
+  check('closed by hand: it stays closed for that message, and the whole Messages tab blinks', !one('panel') && blinks('tab') === 1 && words(one('tab-new')) === '1WAITING');
   hub.push(Q(82, C2, LEE)); await later(31000); check('the next message opens it again', !!one('panel') && blinks('row') === 2);
   all('row')[0].props.onClick(); draw(); await settle();
   check('a conversation is on the screen and another one gets a message: a blinking strip on top names it', !!one('thread') && blinks('new-elsewhere') === 1 && /New message: .*Lee/.test(words(one('new-elsewhere'))), words(one('new-elsewhere')));
@@ -315,8 +315,13 @@ async function screen() {
   await fresh([]); var n0 = calls.length; await later(60000); var slow = calls.length - n0; hub = [bx(83, C1, DANA, 'x')]; await later(31000); await press('box-ack'); n0 = calls.length; await later(60000);
   check('right after an answer the Hub is asked every 10 seconds, else every 30', slow === 2 && calls.length - n0 >= 6, [slow, calls.length - n0]); await later(11 * 60000); n0 = calls.length; await later(60000); check('ten minutes later every 30 again', calls.length - n0 === 2);
   await fresh([]); hub = [Q(84, C1, DANA)]; await later(29500); fire('keydown', { target: { tagName: 'INPUT' } }); await later(1000); check('not while the person is typing', !one('panel')); await later(6000); check('a moment after they stop', !!one('panel'));
-  global.window.innerWidth = 390; await fresh([]); hub = [Q(85, C1, DANA)]; await later(40000); check('on a phone the side does not cover the screen: the Messages tab blinks', !one('panel') && blinks('tab-new') === 1); delete global.window.innerWidth;
-  await fresh([]); hub = [Object.assign(Q(86, C1, DANA), { old: true })]; await later(31000); check('acknowledged but not opened: it says new and does not blink, and the side does not open', !one('panel') && !!one('tab-new') && blinks('tab-new') === 0);
+  global.window.innerWidth = 390; await fresh([]); hub = [Q(85, C1, DANA)]; await later(40000); check('on a phone the side does not cover the screen: the Messages tab blinks', !one('panel') && blinks('tab') === 1);
+  // v55.83-ALD: the conversation that was open when Messages was closed gets a message: it is not on the screen, so the tab blinks
+  one('tab').props.onClick(); draw(); await settle(); all('row')[0].props.onClick(); draw(); await settle(); fire('click', { target: {} }); await later(5000); var was9 = !!one('thread'); one('close-panel').props.onClick(); draw(); await settle();
+  check('it was read and Messages is closed: the tab is steady', was9 && blinks('tab') === 0 && !one('tab-new'));
+  hub.push(Q(89, C1, DANA)); await later(40000); check('a message in the conversation that was closed last: the tab blinks again', !one('panel') && blinks('tab') === 1 && words(one('tab-new')) === '1WAITING');
+  delete global.window.innerWidth;
+  await fresh([]); hub = [Object.assign(Q(86, C1, DANA), { old: true })]; await later(31000); check('acknowledged but not opened: it says new and does not blink, and the side does not open', !one('panel') && words(one('tab-new')) === '1NEW' && blinks('tab') === 0);
   await fresh([]); HC.putMessageBoxesOff(); hub = [Q(87, C1, DANA)]; box0 = null; await later(31000); check('a message after a phone alert opened a record opens the side', !!one('panel'));
   check('opened by the sign-in with something waiting', await (async function () { await fresh([Q(88, C1, DANA)]); return !!one('panel') && blinks('row') === 1; }()));
 
