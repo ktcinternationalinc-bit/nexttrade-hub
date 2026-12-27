@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALC', date: '2026-12-27', label: 'Bank reconciliation · choose several fixes and confirm once', items: [
+    'Open a statement under Banking → Bank reconciliation & statements. When several fixes are ready, tick the ones you want under “Apply suggested fixes together” and press Confirm once.',
+    'You can correct a date or amount and add a missing transaction in the same review. The Hub checks each fix before saving it. If a line changes, it stops and tells you how many fixes it saved.',
+    'Corrections alone leave the statement open. When you add missing entries, the Hub also checks whether it can reconcile and lock the month at 0.00.',
+  ] },
   { version: 'v55.83-ALB', date: '2026-12-26', label: 'Order number as the invoice number: only for orders ticked as Canadian', items: [
     'This replaces what we wrote earlier today (AKV and AKW). Only an order with “Canada domestic” on uses its order number as the invoice number, and only when it has no America number. It is filled in by itself.',
     'A shipped 1001- order that is not ticked: there is no button any more, and its order number is not accepted. When the customer is in Canada, open the order in the Warehouse, turn on “Canada domestic” at the top, go back to the invoice and press “Check again”. The order number is then filled in.',

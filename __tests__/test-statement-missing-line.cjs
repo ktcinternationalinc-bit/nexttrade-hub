@@ -45,6 +45,70 @@ const fee = {date:'2026-01-02',amount:-1200,text:'Service charge'};
 const pdf = {periodFrom:statement.period_from,periodTo:statement.period_to,kind:'bank',lastFour:'4213',
   opening:47941,closing:46741,checked:true,unread:0,lines:[fee]};
 const bank = {...fee,source:'feed',id:'fee'};
+function mixedFixes() {
+  const deposit={date:'2026-01-19',amount:59000,text:'Customer deposit'};
+  const extra={date:'2026-01-27',amount:33500,text:'Other deposit'};
+  const read={...pdf,fileId:'file',lines:[fee,deposit,extra],closing:pdf.closing+92500};
+  const now={...d,statement:{...statement,closing_minor:read.closing},lines:[
+    {...bank,amount:-1199,in_period:true},
+    {...deposit,id:'deposit',source:'feed',date:'2026-01-25',in_period:true}
+  ]};
+  const view=()=>({ok:true,statement_id:'m',source:'feed',can_add_line:true,hub:structuredClone(now.lines)});
+  const cm={...ui.statementComparison(now,read,view()),file:'file',read};
+  const shown=structuredClone(now);
+  const choices=ui.statementFixChoices(shown,cm);
+  const writes=[];
+  async function ask(b) {
+    if(b.action==='detail')return structuredClone(now);
+    if(b.action==='compare_lines')return view();
+    assert.equal(b.statement_id,'m');assert.equal(b.revision,now.statement.revision);
+    writes.push(b);
+    if(b.action==='correct_line'){
+      const l=now.lines.find(l=>l.id===b.line_id);
+      assert.equal(l.amount,b.expected_minor);assert.equal(l.date,b.expected_day);
+      Object.assign(l,{amount:b.minor,date:b.day,correction:'edited'});
+      return {ok:true,revision:++now.statement.revision};
+    }
+    if(b.action==='add_statement_lines'){
+      assert.equal(b.selected.length,1);assert.equal(b.selected[0].amount,extra.amount);
+      now.lines.push({...extra,id:'new',source:'feed',in_period:true});
+      return {ok:true,imported:1};
+    }
+    if(b.action==='auto_reconcile'){now.statement.status='reconciled';return {ok:true,count:3};}
+    throw Error('Unexpected write '+b.action);
+  }
+  const run=(list=choices,call=ask)=>ui.applyStatementFixes(shown,cm,list,call,async()=>read);
+  return {run,now,choices,ask,writes};
+}
+test('one selection applies amount and date suggestions, leaving an unchecked addition alone',async()=>{
+  const h=mixedFixes();
+  assert.equal(h.choices.length,3,JSON.stringify(h.choices));
+  const React=require('react');
+  const html=require('react-dom/server').renderToStaticMarkup(React.createElement(ui.FixChecklist,{choices:h.choices}));
+  assert.equal((html.match(/type="checkbox"/g)||[]).length,3);
+  const r=await h.run(h.choices.filter(c=>c.body));
+  assert.equal(r.ok,true,r.text);assert.deepEqual(h.writes.map(b=>b.revision),[1,2]);
+  assert.equal(h.now.lines[0].amount,-1200);assert.equal(h.now.lines[1].date,'2026-01-19');
+  assert.equal(h.now.statement.status,'open');
+});
+test('one confirmation applies the selected corrections, imports the missing entry, then verifies the month',async()=>{
+  const h=mixedFixes();
+  const r=await h.run();
+  assert.equal(r.ok,true,r.text);
+  assert.deepEqual(h.writes.map(b=>b.action),['correct_line','correct_line','add_statement_lines','auto_reconcile']);
+});
+test('a stale selection, locked period or permission change stops the batch and reports earlier saves',async()=>{
+  for(const change of [h=>h.now.statement.revision++,h=>h.now.statement.status='reconciled',
+    h=>h.now.lines[0].amount=-1200,h=>h.now.rights={...h.now.rights,reconcile:false}]){
+    const h=mixedFixes();change(h);
+    assert.equal((await h.run()).ok,false);assert.equal(h.writes.length,0);
+  }
+  const h=mixedFixes();
+  const result=await h.run(h.choices,async b=>{
+    const r=await h.ask(b);if(b.action==='correct_line')h.now.statement.revision++;return r;
+  });
+  assert.equal(result.ok,false);assert.match(result.text,/1 of 3/);assert.equal(h.writes.length,1);
+});
 const ledger = {company:'ktc',source:'wave',hub:[],hub_opening:87941,bank_lines:[bank],
   cross:[bank],cross_from:'2025-11-03',can_reconcile_wave:true,can_fix:true};
 test('a linked open account starts on the bank side even when the archive looks closer',()=>{

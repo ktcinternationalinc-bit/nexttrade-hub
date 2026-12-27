@@ -1434,18 +1434,22 @@ function StatementPanel(props) {
     if (next.c.groups.extra.length && next.j.neighbours) readNeighbours(next.j.neighbours, d.account.last_four);
   }
   // v55.83-ALA — the Confirm button: the box (or the line) already shows everything it will do, so there is no second question
-  async function addSelected(selected) {
-    if (!selected.length || !cmp || !cmp.read || fixBusy || working || pendingCount || editLine || cmpBusy || opening || closing) return;
+  async function addSelected(selected, mixed = false) {
+    if (!selected.length || !cmp || !cmp.read || fixBusy || working || pendingCount || editLine || cmpBusy || opening || closing ||
+        st.id !== props.id || confirmingMatch.current) return;
+    confirmingMatch.current = true;
     setFixBusy(true); setFixOpen(null); say('Working…');
     try {
-      const result = await confirmStatementLines(d, cmp.read, cmp.file, selected, cmp.j.bank_view === true, api, readSavedStatement, say);
+      const result = mixed
+        ? await applyStatementFixes(d, cmp, selected, api, readSavedStatement, say)
+        : await confirmStatementLines(d, cmp.read, cmp.file, selected, cmp.j.bank_view === true, api, readSavedStatement, say);
       say(result.text);
       if (cmp.j.bank_view === true) recheckBank.current = props.id; // the new comparison stays on the side that was just fixed
       if (result.changed) props.onChanged();
     } catch (_) { say('Could not verify the result. Check again before retrying.'); }
     finally {
       comparedFor.current = null; setCmp(null); delete props.readCache.current[props.id];
-      try { await load(); } finally { setFixBusy(false); }
+      try { await load(); } finally { confirmingMatch.current = false; setFixBusy(false); }
     }
   }
   function compareExcel() {
@@ -1603,15 +1607,7 @@ function StatementPanel(props) {
   ];
   var editing = !!(editLine || opening || closing);
   var addBlock = cmp && st.status === 'open' ? addBlockOf(d, cmp.read, cmp.j, cmp.file, { ticks: pendingCount > 0, editing: editing }) : null;
-  var diag = cmp ? diagnose(cmp.c, {
-    canAdd: cmp.j.can_add_line && !addBlock && !cmpBusy, addBlock: addBlock,
-    importView: cmp.j.bank_view && cmp.alternate ? cmp.alternate.j : cmp.j,
-    bankView: cmp.j.bank_view === true,
-    alternate: cmp.alternate && cmp.alternate.j.hub,
-    bankCandidates: d.lines || [],
-    own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
-    neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
-    prior: d.prior && !canVerifyAfterOpen(d) && st.status === 'open' ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
+  var diag = cmp ? statementDiagnosis(d, cmp, addBlock, cmpBusy, neighbourReads) : [];
   // v55.83-ALA — every missing line the Hub can add goes into one Confirm box (one line too); KTC's bank side the same way
   const grouped = cmp && !addBlock && !cmpBusy && (!cmp.alternate || cmp.j.bank_view) &&
     cmp.c.counts.missing && !cmp.c.counts.extra && !cmp.c.counts.close
@@ -1621,14 +1617,9 @@ function StatementPanel(props) {
   function sideOf(line) { return line && sides && sides.id === st.id ? otherSideOf(line, sides.rows, { company: d.company, last_four: d.account.last_four }) : null; }
   var diff = live.difference;
   var allowEdits = canTick && rights.payroll && !(d.archive && d.archive.reconciled);
-  var editable = new Map();
-  if (allowEdits) {
-    d.lines.forEach(function (l) {
-      if (!l.cleared && !l.pending && !l.duplicate && !l.payroll_hidden && !l.later_statement_to && Number.isSafeInteger(l.amount)) {
-        editable.set(l.id, l);
-      }
-    });
-  }
+  var editable = allowEdits ? editableLines(d) : new Map();
+  const choices = cmp && !grouped.length && !editing && !pendingCount && !cmpBusy
+    ? statementFixChoices(d, cmp, diag) : [];
   var firstOpen = !locked && d.first_statement && !(d.archive && d.archive.reconciled);
   var missingOpening = firstOpen && st.opening_minor === null;
   var awaitingApproval = firstOpen && st.opening_source === 'typed' && !st.opening_approved_by_name;
@@ -1687,7 +1678,7 @@ function StatementPanel(props) {
       </div>
       <CompareView onSwitch={switchBook} cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
         detail={d} offerOpening={offerOpening} onApply={applyOffer} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
-        additions={grouped} onAddSelected={addSelected} sideOf={sideOf} firstOpening={firstOpening}
+        choices={choices} additions={grouped} onAddSelected={addSelected} sideOf={sideOf} firstOpening={firstOpening}
         onConfirmMatches={!opening && !closing && !editLine && !cmpBusy && !working && !fixBusy ? confirmMatches : null}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
@@ -1863,6 +1854,9 @@ function CompareView(props) {
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
+    {props.choices?.length > 1 && <FixChecklist key={cm.file + '/' + cm.at + '/' + j.source}
+      choices={props.choices} busy={props.fixBusy || props.busy} onApply={props.onAddSelected}
+      account={accountTitle(props.detail)} sideOf={props.sideOf} />}
     {props.additions?.length > 0 && <SuggestedAdditions key={cm.file + '/' + cm.at} groups={props.additions}
       card={card} busy={props.fixBusy || props.busy} onAdd={props.onAddSelected}
       sideOf={props.sideOf} firstOpening={props.firstOpening} account={accountTitle(props.detail)} />}
@@ -1979,6 +1973,125 @@ export function statementOffer(x, d, cm, editable, card) {
   body.reason = 'Confirmed date, amount and direction against the statement PDF for ' + p.date + '.';
   return { preview: 'Change ' + describe(h) + ' to ' + p.date + ' · ' + lineKind(p.amount, card) + ' ' +
     money(Math.abs(p.amount)) + ' for reconciliation.', body };
+}
+
+function statementDiagnosis(d, cmp, addBlock, busy, neighbourReads = {}) {
+  return diagnose(cmp.c, {
+    canAdd: cmp.j.can_add_line && !addBlock && !busy, addBlock,
+    importView: cmp.j.bank_view && cmp.alternate ? cmp.alternate.j : cmp.j,
+    bankView: cmp.j.bank_view === true,
+    alternate: cmp.alternate && cmp.alternate.j.hub,
+    bankCandidates: d.lines || [],
+    own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
+    neighbours: (cmp.j.neighbours || []).map(nb => ({ position: nb.position, period_from: nb.period_from,
+      period_to: nb.period_to, lines: neighbourReads[nb.id]?.lines || null })),
+    prior: d.prior && !canVerifyAfterOpen(d) && d.statement.status === 'open' ? { id: d.prior.id,
+      period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null
+  });
+}
+
+function editableLines(d) {
+  return new Map(d.lines.filter(l => !l.cleared && !l.pending && !l.duplicate && !l.payroll_hidden &&
+    !l.later_statement_to && Number.isSafeInteger(l.amount)).map(l => [l.id, l]));
+}
+
+// Only fully specified suggestions can be selected. Manual alternatives,
+// notes and decisions that require a new date stay in the individual rows.
+export function statementFixChoices(d, cm, diag) {
+  if (!d.can_open_pdf || !d.rights?.payroll || !d.rights.reconcile || d.statement.status !== 'open' ||
+      d.statement.changed_lines || d.archive?.reconciled || d.too_many_lines || !verifiedSegment(d, cm.read)) return [];
+  const editable = editableLines(d), card = d.account.kind === 'card';
+  const issues = diag || statementDiagnosis(d, cm, addBlockOf(d, cm.read, cm.j, cm.file));
+  const choices = [];
+  for (const x of issues) {
+    const s = x.suggest;
+    const offer = statementOffer(x, d, cm, editable, card);
+    if (offer?.body.action === 'correct_line') {
+      choices.push({ ...offer, key: 'line/' + offer.body.line_id });
+    } else if (s?.action === 'add_line' && cm.j.source === 'feed' && openingKnown(d) === cm.read.opening) {
+      const p = s.line;
+      if (cm.read.lines.filter(l => l.date === p.date && l.amount === p.amount).length !== 1) continue;
+      const addition = { date: p.date, amount: p.amount, text: String(p.text || '').trim(), count: 1, ids: [], missing: 1 };
+      choices.push({ key: 'add/' + p.date + '/' + p.amount, addition,
+        preview: 'Add to Hub · ' + p.date + ' · ' + lineKind(p.amount, card) + ' ' + money(Math.abs(p.amount)) + ' · ' + addition.text });
+    } else if (cm.j.can_fix && s?.wave_transaction_id && s.reason &&
+        (s.action === 'exclude' || (s.action === 'date' && s.counts_on))) {
+      const body = { action: 'fix_' + s.action, wave_transaction_id: s.wave_transaction_id, reason: s.reason };
+      if (s.action === 'date') body.counts_on = s.counts_on;
+      else body.keep_transaction_id = s.keep_transaction_id || null;
+      choices.push({ key: 'wave/' + s.wave_transaction_id, body,
+        preview: x.what + ' ' + s.label + ' ' + (s.effect || '') });
+    }
+  }
+  return choices.filter(c => choices.filter(o => o.key === c.key).length === 1);
+}
+
+// Rebuild the suggestions before each write. The existing endpoints check
+// permissions, revisions and source values and record each change separately.
+export async function applyStatementFixes(d, cm, selected, ask, readPdf, tell = () => {}) {
+  const id = d.statement.id;
+  let revision = d.statement.revision, saved = 0, attempted = false;
+  const stale = 'The statement or suggested fixes changed. Review the fresh comparison.';
+  const edits = selected.filter(c => c.body);
+  const adds = selected.filter(c => c.addition);
+  try {
+    if (!selected.length || new Set(selected.map(c => c.key)).size !== selected.length) throw Error(stale);
+    const pdf = await readPdf(d);
+    if (!pdf || pdf.fileId !== cm.file || !verifiedSegment(d, pdf) || pdf.opening !== cm.read.opening ||
+        linesOf(pdf) !== linesOf(cm.read)) throw Error(stale);
+    for (let i = 0; i < edits.length + (adds.length ? 1 : 0); i++) {
+      const now = await ask({ action: 'detail', statement_id: id });
+      if (!now?.ok || now.statement.id !== id || now.statement.revision !== revision ||
+          !now.files.some(f => f.id === cm.file) || now.files.some(f => !d.files.some(old => old.id === f.id))) throw Error(stale);
+      const ledger = await ask({ action: 'compare_lines', statement_id: id });
+      if (!ledger?.ok || ledger.statement_id !== id) throw Error(stale);
+      const fresh = statementComparison(now, pdf, ledger, cm.j.source === 'feed' ? 'feed' : 'wave');
+      if (fresh.j.source !== cm.j.source) throw Error(stale);
+      const available = statementFixChoices(now, { ...fresh, file: cm.file, read: pdf });
+      const current = new Set(available.map(c => JSON.stringify(c)));
+      if (![...edits.slice(i), ...adds].every(c => current.has(JSON.stringify(c)))) throw Error(stale);
+      if (i === edits.length) {
+        const result = await confirmStatementLines(now, pdf, cm.file, adds.map(c => c.addition),
+          fresh.j.bank_view === true, ask, readPdf, tell);
+        const prefix = saved ? saved + (saved === 1 ? ' correction saved. ' : ' corrections saved. ') : '';
+        return { ...result, changed: !!saved || result.changed, text: (result.ok ? 'Done. ' : '') +
+          prefix + result.text.replace(/^Done: /, '') };
+      }
+      const { body } = edits[i];
+      tell('Working… Applying fix ' + (saved + 1) + ' of ' + selected.length);
+      attempted = true;
+      const result = await ask({ ...body, statement_id: id, revision });
+      if (!result?.ok) throw Error(result?.error || 'Could not confirm this fix.');
+      saved++;
+      if (body.action === 'correct_line') {
+        revision++;
+        if (result.revision !== revision) throw Error(stale);
+      }
+    }
+    return { ok: true, changed: true, text: 'Done. Saved ' + saved + ' of ' + selected.length +
+      ' selected fixes. Review the refreshed comparison before reconciling.' };
+  } catch (e) {
+    return { ok: false, changed: attempted, text: 'Stopped. ' + saved + ' of ' + selected.length +
+      ' fixes confirmed. ' + e.message + ' Check the refreshed statement before retrying.' };
+  }
+}
+
+export function FixChecklist({ choices, account, busy, onApply, sideOf }) {
+  const [picked, setPicked] = useState({});
+  const chosen = choices.filter(c => picked[c.key] === c.preview);
+  return <fieldset disabled={busy} style={{ border: '1px solid ' + C.green, margin: '10px 0', minWidth: 0, padding: 12 }}>
+    <legend style={{ fontWeight: 700 }}>Apply suggested fixes together</legend>
+    {choices.map(c => <label key={c.key} style={{ display: 'flex', gap: 8, padding: '9px 0', borderBottom: '1px solid ' + C.line }}>
+      <input type="checkbox" style={{ width: 18, height: 18, flexShrink: 0 }} checked={chosen.includes(c)}
+        onChange={e => { const value = e.target.checked ? c.preview : null; setPicked(old => ({ ...old, [c.key]: value })); }} />
+      <span>{c.preview}{c.addition && sideOf && <OtherSide side={sideOf(c.addition)} />}</span>
+    </label>)}
+    <div style={{ margin: '10px 0' }}>Each fix saves separately. If one fails, the Hub stops and keeps earlier changes.
+      {chosen.some(c => c.addition) ? ' Adding entries also reconciles and locks the month if all lines match and the difference is zero.' :
+        ' The statement stays open.'}</div>
+    <button type="button" style={GREEN_BTN} disabled={busy || !chosen.length}
+      onClick={() => onApply(chosen, true)}>Confirm {chosen.length} selected {chosen.length === 1 ? 'fix' : 'fixes'} · {account}</button>
+  </fieldset>;
 }
 
 function DiagItem(props) {

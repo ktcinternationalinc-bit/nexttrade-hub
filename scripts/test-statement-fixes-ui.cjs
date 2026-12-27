@@ -15,7 +15,7 @@ if(name==='react')return React;
 if(name==='./BankCompanyForm')return {default:()=>null};
 if(name.endsWith('/et-time'))return {todayET:()=> '2026-02-01'};
 if(name.endsWith('/supabase'))return {supabase:{}};
-if(name.endsWith('/hub-fetch'))return {hubFetch:window.apiFetch};
+if(name.endsWith('/hub-fetch'))return {hubFetch:(...args)=>window.apiFetch(...args)};
 if(name.endsWith('/statement-reader'))return {readStatement:()=>({accounts:[window.read]}),accountForLastFour:(r,n)=>r.accounts.find(a=>a.lastFour===n),lineWordsOff:r=>r&&r.lines?Object.assign({},r,{lines:r.lines.map(l=>({date:l.date,amount:l.amount}))}):r};
 if(name.endsWith('/pdf-statement-browser'))return {readPdfPagesInBrowser:async()=>[]};
 let parts=file.split('/');parts.pop();for(const p of name.split('/')){if(p==='..')parts.pop();else if(p!=='.')parts.push(p);}let target=parts.join('/');if(!/\\.(jsx|js)$/.test(target))target+='.js';return load(target);
@@ -126,6 +126,35 @@ try{
  await check('once reconciled no fix buttons are offered',async()=>{await page.waitForTimeout(200);assert.equal(await page.getByRole('button',{name:'Do the suggested fix',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Undo',exact:true}).count(),0);});
  await check('the PDF words never go to the Hub in any request',async()=>assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(calls)),/FIXTURE (CARD CO PAYMENT|DEPOSIT|FEE) WORDS/));
  await page.screenshot({path:path.join(output,'desktop-after.png'),fullPage:true});
+ await check('phone: select two corrections, apply once, and leave a third unchanged',async()=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{
+    d.statement.status=d.statement.effective='open'; d.statement.reconciled_basis=null;
+    d.prior.effective=d.prior.status='reconciled'; d.prior_archive=null;
+    d.lines=read.lines.map((l,i)=>({...l,amount:l.amount-1,source:'feed',id:'line'+i,in_period:true}));
+    window.cmp=()=>({ok:true,statement_id:'st1',source:'feed',company:'ktc',hub:structuredClone(d.lines),neighbours:[],fixes:[]});
+    const original=window.apiFetch;
+    window.apiFetch=async(url,opts)=>{
+      const b=JSON.parse(opts.body);
+      if(b.action!=='correct_line')return original(url,opts);
+      const l=d.lines.find(x=>x.id===b.line_id);
+      if(!l||b.revision!==d.statement.revision||b.expected_minor!==l.amount)throw Error('stale edit');
+      calls.push(b);l.amount=b.minor;l.correction='edited';
+      return Response.json({ok:true,revision:++d.statement.revision});
+    };
+    mount();
+  });
+  const fixes=page.getByRole('group',{name:'Apply suggested fixes together'});
+  await fixes.waitFor({timeout:6000});
+  const checks=fixes.getByRole('checkbox');
+  assert.equal(await checks.count(),3);
+  await checks.nth(0).check();await checks.nth(2).check();
+  await fixes.getByRole('button',{name:/Confirm 2 selected fixes/}).click();
+  await page.getByText(/Saved 2 of 2 selected fixes/).first().waitFor({timeout:6000});
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.action==='correct_line').length),2);
+  assert.equal(await page.evaluate(()=>d.lines.filter((l,i)=>l.amount!==read.lines[i].amount).length),1);
+  assert.equal(await page.evaluate(()=>d.statement.status),'open');
+ });
  assert.deepEqual(errors,[]);console.log(count+' browser checks passed; screenshots: '+output);
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
