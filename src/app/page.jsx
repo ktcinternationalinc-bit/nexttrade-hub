@@ -66,7 +66,7 @@ import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY —
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
 import InvoicePeek from '../components/InvoicePeek'; import { accountingScreenVisible } from '../lib/accounting-nav-visibility'; // v55.83-AKS: an invoice that goes with an agreement
-import HubChats, { openChatHere, openChatsPanel, chatsAreReady } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
+import HubChats, { openChatHere, openChatsPanel, chatsAreReady, loadMyChats, openAskHere } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
 import MyTasks from '../components/MyTasks'; // My tasks: a person's own open tasks, Done buttons and report cards (work grades)
 import AlertsMessages, { showEveryMessage } from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
@@ -2408,12 +2408,25 @@ function HubApp() {
   // v55.83-AKZ (Max 26 Dec 2026: "he still has to get it if it's still happening, if it's still open") — the daily lists of work that is
   // still open: OPEN shows that record alone, Back brings the list again. openListBox (declared above) = the list that is open.
   const openListSeen = useRef({}); // what was opened from a list since the Hub was opened
-  const openListCall = (b) => hubFetch('/api/open-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+  const openListCall = (b) => hubFetch('/api/open-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).then(j => { if (b.action === 'ack' && j && j.ok) loadMyChats(true); return j; }); // v55.83-ALF: acknowledged on the list, so the Messages tab counts again
   const showOpenList = (list) => {
     alertOpenedHere(openLinkOf(list)); // the alert about it now counts as opened
     setSidebarOpen(false); setOpenListBox({ list, n: Date.now() });
   };
+  // v55.83-ALF (Max 27 Dec 2026: "any open message gets a reminder every morning") — a message opened from its list: when Messages is closed
+  // again within half an hour, the list comes back with what still waits; nothing left = nothing comes.
+  const [listChat, setListChat] = useState(null); // { list, n } | null
+  const listChatLeft = (away) => {
+    const was = listChat; setListChat(null);
+    if (!was || away === true || Date.now() - was.n > 1800000) return; // away: they went on to an order or a bill
+    openListCall({ action: 'list', list: was.list }).then(j => { if (j && j.ok && j.rows.length) setOpenListBox({ list: was.list, n: Date.now() }); }).catch(() => { /* it comes again tomorrow morning */ });
+  };
   const openFromList = (list, row, data) => {
+    if (row.kind === 'chat' || row.kind === 'agreement') {
+      setListChat({ list, n: Date.now() }); setOpenListBox(null); setSidebarOpen(false);
+      if (row.kind === 'agreement') openAskHere(row.open, row.chat); else openRecordAlert('chat', row.open);
+      return;
+    }
     const from = tab === 'accounting' ? 'dashboard' : tab;
     const back = { tab: from, y: 0, label: 'the list', note: '', openList: list };
     if (row.kind === 'invoice') {
@@ -2429,7 +2442,7 @@ function HubApp() {
     } else { return; }
     openListSeen.current[list + '|' + row.id] = true; setOpenListBox(null);
   };
-  const openLists = { call: openListCall, seen: openListSeen.current, busy: !!(openListBox || feedReturn?.openList || acctReturn?.openList), onOpen: openFromList };
+  const openLists = { call: openListCall, seen: openListSeen.current, busy: !!(openListBox || feedReturn?.openList || acctReturn?.openList || (listChat && Date.now() - listChat.n < 600000)), onOpen: openFromList };
   // the Hub was closed when the phone alert was tapped: <hub>/?list=egypt
   useEffect(() => {
     if (!userProfile?.id) return;
@@ -6016,7 +6029,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALH — newest build (every alert about a conversation names its subject; on ALF). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALI — newest build (the morning reminder of messages that wait for an answer: one alert, one list with Open and Acknowledge; on ALH). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALH — (every alert about a conversation names its subject; on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALG — (Citi Costco statements on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
@@ -6366,7 +6380,7 @@ function HubApp() {
           It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
-        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere}
+        from={listChat?.n || 0} onLeft={listChatLeft} onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere}
         onInvoice={accountingScreenVisible('invoices', { isSuper: isSuperAdmin, mp: modulePerms, role: userProfile?.role }) ? setInvoiceOver : null}
         onAll={isSuperAdmin && alertsOwner ? () => { showEveryMessage(); setTab('alertsmessages'); } : null}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />

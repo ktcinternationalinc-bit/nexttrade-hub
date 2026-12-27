@@ -6,12 +6,13 @@
 import { MARKS_TABLE, DAY_FROM_HOUR, alertRow, whoGets } from './alert-rules';
 import { canGet, mayHave, assignedJobs } from './alert-rules-server';
 import { MORNING_TO_HOUR, dayOf, isSunday, dueWords } from './ticket-reminders';
-import { openListOf, isOwnList, openMark, billDays, daysWords, newBills, realEntry, unattached, openTitle, openPush, agoWords } from './open-lists';
+import { MESSAGES_LIST, openListOf, isOwnList, openMark, billDays, daysWords, newBills, realEntry, unattached, openTitle, openPush, agoWords } from './open-lists';
 import { readIn } from './work-quality-server';
 import { loadPayrollBills } from './payroll-bills';
 import { ownOpenNow } from './own-alerts-server';
 import { ownNeeds, NOTS } from './own-alerts';
 import { OWN_SAYS, POINTS } from './alert-point';
+import { messagesListFor } from './message-morning-server'; // v55.83-ALF
 import { etDateStr, etHour } from './et-time';
 
 var PAGE = 1000; var PAGES = 10;
@@ -98,8 +99,9 @@ function money(v, currency) { return (Number(v) || 0).toLocaleString('en-US', { 
 function etWords(ms) { return dueWords(etDateStr(new Date(ms))); }
 function cut(v, n) { return String(v || '').replace(/\s+/g, ' ').trim().substring(0, n); }
 var ORDER_START = { load_date: 'Load date typed ', loading: 'Loading day ', shipped: 'Shipped ' };
-// One list as this person may read it: { ok, list, today, title, under, rows } or { ok: false, why }. ctx = the person's rights.
-export async function openListFor(db, ctx, list, nowMs) {
+// One list as this person may read it: { ok, list, today, title, under, rows } or { ok: false, why }. ctx = the person's rights, me = the
+// signed-in person: the list of messages is that person's own and nobody else's.
+export async function openListFor(db, ctx, list, nowMs, me) {
   var today = etDateStr(new Date(nowMs)); var no = function (why) { return { ok: false, why: why }; };
   if (isOwnList(list)) {
     var own = await ownOpenNow(db, list, nowMs, function (rule) { return canGet(ownNeeds(rule), ctx); });
@@ -112,6 +114,7 @@ export async function openListFor(db, ctx, list, nowMs) {
         amount: '', group: '', mark: since >= today ? 'Late today' : agoWords(since, today) + ' late' };
     }) };
   }
+  if (list === MESSAGES_LIST) { return canGet('work', ctx) ? messagesListFor(db, me, nowMs) : no('not_yours'); }
   if (list === 'egypt') {
     if (!canGet('egypt', ctx)) { return no('not_yours'); }
     var e = await egyptOpen(db, today);

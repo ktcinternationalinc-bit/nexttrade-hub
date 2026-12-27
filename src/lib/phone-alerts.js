@@ -105,16 +105,17 @@ export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <h
 export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
 export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
 // v55.83-AKZ — the daily lists of work that is still open (lib/open-lists.js): <hub>/?list=egypt | bills | own_<the owner's own alert>.
+// v55.83-ALF — and messages: the messages that wait for an answer of the person who opens it.
 // In the history: DAILY:<list>, and OWN:<alert>:list for an own alert, one entry, always the newest.
-export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills' };
-export var OPEN_LINK = /^\/\?list=(egypt|bills|own_[a-z0-9]{6,12})$/i;
+export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills', messages_wait: 'messages' };
+export var OPEN_LINK = /^\/\?list=(egypt|bills|messages|own_[a-z0-9]{6,12})$/i;
 // v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
-function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
+export function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
 
 // Whose phones ring for a ticket: the person it is assigned to and its helpers; for a reply also the person who opened it.
 // Never the one who did it, and nobody for a private ticket (nobody else is on it). only = ring just these of them (a helper who

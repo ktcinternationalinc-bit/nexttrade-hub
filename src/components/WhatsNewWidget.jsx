@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALI', date: '2026-12-27', label: 'Messages without an answer come back every morning', items: [
+    'Every morning at 8 AM (New York time), except on Sundays, the Hub reminds you of the messages that still wait for your answer. You get one alert for all of them, on your phone and on your computer.',
+    'The alert opens a list. Press Acknowledge on a line, or press Open to read the message and write back. An agreement needs your yes or no, so it has only Open.',
+    'It stops when you answer or acknowledge the message, or when the conversation is closed. Only opening the message does not stop it.',
+    'After you open a message from the list and close Messages again, the list comes back with what is left.',
+    'You are reminded only of your own messages. The phone shows how many wait and who wrote them, never what was written.',
+    'كل يوم الساعة 8 الصبح بتوقيت نيويورك، ما عدا الأحد، السيستم بيفكرك بالرسايل اللي لسه مستنية ردك. افتح القايمة ورد، أو اضغط Acknowledge. التنبيه بيقف لما ترد أو تأكد الاستلام.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “any open message gets a reminder every morning, until it is acknowledged or responded to.” It is ON for everybody. You get it too, but only for messages sent to you. The switch is under Alerts & messages: “Messages that wait for an answer, every morning”. The alert after 48 hours stays as it was. A message sent after 7 AM is reminded about the next morning.' },
+  ] },
   { version: 'v55.83-ALH', date: '2026-12-27', label: 'Every alert about a conversation names its subject', items: [
     'When somebody writes to you or answers you, the alert now names its subject. It is the first line, before “Open it to read it and answer”. It is the same on the phone, on the computer and in the box inside the Hub.',
     'It is also there when somebody replies to your team message, asks you to agree, or answers your agreement, and when a message has waited 48 hours for an answer.',

@@ -32,6 +32,7 @@ async function inParts(ids, make) {
 
 // Answers [{ chat, people, waits: { person: [{ id, at, from }] } }] for these conversations, or null when it is not known.
 // at = the time as a number; id = the number of the message. Messages before `since` are not looked at.
+// deals (v55.83-ALF) = { number of a message: the agreement it asks for }
 export async function answersWaiting(db, chatIds, since) {
   if (!chatIds.length) { return []; }
   var from = new Date(since).toISOString();
@@ -53,7 +54,8 @@ export async function answersWaiting(db, chatIds, since) {
     var acks = got[2].filter(function (e) { return low(e.subject) === 'chat:' + low(chat); });
     var waits = {};
     answersOwed(lines, people, acks, function () {}).forEach(function (list, person) { if (list.length) { waits[person] = list; } });
-    return { chat: chat, people: people, waits: waits };
+    var asks = {}; lines.forEach(function (l) { if (l.agreement_id) { asks[l.id] = l.agreement_id; } });
+    return { chat: chat, people: people, waits: waits, deals: asks };
   });
 }
 

@@ -133,6 +133,15 @@ function askNow(a) {
   if (!box.asks.some(function (x) { return x.id === a.id; })) { box.asks = [a].concat(box.asks); }
   delete box.askLater[a.id]; delete box.askDone[a.id]; box.off = null; box.askUp = null; box.askFront = a.id; tell();
 }
+// v55.83-ALF — OPEN beside an agreement on the morning list: its box comes to the front, with the answer buttons; when it does not wait for me
+// any more, its conversation opens.
+export function openAskHere(id, chat) {
+  var v = String(id || '').toLowerCase();
+  return loadMyChats(true).catch(function () { return null; }).then(function () {
+    var a = box.asks.filter(function (x) { return x && !x.ended && String(x.id).toLowerCase() === v; })[0];
+    if (a) { askNow(a); } else { openChatHere(chat); }
+  });
+}
 // Reply to a team message from its pop-up: the Hub starts (or finds) the conversation with its sender. Answers { ok, error, id }.
 export function replyToTeamMessage(messageId, text, key) {
   var c = box.call;
@@ -569,7 +578,9 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
 //   call(body) → the answer of /api/chats · signedIn · myId · teamUsers = [{ id, name, active }] · fmtWhen(iso) → words
 //   onShown(id) = that conversation is on the screen now (the page marks the alert about it as opened)
 //   onOrder(id) = open that order (v55.83-AKM); onBill(id) = open that bill (v55.83-AKR); onInvoice(id) = open that invoice over everything (v55.83-AKS)
-export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onBill, onInvoice, onAll }) {
+// from, onLeft (v55.83-ALF): a message was opened from the morning list (from = a new number each time): when it is closed again, the list comes back;
+// onLeft(true) = the person went on to an order or a bill from there: then nothing may stand over that record
+export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onBill, onInvoice, onAll, from, onLeft }) {
   var s = useChats();
   var [mounted, setMounted] = useState(false);
   var [view, setView] = useState('list'); // 'list' | 'new' | 'thread'
@@ -929,6 +940,12 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var t = setTimeout(function () { setAskTick(function (k) { return k + 1; }); }, Math.max(0, askAt - Date.now()) + 50);
     return function () { clearTimeout(t); };
   }, [askAt]);
+  var cameFor = useRef(0); // v55.83-ALF
+  useEffect(function () {
+    if (!from) { cameFor.current = 0; } else if (s.panel || ask || signed) { cameFor.current = from; } else if (cameFor.current === from) { cameFor.current = 0; onLeft(); }
+  });
+
+  var goRecord = function (open, v) { if (from) { cameFor.current = 0; onLeft(true); } if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } open(v); };
 
   if (!signedIn || !myId || !s.ready) { return null; }
 
@@ -1158,8 +1175,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
-          onOrder={onOrder ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onOrder(v); } : null}
-          onBill={onBill ? function (v) { if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } onBill(v); } : null}
+          onOrder={onOrder ? function (v) { goRecord(onOrder, v); } : null}
+          onBill={onBill ? function (v) { goRecord(onBill, v); } : null}
           files={tray.of(thread.id)} canFiles={!!tray.ready(thread.id)} onAddFiles={function (l) { tray.add(thread.id, l); }} onRemoveFile={function (f) { tray.remove(thread.id, f); }} onAgainFile={function (f) { tray.again(thread.id, f); }}
           onAgree={s.more ? function (l) { writeAgreement(thread.chat, l, null); } : null} agreeRow={s.more ? function (id) { return ag.by[String(id).toLowerCase()] || null; } : null} onAgreeOpen={openAgreement} onAgreeAnswer={function (row) { ag.read(row.id).then(function (j) { if (j && j.ok) { askNow(j.agreement); } else { openAgreement(row.id); } }).catch(function () { openAgreement(row.id); }); }}
           agreeCall={doCall} onAgreeChanged={agreeChanged} onAgreeMove={function (a) { moveAgreement(a, viewRef.current === 'thread' && live.current.id === thread.id); }} onAgreeEdit={function (a) { var at = thread.id; editAgreement(a, function () { return viewRef.current === 'thread' && live.current.id === at; }); }}
