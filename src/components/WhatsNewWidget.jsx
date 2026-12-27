@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALE', date: '2026-12-27', label: 'One clean loading screen when you sign in, never the old dashboard first', items: [
+    'After you sign in, or refresh the page, you now see one plain black screen with the KTC Hub name until your Home is ready. The old dashboard with the three pictures no longer shows up for a few seconds in between.',
+    'It also opens sooner. The Hub now asks who you are first and shows your menu and your Home right away, while the long lists go on loading behind it.',
+    'A number that is still being read shows three dots instead of a zero. A screen made of the long lists, such as Sales or Treasury, says “Reading the lists” until they are in.',
+    'If opening takes more than 12 seconds, or if the Hub cannot open, the screen says so and gives you a “Try again” button.',
+    'If you chose the old menu, you still get it, after the same loading screen.',
+    'بعد تسجيل الدخول أو تحديث الصفحة هتشوف شاشة سودا واحدة عليها اسم KTC Hub لحد ما صفحتك تجهز. الشاشة القديمة اللي فيها التلات صور مش هتظهر في النص تاني، والنظام بيفتح أسرع.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “IT BRINGS UP THE OLD DASHBOARD WITH THE 3 PICTURES FOR ABOUT 5 SECONDS … NEEDS TO BE SMOOTH PROFESSIONAL”. The cause: until your profile was read, the Hub treated you like a person who uses the old menu, and the profile was read last, after all the long lists. Nobody sees more or less than before.' },
+  ] },
   { version: 'v55.83-ALD', date: '2026-12-27', label: 'The Messages tab is much bigger, and the whole tab blinks', items: [
     'On a computer the Messages tab on the right edge is now big and solid gold. On a laptop it is more than twice as wide as before, on a very wide screen almost four times. The page moves over a little, so the tab covers nothing.',
     'When something waits for you, the whole tab blinks red and gold and says how many conversations wait. It stops when you open the message, acknowledge it or answer it.',

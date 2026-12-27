@@ -156,6 +156,7 @@ export function AnswerCards(props) {
 
 // The number strip at the top (v55.83 step 2): the work feed's own counts (the feed reports them; nothing is counted twice) plus
 // late tickets. While the feed reads, its tiles show …; with no feed for this person they are left out, never shown as 0.
+// lateTickets: a number, null = no tile, 'loading' = still being read (…)
 export function stripTiles(counts, lateTickets) {
   var tiles = [];
   if (counts && counts.loading) {
@@ -165,7 +166,9 @@ export function stripTiles(counts, lateTickets) {
     tiles.push({ key: 'stuck', label: 'Stuck', n: Number(counts.stuck || 0), color: Number(counts.stuck || 0) ? C.red : C.green, hint: TILE_HINTS.stuck, go: 'feed' });
     tiles.push({ key: 'pay', label: 'Bills not paid', n: Number(counts.pay || 0), color: Number(counts.pay || 0) ? C.amber : C.green, hint: TILE_HINTS.pay, go: 'feed' });
   }
-  if (lateTickets != null) {
+  if (lateTickets === 'loading') {
+    tiles.push({ key: 'late', label: 'Late tickets', n: '…', color: C.mute, hint: 'Your open tickets past their due date', go: 'tickets' });
+  } else if (lateTickets != null) {
     tiles.push({ key: 'late', label: 'Late tickets', n: Number(lateTickets || 0), color: Number(lateTickets || 0) ? C.red : C.green, hint: 'Your open tickets past their due date', go: 'tickets' });
   }
   return tiles;
@@ -409,7 +412,7 @@ export default function NewHome(props) {
         <p style={{ color: C.sub, margin: '6px 0 0' }}>{dateLine(nowIso)}. Your list first, then ask the Hub anything.</p>
       </div>
 
-      <NumberStrip counts={props.feedCounts || null} lateTickets={props.myTickets ? tickets.filter(function (t) { return t && t.late; }).length : null} onGo={function (go) {
+      <NumberStrip counts={props.feedCounts || null} lateTickets={props.ticketsLoading === true ? 'loading' : props.myTickets ? tickets.filter(function (t) { return t && t.late; }).length : null} onGo={function (go) {
         if (go === 'tickets') { if (props.onOpenTickets) { props.onOpenTickets(); } return; }
         try { var el = document.getElementById('new-home-feed'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (e) { /* no scroll */ }
       }} />
@@ -442,7 +445,7 @@ export default function NewHome(props) {
           <section>
             <h2 style={H2}>My tickets <span style={{ fontWeight: 600, letterSpacing: '.06em', color: C.sub }}>{tickets.length ? tickets.length + ' open' : ''}</span></h2>
             <div style={{ border: '1px solid ' + C.line, borderTop: 0 }}>
-              {tickets.length === 0 && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>No open tickets on you.</div>}
+              {tickets.length === 0 && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>{props.ticketsLoading === true ? 'Reading your tickets…' : 'No open tickets on you.'}</div>}
               {tickets.slice(0, 6).map(function (t) {
                 return (
                   <button key={t.id} type="button" onClick={function () { if (props.onOpenTicket) { props.onOpenTicket(t); } }}

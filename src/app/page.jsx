@@ -59,7 +59,8 @@ import NadiaActionBridge from '../components/NadiaActionBridge';
 // v55.83-AJI — the floating "Wake Nadia" pill is no longer mounted (Max 24 Dec 2026: "Please remove the Wake Nadia that's available on the bottom of every page. There's no need for it anymore."). The component file stays on disk.
 import ShippingRatesTab from '../components/ShippingRatesTab';
 import ErrorBoundary, { SafeSection } from '../components/ErrorBoundary';
-import { DashboardSkeleton, TableSkeleton, CardGridSkeleton } from '../components/LoadingSkeleton';
+import HubLoading, { ListsLoading } from '../components/HubLoading'; // the ONE loading screen (Max 27 Dec 2026)
+import { mayOpen, mustWaitForLists, MENU_WAIT_MS, OLD_HOME_WAIT_MS } from '../lib/first-screen';
 import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
@@ -494,11 +495,22 @@ export default function App() {
 }
 
 function HubApp() {
-  const { canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances } = useBankVisibility();
+  const { loading: moneyAccessLoading, canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances } = useBankVisibility();
   // Auth
   const [user, setUser] = useState(null);
   const activitySession = useActivitySession();
   const [loading, setLoading] = useState(true);
+  // What the first screen waits for (Max 27 Dec 2026: after signing in, the old dashboard with the three pictures stood there for about
+  // 5 seconds). "Not known yet who this is" used to look the same as "this person uses the old menu", so the old Home was drawn until the
+  // profile came in. Now the loading screen stays until it IS known; whoever chose the old menu still gets the old Home, after it.
+  const [personState, setPersonState] = useState('reading'); // 'reading' | 'known' (never goes back) | 'failed'
+  const [frameReadFor, setFrameReadFor] = useState(null); // the menu choice (new or old) was read for this answer of mayUseNewFrame
+  const [listsReady, setListsReady] = useState(false); // the big lists (invoices, treasury, customers …) were read once
+  const [ticketsReady, setTicketsReady] = useState(false); // the tickets of Home were read once
+  const [menuAnswers, setMenuAnswers] = useState({}); // the small questions that each add a line to the menu, answered so far
+  const [waited, setWaited] = useState(0); // the longest the first screen waits after the person is known: 1 = for the menu lines, 2 = for the lists of the old Home
+  const menuAnswered = (k) => setMenuAnswers(m => (m[k] ? m : { ...m, [k]: true }));
+  const pageOpened = useRef(false); // once the page was shown, the loading screen never comes back over it
 
   // Navigation
   const [tab, setTab] = useState('dashboard');
@@ -646,7 +658,7 @@ function HubApp() {
     setVaultAccess(false);
     let gone = false;
     hubFetch('/api/vault', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
-      .then(r => r.json()).then(j => { if (!gone) setVaultAccess(!!(j && j.ok && j.any === true)); }).catch(() => { if (!gone) setVaultAccess(false); });
+      .then(r => r.json()).then(j => { if (!gone) setVaultAccess(!!(j && j.ok && j.any === true)); }).catch(() => { if (!gone) setVaultAccess(false); }).finally(() => { if (!gone) menuAnswered('vault'); });
     return () => { gone = true; };
   }, [userProfile?.id, userProfile?.role]);
   // v55.83-AIJ — Alerts & messages: is this sign-in the owner's own? The server says so (/api/alerts-messages 'me'; there is more than one
@@ -657,7 +669,7 @@ function HubApp() {
     if (!userProfile?.id || userProfile?.role !== 'super_admin') return undefined;
     let gone = false;
     hubFetch('/api/alerts-messages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
-      .then(r => r.json()).then(j => { if (!gone) setAlertsOwner(!!(j && j.ok && j.owner === true)); }).catch(() => { if (!gone) setAlertsOwner(false); });
+      .then(r => r.json()).then(j => { if (!gone) setAlertsOwner(!!(j && j.ok && j.owner === true)); }).catch(() => { if (!gone) setAlertsOwner(false); }).finally(() => { if (!gone) menuAnswered('alerts'); });
     return () => { gone = true; };
   }, [userProfile?.id, userProfile?.role]);
   // My tasks: is there anything for this person (a report card, a task with a Done button, or the owner let everybody see their own list)?
@@ -666,7 +678,7 @@ function HubApp() {
     setMyTasksOn(false);
     if (!userProfile?.id) return undefined;
     let gone = false;
-    hubFetch('/api/my-work?me=1').then(r => r.json()).then(j => { if (!gone) setMyTasksOn(j?.show === true); }).catch(() => { /* not shown */ });
+    hubFetch('/api/my-work?me=1').then(r => r.json()).then(j => { if (!gone) setMyTasksOn(j?.show === true); }).catch(() => { /* not shown */ }).finally(() => { if (!gone) menuAnswered('tasks'); });
     return () => { gone = true; };
   }, [userProfile?.id]);
   // v55.83-SA (Max, Nov 12 07:29: "Not just admin." — people with Bills ON still did not see bills) — a person's switches
@@ -1558,7 +1570,7 @@ function HubApp() {
         loadAllData();
       }
       setLoading(false);
-    });
+    }).catch(() => { setPersonState(p => (p === 'known' ? p : 'failed')); }); // the sign-in itself could not be read: the loading screen says so
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!session) window.location.href = '/login';
@@ -1719,26 +1731,44 @@ function HubApp() {
   const loadAllData = async () => {
     if (loadingRef.current) return; // Prevent concurrent loads
     loadingRef.current = true;
+    let leaving = false; // an outside accountant is on the way to /tax-pack: the loading screen stays until that page opens
     try {
       // v55.83-AFJ (Max 9 Dec — "security gaps ... for anyone who doesn't have permissions for the Egyptian accounting"): WHO is
       // signed in is read FIRST (own row + own switches — two small reads). A person with no Egypt accounting switch is sent no
       // treasury, checks, debts or Egypt bank lines, and no invoices unless a screen they hold lists them. If the person cannot
       // be read, nothing new is loaded and the last good lists stay (never a blank screen for someone who is allowed).
       let egGate = egyptLoadGate(null, null, false);
+      // Max 27 Dec 2026 — the person read here is SHOWN here. The profile and the switches used to be read a second time, after all the big
+      // lists and seven small ones, one after the other: 2.5 to 5.9 seconds in the request log of that day. Same rows, same switches.
+      let person = null; // { authUser, team } once the profile AND the switches were read; null = read again further down, as before
       try {
         const sess0 = (await supabase.auth.getSession())?.data?.session;
         const au0 = sess0 && sess0.user;
         if (au0) {
           const em0 = (au0.email || '').toLowerCase().trim();
-          const { data: u0, error: uErr0 } = await supabase.from('users').select('id, email, role');
+          const [{ data: u0, error: uErr0 }, { data: team0 }] = await Promise.all([
+            supabase.from('users').select('id, email, role'),
+            supabase.from('users').select('*').order('name'),
+          ]);
           if (!uErr0 && Array.isArray(u0)) {
             const me0 = (em0 ? u0.find(u => (u.email || '').toLowerCase().trim() === em0) : null) || u0.find(u => u.id === au0.id) || null;
             if (!me0) { egGate = egyptLoadGate(null, {}, true); } // signed in but not on the team list: nothing of Egypt
-            else if (me0.role === 'super_admin') { egGate = egyptLoadGate('super_admin', {}, true); }
             else {
+              if (me0.role === 'super_admin') { egGate = egyptLoadGate('super_admin', {}, true); }
               const { data: p0, error: pErr0 } = await supabase.from('module_permissions').select('module_name, has_access').eq('user_id', me0.id);
-              if (!pErr0 && Array.isArray(p0)) { const m0 = {}; p0.forEach(p => { m0[p.module_name] = p.has_access; }); egGate = egyptLoadGate(me0.role, m0, true); }
+              if (!pErr0 && Array.isArray(p0)) {
+                const m0 = {}; p0.forEach(p => { m0[p.module_name] = p.has_access; });
+                if (me0.role !== 'super_admin') { egGate = egyptLoadGate(me0.role, m0, true); }
+                const mine0 = (team0 || []).find(u => u.id === me0.id);
+                if (mine0) {
+                  if (mine0.role === 'accountant' && typeof window !== 'undefined') { leaving = true; window.location.replace('/tax-pack'); return; }
+                  person = { authUser: au0, team: team0 };
+                  setTeamUsers(team0); setUserProfile(mine0); profileIdRef.current = mine0.id; setAuditPerson(au0.id, mine0.id);
+                  setModulePerms(m0); setPermsReady(true); setPersonState('known');
+                }
+              }
             }
+            if (!me0 && u0.length && Array.isArray(team0)) { setTeamUsers(team0); setPersonState('known'); } // signed in, not on the team list: known too (the old Home, as before)
           }
         }
       } catch (e) { egGate = egyptLoadGate(null, null, false); }
@@ -1762,29 +1792,31 @@ function HubApp() {
         safe(fetchAll('inventory', 'created_at', true)),
       ]);
       if (egGate.known && !egGate.inv) invLoadOk = true; // not this person's list: an empty list IS the right answer (not a failed load)
+      let together = []; // seven small lists that do not need each other: read together, not one after the other (27 Dec 2026)
+      let signInNoted = null;
       // Load bilingual categories (may not exist yet if SQL not run)
-      try {
+      together.push((async () => { try {
         const { data: cats } = await supabase.from('categories').select('*').eq('active', true).order('sort_order').order('name_ar');
         setCategoriesList(cats || []);
-      } catch (e) { setCategoriesList([]); }
+      } catch (e) { setCategoriesList([]); } })());
       // v55.83-A.6.27 — load Stage C/D inventory data for invoice SKU linkage
-      try {
+      together.push((async () => { try {
         const { data: skuRows } = await supabase.from('inv_skus').select('*').is('deleted_at', null).order('sku_number');
         setInvSkus(skuRows || []);
-      } catch (e) { setInvSkus([]); }
-      try {
+      } catch (e) { setInvSkus([]); } })());
+      together.push((async () => { try {
         const { data: whRows } = await supabase.from('inv_warehouses').select('*').eq('is_active', true).order('name');
         setInvWarehouses(whRows || []);
-      } catch (e) { setInvWarehouses([]); }
+      } catch (e) { setInvWarehouses([]); } })());
       // v55.83-A.6.27.64 — load open warehouse advances for the expense form dropdown.
       // Safe to fail silently (table may not exist yet if .62 SQL hasn't been run).
-      try {
+      together.push((async () => { try {
         const { data: advRows } = await supabase.from('warehouse_advances').select('id, issue_date, amount, currency, recipient_name, recipient_role, status').eq('status', 'open').order('issue_date', { ascending: false });
         setWarehouseAdvances(advRows || []);
-      } catch (e) { setWarehouseAdvances([]); }
+      } catch (e) { setWarehouseAdvances([]); } })());
       // v55.83-A.6.27.44b — load inventory_products (variants) for the invoice picker.
       // Safe to fail silently — invoice form falls back to legacy/manual mode.
-      try {
+      together.push((async () => { try {
         const { data: ipRows } = await supabase.from('inventory_products').select('*').eq('active', true).order('name_en');
         // v55.83-GE — SAFETY GATE: exclude virtual Stock Mix products from the invoice "From
         // Inventory" picker (they hold no stock of their own and selling them is not yet wired to
@@ -1795,14 +1827,14 @@ function HubApp() {
         allActiveProducts.forEach(function (p) { if (p && p.is_virtual_mix === true) { vmix[p.id] = true; } });
         setVirtualMixIds(vmix);
         setInventoryProducts(allActiveProducts.filter(function (p) { return p.is_virtual_mix !== true; }));
-      } catch (e) { setInventoryProducts([]); }
+      } catch (e) { setInventoryProducts([]); } })());
       // v55.83-MX — real on-hand stock per product, so the "From Inventory"
       // picker can show what's actually available BEFORE the line is added.
       // Previously the picker listed every product with no quantity at all, so
       // there was no moment where the system could tell Max he was about to
       // sell stock it couldn't deduct. Sums open FIFO layers (post-MX these
       // exist from the moment goods arrive, costed or not).
-      try {
+      together.push((async () => { try {
         const { data: layerRows } = await supabase.from('inventory_layers')
           .select('product_id, qty_remaining, uom, is_provisional')
           .eq('status', 'open').gt('qty_remaining', 0);
@@ -1814,10 +1846,10 @@ function HubApp() {
           if (l.is_provisional === true) avail[l.product_id].provisional = true;
         });
         setStockAvailable(avail);
-      } catch (e) { setStockAvailable({}); }
+      } catch (e) { setStockAvailable({}); } })());
       // v55.83-A.6.27.44b — load cutoff date setting.
       // When null/missing, both modes always available. When set, future-dated invoices force inventory mode (in 44c).
-      try {
+      together.push((async () => { try {
         const { data: cutoffRow } = await supabase
           .from('app_settings')
           .select('setting_value')
@@ -1834,13 +1866,14 @@ function HubApp() {
             if (/^\d{4}-\d{2}-\d{2}/.test(rawCut)) setInventoryCutoffDate(rawCut.substring(0, 10));
           }
         }
-      } catch (e) { /* no-op — cutoff just stays null */ }
+      } catch (e) { /* no-op — cutoff just stays null */ } })());
+      await Promise.all(together);
       // Load team users separately (may not exist yet)
       try {
-        const { data: usrs } = await supabase.from('users').select('*').order('name');
+        const { data: usrs } = person ? { data: person.team } : await supabase.from('users').select('*').order('name');
         setTeamUsers(usrs || []);
         // Find current user's profile
-        const authUser = (await supabase.auth.getUser())?.data?.user;
+        const authUser = person ? person.authUser : (await supabase.auth.getUser())?.data?.user;
         if (authUser && usrs) {
           // v55.33 — case-insensitive match with trim, plus auth-id fallback
           const authEmail = (authUser.email || '').toLowerCase().trim();
@@ -1850,6 +1883,7 @@ function HubApp() {
           }
           if (profile) {
             // Tax pack (5 Dec 2026) — an outside accountant sees the Tax pack only: straight to /tax-pack, nothing else is shown here
+            leaving = profile.role === 'accountant';
             if (profile.role === 'accountant' && typeof window !== 'undefined') { window.location.replace('/tax-pack'); return; }
             setUserProfile(profile);
             profileIdRef.current = profile.id;
@@ -1860,6 +1894,7 @@ function HubApp() {
               language: profile.greeter_language || 'en',
               enabled: profile.greeter_enabled !== false,
             });
+            signInNoted = (async () => { // noted while the lists go on loading (27 Dec 2026); this load still ends only after it
             // Log first login of the day (legacy daily_log entry)
             try {
               const todayStr = todayET();
@@ -1909,10 +1944,11 @@ function HubApp() {
                 await attempt(1);
               }
             } catch(e) { /* truly non-fatal — we've done 2 paths of best-effort already */ }
+            })();
           }
         }
         // Load module permissions for current user
-        if (authUser) {
+        if (authUser && !person) {
           const authEmail = (authUser.email || '').toLowerCase();
           const currentProfile = (usrs || []).find(u => (u.email || '').toLowerCase() === authEmail);
           const currentUserId = currentProfile?.id;
@@ -1925,6 +1961,7 @@ function HubApp() {
         }
       } catch(e) { console.warn('Users table not ready'); }
       setPermsReady(true);
+      setPersonState(p => (p === 'known' || profileIdRef.current ? 'known' : 'failed')); // read twice and still nobody: the loading screen says so
       if (invLoadOk) { setInvoices(inv); } setInvoicesStatus({ ok: invLoadOk, n: Date.now() }); // rev4: a failed load keeps the last good list (never blanks it) // v55.83-AAA rev3 — same moment as the list: a failed load (empty list) is never read as resolved
       if (egGate.known) { setTreasury(tres); setChecks(chk); setDebts(dbt); } // person not read → the last good lists stay
       setCustomers(cust);
@@ -1932,28 +1969,30 @@ function HubApp() {
       if (egGate.known) { setInvoiceItems(items); }
       setExpenseRules(rules);
       setInventory(stock);
+      setListsReady(true);
+      together = []; // again together: none of these reads needs another one
       // Load inbounds (may not exist yet)
-      try {
+      together.push((async () => { try {
         const ib = await fetchAll('inventory_inbounds', 'inbound_date', true);
         setInvInbounds(ib || []);
-      } catch(e) { setInvInbounds([]); }
+      } catch(e) { setInvInbounds([]); } })());
       // S20 — Load adjustment journal (may not exist yet)
-      try {
+      together.push((async () => { try {
         const { data: adj } = await supabase.from('inventory_adjustments').select('*').order('adjusted_at', { ascending: false }).limit(2000);
         setInvAdjustments(adj || []);
-      } catch(e) { setInvAdjustments([]); }
+      } catch(e) { setInvAdjustments([]); } })());
       // Load reminders
-      try {
+      together.push((async () => { try {
         const { data: rems } = await supabase.from('team_reminders').select('*').or('completed.is.null,completed.eq.false').order('created_at', { ascending: false }).limit(200);
         setReminders(rems || []);
-      } catch(e) { setReminders([]); }
+      } catch(e) { setReminders([]); } })());
       // Load announcements + acks
-      try {
+      together.push((async () => { try {
         const { data: ann } = await supabase.from('announcements').select('*').order('created_at', { ascending: false }).limit(20);
         setAnnouncements(ann || []);
         const { data: acks } = await supabase.from('announcement_acks').select('*');
         setAnnouncementAcks(acks || []);
-      } catch(e) { setAnnouncements([]); }
+      } catch(e) { setAnnouncements([]); } })());
       // Load recent ticket updates (comments from last 7 days)
       // v55.75 (A3) — Bumped limit 30→100 because the next-step filter
       // narrows to "tickets the user is involved in" and 30 comments
@@ -1965,7 +2004,7 @@ function HubApp() {
       // we can filter out comments tied to tickets the current user
       // shouldn't see (private super-admin tickets, confidential tickets
       // they aren't part of). Super admin sees everything.
-      try {
+      together.push((async () => { try {
         // v55.83-A.6.20 (Max May 14 2026) — bumped limit from 100 to 300
         // because the dashboard "Recent Updates to Your Assigned Tickets"
         // card was coming up empty for super admin even when their tickets
@@ -2000,7 +2039,7 @@ function HubApp() {
           return true;
         });
         setRecentTicketUpdates(filteredComments);
-      } catch(e) { setRecentTicketUpdates([]); }
+      } catch(e) { setRecentTicketUpdates([]); } })());
       // Load tickets for dashboard
       // v55.83-A.6.22 (Max May 14 2026) — REMOVED limit(200). Overdue tickets
       // are by definition OLD tickets, so limiting to the 200 newest ORDER BY
@@ -2010,7 +2049,7 @@ function HubApp() {
       // server-side — they're not needed for dashboard cards and would only
       // bloat the payload. For a typical KTC volume (a few hundred open
       // tickets) this is a small fetch.
-      try {
+      together.push((async () => { try {
         const { data: tix } = await supabase.from('tickets').select('*')
           .neq('status', 'Closed')
           .order('created_at', { ascending: false });
@@ -2033,7 +2072,7 @@ function HubApp() {
           return true;
         });
         setDashTickets(filteredTix);
-      } catch(e) { setDashTickets([]); }
+      } catch(e) { setDashTickets([]); } setTicketsReady(true); })());
 
       // v55.83-A.6.27.16 (Max May 17 2026) — fetch Closed tickets separately
       // for Nadia's history queries. dashTickets above excludes Closed at
@@ -2048,7 +2087,7 @@ function HubApp() {
       // .limit(100) was capping closed-ticket history. Removed. AI now
       // sees EVERY closed ticket the user is allowed to see (privacy
       // filtering preserved below). Permanent rule.
-      try {
+      together.push((async () => { try {
         var closedQuery = supabase.from('tickets').select('*')
           .eq('status', 'Closed')
           .order('updated_at', { ascending: false });
@@ -2071,43 +2110,43 @@ function HubApp() {
           return false;
         });
         setClosedTicketsForAI(filteredClosed);
-      } catch(e) { setClosedTicketsForAI([]); }
+      } catch(e) { setClosedTicketsForAI([]); } })());
       // Load Egypt bank transactions
       // v55.83-AFJ — Egypt bank lines and accounts only for people with an Egypt accounting switch (same gate as treasury above)
       if (egGate.money) {
-      try {
+      together.push((async () => { try {
         const { data: ebt } = await supabase.from('egypt_bank_transactions').select('*').order('date', { ascending: false }).limit(500);
         setEgyptBankTxns(ebt || []);
-      } catch(e) { setEgyptBankTxns([]); }
-      try {
+      } catch(e) { setEgyptBankTxns([]); } })());
+      together.push((async () => { try {
         const { data: eba } = await supabase.from('egypt_bank_accounts').select('*').order('bank_name');
         setEgyptBankAccounts(eba || []);
-      } catch(e) { setEgyptBankAccounts([]); }
+      } catch(e) { setEgyptBankAccounts([]); } })());
       } else if (egGate.known) { setEgyptBankTxns([]); setEgyptBankAccounts([]); }
       // Load activity feed (recent auto-generated log entries)
-      try {
+      together.push((async () => { try {
         const { data: feed } = await supabase.from('daily_log').select('*').eq('auto_generated', true).order('created_at', { ascending: false }).limit(50);
         setActivityFeed(feed || []);
-      } catch(e) { setActivityFeed([]); }
+      } catch(e) { setActivityFeed([]); } })());
       // Load calendar events for dashboard
-      try {
+      together.push((async () => { try {
         const todayStr = todayET();
         const { data: evts } = await supabase.from('calendar_events').select('*').gte('event_date', todayStr).order('event_date').order('event_time').limit(30);
         setDashEvents(evts || []);
-      } catch(e) { setDashEvents([]); }
+      } catch(e) { setDashEvents([]); } })());
       // Load follow-ups for dashboard
-      try {
+      together.push((async () => { try {
         const { data: fups } = await supabase.from('follow_ups').select('*, customers(name, name_en)').eq('completed', false).order('due_date').limit(50);
         setDashFollowUps(fups || []);
-      } catch(e) { setDashFollowUps([]); }
+      } catch(e) { setDashFollowUps([]); } })());
       // Fetch USD/EGP exchange rate
-      try {
+      together.push((async () => { try {
         const fxRes = await fetch('https://open.er-api.com/v6/latest/USD');
         const fxData = await fxRes.json();
         if (fxData?.rates?.EGP) setFxRate({ rate: fxData.rates.EGP, updated: fxData.time_last_update_utc });
-      } catch(e) { console.warn('Silent error:', e.message || e); }
+      } catch(e) { console.warn('Silent error:', e.message || e); } })());
       // Refresh greeter settings from latest user profile
-      try {
+      together.push((async () => { try {
         const myEmail = user?.email?.toLowerCase();
         if (myEmail) {
           const { data: myProfile } = await supabase.from('users').select('greeter_personality, greeter_language, greeter_enabled').eq('email', myEmail).maybeSingle();
@@ -2119,12 +2158,15 @@ function HubApp() {
             });
           }
         }
-      } catch(e) { console.warn('Greeter settings refresh:', e); }
+      } catch(e) { console.warn('Greeter settings refresh:', e); } })());
+      await Promise.all(together); await signInNoted;
       setLastLoaded(new Date());
     } catch (err) {
       console.error('Load error:', err);
     } finally {
       loadingRef.current = false;
+      setListsReady(true); setTicketsReady(true); // whatever happened, nothing stays on "reading"
+      if (!leaving) setPersonState(p => (p === 'known' ? p : 'failed'));
     }
   };
 
@@ -2240,7 +2282,8 @@ function HubApp() {
   // The browser's storage is touched ONLY for a person who may use the switch, and never unguarded: where site storage is blocked the
   // property access itself throws, and that must not take the Hub down (review, 2 Dec). No storage = the old menu.
   const frameStorage = () => { try { return typeof window !== 'undefined' ? window.localStorage : null; } catch (e) { return null; } };
-  useEffect(() => { setHubFrame(mayUseNewFrame ? readFrameChoice(frameStorage(), true) : 'old'); }, [mayUseNewFrame]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setHubFrame(mayUseNewFrame ? readFrameChoice(frameStorage(), true) : 'old'); setFrameReadFor(mayUseNewFrame); }, [mayUseNewFrame]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (personState !== 'known') return undefined; const t1 = setTimeout(() => setWaited(1), MENU_WAIT_MS), t2 = setTimeout(() => setWaited(2), OLD_HOME_WAIT_MS); return () => { clearTimeout(t1); clearTimeout(t2); }; }, [personState]);
   const newFrameOn = mayUseNewFrame && hubFrame === 'new';
   // the one-time gold strip about the new menu (closed once = gone on this computer; blocked storage = not shown, so it never nags)
   const [menuTipOpen, setMenuTipOpen] = useState(false);
@@ -5897,47 +5940,22 @@ function HubApp() {
   // ==========================================
   // LOADING
   // ==========================================
-  if (loading) return (
-    <div className="min-h-screen" style={{background:'#0a0e1a'}}>
-      <div style={{background:'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%)', borderBottom:'1px solid rgba(56,189,248,0.15)'}} className="px-5 py-4 flex justify-between items-center">
-        <div>
-          <div className="text-2xl font-black" style={{background:'linear-gradient(135deg, #38bdf8, #a78bfa)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'}}>KANDIL KTC EGYPT HUB</div>
-          <div className="text-xs mt-1" style={{color:'rgba(148,163,184,0.4)'}}>Initializing system / جاري التحميل...</div>
-        </div>
-        <div className="w-6 h-6 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-      </div>
-      <DashboardSkeleton />
-      {/* v55.65 — Nadia presence on the loading screen. Just a small pill
-          telling the user "I'm here and getting your day ready" so the
-          assistant feels available from the very first moment, not
-          something that appears 5 seconds later. Pure decoration: full
-          chat lives in AIGreeter once data has loaded. */}
-      <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 px-3 py-2 rounded-full shadow-lg"
-        style={{background:'linear-gradient(135deg, rgba(139,92,246,0.95), rgba(236,72,153,0.95))', backdropFilter:'blur(8px)'}}>
-        <div className="relative" style={{width:24, height:24}}>
-          <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="12" cy="12" r="11" fill="white" />
-            <circle cx="9" cy="11" r="1.2" fill="#1f2937">
-              <animate attributeName="r" values="1.2;0.4;1.2" dur="3s" repeatCount="indefinite" />
-            </circle>
-            <circle cx="15" cy="11" r="1.2" fill="#1f2937">
-              <animate attributeName="r" values="1.2;0.4;1.2" dur="3s" repeatCount="indefinite" />
-            </circle>
-            <path d="M 8 15 Q 12 17 16 15" stroke="#1f2937" strokeWidth="1.4" fill="none" strokeLinecap="round" />
-          </svg>
-          <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse"></span>
-        </div>
-        <div className="text-white text-xs font-bold">
-          Nadia is here · getting your day ready…
-        </div>
-      </div>
-    </div>
-  );
+  // Max 27 Dec 2026 — one loading screen from the first paint until the page behind it is complete: who is signed in is known, the new or
+  // old menu was read for that person, and the menu has its lines (at most 1.2 seconds longer for those). The old Home is made of the big
+  // lists, so whoever uses it waits for them too (at most 4 seconds, then the menu opens and says that the lists are still being read). The page is drawn UNDER the loading screen as soon as the person is known, so it is
+  // already reading its own data and nothing moves when the loading screen goes.
+  const menuAnsweredAll = moneyAccessLoading === false && !!menuAnswers.vault && !!menuAnswers.tasks && (!isSuperAdmin || !!menuAnswers.alerts);
+  if (mayOpen({ loading, person: personState, menuReadFor: frameReadFor, mayUseNew: mayUseNewFrame, newMenu: newFrameOn, menuAnswered: menuAnsweredAll, listsReady, waited })) pageOpened.current = true;
+  const loadingScreen = pageOpened.current ? null : <HubLoading key="hub-loading" failed={personState === 'failed'} />;
+  if (loading || personState !== 'known') return <>{loadingScreen}{null}</>;
+  // a screen made of the big lists, opened in the first seconds: it says it is still reading, never 0
+  const listsWait = mustWaitForLists(tab, newFrameOn, listsReady);
 
   // ==========================================
   // RENDER
   // ==========================================
   return (
+    <>{loadingScreen}
     <ErrorBoundary label="KTC Hub encountered an error" showDetails>
     {/* v55.42 — VOICE DISABLED.
         VoiceController (the "Hey Nadia" wake-word listener with the
@@ -5998,7 +6016,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALD — newest build (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALE — newest build (one loading screen from the sign-in to Home, never the old dashboard first; on ALD). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALB — (the order number is the invoice number only of an order ticked as Canadian; takes back the button of AKV and the rule of AKW; on ALA). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AKV — (a shipped Canadian order without an America number: one button puts the order number on its invoice; on AKU). The badge reads BUILD_HISTORY[0]. */}
@@ -6289,10 +6308,11 @@ function HubApp() {
             <div className="flex items-center gap-4 text-[10px] font-mono whitespace-nowrap" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
               <DashboardToolbarTotals key={user?.id} userId={user?.id} activity={<>
                 <span><span className="text-zinc-500">USERS</span> <span className="text-zinc-200 tabular-nums">{teamUsers.length}</span></span>
-                <span><span className="text-zinc-500">INV</span> <span className="text-zinc-200 tabular-nums">{invoices.length}</span></span>
-                <span><span className="text-zinc-500">TXN</span> <span className="text-zinc-200 tabular-nums">{treasury.length}</span></span>
+                <span><span className="text-zinc-500">INV</span> <span className="text-zinc-200 tabular-nums">{listsReady ? invoices.length : '…'}</span></span>
+                <span><span className="text-zinc-500">TXN</span> <span className="text-zinc-200 tabular-nums">{listsReady ? treasury.length : '…'}</span></span>
               </>}>
               {(() => {
+                if (!listsReady) return <span className="text-zinc-400">Reading the totals…</span>; // never 0 while the lists are on their way
                 const todayN = todayET();
                 const monthStart = todayN.substring(0, 7) + '-01';
                 const monthFlow = dashboardCashFlow(treasury, monthStart, seeBankBalances);
@@ -6593,7 +6613,8 @@ function HubApp() {
         </aside>
 
         {/* Content */}
-        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : pageIsWide(tab, acctSub, wideView) ? 'flex-1 p-4 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} data-tab-room={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' || pageIsWide(tab, acctSub, wideView) ? 'wide' : 'page'} style={{ minWidth: 0 }}>
+        {listsWait && <ListsLoading />}
+        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : pageIsWide(tab, acctSub, wideView) ? 'flex-1 p-4 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} data-tab-room={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' || pageIsWide(tab, acctSub, wideView) ? 'wide' : 'page'} style={{ minWidth: 0, display: listsWait ? 'none' : undefined }}>
 
           {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
           {newFrameOn && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" />}
@@ -10795,9 +10816,9 @@ function HubApp() {
                 var nhAr = (invoices || []).reduce(function (a, i) { return a + Number(i.outstanding || 0); }, 0);
                 var nhCk = (pendingChecks || []).reduce(function (a, c) { return a + Number(c.amount || 0); }, 0);
                 nhMoney = [
-                  { label: seeBankBalances ? 'This month · cash + bank net' : 'This month · cash net', value: (nhFlow.net >= 0 ? '+' : '') + fE(nhFlow.net), color: nhFlow.net >= 0 ? '#3ddc97' : '#ff5d5d', onClick: function () { if (openDashboardModule('treasury')) setMode('mtd'); } },
-                  { label: 'Open invoices (A/R)', value: fE(nhAr), onClick: function () { openDashboardModule('sales'); } },
-                  { label: 'Checks pending', value: fE(nhCk), sub: (pendingChecks || []).length + ' checks', onClick: function () { openDashboardModule('checks'); } },
+                  { label: seeBankBalances ? 'This month · cash + bank net' : 'This month · cash net', value: !listsReady ? '…' : (nhFlow.net >= 0 ? '+' : '') + fE(nhFlow.net), color: !listsReady ? undefined : nhFlow.net >= 0 ? '#3ddc97' : '#ff5d5d', onClick: function () { if (openDashboardModule('treasury')) setMode('mtd'); } },
+                  { label: 'Open invoices (A/R)', value: listsReady ? fE(nhAr) : '…', onClick: function () { openDashboardModule('sales'); } },
+                  { label: 'Checks pending', value: listsReady ? fE(nhCk) : '…', sub: listsReady ? (pendingChecks || []).length + ' checks' : 'reading…', onClick: function () { openDashboardModule('checks'); } },
                 ];
               }
               var nhOpenOld = function (fn, anchor) {
@@ -10822,7 +10843,7 @@ function HubApp() {
               return (
                 <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
                   workFeed={React.cloneElement(homeFeed, { onCounts: setNhFeedCounts })}
-                  myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
+                  ticketsLoading={!ticketsReady} myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
                   onOpenTickets={function () { openDashboardModule('tickets'); }}
                   money={nhMoney} also={nhAlso}
                   feedCounts={nhFeedCounts} cardTickets={dashTickets || []} cardInvoices={nhCardInvoices} fmtMoney={fE}
@@ -16610,5 +16631,6 @@ function HubApp() {
     </div>
     </div>
     </ErrorBoundary>
+    </>
   );
 }

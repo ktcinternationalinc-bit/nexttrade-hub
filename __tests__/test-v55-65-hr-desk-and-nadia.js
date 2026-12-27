@@ -191,20 +191,20 @@ check('6.8 reads localStorage safely (typeof window check)',
   /typeof window === 'undefined' \|\| !window\.localStorage/.test(ag));
 
 // ============================================================
-// 7. Nadia loading-screen presence pill
+// 7. The loading screen
+// v55.83-ALE (Max 27 Dec 2026: "FIX THAT LOADING SCREEN .. NEEDS TO BE SMOOTH PROFESSIONAL AND PRECISE"): the grey loading screen of v55.65 with
+// the "Nadia is here" pill was replaced as a whole by one plain screen, proven in test-first-screen.js. These five checks described the pill;
+// they now make sure that it does not come back and that the new screen is as harmless as the pill was.
 // ============================================================
-group('7. Nadia loading-screen presence pill');
+group('7. The one loading screen (the Nadia pill of v55.65 went with the old one)');
 
 var pg = read('src/app/page.jsx');
-check('7.1 loading screen has Nadia pill', /Nadia is here/.test(pg));
-check('7.2 pill is fixed bottom-left, z-50',
-  /fixed bottom-4 left-4 z-50/.test(pg));
-check('7.3 pill has animated face SVG', /viewBox="0 0 24 24"[\s\S]{0,400}animate attributeName="r"/.test(pg));
-check('7.4 emerald pulse dot indicating presence',
-  /bg-emerald-400[\s\S]{0,80}animate-pulse/.test(pg));
-check('7.5 pill is purely decorative (no API calls / no breaking risk)',
-  // Just check it's inside the loading-return block (not the post-load render)
-  /if \(loading\) return[\s\S]{0,3000}Nadia is here/.test(pg));
+var ld = read('src/components/HubLoading.jsx');
+check('7.1 no Nadia pill while the Hub opens', !/Nadia is here/.test(pg) && !/Nadia/.test(ld));
+check('7.2 the page opens with the one loading screen', /<HubLoading key="hub-loading"/.test(pg));
+check('7.3 it covers the whole window', /position:fixed;top:0;left:0;width:100vw/.test(ld));
+check('7.4 it moves (a person who asks for less movement: it stands still)', /@keyframes hubLd\{/.test(ld) && /prefers-reduced-motion:reduce/.test(ld));
+check('7.5 it is purely decorative (no API calls / no breaking risk)', !/fetch\(|supabase|useEffect|useState/.test(ld));
 
 // ============================================================
 // 8. Carry-forward — earlier v55.65 work still intact

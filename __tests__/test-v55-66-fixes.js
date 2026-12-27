@@ -153,7 +153,9 @@ var ag = read('src/components/AIGreeter.jsx');
 check('4.5 Nadia anti-repetition still wired', /nadia_recent_phrases/.test(ag));
 check('4.6 Nadia "DO NOT REPEAT YOURSELF" prompt still injected', /DO NOT REPEAT YOURSELF/.test(ag));
 
-check('4.7 Nadia loading-screen pill still present', /Nadia is here/.test(pg));
+// v55.83-ALE (Max 27 Dec 2026: "FIX THAT LOADING SCREEN .. NEEDS TO BE SMOOTH PROFESSIONAL AND PRECISE"): the loading screen this pill stood on was
+// replaced as a whole by one plain screen (src/components/HubLoading.jsx, proven in test-first-screen.js). Nadia herself is not changed (4.5, 4.6).
+check('4.7 the one loading screen, without a Nadia pill', /<HubLoading key="hub-loading"/.test(pg) && !/Nadia is here/.test(pg));
 
 var stp = read('src/components/SystemTicketsPanel.jsx');
 check('4.8 SystemTickets fix-in-build still wired', /openFixModal/.test(stp));
