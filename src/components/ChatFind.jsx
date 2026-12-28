@@ -303,6 +303,7 @@ export function SubjectBox({ id, start, call, onDone, onOther }) {
       <input data-hub-chats="subject-text" type="text" dir="auto" autoFocus aria-label="Subject" value={text} maxLength={80} placeholder="What is it about?"
         onChange={function (e) { setText(e.target.value); }}
         onKeyDown={function (e) { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); save(); } if (e.key === 'Escape') { e.stopPropagation(); onDone(null); } }} style={Object.assign({}, FIELD, { fontWeight: 700 })} />
+      <div style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, marginTop: 5 }}>The subject also shows in the phone alert.</div>
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <Btn mark="subject-save" gold flex="1 1 auto" disabled={!text.trim() || busy} onClick={save} ar="حفظ">{busy ? 'Saving…' : 'Save subject'}</Btn>
         <Btn mark="subject-cancel" disabled={busy} onClick={function () { onDone(null); }} ar="رجوع">Cancel</Btn>

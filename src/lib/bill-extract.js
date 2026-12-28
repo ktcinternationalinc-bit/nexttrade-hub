@@ -5,6 +5,7 @@
 // the model PROPOSES, this file DISCIPLINES — a field that can't be verified
 // comes back null and the human fills it; nothing is ever invented.
 import { directionForRelease, usualDirection } from './inbound-load-entry';
+import { releasesOn, RELEASE_TEXT_MAX } from './bill-releases';
 
 export var BILL_EXTRACT_PROMPT = [
   'You are reading ONE supplier bill / vendor invoice for data entry.',
@@ -22,7 +23,7 @@ export var BILL_EXTRACT_PROMPT = [
   '- Dates must be real calendar dates in YYYY-MM-DD. If a date is not printed on the bill, use null — NEVER guess.',
   '- If any field is unreadable or absent, use null for it.',
   '- notes = one short line of useful context (e.g. what was purchased), or null.',
-  '- release_number = a RELEASE number printed on the bill (labelled "Release", "Release #", "Rel #", "Release No"), exactly as printed; null if none is printed. Never use the bill/invoice number, a PO, a BOL or a container number as the release.',
+  '- release_number = a RELEASE number printed on the bill (labelled "Release", "Release #", "Rel #", "Release No"), exactly as printed; when the bill names more than one release, give all of them separated by ", "; null if none is printed. Never use the bill/invoice number, a PO, a BOL or a container number as the release.',
   '- other_reference = the main other reference printed (BOL, booking, container, PO, entry #), or null.',
   '- service_date = the single explicit date of service, or a single date an already completed pickup or delivery is explicitly recorded on the bill. Leave it null for schedules, date ranges, bill dates, due dates, or uncertain dates.',
   '- bill_type = what kind of bill this is, ONLY when the bill itself makes it clear:',
@@ -142,7 +143,7 @@ export function parseBillExtraction(raw) {
     category: cleanStr(obj.category, 80),
     notes: cleanStr(obj.notes, 500),
     // v55.83-RP (Max, Nov 9 21:04) — what kind of bill + which way the goods go
-    release_number: cleanStr(obj.release_number, 40),
+    release_number: cleanStr(obj.release_number, RELEASE_TEXT_MAX), // several releases may be printed: a list is never cut
     other_reference: cleanStr(obj.other_reference, 60),
     bill_type: BILL_TYPE_LABEL[String(obj.bill_type || '').toLowerCase()] ? String(obj.bill_type).toLowerCase() : null,
     lines: cleanLines(obj.lines),
@@ -300,7 +301,7 @@ export function applyAttachedRelease(draft, pages) {
     draft.release_number = pages.attached_release;
     draft.shipment_direction = autoDirection(draft.release_number);
     pages.release_from_attached = true;
-  } else if (norm(draft.release_number) !== norm(pages.attached_release)) {
+  } else if (norm(draft.release_number) !== norm(pages.attached_release) && !releasesOn(draft.release_number).some(function (one) { return one.key === norm(pages.attached_release); })) {
     pages.release_conflict = { bill: draft.release_number, attached: pages.attached_release };
   }
   pages.words = pagesWords(pages);

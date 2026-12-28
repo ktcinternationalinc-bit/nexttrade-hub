@@ -72,12 +72,23 @@ export function outboundRelease(bill, byReference = new Map()) {
   if (billShipmentDirection(bill) !== 'outbound') return null;
   const saved = String(bill.release_number || '').trim();
   if (saved) return { number: saved, source: 'Bill' };
+  const found = releasesOfReferences(bill, byReference);
+  return found.numbers.length === 1 ? { number: found.numbers[0], source: found.source } : null;
+}
 
+// An outbound bill with no Release # whose booking or container stands on more than one order: those releases. A person picks; the Hub never does.
+export function severalPossibleReleases(bill, byReference = new Map()) {
+  if (billShipmentDirection(bill) !== 'outbound' || String(bill.release_number || '').trim()) return [];
+  const { numbers } = releasesOfReferences(bill, byReference);
+  return numbers.length > 1 ? numbers : [];
+}
+
+function releasesOfReferences(bill, byReference) {
   const refs = references(bill);
   const explicit = refs.flatMap(ref => [...ref.matchAll(/\b(?:release|rel)\b\.?\s*(?:(?:number|no)\.?\s*)?[:#]?\s*([A-Z0-9]+(?:\s*[-–—/.]\s*[A-Z0-9]+)*)/gi)]
     .map(match => match[1].replace(/\s+/g, '')).filter(value => /\d/.test(value) && !CONTAINER_KEY.test(relKey(value))));
   const printed = new Map(explicit.map(value => [relKey(value), value]));
-  if (printed.size) return printed.size === 1 ? { number: [...printed.values()][0], source: 'Bill reference' } : null;
+  if (printed.size) return { numbers: [...printed.values()], source: 'Bill reference' };
 
   const matches = new Map();
   for (const ref of refs) {
@@ -87,7 +98,7 @@ export function outboundRelease(bill, byReference = new Map()) {
       for (const [key, release] of byReference.get(relKey(value)) || []) matches.set(key, release);
     }
   }
-  return matches.size === 1 ? { number: [...matches.values()][0], source: 'NT Warehouse Hub' } : null;
+  return { numbers: [...matches.values()], source: 'NT Warehouse Hub' };
 }
 
 export function indexInboundReceipts(receipts, linkRows) {

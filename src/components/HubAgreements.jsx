@@ -342,7 +342,9 @@ export function AgreementPick({ rows, copy, me, nameOf, onPick, onBack, onNew })
 // The box that asks me. One agreement at a time; it comes back until it is answered. The buttons answer after a moment, so a press meant for the
 // page never agrees to anything. One press is the answer (v55.83-AKQ, Max 26 Dec 2026, who had to agree twice); the Hub then shows who answered and when. The caller gives it a key of its own for each
 // agreement and person: an answer never belongs to other words than the ones on the screen.
-export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst, onInvoice, onAsked }) {
+// v55.83-ALH: about (here and in AgreementEnded) = the subject of the conversation it belongs to, the one the phone alert shows. '' = nothing is said.
+function About({ about }) { return about ? <div data-hub-chats="agree-about" style={{ font: '700 15px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{about}</bdi></div> : null; }
+export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst, onInvoice, onAsked }) {
   // v55.83-AKS: the links that open its files are read once, when the box opens
   var hasFiles = !!(ask.attached && ask.attached.files && ask.attached.files.length); var [full, setFull] = useState(null); var [reading, setReading] = useState(hasFiles);
   useEffect(function () {
@@ -379,6 +381,7 @@ export function AgreementBox({ ask, waiting, me, nameOf, fmtWhen, call, onDone, 
         <div style={Object.assign({}, LBL, { fontSize: 12, letterSpacing: '.08em', padding: '10px 14px', minHeight: 40, boxSizing: 'border-box', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, background: C.gold, color: '#000000' })}><span dir="auto">{from} asks you to agree</span><span style={{ flex: '0 0 auto', letterSpacing: '.04em' }}>{when}</span></div>
         <div style={{ padding: '16px 16px 14px' }}>
           {waiting > 1 ? <div style={Object.assign({}, LBL, { color: C.gold, fontSize: 12, letterSpacing: '.08em' })}>{waiting} agreements wait for you</div> : null}
+          <About about={about} />
           <div id="agree-box-title" dir="auto" style={{ font: '700 19px/1.35 ' + SANS, color: C.text, marginTop: waiting > 1 ? 4 : 0, overflowWrap: 'anywhere' }}>{agreementLine(ask.subject)}</div>
           <div dir="auto" data-hub-chats="agree-box-words" style={{ borderInlineStart: '4px solid ' + C.gold, padding: '2px 0 2px 12px', paddingInlineStart: 12, margin: '12px 0', font: '400 16px/1.55 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{ask.words}</div>
           <Attached x={full || ask.attached} reading={reading} onInvoice={onInvoice} />
@@ -430,7 +433,7 @@ export function AgreementSigned({ done, me, nameOf, onOk, onRead }) {
 }
 
 // The box for the writer: how an agreement ended, everybody agreed or somebody did not. Shown once.
-export function AgreementEnded({ ask, nameOf, fmtWhen, call, onDone, onRead }) {
+export function AgreementEnded({ ask, about, nameOf, fmtWhen, call, onDone, onRead }) {
   var bx = useBox('ended'); var armed = bx.armed; var id = ask.id; var good = ask.ended === 'agreed'; var color = good ? C.green : C.red; var when = '';
   try { when = fmtWhen && ask.endedAt ? fmtWhen(ask.endedAt) : ''; } catch (e) { when = ''; }
   var seen = function (then) { if (!bx.may()) { return; } Promise.resolve().then(function () { return call({ action: 'agree_seen', id: id }); }).catch(function () { /* it comes once more, on the next page */ }); then(id); };
@@ -439,6 +442,7 @@ export function AgreementEnded({ ask, nameOf, fmtWhen, call, onDone, onRead }) {
       <div ref={bx.host} data-hub-chats="agree-ended" role="dialog" aria-modal="true" aria-labelledby="agree-ended-title" tabIndex={-1} style={{ outline: 'none', margin: 'auto', width: '100%', maxWidth: 600, boxSizing: 'border-box', background: C.bg, border: '1px solid ' + color, borderRadius: 2, boxShadow: '0 24px 80px rgba(0,0,0,0.9)', color: C.text, fontFamily: SANS }}>
         <div style={Object.assign({}, LBL, { fontSize: 12, letterSpacing: '.08em', padding: '10px 14px', minHeight: 40, boxSizing: 'border-box', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, background: color, color: '#000000' })}><span dir="auto">{good ? 'Everybody agreed' : nameIn(ask, ask.endedBy, nameOf) + ' did not agree'} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0 }}>{good ? 'الكل وافق' : 'فيه حد ما وافقش'}</span></span><span style={{ flex: '0 0 auto', letterSpacing: '.04em' }}>{when}</span></div>
         <div style={{ padding: '16px 16px 14px' }}>
+          <About about={about} />
           <div id="agree-ended-title" dir="auto" style={{ font: '700 19px/1.35 ' + SANS, color: C.text, margin: '0 0 14px', overflowWrap: 'anywhere' }}>{agreementLine(ask.subject)}</div>
           {ask.note ? <div dir="auto" data-hub-chats="agree-ended-note" style={{ borderInlineStart: '4px solid ' + color, paddingInlineStart: 12, margin: '0 0 14px', font: '400 16px/1.55 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{ask.note}</div> : null}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Btn mark="agree-ended-ok" gold flex="1 1 150px" disabled={!armed} onClick={function () { seen(onDone); }} ar="تمام">OK</Btn><Btn mark="agree-ended-read" flex="1 1 150px" disabled={!armed} onClick={function () { seen(onRead); }} ar="افتح الاتفاق">Read it</Btn></div>

@@ -35,7 +35,7 @@
 //   POST { action: 'event_from', event }                  -> { ok, from }                      on a calendar entry: the message it was made of; null also when this person is not in that conversation
 // open / look then also say events and can_event, in the same way, and tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
-// Nothing is ever deleted. The phone alert for a new line says only who wrote.
+// Nothing is ever deleted. The phone alert for a new line says who wrote and the subject, never what was written.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.

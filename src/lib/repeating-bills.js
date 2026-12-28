@@ -7,6 +7,8 @@
 // lands on the last day of short months and goes back to the 31st afterwards (no drift: Jan 31 → Feb 28 → Mar 31).
 // SWC-safe: var + string concatenation.
 
+import { releaseText } from './bill-releases';
+
 export var FREQUENCIES = { weekly: 'Every week', monthly: 'Every month', quarterly: 'Every 3 months', yearly: 'Every year' };
 export var DEFAULT_LEAD_DAYS = 7; // a bill is created this many days before its date (Max can change it per repeating bill)
 export var MAX_LEAD_DAYS = 60;
@@ -104,12 +106,13 @@ export function validateRepeating(input, todayStr, opts) {
   if (end && end < b.start_date) { return { ok: false, error: 'The end date is before the first date.' }; }
   var lead = b.lead_days == null || b.lead_days === '' ? DEFAULT_LEAD_DAYS : Math.floor(Number(b.lead_days));
   if (!(lead >= 0) || lead > MAX_LEAD_DAYS) { return { ok: false, error: 'Create the bill 0 to ' + MAX_LEAD_DAYS + ' days before its date.' }; }
+  var release = releaseText(b.release_number); if (release.error) { return { ok: false, error: release.error }; }
   // a first date far in the past would create a pile of old bills at once — refuse it, say why
   if (isDateStr(todayStr) && b.start_date !== keepStart && b.start_date < addDaysStr(todayStr, -92)) { return { ok: false, error: 'The first date is more than 3 months ago — that would create many old bills at once. Pick a first date from the last 3 months, or enter the old bills by hand.' }; }
   return { ok: true, row: {
     vendor_name: vendor.substring(0, 120), amount: amt,
     category: String(b.category || '').trim().substring(0, 120) || null,
-    release_number: String(b.release_number || '').trim().toUpperCase().substring(0, 40) || null,
+    release_number: release.value,
     frequency: freq, start_date: b.start_date, end_date: end, lead_days: lead,
     notes: String(b.notes || '').trim().substring(0, 500) || null,
   } };

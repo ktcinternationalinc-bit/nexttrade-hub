@@ -72,6 +72,8 @@ import { docBucket, docKind } from '../../../../lib/bill-doc';
 import { billExtra, canHaveExtra, extrasSummary, centsText, answerLine, needsFile, vendorKey } from '../../../../lib/bill-extra'; // v55.83-AJH — who paid the extra on a bill above its estimate
 import { readAnswers, markExtras, addInvoiceEstimates, releasesOf, releaseInvoices, checkAnswer, saveAnswer } from '../../../../lib/bill-extra-server';
 import { checkShippingBill } from '../../../../lib/shipping-bill-check';
+import { releasesOn, releaseText } from '../../../../lib/bill-releases'; // Max 27 Dec 2026 — one bill for several releases
+import { loadBillOrders, addReleasesToBill, saveBillShares } from '../../../../lib/bill-releases-server';
 import { loadValidationSummary } from '../../../../lib/validation-summary';
 
 // v55.83-QO (Max 15:53: "attempted to add bill from document and nothing
@@ -352,7 +354,7 @@ export async function POST(req) {
     function missingRel(e) { return /does not exist|schema cache|Could not find the table/i.test(String((e && e.message) || '')); }
     function reqIdOf(b0) { var v0 = b0 && typeof b0.request_id === 'string' ? b0.request_id.trim() : ''; return v0.length >= 8 ? v0.substring(0, 80) : null; }
 
-    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1, inbound_check: 1, save_extra_answer: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
+    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, add_bill_releases: 1, save_bill_shares: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1, inbound_check: 1, save_extra_answer: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
     // v55.83-PW (Max, 10:56): three clear LEVELS. Writes still need
     // Bills: Manage. READS accept ANY totals-level permission — the explicit
     // "Accounting: See Money Totals" (ACCT-008), or the older Bills/AR views
@@ -365,7 +367,7 @@ export async function POST(req) {
     if (!gate || gate.ok !== true) {
       return NextResponse.json({ error: 'This needs "Accounting Access" (P1) — grant it in Settings → 🏦 Banking & Accounting Access.' }, { status: gate && gate.status ? gate.status : 403 });
     }
-    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1, wire_vendor_balances: 1, bill_card: 1, extras_summary: 1, missing_files: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
+    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1, wire_vendor_balances: 1, bill_card: 1, extras_summary: 1, missing_files: 1, bill_orders: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
     if (WRITE_ACTIONS[action] || READ_LIKE_LIST[action]) {
       var gate2 = await assertPermission(db, userId, 'bills.manage', req);
       if ((!gate2 || gate2.ok !== true) && !WRITE_ACTIONS[action]) { gate2 = await assertPermission(db, userId, 'bills.view', req); }
@@ -428,6 +430,14 @@ export async function POST(req) {
     }
 
     // v55.83-AJH — everything the "Who paid the extra?" question needs for one bill: the answers so far and the invoices of its release(s)
+    // The customer's name and the invoice lines were never on the Bills screen: only for people who answer the question (Bills: Manage)
+    // or may see invoices anyway. Bills: View alone gets neither.
+    async function mayNameCustomer() {
+      for (const key of ['bills.manage', 'accounting.view_invoicing', 'ar.view_invoice_balances']) {
+        const allowed = await assertPermission(db, userId, key, req); if (allowed && allowed.ok === true) return true;
+      }
+      return false;
+    }
     async function extraContext(bill) {
       var out = { ready: false, answers: [], customers: [], invoices: [], hidden: 0 };
       var read = await readAnswers(db, bill.id);
@@ -436,11 +446,7 @@ export async function POST(req) {
         var floor = await windowFloorFor(db, gate.ctx);
         if (floor.error) { throw new Error(floor.error); }
         var amounts = await assertPermission(db, userId, 'ar.view_invoice_balances', req);
-        // The customer's name and the invoice lines were never on the Bills screen: only for people who answer the question (Bills: Manage)
-        // or may see invoices anyway. Bills: View alone gets neither.
-        var mayInvoice = !!(amounts && amounts.ok === true); var ivKeys = ['bills.manage', 'accounting.view_invoicing'];
-        for (var ivI = 0; ivI < ivKeys.length && !mayInvoice; ivI++) { var ivP = await assertPermission(db, userId, ivKeys[ivI], req); mayInvoice = !!(ivP && ivP.ok === true); }
-        if (!mayInvoice) { out.restricted = true; return out; }
+        if (!await mayNameCustomer()) { out.restricted = true; return out; }
         Object.assign(out, await releaseInvoices(db, releasesOf(bill), { floor: floor.floor, amounts: !!(amounts && amounts.ok === true) }));
       } catch (eRI) { out.invoices_error = 'The invoices of this release could not be read.'; }
       return out;
@@ -580,6 +586,49 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, marker: API_BUILD_MARKER, bills: rows, payments: L.pays, totals: totals, extras_ready: xAns.ready, dup_flagged: dupCount, enrich_warnings: enrichWarn }); // v55.83-WT — the statement check says when the wire details are incomplete
     }
 
+    // ── one bill for several releases (Max, 27 Dec 2026). bill_orders reads: the orders on the bill, the ones on the same booking or
+    // container, the estimates, the lines and the typed shares. body.bill = the bill as it stands on the screen, saved or not.
+    if (action === 'bill_orders') {
+      const typed = body.bill && typeof body.bill === 'object' ? body.bill : null;
+      const id = body.id || typed?.id || null;
+      const found = id ? await db.from('vendor_bills').select('*').eq('id', id).maybeSingle() : { data: {} };
+      if (found.error) return NextResponse.json({ error: 'The bill could not be read. Try again.' }, { status: 503 });
+      if (!found.data || found.data.record_status === 'deleted') return NextResponse.json({ error: 'Bill not found.' }, { status: 404 });
+      const bill = { ...found.data };
+      for (const key of ['vendor_name', 'bill_number', 'bill_date', 'total_amount', 'bill_type', 'shipment_direction', 'release_number', 'other_reference', 'notes']) {
+        if (typed && Object.prototype.hasOwnProperty.call(typed, key)) bill[key] = typeof typed[key] === 'string' ? typed[key].slice(0, 2000) : typed[key];
+      }
+      try {
+        const lines = id ? await loadLines(db, id) : { lines: null };
+        const orders = await loadBillOrders(db, bill);
+        if (!await mayNameCustomer()) for (const order of [...orders.orders, ...orders.proposals]) order.customer = null;
+        return NextResponse.json({ ok: true, ...orders, lines: lines.error ? null : lines.lines });
+      } catch (error) {
+        console.error('Orders of a bill failed:', error);
+        return NextResponse.json({ error: 'The Warehouse orders could not be read. Try again in a moment.' }, { status: 503 });
+      }
+    }
+    if (action === 'add_bill_releases' || action === 'save_bill_shares') {
+      const found = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
+      if (found.error) return NextResponse.json({ error: 'The bill could not be read. Nothing was saved.' }, { status: 503 });
+      if (!found.data || found.data.record_status === 'deleted') return NextResponse.json({ error: 'Bill not found.' }, { status: 404 });
+      const bill = found.data;
+      if (action === 'save_bill_shares') {
+        const saved = await saveBillShares(db, bill, { shares: body.shares, reset: body.reset === true }, userId);
+        if (saved.error) return NextResponse.json({ error: saved.error }, { status: saved.status });
+        await audit(db, userId, 'bill_release_shares', 'vendor_bill', bill.id, saved.details, billWork(bill, 'Shared a bill between its releases'));
+        return NextResponse.json({ ok: true, saved: saved.details.shares ? saved.details : null });
+      }
+      const wire = await openWireOf(db, bill.id);
+      if (wire && wire.status === 'sent') return NextResponse.json({ error: 'This bill is on wire ' + wire.label + ', which was already sent. It cannot change.' }, { status: 409 });
+      const added = await addReleasesToBill(db, bill, { releases: body.releases, expected: body.expected });
+      if (added.error) return NextResponse.json({ error: added.error }, { status: added.status });
+      await audit(db, userId, 'bill_release_set', 'vendor_bill', bill.id, { from: added.from, to: added.to }, billWork({ ...bill, release_number: added.to }, 'Added a release to a bill'));
+      // the bill is compared again at once, with all its orders: the old question ("more than the estimate") must not stay on it
+      const check = await runPriceCheck(db, bill.id, null, { actorId: userId, askWarehouse: true });
+      return NextResponse.json({ ok: true, release_number: added.to, price_check: check.ok ? check.check : null, resolution_cleared: check.resolution_cleared === true });
+    }
+
     if (action === 'check_bill_release') {
       const result = await db.from('vendor_bills').select('id, bill_number, release_number, shipment_direction, other_reference, attachment_path')
         .eq('id', body.bill_id).eq('record_status', 'active').maybeSingle();
@@ -614,7 +663,10 @@ export async function POST(req) {
       let release = outboundRelease(extracted);
       if (read.pages?.release_from_attached && release) release.source = 'Attached document';
       if (!release && extracted.other_reference) release = outboundRelease(extracted, await loadOutboundBillReferences(db, fetchAll));
-      return NextResponse.json({ ok: true, release });
+      if (release) return NextResponse.json({ ok: true, release });
+      // the booking or container of this invoice stands on more than one order: they are proposed together, a person picks
+      const several = (await loadBillOrders(db, { ...extracted, bill_type: read.draft.bill_type })).proposals.filter(order => order.printed);
+      return NextResponse.json({ ok: true, release: null, several: several.map(order => order.raw), reference: extracted.other_reference || null });
     }
 
     if (action === 'wire_vendor_balances') {
@@ -723,7 +775,11 @@ export async function POST(req) {
       };
       // v55.83-RG (Max, Nov 8 15:32: "they all belong to a release number") — the
       // bill's release number, its own field (the wire audit checks it).
-      if (Object.prototype.hasOwnProperty.call(bl, 'release_number')) { fields.release_number = String(bl.release_number || '').trim().toUpperCase().substring(0, 40) || null; }
+      if (Object.prototype.hasOwnProperty.call(bl, 'release_number')) {
+        var relIn = releaseText(bl.release_number); // several releases may stand on one bill; a list is never cut
+        if (relIn.error) { return NextResponse.json({ error: relIn.error }, { status: 400 }); }
+        fields.release_number = relIn.value;
+      }
       // v55.83-RL (Max 12:18–12:20) — another reference (BOL / PO / container…) and the INBOUND / OUTBOUND tick:
       // outbound needs the release #, inbound needs the reference (the wire check enforces it)
       if (Object.prototype.hasOwnProperty.call(bl, 'other_reference')) { fields.other_reference = String(bl.other_reference || '').trim().toUpperCase().substring(0, 60) || null; }
@@ -1670,7 +1726,8 @@ export async function POST(req) {
       if (blL.error) { return NextResponse.json({ ok: true, sql_missing: true, lines: [], note: 'Bill lines need sql/v55-83-RQ-bill-lines-price-rules.sql.' }); }
       var blCR = commissionRuleFor(await loadCommissionRules(db), blB.data.vendor_name);
       var blCheck = blFresh && blFresh.ok && blFresh.unsaved && (blB.data.validation_status !== 'validated' || !blB.data.price_check) ? blFresh.check : (blB.data.price_check || null); // RY — a bill validated before price checks existed shows today's check (not saved)
-      return NextResponse.json({ ok: true, can_manage: !!(blMgr && blMgr.ok === true), lines: blL.lines, commission_rule: blCR, price_check: blCheck, price_check_status: blCheck ? blCheck.status : (blB.data.price_check_status || null),
+      return NextResponse.json({ ok: true, can_manage: !!(blMgr && blMgr.ok === true), lines: blL.lines,
+        bill: { vendor_name: blB.data.vendor_name, bill_number: blB.data.bill_number, bill_date: blB.data.bill_date, release_number: blB.data.release_number, other_reference: blB.data.other_reference, notes: blB.data.notes, validation_status: blB.data.validation_status, record_status: blB.data.record_status }, commission_rule: blCR, price_check: blCheck, price_check_status: blCheck ? blCheck.status : (blB.data.price_check_status || null),
         price_resolved_note: blB.data.price_resolved_note || null, locked: blB.data.validation_status === 'validated', attachment_path: blB.data.attachment_path || null, validation_draft: blB.data.validation_draft || null, default_direction: usualDirection(defaultDirectionFor(await loadCommissionRules(db), blB.data.vendor_name), blB.data.release_number), suggested_direction: suggestInbound(await loadPriceRules(db), blB.data) });
     }
     // v55.83-RU (Max, Nov 9 21:48: "please save entries when we validate even if we have not yet fully validated. such as just
@@ -1897,9 +1954,12 @@ export async function POST(req) {
     if (action === 'match_reference') {
       var refQ = String(body.reference || '').trim();
       if (refQ.length < 2) { return NextResponse.json({ error: 'Give a reference to look up.' }, { status: 400 }); }
-      var mOrders = await db.from('nexttrade_orders')
-        .select('release_number, customer_name, order_date, warehouse, container')
-        .ilike('release_number', '%' + refQ + '%').limit(10);
+      // "1002-9001, 1002-9002" names two orders: each one is looked up
+      var mParts = releasesOn(refQ); if (!mParts.length) { mParts = [{ raw: refQ }]; }
+      var mFound = await Promise.all(mParts.map(function (one) {
+        return db.from('nexttrade_orders').select('release_number, customer_name, order_date, warehouse, container').ilike('release_number', '%' + one.raw + '%').limit(10);
+      }));
+      var mOrders = { data: mFound.reduce(function (all, r) { return all.concat(r.data || []); }, []).slice(0, 40), error: (mFound.filter(function (r) { return r.error; })[0] || {}).error || null };
       // inv_shipments is the warehouse receiving ledger: shipment_ref + supplier
       // + received date — exactly the evidence "goods were actually received".
       var mShip = await db.from('inv_shipments')

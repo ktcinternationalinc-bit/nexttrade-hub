@@ -1,0 +1,63 @@
+/* The releases on a bill. White, black ink, square corners. Every colour is set here so the dark skin cannot repaint it. */
+.box { box-sizing: border-box; width: 100%; margin: 10px 0; padding: 14px 16px; border: 1px solid #000000; background: #ffffff; color: #0a0a0a; font-size: 14px; line-height: 1.45; text-align: left; white-space: normal; }
+.box h3 { margin: 0 0 8px; font-size: 15px; font-weight: 800; color: #0a0a0a; }
+.box p { margin: 0; color: #404040; }
+
+.rows { margin: 0; padding: 0; list-style: none; }
+.rows li { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; align-items: center; gap: 6px 14px; padding: 9px 0; border-top: 1px solid #d9d9d9; }
+.rows[data-share='true'] li { grid-template-columns: minmax(0, 1fr) 130px 170px 40px; }
+.facts b { display: block; font-size: 15px; font-weight: 800; color: #0a0a0a; font-variant-numeric: tabular-nums; }
+.facts span { display: block; color: #404040; overflow-wrap: anywhere; }
+.amount { text-align: right; font-size: 15px; font-weight: 700; color: #0a0a0a; font-variant-numeric: tabular-nums; }
+.amount small { display: block; font-size: 12px; font-weight: 500; color: #595959; }
+.amount input:global(.nt-light) { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid #000000 !important; border-radius: 0 !important; background: #ffffff !important; color: #0a0a0a !important; font-size: 16px !important; font-weight: 600; text-align: right; }
+.remove { width: 36px; height: 36px; border: 1px solid #a3a3a3 !important; border-radius: 0 !important; background: #ffffff !important; color: #b91c1c !important; font-size: 15px; font-weight: 800; cursor: pointer; }
+
+.sum { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; border: 1px solid #000000; }
+.sum > div { padding: 9px 12px; border-left: 1px solid #d9d9d9; }
+.sum > div:first-child { border-left: 0; }
+.sum dt { font-size: 12px; font-weight: 600; color: #595959; }
+.sum dd { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -.01em; color: #0a0a0a; font-variant-numeric: tabular-nums; }
+.sum > div[data-over='true'] dd { color: #b91c1c; }
+
+.box .note { margin-top: 9px; font-size: 13px; }
+.ask { margin-top: 12px; padding: 12px 14px; border: 1px solid #000000; border-left: 6px solid #f5c518; background: #fffbea; }
+.ask p { color: #0a0a0a; }
+.ask .button { margin-top: 10px; }
+.ask .rows .button { margin-top: 0; }
+.ask .button + p { margin-top: 10px; }
+.look { margin-top: 12px; padding: 10px 14px; border-left: 6px solid #f5c518; background: #fffbea; color: #0a0a0a; }
+.look ul { margin: 4px 0 0; padding-left: 18px; list-style: disc; }
+.look li { margin: 3px 0; }
+
+.add { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.add label { font-size: 13px; font-weight: 700; color: #0a0a0a; }
+.add input:global(.nt-light) { display: block; box-sizing: border-box; width: 190px; min-height: 40px; margin-top: 4px; padding: 7px 10px; border: 1px solid #000000 !important; border-radius: 0 !important; background: #ffffff !important; color: #0a0a0a !important; font-size: 16px !important; }
+.button { min-height: 40px; padding: 7px 14px; border: 2px solid #000000 !important; border-radius: 0 !important; background: #ffffff !important; color: #000000 !important; font-size: 14px; font-weight: 700; line-height: 1.2; cursor: pointer; }
+.button[data-main='true'] { background: #000000 !important; color: #ffffff !important; }
+.button:disabled { opacity: .5; cursor: not-allowed; }
+.link { padding: 0; border: 0; background: none !important; color: #1d4ed8 !important; font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.button:focus-visible, .link:focus-visible, .remove:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+.sharing { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 10px; }
+.sharing p { flex-basis: 100%; font-weight: 700; color: #0a0a0a; }
+.box .error { margin-top: 10px; padding: 8px 12px; border: 1px solid #b91c1c; color: #b91c1c; font-weight: 700; }
+
+@media (max-width: 640px) {
+  .box { padding: 12px; }
+  .rows li, .rows[data-share='true'] li { grid-template-columns: 1fr 1fr; }
+  .facts { grid-column: 1 / -1; }
+  .rows[data-share='true'] .facts { grid-column: 1 / -1; padding-right: 44px; }
+  .rows li { position: relative; }
+  .amount { text-align: left; }
+  .amount input:global(.nt-light) { text-align: left; }
+  .remove { position: absolute; top: 8px; right: 0; }
+  .ask .rows .button { justify-self: end; }
+  .sum { grid-template-columns: 1fr 1fr; }
+  .sum > div { padding: 8px 10px; }
+  .sum > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid #d9d9d9; }
+  .sum dd { font-size: 17px; }
+}
+
+/* on the bill's card it is one of its parts, not a box in a box */
+.inCard { margin: 0; padding: 18px 20px !important; border: 0; font-size: 15px; }
+.inCard h3 { font-size: 16px; }

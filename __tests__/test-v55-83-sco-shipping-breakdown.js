@@ -43,7 +43,7 @@ var rBill = run({ bills: [bill('shipping', 2500, 'S1'), bill('trucking', 600, 'T
 check('both bills (1st): "= freight $2,500.00 (bill S1) + trucking $600.00 (bill T1)", final', cont(rBill).used_breakdown === '= freight $2,500.00 (bill S1) + trucking $600.00 (bill T1)' && cont(rBill).shipping_actual === 3100, cont(rBill));
 var rShare = run({ invoices: [{ id: 'i1', invoice_number: 'INV 1', accounting_customer_id: 'c1', invoice_date: '2026-06-10', record_status: 'active', currency: 'USD', release_number: REL }, { id: 'i2', invoice_number: 'INV 2', accounting_customer_id: 'c1', invoice_date: '2026-06-10', record_status: 'active', currency: 'USD', release_number: '1001-9002' }],
   bills: [Object.assign(bill('shipping', 1000, 'S2'), { release_number: '1001-9001 / 1001-9002' })] });
-check('a bill over two releases says it is this release’s POUNDS SHARE of the whole bill: "bill S2 — this release’s pounds share of $1,000.00"', /freight \$500\.00 \(bill S2 — this release’s pounds share of \$1,000\.00\)/.test(cont(rShare).used_breakdown), cont(rShare) && cont(rShare).used_breakdown);
+check('a bill over two releases says it is this release’s share of the whole bill: "bill S2 — this release’s share of $1,000.00"', /freight \$500\.00 \(bill S2 — this release’s share of \$1,000\.00\)/.test(cont(rShare).used_breakdown), cont(rShare) && cont(rShare).used_breakdown);
 var rNone = run({});
 check('5 nothing found: both parts "Unknown — needs to be entered", listed in needs_entry', cont(rNone).needs_entry.join() === 'freight,trucking' && /freight: Unknown — needs to be entered · trucking: Unknown — needs to be entered/.test(cont(rNone).used_breakdown), cont(rNone));
 var rHalf = run({ partEstimates: [typed('freight', 2000)] });

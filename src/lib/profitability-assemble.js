@@ -12,6 +12,7 @@ import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRo
 import { basisOfTerms, invoiceEstimatesByRelease, minShippingCharge, isSurchargeOnlyLine } from './shipping-terms'; // v55.83-TG (+ UE surcharge rule)
 import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, supplierCostOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
 import { projectInboundOrderCosts } from './profitability-inbound-project';
+import { sharesOfBill, typedEstimates } from './bill-releases'; // one bill for several releases: the share of each order
 
 // "1001-1567 / 1001-1570", "1002-88 & 1002-89", "1001-1, 1001-2" → the separate release numbers on one invoice or bill
 export function splitReleases(text) {
@@ -273,6 +274,7 @@ export function assembleProfitability(d) {
   }
   const shippingIndex = indexWarehouseShippingReferences(d.warehouseRows || []);
   const shippingConflicts = outboundBillConflicts(Object.values(billById), shippingIndex);
+  const hubEstimates = typedEstimates(d.partEstimates);
   Object.keys(billById).forEach(function (id) {
     var b = billById[id]; var type = b.bill_type;
     if (b.shipment_direction === 'operational') { return; } // v55.83-ZY — Operational = not for a shipment: never on a release or its P&L
@@ -333,7 +335,11 @@ export function assembleProfitability(d) {
       unallocated.push({ what: 'duplicate transport bill', bill: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount, release: rels.map(r => r.raw).join(', '), why: 'Only one ' + (type === 'shipping' ? 'shipping' : 'trucking') + ' bill is allowed per release. Check the other bill before counting this cost.' });
       return;
     }
-    var sT = splitBillAcrossReleases({ amount: amount, releases: rels.map(function (r) { return { release: r.raw }; }) }, relPounds);
+    // One bill for several releases: the shares the bill itself shows (the same rule, or what a person typed there), never by weight: an order
+    // without pounds does not make the bill disappear, and the shares always add up to the bill.
+    const shared = rels.length > 1 ? sharesOfBill(b, rels, linesOfBill[b.id] || [], { index: shippingIndex, typed: hubEstimates, saved: d.billShares }) : null;
+    if (shared) { info.shared_between = rels.map(function (r) { return r.raw; }); info.share_rule = shared.words; }
+    var sT = splitBillAcrossReleases({ amount: amount, releases: rels.map(function (r, i) { return { release: r.raw, share: shared ? shared.shares[i].cents / 100 : undefined }; }) }, relPounds);
     if (sT.problem && sT.problem !== 'duplicate_release_link') { flags.push({ kind: 'bill_split_unresolved', bill: b.bill_number, vendor: b.vendor_name, why: sT.problem, amount: amount }); unallocated.push({ what: 'outbound_cost', bill: b.bill_number, amount: amount, why: sT.problem }); return; }
     // v55.83-SCO — the bill's own lines decide its parts (a vendor that does both); a bill that shows both but cannot be told apart is
     // ONE combined amount for the release, flagged for a person to split
@@ -433,7 +439,7 @@ export function assembleProfitability(d) {
       if (bl.length) {
         var amtB = r2(bl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount) * (b.part_split ? b.part_split[name] : 1); }, 0));
         if (customerDoes(rel, name)) { flags.push({ kind: 'bill_for_part_customer_does', release: relRaw[rel] || rel, part: name, amount: amtB, bills: bl.map(function (b) { return b.bill_number; }), why: 'the invoice says the customer does their own ' + name + ', but a bill for it is in the Hub — the bill is used; check which is right' }); }
-        return { amount: amtB, kind: 'bill', from: 'bill ' + bl.map(function (b) { var s = b.bill_number || '(no number)'; if (b.part_split) { s += ' (its ' + name + ' lines)'; } if (b.share !== undefined && Math.abs(b.share - b.amount) > 0.005) { s += ' — this release’s pounds share of ' + money(b.amount); } return s; }).join(', ') };
+        return { amount: amtB, kind: 'bill', from: 'bill ' + bl.map(function (b) { var s = b.bill_number || '(no number)'; if (b.part_split) { s += ' (its ' + name + ' lines)'; } if (b.share !== undefined && Math.abs(b.share - b.amount) > 0.005) { s += ' — this release’s share of ' + money(b.amount); } return s; }).join(', ') };
       }
       // v55.83-SCO — the customer does this part (ticked on every invoice of the release): $0, never "needs to be entered"; only a bill changes it
       if (customerDoes(rel, name) && !exwOnly) { return { amount: 0, kind: 'own_transport', from: 'the customer does their own ' + name + ' (ticked on the invoice)' }; }

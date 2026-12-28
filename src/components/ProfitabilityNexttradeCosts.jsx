@@ -97,7 +97,7 @@ function LineCostBox({ source, money, onSave, disabled }) {
         : 'No cost entered yet.'}</p>
       {!!(source.release_bills || []).length && <div className={styles.costHint}>Bills on release {source.release_number}:
         {source.release_bills.map(bill => <div key={bill.bill_id} className={styles.costActions}>
-          <span>{bill.vendor || 'Vendor'} {bill.bill_number ? '#' + bill.bill_number : ''} / {bill.date} / {money(bill.amount_cents)} / {bill.review_status === 'validated' ? 'validated' : bill.review_status === 'disputed' ? 'disputed' : 'awaiting validation'}</span>
+          <span>{bill.vendor || 'Vendor'} {bill.bill_number ? '#' + bill.bill_number : ''} / {bill.date} / {money(bill.amount_cents)}{bill.shared_with ? ' (its share of ' + money(bill.share_of_cents) + ', also for ' + bill.shared_with.join(', ') + ')' : ''} / {bill.review_status === 'validated' ? 'validated' : bill.review_status === 'disputed' ? 'disputed' : 'awaiting validation'}</span>
           {Number.isSafeInteger(bill.amount_cents) && bill.review_status !== 'disputed' && <button type="button" className={styles.sourceButton}
             onClick={() => setRate(String(Math.round(bill.amount_cents / qty) / 100))}>Use this bill</button>}
         </div>)}

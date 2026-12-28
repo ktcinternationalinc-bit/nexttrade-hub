@@ -7,11 +7,10 @@ import { invoicePayersReady } from './invoice-payer-readiness';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { bothPartsEstimates } from './order-shipping-costs-server';
 import { mayCoverBoth } from './order-shipping-costs';
+import { extraCharges, listed, proposeOrders } from './bill-releases';
 
 const transportParts = { shipping: 'freight', trucking: 'trucking' };
 const shipmentCostTypes = ['shipping', 'trucking', 'bonded_brokerage', 'other_services'];
-const extraCharge = /\b(demurrage|detention|layover|storage|pre[- ]?pull|overweight|rail swing|chassis|waiting time|redelivery|re[- ]?delivery|surcharge|accessorial|port fees?|fuel|tolls?|extra|additional)\b/i;
-const primaryCharge = /\b(line[ -]?haul|trucking|drayage|freight)\b/i;
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 function cents(amount) {
@@ -76,12 +75,9 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
   }
   if (amount === null || amount <= 0) return result;
 
-  const hasPrimaryLine = lines.some(line => primaryCharge.test(line.description || '') && !extraCharge.test(line.description || ''));
-  for (const line of lines) {
+  for (const line of extraCharges(lines)) {
     const charge = cents(line.amount);
-    if (charge > 0 && (extraCharge.test(line.description || '') || (hasPrimaryLine && line.line_kind === 'charge' && line.description && !primaryCharge.test(line.description)))) {
-      flags.push(issue('extra_charge', releases + ' · ' + line.description + ' (' + (bill.currency || 'USD') + ' ' + (charge / 100).toFixed(2) + '). Verify whether this charge was included in the estimate.', { line_no: line.line_no, rule_id: key + ':' + line.description, actual: charge / 100 }));
-    }
+    flags.push(issue('extra_charge', releases + ' · ' + line.description + ' (' + (bill.currency || 'USD') + ' ' + (charge / 100).toFixed(2) + '). Verify whether this charge was included in the estimate.', { line_no: line.line_no, rule_id: key + ':' + line.description, actual: charge / 100 }));
   }
 
   if (!part) {
@@ -108,6 +104,10 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
     ['Nextrade Warehouse estimate', (release, one) => quote(release, one + '_estimate')],
   ];
   let compared = false;
+  // Above the estimate, and another order is on the same booking or container: the first thing to look at is whether the bill is for that
+  // order too. Only said here; a person adds the release.
+  const more = transport ? proposeOrders(bill, warehouse).slice(0, 4) : [];
+  const alsoFor = more.length ? ' ' + listed(more.map(order => order.raw)) + (more.length === 1 ? ' is' : ' are') + ' on the same ' + more[0].why + '. If this bill is for ' + (more.length === 1 ? 'that order' : 'those orders') + ' too, add the release to the bill.' : '';
   for (const [source, getAmount] of sources) {
     const values = link.releases.flatMap(release => parts.map(one => cents(getAmount(release, one))));
     if (values.some(value => value === null)) continue;
@@ -115,7 +115,7 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
     const expected = values.reduce((sum, value) => sum + value, 0);
     result.comparisons.push({ source, expected: expected / 100, actual: amount / 100, ...(both ? { both: true } : {}) });
     if (amount === expected) continue;
-    flags.push(issue('amount_differs', releases + ' · ' + (both ? 'shipping and trucking' : part) + ' billed ' + dollars.format(amount / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + ' (' + (amount > expected ? '+' : '−') + dollars.format(Math.abs(amount - expected) / 100) + ').', { rule_id: key + ':' + source, expected: expected / 100, actual: amount / 100 }));
+    flags.push(issue('amount_differs', releases + ' · ' + (both ? 'shipping and trucking' : part) + ' billed ' + dollars.format(amount / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + ' (' + (amount > expected ? '+' : '−') + dollars.format(Math.abs(amount - expected) / 100) + ').' + (amount > expected ? alsoFor : ''), { rule_id: key + ':' + source, expected: expected / 100, actual: amount / 100 }));
   }
   if (link.releases.length === 1) {
     const release = link.releases[0];
@@ -144,7 +144,7 @@ export async function checkShippingBill(db, bill, lines) {
   const source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
   if (source.error) throw new Error(source.error.message);
   const warehouse = await fetchAllRows(() => db.from('pl_warehouse_shipping')
-    .select('id,section,order_id,release_key,release_number,status,conflict,flags,detail,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,invoice_matches,freight_estimate,trucking_estimate,manual_freight,manual_trucking')
+    .select('id,section,order_id,release_key,release_number,status,conflict,flags,detail,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,invoice_matches,freight_estimate,trucking_estimate,manual_freight,manual_trucking,booking_number,shipped_date,load_date')
     .eq('source', source.data?.value || 'nextrade-staging').eq('section', 'main').eq('superseded', false).eq('in_latest_feed', true).order('id'));
   const link = outboundBillReleases(bill, indexWarehouseShippingReferences(warehouse));
   if (!link.releases.length) return compareShippingBill(bill, lines, { warehouse, estimates: [], previousBills: [] });

@@ -47,6 +47,34 @@ export const BUILD_HISTORY = [
     'Older entries do not say which clock they were typed on. They are read as Cairo time, as before. If one of yours is New York time, the calendar asks you on top: one press, and for a repeating meeting that counts for all days to come.',
     'Fixed: the reminder e-mails came one hour late while Egypt is on summer time; when one person declined a meeting, everybody else lost their reminder e-mails too; the calendar stopped after its first thousand entries; and the assistant could not add anything to the calendar.'
   ]},
+  { version: 'v55.83-ALJ', date: '2026-12-27', label: 'One bill can be for two or more releases', items: [
+    'When a vendor charges two containers on one bill, put both releases on it. The Hub then compares the bill with all the estimates together, instead of saying it is far above one of them.',
+    'You see it while you add or edit a bill, when you validate it, and on the bill itself: one line for each release with the customer, the container, the estimate and its share of the bill.',
+    'If another order is on the same booking or container, the Hub asks “Is this bill for this order too?” with a button to add it. It never adds a release by itself.',
+    'Do not lower the total of a bill to make it fit one order. If the total is less than the lines add up to, the Hub says so and one button puts the whole amount back and adds the other release.',
+    'What is above the estimates, and a fee that is not in them, is still shown and still needs an answer.',
+    'The bill counts once. Each release gets a share, and the shares always add up to the bill. Press “Change the shares” on the bill to type other amounts. Profitability uses the same shares.',
+    'لو البيل فيه حاويتين لأوردرين مختلفين، حط رقمين الـ Release على نفس البيل. النظام هيقارن البيل بمجموع التقديرين، وكل أوردر بياخد نصيبه. ما تقللش إجمالي البيل.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “We need to enable attaching a single bill to two separate release references. This will allow the system to properly validate the bill amount instead of flagging it as overcharged.” Usual shares: the same for each container when the bill charges for that many containers, if not, by the estimates. Not covered: a bill for several orders does not close an order as final in the Warehouse; that needs a change there.' },
+  ] },
+  { version: 'v55.83-ALI', date: '2026-12-27', label: 'Messages without an answer come back every morning', items: [
+    'Every morning at 8 AM (New York time), except on Sundays, the Hub reminds you of the messages that still wait for your answer. You get one alert for all of them, on your phone and on your computer.',
+    'The alert opens a list. Press Acknowledge on a line, or press Open to read the message and write back. An agreement needs your yes or no, so it has only Open.',
+    'It stops when you answer or acknowledge the message, or when the conversation is closed. Only opening the message does not stop it.',
+    'After you open a message from the list and close Messages again, the list comes back with what is left.',
+    'You are reminded only of your own messages. The phone shows how many wait and who wrote them, never what was written.',
+    'كل يوم الساعة 8 الصبح بتوقيت نيويورك، ما عدا الأحد، السيستم بيفكرك بالرسايل اللي لسه مستنية ردك. افتح القايمة ورد، أو اضغط Acknowledge. التنبيه بيقف لما ترد أو تأكد الاستلام.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “any open message gets a reminder every morning, until it is acknowledged or responded to.” It is ON for everybody. You get it too, but only for messages sent to you. The switch is under Alerts & messages: “Messages that wait for an answer, every morning”. The alert after 48 hours stays as it was. A message sent after 7 AM is reminded about the next morning.' },
+  ] },
+  { version: 'v55.83-ALH', date: '2026-12-27', label: 'Every alert about a conversation names its subject', items: [
+    'When somebody writes to you or answers you, the alert now names its subject. It is the first line, before “Open it to read it and answer”. It is the same on the phone, on the computer and in the box inside the Hub.',
+    'It is also there when somebody replies to your team message, asks you to agree, or answers your agreement, and when a message has waited 48 hours for an answer.',
+    'If a conversation has no subject yet, the alert says so and tells you who is in it.',
+    'The subject can be read on a locked phone or computer. When you type a subject, remember that others may see it. What you write in the message itself still stays inside the Hub.',
+    'For a message about an order or a bill, the phone shows the order or bill number. The name of the customer or vendor stays inside the Hub.',
+    'أي تنبيه عن محادثة بقى مكتوب فيه موضوعها في أول سطر، على الموبايل وعلى الكمبيوتر وجوه النظام. الموضوع بيظهر حتى لو الشاشة مقفولة، فخلي بالك وانت بتكتبه. كلام الرسالة نفسه لسه بيتقري جوه النظام بس.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “When the pop-ups come up that show you that somebody responded, it should have the topic of the conversation … I don’t know what we’re talking about. The topic should be there.” Who is alerted, when it rings and how an alert is completed did not change. Alerts already on the list show their subject too. The alert of a team message still says only who wrote it; its box in the Hub shows its title.' },
+  ] },
   { version: 'v55.83-ALG', date: '2026-12-27', label: 'Citi Costco Business statements show charges, payments and credits', items: [
     'Transactions and Reconciliation read both Citi statement layouts. Each section must match the printed totals before the reader accepts the statement.',
     'When an older Citi statement is filed under the newer card, the owner can review previously recorded amounts and dates alongside the PDF. This check leaves the books unchanged.'

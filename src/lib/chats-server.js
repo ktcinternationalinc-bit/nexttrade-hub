@@ -179,7 +179,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? '' : x.person === String(me).toLowerCase() ? 'mine' : 'open'; };
   return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
-    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || '') };
+    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -400,6 +400,9 @@ async function teamOf(db, ids) {
   return out;
 }
 
+// v55.83-ALH — the subject as the alerts want it: '' = it has none; undefined = not known (the subject was not read with this conversation)
+function chatSubject(chat) { return chat && 'subject' in chat ? String(chat.subject || '') : undefined; }
+
 // Ring the people a new line is for, and note on their member line that they were rung (so the next line does not ring them again
 // until they have read). A person who is no longer active in the Hub is never rung. Never rejects; gives up after CHAT_RING_WAIT_MS (the line itself is already saved).
 async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
@@ -407,12 +410,13 @@ async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
   try {
     var to = whoToRing((members || []).filter(function (m) { return m && lineNo(m.read_line_id) < lineNo(line.id); }), me, nowMs); // never for a line they have read already (the same send again, later)
     if (!to.length) { return out; }
-    var team = (f && f.team) || await teamOf(db, [me].concat(to));
+    var team = (f && f.team) || await teamOf(db, [me].concat(to, chat.people || []));
     if (team.known) { to = to.filter(function (p) { return team.active[p] === true; }); }
     out.people = to.length;
     if (!to.length) { return out; }
     var name = team.name[String(me).toLowerCase()] || '';
-    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id, asks: !!(f && f.asks) }), env, { actorId: me });
+    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id, asks: !!(f && f.asks),
+      subject: chatSubject(chat), names: (chat.people || []).map(function (p) { return team.name[String(p).toLowerCase()]; }), count: (chat.people || []).length }), env, { actorId: me }); // v55.83-ALH: what it is about
     out.ready = !!r.ready; out.devices = r.devices || 0; out.delivered = r.delivered || 0;
     if (!r.ready || r.noted !== true) { return out; } // nothing was written down: the next line tries again
     var took = {}; var tried = {};

@@ -47,7 +47,8 @@ export var ACCOUNTING_RELOAD_ACTIONS = [
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
   'bill_category_corrected', 'bill_category_rule_applied', 'nextrade_bill_category_split', 'nextrade_category_mapped',
   'bank_category_updated', 'category_pick', 'company_line_categorized', 'category_create', 'category_verified_stamp',
-  'bill_extra_answered' // AJH: who paid the extra on a bill (the "Extra shipping charges" line of the open profit report)
+  'bill_extra_answered', // AJH: who paid the extra on a bill (the "Extra shipping charges" line of the open profit report)
+  'bill_release_set', 'bill_release_shares' // which orders a bill belongs to, and the share of each
 ];
 export var CATEGORY_CHANGE_ACTIONS = ['category_change', 'category_change_set', 'category_tie', 'category_sync_switch', 'category_decide',
   'archive_line_move', 'bulk_categorized', 'bank_classify', 'company_category_set', 'company_rules_applied', 'rule_applied_now',
@@ -65,7 +66,7 @@ export var ORDER_CHANGE_ACTIONS = ['deposit_matched_to_invoice', 'deposit_split_
   'bill_payment_recorded', 'bill_payment_voided', 'bill_payments_from_wire', 'bill_payments_voided_by_wire_undo',
   // the bill itself: a trucking or freight bill is part of an order's checklist, and every bill is part of what we owe
   'bill_created', 'bill_imported_from_file', 'bill_updated', 'bill_voided', 'bill_deleted', 'bill_validated', 'bill_validation_reopened',
-  'bill_validation_progress_saved', 'bill_amount_lowered_vendor_agreed',
+  'bill_validation_progress_saved', 'bill_amount_lowered_vendor_agreed', 'bill_release_set',
   'cash_receive_invoice', 'cash_pay_bill', 'cash_undo', // written by the Cash on Hand functions in the database
   'invoice_archive', 'invoice_cancel', 'invoice_restore', // invoice-lifecycle: 'invoice_' + the action
   'order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set', 'order_closed_manually', 'order_closed_automatically'];

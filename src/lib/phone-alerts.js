@@ -2,12 +2,13 @@
 // screen and the server route). An alert on the lock screen says only WHO sent a team message; the message itself is read in the Hub.
 // SWC-safe: var + string concatenation only.
 import { filterActiveUsers } from './active-users';
-import { CHAT_LINK } from './chats'; // v55.83-AIH — <hub>/?chat=<conversation id> opens that conversation
+import { CHAT_LINK, shownSubject, withTopic } from './chats'; // v55.83-AIH — <hub>/?chat=<conversation id> opens that conversation
 
 export var PUSH_TABLE = 'hub_push_subscriptions';
 export var PUSH_SUBJECT = 'https://hub.ktcus.com';
 export var SEND_WINDOW_MS = 10 * 60 * 1000; // a team message can ring phones only in its first 10 minutes
 export var MAX_DEVICES_PER_PERSON = 10;
+export var ALERT_BODY_MAX = 300; // letters under the title (v55.83-ALH: 200 before the subject came on top); public/sw.js cuts at the same number
 
 // the only places the Hub will ever send an alert to: Google (Android, Chrome), Apple (iPhone, iPad, Mac), Mozilla, Microsoft
 var HOSTS = { 'fcm.googleapis.com': 1, 'updates.push.services.mozilla.com': 1 };
@@ -104,9 +105,10 @@ export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <h
 export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
 export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
 // v55.83-AKZ — the daily lists of work that is still open (lib/open-lists.js): <hub>/?list=egypt | bills | own_<the owner's own alert>.
+// v55.83-ALI — and messages: the messages that wait for an answer of the person who opens it.
 // In the history: DAILY:<list>, and OWN:<alert>:list for an own alert, one entry, always the newest.
-export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills' };
-export var OPEN_LINK = /^\/\?list=(egypt|bills|own_[a-z0-9]{6,12})$/i;
+export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills', messages_wait: 'messages' };
+export var OPEN_LINK = /^\/\?list=(egypt|bills|messages|own_[a-z0-9]{6,12})$/i;
 // v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
@@ -114,7 +116,7 @@ export var MEET_LINK = new RegExp('^/\\?meet=(' + UUID_TEXT + ')$', 'i'); // v55
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
-function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
+export function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
 
 // Whose phones ring for a ticket: the person it is assigned to and its helpers; for a reply also the person who opened it.
 // Never the one who did it, and nobody for a private ticket (nobody else is on it). only = ring just these of them (a helper who
@@ -269,7 +271,7 @@ export function setupPush(places) {
 
 // v55.83-AKO — a message nobody answered for 48 hours (answer-late-server.js): to the person who has to answer it, or (team) to that person's
 // manager, who received it too. x = { id, chat, team, from, late, more, counts }. counts = the grade counts this message: only then it says so.
-// Names only, nothing a person typed.
+// Names, and the subject of the conversation (v55.83-ALH: x.subject, x.names, x.count, see topicLine in chats.js); never what was written.
 export function answerLatePush(x) {
   var short = function (v) { return personName(v).substring(0, 20).trim(); };
   var from = short(x.from) || 'your team'; var late = (short(x.late) || 'Your team') + (x.more > 0 ? ' and ' + x.more + ' more' : '');
@@ -277,7 +279,7 @@ export function answerLatePush(x) {
       'فريقك ما ردش على رسالة وصلتك كمان.' + (x.counts ? ' ده بيقلل درجة الجودة بتاعتك.' : '')]
     : ['You did not answer a message for 48 hours', 'A message from ' + from + ' still waits for your answer.' + (x.counts ? ' Until you answer, it lowers your Quality grade.' : ''),
       'فيه رسالة لسه مستنية ردك من 48 ساعة.' + (x.counts ? ' عدم الرد بيقلل درجة الجودة بتاعتك.' : '')];
-  return { kind: 'answer_late', id: x.id, title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'answer-' + x.id, urgent: false, url: '/?chat=' + String(x.chat).toLowerCase() };
+  return withTopic({ kind: 'answer_late', id: x.id, title: 'KTC Hub · ' + w[0], body: w[1] + '\n' + w[2], tag: 'answer-' + x.id, urgent: false, url: '/?chat=' + String(x.chat).toLowerCase() }, short(x.from), x);
 }
 
 // Who can be reached. One line per active person, problems first:
@@ -393,7 +395,7 @@ export function withPhoneLink(payload) {
   var x;
   try { x = new URL(link, HUB_ADDRESS); } catch (e) { return payload; }
   if (x.origin !== HUB_ADDRESS || (x.pathname + x.search) === '/') { return payload; }
-  var note = { title: title, body: String(payload.body || 'Open the Hub.').substring(0, 200), navigate: HUB_ADDRESS + x.pathname + x.search };
+  var note = { title: title, body: String(payload.body || 'Open the Hub.').substring(0, ALERT_BODY_MAX), navigate: HUB_ADDRESS + x.pathname + x.search };
   if (payload.tag) { note.tag = String(payload.tag).substring(0, 60); }
   var out = {};
   Object.keys(payload).forEach(function (k) { out[k] = payload[k]; });
@@ -519,12 +521,13 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
     tried.forEach(function (d) { var l = String(d.label || 'Device').substring(0, 40); if (d.ok === true && on.indexOf(l) === -1 && on.length < 5) { on.push(l); } });
     var rang = { subject: subject, kind: 'rang', actor_id: actorId || null, person_id: id, data: {
       ring: ring, started: started, what: String(p.kind || '').substring(0, 40), title: String(p.title || 'KTC Hub').substring(0, 120),
-      body: String(p.body || '').substring(0, 200), url: link.substring(0, 300), devices: tried.length,
+      body: String(p.body || '').substring(0, ALERT_BODY_MAX), url: link.substring(0, 300), devices: tried.length,
       delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } };
     // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
     if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
     if (p.event) { rang.data.event = String(p.event).substring(0, 40); } // v55.83-AIJ — rung in two parts (the people of a ticket, and the added names): the same event in both
     if (p.inside) { rang.data.push = rang.data.body; rang.data.body = String(p.inside).substring(0, 300); } // v55.83-AIP — the owner's own words are read in the Hub; the phone showed only `push`
+    if (p.topic) { rang.data.topic = shownSubject(p.topic); } // v55.83-ALH — what the conversation is about, in full (the phone showed its own copy, in push)
     if (p.via === 'passed' && Number(p.hours) > 0) { rang.data.hours = Number(p.hours); }
     if (p.via === 'copy' || p.via === 'passed') { rang.data.via = p.via; } // v55.83-AIJ — to a person who asked to be told / to the next person after 2 hours
     rows.push(rang);
@@ -575,7 +578,7 @@ export function myAlertList(events, personId) {
         });
       if (cur) { slept = cur; } else if (pair && num(pair.woke) > num(top)) { slept = pair.slept; woke = pair.woke; }
     }
-    return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, slept ? { slept_at: slept.at } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
+    return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, slept ? { slept_at: slept.at } : {}, shownSubject(d.topic) ? { topic: shownSubject(d.topic) } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
       body: String(d.body || '').substring(0, 300), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],

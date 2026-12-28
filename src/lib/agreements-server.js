@@ -4,7 +4,7 @@
 // once. Nothing is ever changed or deleted here: an agreement and its answers are only added (the database refuses anything else, and
 // checks who may answer once more by itself).
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
-import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
+import { CHAT_TABLE, CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
 import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey, deleteLevel } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
@@ -154,7 +154,7 @@ async function inFull(db, a) {
 // (without me), belongs, replaces: the id of the one it is a new version of, moves: the id of one of mine that is undone once this one is saved (it was put in
 // the wrong conversation; the answer says stays: true when that did not work), edits: the id of one of mine that nobody agreed to yet, and that this one
 // takes the place of (v55.83-AKQ), files, links, invoices: what goes with it (v55.83-AKS, takeAttached), key: the key of this send }. A line "Agreement - its title" goes in the
-// conversation, and the phones of the people asked say who asks (never the subject, never the words). The same send arriving twice is saved
+// conversation, and the phones of the people asked say who asks and the subject of the conversation (never the title of the agreement, never its words). The same send arriving twice is saved
 // once, and the second time finishes what the first left undone. Answers { ok, why, id, number, chat, other }.
 // v55.83-AKL (Max 26 Dec 2026: "I should be able to add an agreement to an open existing conversation"): written in a closed conversation
 // that cannot open again, because the same people have an open one with this subject, it goes into that open one (chat in the answer says
@@ -254,10 +254,12 @@ function smallLine(a, me, kind, changed, why) { return { chat_id: a.chat_id, per
 
 function ringMaker(db, a, me, how, line, env) {
   var t = null; var cap = new Promise(function (resolve) { t = setTimeout(resolve, RING_WAIT_MS); });
-  var ring = ask(db.from('users').select('id, name, active').in('id', [a.made_by, me]).limit(2)).then(function (u) {
+  // v55.83-ALH: and what the conversation is about; could not be read = the alert goes without it
+  var ring = Promise.all([ask(db.from('users').select('id, name, active').in('id', [a.made_by, me]).limit(2)), ask(db.from(CHAT_TABLE).select('id, subject, people').eq('id', a.chat_id).limit(1))]).then(function (two) {
+    var u = two[0]; var chat = (!two[1].error && (two[1].data || [])[0]) || null;
     var of = function (id) { return (u.data || []).filter(function (p) { return low(p.id) === low(id); })[0]; };
     if (u.error || !of(a.made_by) || !isActiveUser(of(a.made_by))) { return null; }
-    return ringPeople(db, [low(a.made_by)], chatPush(a.chat_id, (of(me) || {}).name, { answered: how, number: a.number, line: line }), env, { actorId: me });
+    return ringPeople(db, [low(a.made_by)], chatPush(a.chat_id, (of(me) || {}).name, { answered: how, number: a.number, line: line, subject: chat ? String(chat.subject || '') : undefined, count: chat ? (chat.people || []).length : 0 }), env, { actorId: me });
   }).catch(function () { return null; });
   return Promise.race([ring, cap]).then(function () { clearTimeout(t); });
 }

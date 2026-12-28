@@ -22,7 +22,9 @@ import { sameIdentityFor } from '../../../../lib/bill-identity-server'; // v55.8
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { audit } from '../../../../lib/audit-server';
-import { auditWire, wireFingerprint, wireStatus, normRef, packageLabel } from '../../../../lib/wire-audit';
+import { auditWire, wireFingerprint, wireStatus, normRef, packageLabel, wireReleases } from '../../../../lib/wire-audit';
+import { billsOfReleases } from '../../../../lib/wire-package-server';
+import { releaseText } from '../../../../lib/bill-releases';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 
 export const dynamic = 'force-dynamic';
@@ -65,13 +67,13 @@ async function gather(db, txIds) {
   // other active bills sharing a release / reference number
   var rels = []; var nums = [];
   bills.forEach(function (b) {
-    var rl = normRef(b.release_number); if (rl && rels.indexOf(rl) < 0) { rels.push(rl); }
+    wireReleases(b.release_number).forEach(function (rl) { if (rels.indexOf(rl) < 0) { rels.push(rl); } });
     var nm = String(b.bill_number || '').trim(); if (nm && nums.indexOf(nm) < 0) { nums.push(nm); }
   });
   var sameRelease = {}; var sameNumber = {};
   if (rels.length) {
-    var rb = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, release_number, record_status, bill_date', 'release_number', rels); // RK: + date
-    rb.forEach(function (b) { if (b.record_status !== 'active') { return; } var k = normRef(b.release_number); (sameRelease[k] = sameRelease[k] || []).push({ bill_id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date || null }); });
+    var rb = await billsOfReleases(db, 'id, vendor_name, bill_number, release_number, record_status, bill_date', rels, inChunks); // RK: + date
+    Object.keys(rb).forEach(function (k) { sameRelease[k] = rb[k].map(function (b) { return { bill_id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date || null }; }); });
   }
   if (nums.length) {
     var nb = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, record_status, bill_date, wave_business_id, bill_type', 'bill_number', nums); // RK: + date; WZ: + company, type
@@ -280,7 +282,9 @@ export async function POST(req) {
       var g4 = await assertPermission(db, userId, 'bills.manage', req);
       if (!g4.ok) { return NextResponse.json({ ok: false, error: 'Changing a bill needs "Bills: Manage".' }, { status: g4.status || 403 }); }
       var billId = String(body.bill_id || '');
-      var rel = normRef(body.release_number).substring(0, 40);
+      var relIn = releaseText(normRef(body.release_number)); // several releases may stand on one bill; a list is never cut
+      if (relIn.error) { return NextResponse.json({ ok: false, error: relIn.error }, { status: 400 }); }
+      var rel = relIn.value;
       if (!/^[0-9a-f-]{36}$/i.test(billId) || !rel) { return NextResponse.json({ ok: false, error: 'bill_id and release_number required.' }, { status: 400 }); }
       var ub = await db.from('vendor_bills').update({ release_number: rel, updated_at: new Date().toISOString() }).eq('id', billId).eq('record_status', 'active').select('id');
       if (ub.error) { return NextResponse.json({ ok: false, error: ub.error.message + (/release_number/.test(ub.error.message) ? ' — run sql/v55-83-RG-wires-recon.sql first.' : '') }, { status: 400 }); }
