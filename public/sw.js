@@ -53,7 +53,7 @@ self.addEventListener('push', function (event) {
   if (!d || typeof d !== 'object') { d = {}; }
   var title = String(d.title || 'KTC Hub').substring(0, 120);
   var options = {
-    body: String(d.body || 'Open the Hub.').substring(0, 200),
+    body: String(d.body || 'Open the Hub.').substring(0, 300), // v55.83-ALH: the same number as ALERT_BODY_MAX in src/lib/phone-alerts.js
     tag: String(d.tag || 'ktc-hub').substring(0, 60),
     renotify: true,
     requireInteraction: !!d.urgent,

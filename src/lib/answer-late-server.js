@@ -58,10 +58,14 @@ export async function answerLate(db, rules, now, ring, tooLate) {
   var did = {}; got[2].forEach(function (m) { did[m.mark] = true; });
   var name = function (id) { var u = got[1].filter(function (x) { return low(x.id) === low(id); })[0]; return u ? u.name : ''; };
   var todo = lateAnswers(got[0], got[1], now).filter(function (x) { return !did[answerMark(x.line, x.to, x.team)]; }).slice(0, ANSWERS_AT_ONCE);
+  if (!todo.length) { return 0; }
+  // v55.83-ALH: what each conversation is about, read only when somebody is told; could not be read = the alert goes without it
+  var about = await ask(db.from('hub_chats').select('id, subject').in('id', todo.map(function (x) { return x.chat; }))) || [];
   var n = 0;
   for (var i = 0; i < todo.length && !tooLate(); i++) {
     var x = todo[i]; var id = low(x.chat) + ':' + x.line + (x.team ? ':team' : '');
-    var push = answerLatePush({ id: id, chat: x.chat, team: x.team, from: name(x.from), late: name(x.late[0]), more: x.late.length - 1, counts: x.counts });
+    var it = about.filter(function (c) { return low(c.id) === low(x.chat); })[0]; var inIt = (got[0].filter(function (c) { return low(c.chat) === low(x.chat); })[0] || {}).people || [];
+    var push = answerLatePush({ id: id, chat: x.chat, team: x.team, from: name(x.from), late: name(x.late[0]), more: x.late.length - 1, counts: x.counts, subject: it ? String(it.subject || '') : undefined, names: inIt.map(name), count: inIt.length });
     if (await ring({ mark: answerMark(x.line, x.to, x.team), what: 'answer_late', subject: 'ANSW:' + id }, [x.to], push)) { n++; }
   }
   return n;

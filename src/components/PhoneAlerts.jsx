@@ -550,7 +550,8 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
               <span style={Object.assign({}, LBL, { display: 'inline-block', background: chip.bg, color: chip.fg, padding: '3px 8px', borderRadius: 2, marginBottom: 5 })}>{chip.t}</span>
               <div style={{ font: '700 14px/1.35 ' + SANS, color: C.text }}>{plain(a.title)}</div>
-              {a.body ? <div style={{ font: '500 13px/1.4 ' + SANS, color: C.body, marginTop: 2 }}>{a.body}</div> : null}
+              {a.topic ? <div data-phone-alerts="feed-topic" style={{ font: '700 13px/1.4 ' + SANS, color: C.gold, marginTop: 2, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{a.topic}</bdi></div> : null}
+              {a.body ? <div style={{ whiteSpace: 'pre-line', unicodeBidi: 'plaintext', font: '500 13px/1.4 ' + SANS, color: C.body, marginTop: 2 }}>{a.body}</div> : null}
               <div style={{ font: '500 12px/1.4 ' + SANS, color: C.sub, marginTop: 3 }}>
                 {when(a.at)} · {alertRangWords(a)}{a.opened_at ? ' · opened in the Hub ' + when(a.opened_at) : ''}
               </div>
@@ -634,6 +635,7 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
         </div>
         <div style={{ padding: '16px 16px 4px', overflowY: 'auto', minHeight: 0 }}>
           <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{String(a.title || '').replace(/^KTC Hub · /, '')}</h2>
+          {a.topic ? <div data-phone-alerts="pop-topic" style={{ font: '700 16px/1.4 ' + SANS, color: C.gold, marginTop: 8, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{a.topic}</bdi></div> : null}
           {words.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ whiteSpace: 'pre-line', unicodeBidi: 'plaintext', font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{words.body}</div> : null}
           {how ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4, whiteSpace: 'pre-line', unicodeBidi: 'plaintext' }}>{how}</div></div> : null}
           <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>

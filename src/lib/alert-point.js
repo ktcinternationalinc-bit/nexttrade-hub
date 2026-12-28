@@ -52,7 +52,7 @@ export function boxWords(alert) {
     return { body: body, how: /:team$/.test(String(a.subject || '')) ? 'Press Open it. Make sure they write back or press Acknowledge.\nاضغط Open it، واتأكد إنهم يردوا أو يضغطوا Acknowledge.'
       : 'Press Open it. Write back, or press Acknowledge.\nاضغط Open it واكتب ردك، أو اضغط Acknowledge.' };
   }
-  var m = body.match(/^(|.*[.:] )Open (?:it|the list) to ([^.]+\.)$/);
+  var m = body.match(/^(|[\s\S]*[.:][ \n])Open (?:it|the list) to ([^.]+\.)$/); // v55.83-ALH: also after a line of its own ("No subject yet. ...")
   if (m && m[2] !== 'finish it.') { return { body: m[1].trim(), how: m[2].charAt(0).toUpperCase() + m[2].slice(1) }; }
   return { body: body, how: a.what === 'wire_sign_2' ? 'Check the bills and sign.' : '' };
 }

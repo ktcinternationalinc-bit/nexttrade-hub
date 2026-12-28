@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALH', date: '2026-12-27', label: 'Every alert about a conversation names its subject', items: [
+    'When somebody writes to you or answers you, the alert now names its subject. It is the first line, before “Open it to read it and answer”. It is the same on the phone, on the computer and in the box inside the Hub.',
+    'It is also there when somebody replies to your team message, asks you to agree, or answers your agreement, and when a message has waited 48 hours for an answer.',
+    'If a conversation has no subject yet, the alert says so and tells you who is in it.',
+    'The subject can be read on a locked phone or computer. When you type a subject, remember that others may see it. What you write in the message itself still stays inside the Hub.',
+    'For a message about an order or a bill, the phone shows the order or bill number. The name of the customer or vendor stays inside the Hub.',
+    'أي تنبيه عن محادثة بقى مكتوب فيه موضوعها في أول سطر، على الموبايل وعلى الكمبيوتر وجوه النظام. الموضوع بيظهر حتى لو الشاشة مقفولة، فخلي بالك وانت بتكتبه. كلام الرسالة نفسه لسه بيتقري جوه النظام بس.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “When the pop-ups come up that show you that somebody responded, it should have the topic of the conversation … I don’t know what we’re talking about. The topic should be there.” Who is alerted, when it rings and how an alert is completed did not change. Alerts already on the list show their subject too. The alert of a team message still says only who wrote it; its box in the Hub shows its title.' },
+  ] },
   { version: 'v55.83-ALG', date: '2026-12-27', label: 'Citi Costco Business statements show charges, payments and credits', items: [
     'Transactions and Reconciliation read both Citi statement layouts. Each section must match the printed totals before the reader accepts the statement.',
     'When an older Citi statement is filed under the newer card, the owner can review previously recorded amounts and dates alongside the PDF. This check leaves the books unchanged.'

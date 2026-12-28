@@ -5,7 +5,7 @@
 // SWC-safe: var + string concatenation only.
 import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
-import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
+import { CHAT_MEMBERS, CHAT_TABLE, CHAT_LINK, isMember, shownSubject } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { answeredNow } from './answer-waiting'; // v55.83-AKO
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
@@ -29,6 +29,7 @@ export function pushKeys(env) {
 // v55.83-AJA — ring (from armRing): each device then gets its own one-time token in its own copy of the alert, to report back with
 export async function ringDevices(db, subs, alert, k, ring) {
   var payload = Object.assign({}, alert); delete payload.inside; // v55.83-AIP — the owner's own words never leave the Hub: no phone company gets them, no lock screen shows them
+  delete payload.topic; // v55.83-ALH — the subject in full, for the Hub; what a phone may show of it stands in the body
   var text = JSON.stringify(payload);
   // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
   // the information that I need". For an iPhone or iPad the same alert also says which page it opens, so the phone itself goes there.
@@ -120,6 +121,21 @@ export async function alertFacts(db, userId, list) {
   return facts;
 }
 
+// v55.83-ALH — an alert about a conversation that was written down without a subject (before this version, or the conversation had none then)
+// shows the one it has now. One small read by number, and only when there is such an alert; only of a conversation this person is in.
+// Could not be read = the alert stays as it is.
+export async function withTopics(db, userId, list) {
+  var chatOf = function (a) { var m = a && !a.topic ? String(a.url || '').match(CHAT_LINK) : null; return m ? m[1].toLowerCase() : ''; };
+  var ids = []; (list || []).forEach(function (a) { var id = chatOf(a); if (id && ids.indexOf(id) === -1) { ids.push(id); } });
+  if (!ids.length) { return list; }
+  try {
+    var r = await db.from(CHAT_TABLE).select('id, subject, people').in('id', ids).limit(100);
+    if (!r || r.error) { return list; }
+    var of = {}; (r.data || []).forEach(function (c) { if (c && isMember(c, userId)) { of[String(c.id).toLowerCase()] = shownSubject(c.subject); } });
+    return list.map(function (a) { var t = of[chatOf(a)]; return t ? Object.assign({}, a, { topic: t, body: String(a.body || '').replace(/^No subject yet\.[^\n]*\n/, '') }) : a; });
+  } catch (err) { return list; }
+}
+
 // The signed-in person's own alerts of the last two weeks, newest first, each one waiting or completed. Never throws: { ok, list }.
 export async function myAlerts(db, userId, nowMs) {
   try {
@@ -128,7 +144,8 @@ export async function myAlerts(db, userId, nowMs) {
     var r = await db.from(ALERT_LOG).select(ALERT_LOG_COLS).eq('person_id', userId).in('kind', ['rang', 'opened', SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: false }).limit(500);
     if (!r || r.error) { return { ok: false, list: [] }; }
     var list = myAlertList(r.data || [], userId);
-    return { ok: true, list: settleAlerts(list, await alertFacts(db, userId, list)) };
+    var two = await Promise.all([alertFacts(db, userId, list), withTopics(db, userId, list)]);
+    return { ok: true, list: settleAlerts(two[1], two[0]) };
   } catch (err) { return { ok: false, list: [] }; }
 }
 

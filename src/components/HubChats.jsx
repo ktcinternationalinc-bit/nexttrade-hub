@@ -7,7 +7,7 @@
 //   - a conversation: the lines, a box to write in, Send, Close conversation; ticks under my own lines (sent, on the phone, opened);
 //   - New conversation: tick the people, write the first line.
 // While a conversation is on the screen the Hub looks for new lines every few seconds; a person who is away gets the phone alert
-// and the pop-up box (they say who wrote, never what). It never talks to the database itself: everything goes through /api/chats
+// and the pop-up box (they say who wrote and the subject, never what). It never talks to the database itself: everything goes through /api/chats
 // with the sign-in (the `call` the page gives it). Until the Hub says conversations are switched on, nothing is drawn.
 // v55.83-AJF (Max 24 Dec 2026) — a box for every message that waits, stacked over any screen: who wrote and the first words; Open and
 // reply (the conversation itself, nothing changed there), Acknowledge (it stays new in Messages) or Remind me in 30 minutes. And under
@@ -29,6 +29,7 @@ import { useFind, FindBar, FindTabs, FindResults, FoundView, SubjectBox } from '
 import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFiles } from '../lib/chat-files'; // v55.83-AKK — a file or a photo with a message (Max 26 Dec 2026)
 import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './ChatFiles';
 import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementSigned, AgreementLine } from './HubAgreements';
+import { noSubjectWords } from '../lib/chats'; // v55.83-ALH — a box about a conversation without a subject says who is in it
 import { removedLine, lineName, waitsForMe } from '../lib/agreements';
 import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; // v55.83-AKO
 import { managesPerson } from '../lib/chat-problem';
@@ -301,7 +302,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
         {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
         {onSubject ? (
           <div style={{ marginBottom: 10 }}>
-            <Label ar="الموضوع">Subject</Label>
+            <Label ar="الموضوع" note="shows in the phone alert">Subject</Label>
             <input data-hub-chats="new-subject" type="text" dir="auto" aria-label="Subject" value={subject || ''} maxLength={CHAT_SUBJECT_MAX} placeholder="What is it about?" onChange={function (e) { onSubject(e.target.value); }} style={Object.assign({}, FIELD, { fontWeight: 700 })} />
           </div>
         ) : null}
@@ -357,11 +358,12 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
   var ready = !!armed && !busy;
   var whenOf = function (b) { try { return fmtWhen && b.at ? fmtWhen(b.at) : ''; } catch (e) { return ''; } };
   var whoOf = function (b) { return nameOf(b.from) || 'Someone'; };
-  var head = function (b) { return (<>
-    <span dir="auto" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Message from {whoOf(b)}{b.group ? ' (group)' : ''}</span>
+  var head = function (b, back) { return (<>
+    <span dir="auto" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{back && b.subject ? 'From ' : 'Message from '}{whoOf(b)}{b.group ? ' (group)' : ''}{back && b.subject ? <> · <bdi>{b.subject}</bdi></> : null}</span>
     <span style={{ flex: '0 0 auto', letterSpacing: '.04em' }}>{whenOf(b)}</span>
   </>); };
   var bar = Object.assign({}, LBL, { fontSize: 12, letterSpacing: '.08em', padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, minHeight: 40, width: '100%', boxSizing: 'border-box' });
+  var backBar = { height: 40, padding: '0 14px', lineHeight: '40px', flexWrap: 'wrap', overflow: 'hidden' }; // v55.83-ALH: on a phone the time makes room for the subject
   var btn = { flex: '1 1 170px', borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 };
   var lbl = { display: 'block', font: '700 13.5px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' };
   var ar = { display: 'block', font: '500 12px ' + AR, marginTop: 2 };
@@ -373,7 +375,7 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
           return (
             <div key={b.id} data-hub-chats="box-behind" data-line={b.id} style={{ position: 'absolute', top: i * 44, left: 'calc(' + i + ' * ' + DX + ')', right: 'calc(' + (n - i) + ' * ' + DX + ')', bottom: (n - i) * 30, background: C.bg, border: '1px solid ' + C.gold, borderRadius: 2, overflow: 'hidden' }}>
               <button type="button" data-hub-chats="box-to-front" onClick={function () { onFront(b.id); }} aria-label={'Bring the message from ' + whoOf(b) + ' to the front'}
-                style={Object.assign({}, bar, { background: '#2b2203', color: C.gold, border: 0, borderBottom: '1px solid ' + C.gold, cursor: 'pointer', textAlign: 'left' })}>{head(b)}</button>
+                style={Object.assign({}, bar, backBar, { background: '#2b2203', color: C.gold, border: 0, borderBottom: '1px solid ' + C.gold, cursor: 'pointer', textAlign: 'left' })}>{head(b, true)}</button>
             </div>
           );
         })}
@@ -381,7 +383,7 @@ export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, arme
           <div style={Object.assign({}, bar, { background: C.gold, color: '#000000' })}>{head(front)}</div>
           <div style={{ padding: '16px 16px 14px' }}>
             {front.problem ? <div data-hub-chats="box-problem" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}><Block color={C.red}>Problem</Block>{front.problem === 'mine' ? <span style={{ font: '700 13.5px/1.4 ' + SANS, color: C.text }}>You are responsible <span dir="rtl" lang="ar" style={{ font: '600 13px ' + AR }}>إنت المسؤول</span></span> : null}</div> : null}
-            {front.subject ? <div data-hub-chats="box-subject" dir="auto" style={{ font: '700 13.5px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>SUBJECT: {front.subject}</div> : null}
+            {front.subject || front.people ? <div data-hub-chats="box-subject" style={{ font: '700 15px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>{front.subject ? <>SUBJECT: <bdi>{front.subject}</bdi></> : noSubjectWords(whoOf(front), front.people.map(nameOf), front.people.length)}</div> : null}
             <div id="chat-box-title" data-hub-chats="box-start" dir="auto" style={{ font: '700 19px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{front.start}</div>
             <div data-hub-chats="box-waiting" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.gold, margin: '8px 0 14px' }}>{waiting > 1 ? waiting + ' messages waiting for you' : '1 message waiting for you'}</div>
             {error ? <div data-hub-chats="box-error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 10 }}>{error}</div> : null}
@@ -555,7 +557,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
           {onAddFiles ? <AddFiles onAdd={onAddFiles} disabled={busy} /> : null}
-          <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote, not what.' : 'Closed. Every line is kept.'}</span>
+          <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote and the subject, not what.' : 'Closed. Every line is kept.'}</span>
           {open ? <Btn mark="close-chat" red onClick={onClose} ar="إغلاق المحادثة">Close conversation</Btn> : null}
         </div>
       </div>
@@ -1218,14 +1220,16 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       </div>
     );
   }
+  // v55.83-ALH: the subject of the conversation an agreement belongs to, from the list this page already has
+  var aboutOf = function (a) { var r = s.list.filter(function (x) { return String(x.id).toLowerCase() === String(a.chat).toLowerCase(); })[0]; return r ? r.subject || '' : ''; };
   var all = (
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
       {!s.panel ? <ChatsTab count={edge.fresh} waits={edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
       {inner}
       {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />
-        : ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />
-        : ask ? <AgreementBox key={myId + ask.id} ask={ask} waiting={askWaits} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall}
+        : ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} about={aboutOf(ask)} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />
+        : ask ? <AgreementBox key={myId + ask.id} ask={ask} about={aboutOf(ask)} waiting={askWaits} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall}
         onDone={answered} onInvoice={onInvoice}
         onAsked={function (a, j) { box.askDone[a.id] = false; box.askLater[a.id] = Date.now() + CHANGE_QUIET_MS; askOff(a.id); agreeChanged(); if (j && j.chat) { openChatHere(j.chat); } }}
         onLater={function (id) { box.askLater[id] = Date.now() + CHAT_BOX_LATER_MS; askOff(id); tell(); }}

@@ -2,7 +2,7 @@
 // and the server). Max 21 Dec 2026: "If I send them a message, they can respond to it, and it returns to them ... like an instant
 // messenger where you can talk to each other ... message back and forth until the conversation closes."
 // A conversation has a fixed group of people. Anyone in it writes; anyone in it closes it; writing in a closed one opens it again.
-// Nothing is deleted. The phone alert says only WHO wrote: what was written is read in the Hub.
+// Nothing is deleted. The phone alert says WHO wrote and the subject (v55.83-ALH): what was written is read in the Hub.
 // SWC-safe: var + string concatenation only.
 
 export var CHAT_TABLE = 'hub_chats';
@@ -178,19 +178,67 @@ export function whoToRing(members, writerId, nowMs) {
 }
 
 function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
-// What the phone shows for a new line. Never what was written: only who wrote. f = { reply: it answers a team message, group: more
-// than two people are in it, line: the number of the written line (the alert is completed when the person has read that far) }.
+
+// v55.83-ALH — every alert about a conversation says what the conversation is about. Max 27 Dec 2026: "When the pop-ups come up that show you
+// that somebody responded, it should have the topic of the conversation. Okay, what conversation we're talking about, because it just says
+// open something up. I don't know what we're talking about. The topic should be there."
+// So the subject, one line a person typed, is on the phone and on the computer too, also on a locked screen. Nothing else of the conversation
+// is: not what was written, no file name, no title of an agreement.
+// shownSubject = the subject on a screen of the Hub: one line, a very long one cut after a whole word, without the hidden marks that turn
+// the direction of a text around. '' = no subject.
+export function shownSubject(subject) {
+  var s = cleanSubject(typeof subject === 'string' ? subject.replace(/[\u202a-\u202e\u2066-\u2069]/g, '') : '', 1000);
+  var all = Array.from(s);
+  if (all.length <= CHAT_SUBJECT_MAX) { return s; }
+  var cut = all.slice(0, CHAT_SUBJECT_MAX - 1).join(''); var space = cut.lastIndexOf(' ');
+  return (space > cut.length / 2 ? cut.substring(0, space) : cut).replace(/[\s,;:·-]+$/, '') + '…';
+}
+// phoneSubject = the subject on a phone. The one the Hub fills in for a message about an order or a bill is "Order 1002-9301 · its customer"
+// (order-message.js, bill-message.js): the name comes from the record and not from a person's hand, so a phone gets the part before it.
+export function phoneSubject(subject) {
+  var s = shownSubject(subject); var m = s.match(/^((?:Order|Bill) [^·]*[^·\s])\s*·/);
+  return m ? m[1] : s;
+}
+// an Arabic subject or name inside an English line keeps its own direction, with its brackets and numbers in their place
+function ownWay(s) { return /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(s) ? '\u2068' + s + '\u2069' : s; }
+// A conversation without a subject: who is in it. from = the other person, names = everybody in it, count = how many they are.
+export function noSubjectWords(from, names, count) {
+  var short = function (v) { return Array.from(personName(v)).slice(0, 20).join('').trim(); };
+  var all = (names || []).map(short).filter(Boolean); var n = Number(count) || all.length; var no = 'No subject yet.';
+  if (n <= 2) { return no + (short(from) ? ' Your conversation with ' + ownWay(short(from)) + '.' : ''); }
+  if (all.length < n) { return no + ' A group of ' + n + ' people.'; }
+  var three = all.slice(0, 3).map(ownWay); var more = n - three.length;
+  return no + ' Group: ' + (more ? three.join(', ') + ' and ' + more + ' more' : three.slice(0, -1).join(', ') + ' and ' + three[three.length - 1]) + '.';
+}
+// The first line of the alert on a phone. f = { subject, names, count }; subject: '' = it has none, not there at all = not known now: then
+// nothing is said about it.
+export function topicLine(from, f) {
+  var x = f || {};
+  if (typeof x.subject !== 'string') { return ''; }
+  var s = phoneSubject(x.subject);
+  return s ? 'Subject: ' + ownWay(s) : noSubjectWords(from, x.names, x.count);
+}
+// The words of an alert about a conversation: body = what a phone shows, the subject first. Inside the Hub the subject has its own place, in
+// full: topic = that subject, inside = the words without it (both never leave the Hub, see ringDevices).
+export function withTopic(push, from, f) {
+  var line = topicLine(from, f); var full = f ? shownSubject(f.subject) : '';
+  return Object.assign({}, push, line ? { body: line + '\n' + push.body } : {}, full ? { topic: full, inside: push.body } : {});
+}
+
+// What the phone shows for a new line. Never what was written: only who wrote, and the subject. f = { reply: it answers a team message, group:
+// more than two people are in it, line: the number of the written line (the alert is completed when the person has read that far), subject,
+// names, count: see topicLine }.
 export function chatPush(chatId, fromName, f) {
   var x = f || {};
   var id = String(chatId || '').toLowerCase();
   var from = personName(fromName);
-  var agree = 'agreement' + (lineNo(x.number) ? ' ' + lineNo(x.number) : ''); // v55.83-AKF: who asks, or how it ended; never its subject or its words
+  var agree = 'agreement' + (lineNo(x.number) ? ' ' + lineNo(x.number) : ''); // v55.83-AKF: who asks, or how it ended; never the title of the agreement or its words
   var title = x.asks ? (from ? from + ' asks you to agree' : 'you are asked to agree')
     : x.answered === 'agreed' ? 'everybody agreed to ' + agree : x.answered === 'not_agreed' ? (from || 'somebody') + ' did not agree to ' + agree
     : x.reply ? (from ? from + ' replied to your message' : 'a reply to your message')
     : 'message' + (from ? ' from ' + from : '') + (x.group ? ' (group)' : '');
-  return { kind: 'chat_line', id: id, title: 'KTC Hub · ' + title, body: x.answered ? 'Open it to see it.' : 'Open it to read it and answer.', tag: 'chat-' + id, urgent: false,
-    url: '/?chat=' + id, line: lineNo(x.line) };
+  return withTopic({ kind: 'chat_line', id: id, title: 'KTC Hub · ' + title, body: x.answered ? 'Open it to see it.' : 'Open it to read it and answer.', tag: 'chat-' + id, urgent: false,
+    url: '/?chat=' + id, line: lineNo(x.line) }, from, x);
 }
 
 // The others in a conversation as words: "Dana" or "Sam, Lee, Kim". nameOf(id) gives a person's name ('' when not known).

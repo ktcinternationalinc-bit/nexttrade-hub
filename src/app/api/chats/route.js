@@ -30,7 +30,7 @@
 //   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved', 'confirm' (AKP)
 // start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
-// Nothing is ever deleted. The phone alert for a new line says only who wrote.
+// Nothing is ever deleted. The phone alert for a new line says who wrote and the subject, never what was written.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.

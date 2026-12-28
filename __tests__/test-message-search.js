@@ -6,7 +6,7 @@
 //   1. the rules: words, Arabic, numbers with and without dashes, marks, the cut-out piece, the days;
 //   2. the server: only the signed-in person's own messages, nothing is written by looking, subjects, and all as before until the script was run;
 //   3. the screen: the box, the wait while typing, late answers, opening a message where it was written, more, a failed search;
-//   4. the subject: always the first line, needed for a new conversation, added later, never in a phone alert.
+//   4. the subject: always the first line, needed for a new conversation, added later, and (since ALH, Max 27 Dec 2026) first in a phone alert.
 // The database script itself is checked on a real local database outside the repo (see the head of the script).
 //   node __tests__/test-message-search.js
 var fs = require('fs'); var path = require('path'); var Module = require('module');
@@ -190,7 +190,7 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   check('another subject with the same people is a conversation of its own; the same subject goes to the open one', st.ok && !st.existed && db.t.hub_chats.length === 3 && db.t.hub_chats[2].subject === 'Rent 2027' && (await CS.startChat(db, DANA, [SAM], 'again', null, {}, clock, { subject: 'RENT 2027', key: 'k-0000000003' })).existed === true && db.t.hub_chats.length === 3, st);
   var rp = await CS.replyToMessage(db, DANA, M1, 'Thank you', {}, clock, 'k-0000000004'); var made = db.t.hub_chats.filter(function (c) { return c.about_message === M1; });
   check('a reply to a team message gets the title of that message as its subject', rp.ok && made.length === 1 && made[0].subject === 'New price list', rp);
-  check('the phone alert says who wrote, never the subject', !/subject/i.test(rd('src/lib/chats.js').split('export function chatPush')[1].split('\n}')[0].replace(/\/\/.*$/gm, '')) && JSON.stringify(CH.chatPush(C1, 'Dana', { subject: 'Rent 2027' })).indexOf('Rent') === -1);
+  check('the phone alert says who wrote and the subject, never what was written (ALH)', /^Subject: Rent 2027\nOpen it /.test(CH.chatPush(C1, 'Dana', { subject: 'Rent 2027', body: 'the words', text: 'the words' }).body) && JSON.stringify(CH.chatPush(C1, 'Dana', { subject: 'Rent 2027', body: 'the words', text: 'the words' })).indexOf('the words') === -1);
 
   console.log('\n3. The screen: search');
   await fresh(function () { hub.more = false; hub.rows.forEach(function (x) { x.subject = ''; }); });
@@ -254,7 +254,7 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   check('a new conversation is not started without a subject', (await press('start')) === false && !calls.some(function (c) { return c.action === 'start'; }));
   await type('new-subject', '  Price for   April '); await press('start'); var sent = calls.filter(function (c) { return c.action === 'start'; });
   check('with one it is, once, with the subject cleaned', sent.length === 1 && sent[0].subject === 'Price for April' && sent[0].text === 'Please confirm' && !!sent[0].key, sent);
-  check('the box of a message shows the subject', /data-hub-chats="box-subject"/.test(rd('src/components/HubChats.jsx')) && /SUBJECT: \{front\.subject\}/.test(rd('src/components/HubChats.jsx')));
+  check('the box of a message shows the subject', /data-hub-chats="box-subject"/.test(rd('src/components/HubChats.jsx')) && /SUBJECT: <bdi>\{front\.subject\}/.test(rd('src/components/HubChats.jsx')));
   check('names as a person says them', LK.peopleWords([DANA, SAM, LEE], DANA, nameOf) === 'you, Sam and Lee' && LK.peopleWords([SAM], DANA, nameOf) === 'Sam' && FI.fromTo({ kind: 'line', from: DANA, people: [DANA, SAM, LEE] }, DANA, nameOf) === 'You to Sam and Lee');
   var AM = require(path.join(ROOT, 'src/components/AlertsMessages.jsx'));
   check('the owner\'s Alerts & messages list shows it too', /“Office rent”/.test(AM.messageWords({ kind: 'chat', from: DANA, to: [SAM], title: 'Office rent', detail: { lines: 3 } }, nameOf).under));
