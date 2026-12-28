@@ -20,13 +20,22 @@ export async function inChunks(db, table, cols, col, ids) {
 }
 
 // Other active bills that carry one of these releases: alone, or together with other releases on one bill. The second read brings every bill
-// whose Release # can name two sale releases (100x-… twice); wireReleases then decides. → { RELEASE: [row] }
-export async function billsOfReleases(db, cols, rels, read) {
-  var get = read || inChunks; var map = {}; var seen = {};
+// whose Release # can name two sale releases (100x-… twice); wireReleases then decides. Both are read to the end, 1,000 rows at a time, and a
+// read that fails throws: "no other bill" is only said when every bill was looked at. → { RELEASE: [row] }
+export async function billsOfReleases(db, cols, rels) {
+  var map = {}; var seen = {}; var rows = [];
   if (!rels.length) { return map; }
-  var rows = await get(db, 'vendor_bills', cols, 'release_number', rels);
-  var several = await db.from('vendor_bills').select(cols).eq('record_status', 'active').ilike('release_number', '%100%100%').limit(1000);
-  if (several.error) { if (!read) { throw new Error('Could not read vendor_bills: ' + several.error.message); } } else { rows = rows.concat(several.data || []); }
+  async function readAll(build) {
+    for (var from = 0; ; from += 1000) {
+      var r = await build(db.from('vendor_bills').select(cols).eq('record_status', 'active')).order('id').range(from, from + 999);
+      if (r.error) { throw new Error('Could not read vendor_bills: ' + r.error.message); }
+      rows = rows.concat(r.data || []);
+      if ((r.data || []).length < 1000) { return; }
+    }
+  }
+  var parts = chunk(rels, 200);
+  for (var i = 0; i < parts.length; i++) { await readAll(function (q) { return q.in('release_number', parts[i]); }); }
+  await readAll(function (q) { return q.ilike('release_number', '%100%100%'); });
   rows.forEach(function (b) {
     if (b.record_status !== 'active' || seen[b.id]) { return; } seen[b.id] = true;
     wireReleases(b.release_number).forEach(function (k) { if (rels.indexOf(k) >= 0) { (map[k] = map[k] || []).push(b); } });
