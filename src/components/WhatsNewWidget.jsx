@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALJ', date: '2026-12-27', label: 'One bill can be for two or more releases', items: [
+    'When a vendor charges two containers on one bill, put both releases on it. The Hub then compares the bill with all the estimates together, instead of saying it is far above one of them.',
+    'You see it while you add or edit a bill, when you validate it, and on the bill itself: one line for each release with the customer, the container, the estimate and its share of the bill.',
+    'If another order is on the same booking or container, the Hub asks “Is this bill for this order too?” with a button to add it. It never adds a release by itself.',
+    'Do not lower the total of a bill to make it fit one order. If the total is less than the lines add up to, the Hub says so and one button puts the whole amount back and adds the other release.',
+    'What is above the estimates, and a fee that is not in them, is still shown and still needs an answer.',
+    'The bill counts once. Each release gets a share, and the shares always add up to the bill. Press “Change the shares” on the bill to type other amounts. Profitability uses the same shares.',
+    'لو البيل فيه حاويتين لأوردرين مختلفين، حط رقمين الـ Release على نفس البيل. النظام هيقارن البيل بمجموع التقديرين، وكل أوردر بياخد نصيبه. ما تقللش إجمالي البيل.',
+    { superAdminOnly: true, text: 'Max 27 Dec 2026: “We need to enable attaching a single bill to two separate release references. This will allow the system to properly validate the bill amount instead of flagging it as overcharged.” Usual shares: the same for each container when the bill charges for that many containers, if not, by the estimates. Not covered: a bill for several orders does not close an order as final in the Warehouse; that needs a change there.' },
+  ] },
   { version: 'v55.83-ALI', date: '2026-12-27', label: 'Messages without an answer come back every morning', items: [
     'Every morning at 8 AM (New York time), except on Sundays, the Hub reminds you of the messages that still wait for your answer. You get one alert for all of them, on your phone and on your computer.',
     'The alert opens a list. Press Acknowledge on a line, or press Open to read the message and write back. An agreement needs your yes or no, so it has only Open.',

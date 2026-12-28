@@ -46,6 +46,18 @@ function loadNumberIn(value) {
   return bare.length >= 6 && /\d/.test(bare) && !MAY_BE_SALE_RELEASE.test(s) && !/^\d{2,4}[^A-Za-z0-9]+\d{2,5}$/.test(s) ? s : null;
 }
 
+// ONE BILL FOR SEVERAL RELEASES ("1002-9001, 1002-9002"): each release is looked up and compared by itself. The same rule as
+// severalReleases() in bill-shipment-evidence.js (this file stays import-free; test-bill-releases.js checks they agree). A bill with one
+// number gives exactly that number, as before. The fingerprint keeps reading the text as it is written, so no signature changes.
+export function wireReleases(value) {
+  var whole = normRef(value); if (!whole) { return []; }
+  var keys = {}; var parts = whole.split(/\s*(?:[,;&\/+]|\bAND\b)\s*/).filter(function (p) {
+    var k = p.replace(/[^A-Z0-9]/g, ''); if (!/\d/.test(p) || /^[A-Z]{4}\d{7}$/.test(k) || keys[k]) { return false; }
+    keys[k] = true; return true;
+  });
+  return parts.filter(function (p) { return MAY_BE_SALE_RELEASE.test(p); }).length > 1 ? parts : [whole];
+}
+
 export function wireFingerprint(wire, lines, opts) {
   var parts = [String((wire && wire.id) || ''), r2(wire && wire.amount).toFixed(2)];
   // v55.83-RH — prepared wires have no payment yet: order by line / bill (RG wires keep ordering by payment, unchanged)
@@ -133,7 +145,7 @@ export function auditWire(input) {
     }
     if (r2(otherSum + (Number(l.amount) || 0)) > total + 0.005) { add('block', 'OVERPAID', who + ' would be OVERPAID: ' + money(otherSum + (Number(l.amount) || 0)) + ' paid against a ' + money(total) + ' bill.'); }
     // ── belongs to a release number
-    var rel = normRef(b.release_number);
+    var rel = normRef(b.release_number); var rels = wireReleases(b.release_number);
     // v55.83-RJ (review gap 5) — NextTrade bills (payroll, rent, utilities) have no release: a WARNING there, a block everywhere else
     // v55.83-RL (Max, Nov 9 12:20: "check box if outbound or inbound -- if inbound release number not necessary but a
     // reference number is necessary. if outbound then release number is necessary and reference number is not. Billing
@@ -161,22 +173,26 @@ export function auditWire(input) {
     else {
       if (dir === 'operational') { add('warn', 'OPERATIONAL_HAS_RELEASE', who + ' is marked OPERATIONAL (not for a shipment) but carries release ' + rel + ' — check which it is.'); } // v55.83-ZY
       var loadNumber = dir === 'inbound' && !!loadNumberIn(b.release_number); // Max 24 Dec: the load number of an inbound bill is not looked for among the orders going out
-      if (input && input.knownReleases && !known[rel] && loadNumber) { add('info', 'LOAD_IN_RELEASE', who + ' is inbound and has ' + String(b.release_number).trim() + ' in Release #. That is not a sale release, and it is not found in the orders or invoices.'); }
-      if (input && input.knownReleases && !known[rel] && !loadNumber) { add('warn', 'RELEASE_UNKNOWN', who + ': release ' + rel + ' is not found in the orders or invoices.'); }
+      var unknown = rels.filter(function (r) { return !known[r]; });
+      if (input && input.knownReleases && unknown.length && loadNumber) { add('info', 'LOAD_IN_RELEASE', who + ' is inbound and has ' + String(b.release_number).trim() + ' in Release #. That is not a sale release, and it is not found in the orders or invoices.'); }
+      if (input && input.knownReleases && unknown.length && !loadNumber) { add('warn', 'RELEASE_UNKNOWN', who + ': release ' + unknown.join(', ') + (unknown.length > 1 ? ' are' : ' is') + ' not found in the orders or invoices.'); }
       // v55.83-RK (Max, Nov 9 11:38: "actually is for a unique release number and date and or a unique reference and
       // date") — a DUPLICATE is the same vendor + the same release + the SAME bill date. The same release on another
       // date is a separate charge (shown for information). A missing date cannot be judged → the signers check it.
+      var saidPair = {}; // two bills with two releases in common are said once
+      rels.forEach(function (rel) {
       var vkey = normRef(b.vendor_name) + '|' + rel;
       var seen0 = relSeen[vkey];
-      if (seen0) {
+      if (seen0 && !saidPair['w' + seen0.bill_id]) {
+        saidPair['w' + seen0.bill_id] = true;
         var sd0 = sameDay(seen0.date, b.bill_date);
         if (sd0 === true) { add('block', 'DUP_RELEASE_IN_WIRE', who + ' and ' + seen0.who + ' are the SAME vendor, SAME release ' + rel + ' and SAME date ' + day(b.bill_date) + ' on this wire — a duplicate.'); }
         else if (sd0 === null) { add('warn', 'DUP_RELEASE_IN_WIRE', who + ' and ' + seen0.who + ' are the same vendor on release ' + rel + ' and one has no bill date — check they are not the same charge.'); }
         else { add('info', 'SAME_RELEASE_OTHER_DATE', who + ' and ' + seen0.who + ' are the same vendor on release ' + rel + ' on different dates (' + day(seen0.date) + ', ' + day(b.bill_date) + ') — separate charges.'); }
       }
-      relSeen[vkey] = { who: who, date: b.bill_date };
+      relSeen[vkey] = { who: who, date: b.bill_date, bill_id: l.bill_id };
       (sameRel[rel] || []).forEach(function (o) {
-        if (o.bill_id === l.bill_id) { return; }
+        if (o.bill_id === l.bill_id || saidPair[o.bill_id]) { return; }
         if (normRef(o.vendor_name) === normRef(b.vendor_name) && !lines.some(function (x) { return x.bill_id === o.bill_id; })) {
           var oWho = (o.vendor_name || '?') + (o.bill_number ? ' #' + o.bill_number : '');
           var paidTxt = o.paid_total > 0.005 ? ' — it was ALREADY PAID ($' + r2(o.paid_total).toFixed(2) + ')' : '';
@@ -185,10 +201,12 @@ export function auditWire(input) {
           var numB = normRef(b.bill_number);
           var alsoNum = sd1 === true && !!numB && (sameNum[numB] || []).some(function (x) { return x.bill_id === o.bill_id && normRef(x.vendor_name) === normRef(b.vendor_name) && sameDay(x.bill_date, b.bill_date) === true; });
           if (alsoNum) { return; }
+          saidPair[o.bill_id] = true;
           if (sd1 === true || (sd1 === null && o.bill_date === undefined)) { add('block', 'DUP_RELEASE', who + ': ' + oWho + ' is the same vendor, same release ' + rel + ' and same date ' + day(b.bill_date) + paidTxt + ' — a duplicate charge.'); }
           else if (sd1 === null) { add('warn', 'DUP_RELEASE', who + ': ' + oWho + ' is the same vendor on release ' + rel + ' but one bill has no date' + paidTxt + ' — check it is not the same charge.'); }
           else { add('info', 'SAME_RELEASE_OTHER_DATE', who + ': ' + oWho + ' is the same vendor on release ' + rel + ' dated ' + day(o.bill_date) + paidTxt + ' — a different date, treated as a separate charge.'); }
         }
+      });
       });
     }
     // ── duplicated reference: the same reference + the SAME date (v55.83-RK)
@@ -212,7 +230,7 @@ export function auditWire(input) {
         var paidTxt2 = o.paid_total > 0.005 ? ' — it was ALREADY PAID ($' + r2(o.paid_total).toFixed(2) + ')' : '';
         if (sd3 === true || (sd3 === null && o.bill_date === undefined)) {
           if (sameV) { dupSeen[String(l.bill_id) + '|' + String(o.bill_id)] = true; }
-          var relB = normRef(b.release_number); var relToo = sameV && !!relB && (sameRel[relB] || []).some(function (x) { return x.bill_id === o.bill_id; });
+          var relB = wireReleases(b.release_number).filter(function (r) { return (sameRel[r] || []).some(function (x) { return x.bill_id === o.bill_id; }); }).join(', '); var relToo = sameV && !!relB;
           add(sameV ? 'block' : 'warn', 'DUP_REF', sameV ? (who + ': another copy of this bill is in the Hub — ' + (o.vendor_name || '?') + ' ' + copyWords(o) + '. Same vendor, number ' + num + (relToo ? ', release ' + relB : '') + ' and date: a duplicate bill. Void the extra copy in 💸 Bills (it is flagged there).') : (who + ': reference ' + num + ' and date ' + day(b.bill_date) + ' are ALSO on ' + (o.vendor_name || '?') + "'s bill" + paidTxt2 + ' (a different vendor — check it is not the same document).'), { other_bill_id: o.bill_id });
         } else if (sd3 === null) {
           add('warn', 'DUP_REF', who + ': reference ' + num + ' is also on ' + (o.vendor_name || '?') + "'s bill and one of them has no date" + paidTxt2 + ' — check.');

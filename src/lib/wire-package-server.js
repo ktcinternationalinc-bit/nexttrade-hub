@@ -2,7 +2,7 @@
 // audit needs about a set of bills: the bills, EVERY payment ever made on them,
 // other bills sharing a release / reference number, releases known from the
 // orders and invoices, and which bills already sit on another open package.
-import { normRef, packageLabel, wireReady } from './wire-audit';
+import { normRef, packageLabel, wireReady, wireReleases } from './wire-audit';
 import { sameIdentityFor } from './bill-identity-server'; // v55.83-WZ
 
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -17,6 +17,21 @@ export async function inChunks(db, table, cols, col, ids) {
     if (r.data) { out = out.concat(r.data); }
   }
   return out;
+}
+
+// Other active bills that carry one of these releases: alone, or together with other releases on one bill. The second read brings every bill
+// whose Release # can name two sale releases (100x-… twice); wireReleases then decides. → { RELEASE: [row] }
+export async function billsOfReleases(db, cols, rels, read) {
+  var get = read || inChunks; var map = {}; var seen = {};
+  if (!rels.length) { return map; }
+  var rows = await get(db, 'vendor_bills', cols, 'release_number', rels);
+  var several = await db.from('vendor_bills').select(cols).eq('record_status', 'active').ilike('release_number', '%100%100%').limit(1000);
+  if (several.error) { if (!read) { throw new Error('Could not read vendor_bills: ' + several.error.message); } } else { rows = rows.concat(several.data || []); }
+  rows.forEach(function (b) {
+    if (b.record_status !== 'active' || seen[b.id]) { return; } seen[b.id] = true;
+    wireReleases(b.release_number).forEach(function (k) { if (rels.indexOf(k) >= 0) { (map[k] = map[k] || []).push(b); } });
+  });
+  return map;
 }
 
 // Re-read immediately before a new allocation/signature/send. Never trust the
@@ -51,13 +66,13 @@ export async function packageContext(db, pkgId, pkgLines) {
   }
   var rels = []; var nums = [];
   bills.forEach(function (b) {
-    var rl = normRef(b.release_number); if (rl && rels.indexOf(rl) < 0) { rels.push(rl); }
+    wireReleases(b.release_number).forEach(function (rl) { if (rels.indexOf(rl) < 0) { rels.push(rl); } });
     var nm = String(b.bill_number || '').trim(); if (nm && nums.indexOf(nm) < 0) { nums.push(nm); }
   });
   var sameRelease = {}; var sameNumber = {};
   if (rels.length) {
-    var rb = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, release_number, record_status, total_amount, bill_date', 'release_number', rels);
-    rb.forEach(function (b) { if (b.record_status !== 'active') { return; } var k = normRef(b.release_number); (sameRelease[k] = sameRelease[k] || []).push({ bill_id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, total_amount: b.total_amount, bill_date: b.bill_date || null }); });
+    var rb = await billsOfReleases(db, 'id, vendor_name, bill_number, release_number, record_status, total_amount, bill_date', rels);
+    Object.keys(rb).forEach(function (k) { sameRelease[k] = rb[k].map(function (b) { return { bill_id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, total_amount: b.total_amount, bill_date: b.bill_date || null }; }); });
   }
   if (nums.length) {
     var nb = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, record_status, bill_date, total_amount, release_number, created_at, wave_business_id, bill_type', 'bill_number', nums); // UP: + created_at; WZ: + company, type

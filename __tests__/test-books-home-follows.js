@@ -98,7 +98,7 @@ function changed(action) { DB.t.hub_audit_log.push({ id: 'h' + (++n), at: new Da
   console.log('The names it listens to are the ones the Hub writes');
   var bills = require('fs').readFileSync(path.join(root, 'src/app/api/accounting/bills/route.js'), 'utf8');
   var own = KEYS.ORDER_CHANGE_ACTIONS.filter(function (a) { return /^bill_/.test(a) && ['bill_payments_from_wire', 'bill_payments_voided_by_wire_undo'].indexOf(a) < 0; });
-  check('14: every bill change on the list is really written by the Bills screen', own.length === 11 && own.every(function (a) { return bills.indexOf("audit(db, userId, '" + a + "'") > 0; }), own.filter(function (a) { return bills.indexOf("audit(db, userId, '" + a + "'") < 0; }));
+  check('14: every bill change on the list is really written by the Bills screen', own.length === 12 && own.every(function (a) { return bills.indexOf("audit(db, userId, '" + a + "'") > 0; }), own.filter(function (a) { return bills.indexOf("audit(db, userId, '" + a + "'") < 0; }));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

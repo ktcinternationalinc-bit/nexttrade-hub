@@ -29,6 +29,7 @@ import { PKG_STATUS_LABEL, wireReady, validationExempt, NEXTRADE_BILL_NOTE } fro
 import { presetPick, presetPickMany, isCurrentBillsReply } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL, isServiceOnlyBill } from '../lib/bill-extract'; // ZY + directions
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
+import BillOrders from './BillOrders'; // one bill for several releases
 import { ValidateStepBar, VStepHead, ShipmentCompareTable } from './ValidateSteps'; // Max 10 Dec — Validate now: the same 4 steps as 💸 Bills
 import WarehouseCheckBox from './WarehouseCheckBox'; // Max 10 Dec — the Warehouse Check (weights) runs in step 1 of Validate now
 import BillDocViewer from './BillDocViewer'; // Max 10 Dec — the bill itself, beside its charges
@@ -180,6 +181,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   // v55.83-AJH — "Who paid the extra?" is asked here too: this window validates the same bill with the same server rules
   var s13 = useState({}); var xa = s13[0]; var setXa = s13[1];
   var sSg = useState(''); var dirSuggest = sSg[0]; var setDirSuggest = sSg[1]; // Max 24 Dec — an inbound trucker's bill: Inbound is suggested, a person clicks it
+  var sBn = useState(null); var billNow = sBn[0]; var setBillNow = sBn[1]; // the release #, reference and date of the bill: one bill can be for several releases
   var agreedNow = agreedBody(ar); var agreedTotal = agreedNow ? Number(String(agreedNow.amount).replace(/[$,]/g, '')) : 0;
   var xtra = billExtra({ bill_type: btype, shipment_direction: dir, total_amount: agreedTotal > 0 ? agreedTotal : p.total, price_check: pc && pc.check });
   var xq = useExtraContext(post, open ? p.billId : null, !!xtra);
@@ -200,7 +202,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     return post({ action: 'bill_lines', id: p.billId }).then(function (j) {
       if (!(j && j.ok)) { setChk('failed'); setChkErr((j && j.error) || 'the server did not answer'); return null; }
       setPc({ check: j.price_check, status: j.price_check_status, resolved: j.price_resolved_note });
-      setBillLines(j.lines || []); setBillFile(j.attachment_path || null); setChk('done');
+      setBillLines(j.lines || []); setBillFile(j.attachment_path || null); setBillNow(j.bill || null); setChk('done');
       return j;
     });
   }
@@ -286,6 +288,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
         : <span style={{ color: '#b45309', fontWeight: 800 }}>Checking this bill against the Warehouse…</span>}
       <button type="button" disabled={chk === 'running' || busy} onClick={function () { runCheck(); }} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8', opacity: chk === 'running' ? 0.6 : 1 }}>↻ Run the Warehouse check again</button>
     </div>
+    {shipType && billNow ? <div style={{ maxWidth: 900 }}><BillOrders api={post} mode="validate" bill={Object.assign({}, billNow, { id: p.billId, total_amount: p.total, bill_type: btype, shipment_direction: dir })} canManage={p.canValidate} onAdded={function () { runCheck(); }} /></div> : null}
     {shipType && chk === 'done' && pc && pc.check ? <div className="mb-1" style={{ maxWidth: 900 }}><ShipmentCompareTable check={pc.check} /></div> : null}
     {weighs ? <WarehouseCheckBox bill={{ id: p.billId }} reloadKey={wcKeyRef.current} onStart={function (k) { if (k === wcKeyRef.current) { setWcState('loading'); } }} onLoaded={function (j, st, k) { if (k === wcKeyRef.current) { setWcState(st); } }} /> : null}
     {weighs && wcState === 'failed' ? <div data-testid="wire-validate-weights-failed" className="text-[12px] font-extrabold mt-1" style={{ color: '#b91c1c' }}>⛔ The Warehouse Check of weights did not load, or its Recheck of the warehouse failed — press ↻ Run the Warehouse check again. ✓ Mark validated stays off until it answers.</div> : null}

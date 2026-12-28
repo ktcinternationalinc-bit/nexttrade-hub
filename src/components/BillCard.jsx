@@ -8,6 +8,7 @@ import { centsText, toCents, estimateFor, currentAnswer, estimateLabel, extraPro
 import { describeAudit, niceDate, niceWhen } from '../lib/audit-words';
 import { ExtraAnswered, ExtraFields, invoiceWords } from './BillExtraQuestion';
 import { loadInRelease, shownReference } from '../lib/bill-shipment-details';
+import { releasesOn } from '../lib/bill-releases';
 import css from './BillCard.module.css';
 
 var SHORT = 5; // history lines shown before "Show all"
@@ -90,7 +91,7 @@ function History(p) {
 }
 
 // props: bill (a row of the Bills list), payments, api, toast, canManage, extrasReady, category, file (the document viewer), onChanged,
-// onClose, onValidate (only when this person may validate it), children (Fold parts)
+// onClose, onValidate (only when this person may validate it), orders (the releases on the bill), children (Fold parts)
 export default function BillCard(p) {
   var b = p.bill; var x = b.extra || null; var api = p.api;
   var s1 = useState(null); var info = s1[0]; var setInfo = s1[1];
@@ -139,7 +140,7 @@ export default function BillCard(p) {
       </div>
     </div>
     <dl className={css.facts}>
-      <div><dt>{release || !reference ? 'Release' : 'Reference'}</dt><dd>{release || reference || 'None'}</dd></div>
+      <div><dt>{release || !reference ? (releasesOn(release).length > 1 ? 'Releases' : 'Release') : 'Reference'}</dt><dd>{release || reference || 'None'}</dd></div>
       <div><dt>Bill date</dt><dd>{b.bill_date ? niceDate(b.bill_date) : 'Not entered'}</dd></div>
       {customers.length ? <div><dt>Customer</dt><dd>{customers.join(', ')}</dd></div> : <div><dt>Category</dt><dd>{p.category || 'None'}</dd></div>}
       <div><dt>Paid</dt><dd>{paidWords(b, p.payments)}</dd></div>
@@ -161,6 +162,8 @@ export default function BillCard(p) {
         {err && <div className={css.error} role="alert">{err}</div>}
       </> : <p>Someone with “Bills: Manage” answers this.</p>}
     </section>}
+
+    {p.orders}
 
     <div className={css.two}>
       <section><h3>How it was validated</h3><Validation v={info && !info.failed ? info.validation : null} loading={!info} bill={b} onValidate={p.onValidate} /></section>

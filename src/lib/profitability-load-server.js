@@ -3,6 +3,7 @@
 // src/app/api/accounting/profitability/route.js ('report'), so both screens read exactly the same data the same way.
 // Server only (service-role client passed in). SWC-safe: var + string concatenation only.
 import { businessOfInvoice } from './business-of';
+import { releasesOn, savedShares } from './bill-releases';
 
 var PAGE = 1000; var MAX_ROWS = 40000;
 export async function fetchAllRows(buildQ, options) {
@@ -122,10 +123,14 @@ export async function loadProfitabilityInput(db, options) {
   } catch (error) {
     if (strict || !missingTable(error.message)) throw error;
   }
-  var bills = []; var billLines = []; var billsNote = null;
+  var bills = []; var billLines = []; var billsNote = null; var billShares = new Map();
   try {
-    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, currency, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags').order('id'); });
+    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, currency, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags, shipment_comparisons:price_check->shipment_comparisons').order('id'); });
     billLines = await fetchAll(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_kind, description, qty, unit, unit_price, amount, cost_amount, commission_amount'); });
+    // the shares people typed on a bill for several releases (kept as events of the bill, the newest counts); most reports have none to read
+    if (bills.some(function (b) { return releasesOn(b.release_number).length > 1 || (b.shipment_releases || []).length > 1; })) {
+      billShares = savedShares(await fetchAll(function () { return db.from('vendor_bill_events').select('id, bill_id, details, created_at').eq('kind', 'release_shares').order('id'); }));
+    }
   } catch (eB) { if (strict) { throw eB; } billsNote = 'The bills could not be read (' + ((eB && eB.message) || 'error') + ') — every cost shows as missing.'; }
   // v55.83-TG — shipping costs synced from the Nextrade warehouse: always shown on Containers, used in the numbers only when the switch is on
   var whRows = []; var whOn = false; var whNote = null;
@@ -138,5 +143,5 @@ export async function loadProfitabilityInput(db, options) {
     if (strict && (!whA.data || ['nextrade-live', 'nextrade-staging'].indexOf(whSource) < 0)) { throw strictReadError('Warehouse source is not explicitly configured.'); }
     whRows = await fetchAll(function () { return db.from('pl_warehouse_shipping').select('id, source, section, order_id, release_number, release_key, status, shipped_date, in_latest_feed, superseded, conflict, cost_status, freight_used, freight_kind, freight_forwarder, trucking_used, trucking_kind, trucker_name, freight_estimate, freight_final, freight_invoice, trucking_estimate, trucking_final, trucking_invoice, manual_freight, manual_trucking, combined_used, invoice_matches, bill_checks, flags, detail, source_link').eq('source', whSource).eq('superseded', false).eq('in_latest_feed', true); });
   } catch (eW) { if (strict) { throw eW; } whRows = []; whOn = false; whNote = /pl_warehouse/.test(String(eW && eW.message)) ? 'Warehouse shipping costs are not set up yet (sql/v55-83-TG-warehouse-shipping.sql).' : 'Warehouse shipping costs could not be read (' + ((eW && eW.message) || 'error') + ') — the report runs without them.'; }
-  return { input: Object.assign({ invoices: inv, items: items, customerNames: custNames, bills: bills, billLines: billLines, windowDays: 90, warehouseRows: whRows, warehouseSource: whSource, warehouseOn: whOn }, setup), billsNote: billsNote, whNote: whNote };
+  return { input: Object.assign({ invoices: inv, items: items, customerNames: custNames, bills: bills, billLines: billLines, billShares: billShares, windowDays: 90, warehouseRows: whRows, warehouseSource: whSource, warehouseOn: whOn }, setup), billsNote: billsNote, whNote: whNote };
 }

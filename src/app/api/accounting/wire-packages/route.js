@@ -35,6 +35,7 @@ import { requestFit, requestByVendor, payeeKey } from '../../../../lib/wire-fund
 import { isRealDate, compareWireConfirmation } from '../../../../lib/wire-confirmation'; // v55.83-WV — the real wire date + reading the bank confirmation
 import { readWireConfirmation } from '../../../../lib/wire-confirmation-server';
 import { todayET } from '../../../../lib/et-time';
+import { releaseText } from '../../../../lib/bill-releases';
 import { handleInbox, inboxPathLinkedTo, linkedConfirmation } from '../../../../lib/wire-inbox-server'; // v55.83-XC — the bank-confirmation inbox
 import { nextradeBillIds, markNextradeBills } from '../../../../lib/nextrade-bill-links-server'; // v55.83-XX — Nextrade bills: no validation step on a NextTrade wire
 import { loadBillCredits } from '../../../../lib/vendor-credits-server'; // v55.83-YD — vendor credits applied lower what a bill still owes
@@ -572,7 +573,8 @@ export async function POST(req) {
       var fieldR = body.field === 'other_reference' ? 'other_reference' : body.field === 'shipment_direction' ? 'shipment_direction' : 'release_number';
       var bidR = String(body.bill_id || '');
       var relR = fieldR === 'shipment_direction' ? String(body.shipment_direction || '').toLowerCase()
-        : String((fieldR === 'other_reference' ? body.other_reference : body.release_number) || '').trim().toUpperCase().substring(0, 60);
+        : fieldR === 'other_reference' ? String(body.other_reference || '').trim().toUpperCase().substring(0, 60) : String(body.release_number || '').trim().toUpperCase();
+      if (fieldR === 'release_number') { var relIn = releaseText(relR); if (relIn.error) { return fail(relIn.error); } } // several releases may stand on one bill; a list is never cut
       if (!isUuid(bidR)) { return fail('Bill not recognised — reload.'); }
       if (fieldR === 'shipment_direction' && relR !== 'inbound' && relR !== 'outbound' && relR !== 'operational') { return fail('Pick what the bill is for: inbound, outbound or operational.'); }
       if (fieldR !== 'shipment_direction' && relR.length < 2) { return fail(fieldR === 'other_reference' ? 'Type the reference.' : 'Type the release number.'); }

@@ -125,6 +125,8 @@ export function describeAudit(row, ctxIn) {
     case 'bill_disputed': s = 'Disputed ' + (on || 'a bill'); reason(); fact(d.ticket ? 'Ticket ' + d.ticket : null); fact(d.follow_up ? 'Follow up on ' + niceDate(d.follow_up) : null); break;
     case 'bill_dispute_resolved': s = 'Resolved the dispute on ' + (on || 'a bill'); fact(d.resolution ? 'Resolution: ' + d.resolution : null); break;
     case 'bill_release_set': s = 'Set the release # of ' + (on || 'a bill'); changeLines(d).forEach(fact); break;
+    case 'bill_release_shares': s = d.shares ? 'Typed the share of each release on ' + (on || 'a bill') : 'Went back to the usual shares on ' + (on || 'a bill');
+      if (d.shares) { fact(Object.keys(d.shares).map(function (k, i) { return ((d.releases || [])[i] || k) + ' ' + money(d.shares[k] / 100); }).join(' + ')); } break;
     case 'bill_reference_set': s = 'Set the reference of ' + (on || 'a bill'); changeLines(d).forEach(fact); break;
     case 'bill_direction_set': s = 'Set inbound / outbound on ' + (on || 'a bill'); changeLines(d).forEach(fact); break;
     // ── wires ──

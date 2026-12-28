@@ -50,6 +50,7 @@ import { allocateBankLine } from '../lib/bill-bank-pay'; // v55.83-TH
 import { describeAudit, niceWhen, niceDate } from '../lib/audit-words'; // v55.83-TH
 import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bill that looks like the monthly partner fee but has no category
 import tableStyles from './BillsTable.module.css';
+import BillOrders from './BillOrders'; // Max 27 Dec 2026 — one bill for several releases
 import BillCard, { Fold } from './BillCard'; // v55.83-AJH — the opened bill on one readable card
 import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQuestion'; // v55.83-AJH — "Who paid the extra?"
 import { ExtraAnswersList, waitingForAnswer } from './ExtraChargesReport';
@@ -794,6 +795,19 @@ export default function BillsTab(props) {
   function openedCheck(billId, j) {
     if (j && j.ok && j.price_check && j.price_check.status) { applyValidationPriceCheck(billId, { price_check: j.price_check, resolution_cleared: !j.price_resolved_note }); }
   }
+  // one bill for several releases: the box under the fields changes the form; the same rule as typing in Release # sets the direction
+  function changeOrders(change) {
+    setEditing(function (e) { return e ? Object.assign({}, e, change, change.release_number ? directionWhileTyping(e, change.release_number) : null) : e; });
+  }
+  // … and in the validation or on the card the release is already saved: the bill, its questions and the list follow at once
+  function releasesAdded(billId, j) {
+    const more = { release_number: j.release_number };
+    setValidating(current => current?.bill.id === billId ? { ...current, dir: current.dir || 'outbound', bill: { ...current.bill, ...more } } : current);
+    setData(current => current?.bills ? { ...current, bills: current.bills.map(bill => bill.id === billId ? { ...bill, ...more, shipment_release: j.release_number } : bill) } : current);
+    if (j.price_check) applyValidationPriceCheck(billId, j);
+    toast.success('Saved. This bill is now for ' + j.release_number + '.');
+    load();
+  }
   async function checkValidationShipping(manual) {
     const billId = validating.bill.id;
     const reference = validating.warehouse_reference;
@@ -854,6 +868,11 @@ export default function BillsTab(props) {
     try {
       const result = await api({ action: 'check_bill_release', bill_id: bill.id });
       if (result?.error) { toast.error(result.error); return; }
+      if ((result?.several || []).length > 1) { // the booking of this invoice is on several orders: the bill opens and asks which ones
+        closePanels(); setExpanded(bill.id); setEditing({ ...bill, other_reference: bill.other_reference || result.reference });
+        toast.success('The booking or container of this invoice is on ' + result.several.length + ' orders. Pick the ones this bill is for.');
+        return;
+      }
       if (!result?.release?.number) { toast.error('No release number was found in the invoice, packing list, or warehouse references.'); return; }
       setReleaseSuggestion({ billId: bill.id, path: bill.attachment_path, ...result.release });
       toast.success(`${result.release.source}: ${result.release.number}. Review the release to save it.`);
@@ -1231,7 +1250,7 @@ export default function BillsTab(props) {
               style={onD ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{d0[1]}</button>;
           })}
         </span>
-        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
+        <input className={inp} style={{ width: Math.min(420, Math.max(150, 30 + String(editing.release_number || '').length * 8)), maxWidth: '100%', borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to, needed for OUTBOUND bills. More than one release: put a comma between them, or use “Add another release” below." value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>
@@ -1259,6 +1278,7 @@ export default function BillsTab(props) {
             {parties.map(function (p0) { return <option key={p0.name} value={p0.name}>{p0.name}</option>; })}
           </select></label>
         <input className={inp} style={{ width: 220 }} placeholder="Notes" value={editing.notes || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { notes: e.target.value })); }} />
+        <BillOrders api={api} mode="edit" bill={editing} lines={editing.id ? null : editing.lines} canManage={canManage} onChange={changeOrders} />
         {dupBlockBox}<button onClick={saveBill} disabled={busy} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff' }}>Save</button>
         <button onClick={function () { setEditing(null); }} className="px-3 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>Cancel</button>
       </div>
@@ -1293,6 +1313,7 @@ export default function BillsTab(props) {
           {renderBillList(function (b) {
             const direction = billShipmentDirection(b);
             const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;
+            const severalFound = (b.shipment_releases_found || []).length > 1 && canManage && b.record_status === 'active' && b.validation_status !== 'validated' ? b.shipment_releases_found : null; // its booking stands on more than one order
             const reference = shownReference(b);
             const suggestion = releaseSuggestion?.billId === b.id && releaseSuggestion.path === b.attachment_path ? releaseSuggestion : null;
             const canCheckInvoice = !release && direction === 'outbound' && canManage && b.record_status === 'active' && !!b.attachment_path;
@@ -1321,6 +1342,9 @@ export default function BillsTab(props) {
                   <button type="button" className={tableStyles.invoiceLink} onClick={function () { openDoc(b.attachment_path); }}
                     title={(b.shipment_release_source || 'Bill') + ' · Open this invoice'} aria-label={'Open invoice for release ' + release}>{release}</button> :
                   <span title="No invoice attached">{release}</span>) :
+                  severalFound ?
+                    <button type="button" className={tableStyles.textButton} disabled={busy || !!editing} title={'Its booking or container is on ' + severalFound.join(', ') + '. Open the bill and pick.'}
+                      onClick={function () { closePanels(); setExpanded(b.id); setEditing(Object.assign({}, b)); }}>{'Pick from ' + severalFound.length + ' orders'}</button> :
                   canCheckInvoice ?
                     <button type="button" className={tableStyles.textButton} disabled={!!checkingRelease || busy || reading || !!editing}
                       title={suggestion ? suggestion.source + ' · ' + suggestion.number : 'Look for the release number in the attached invoice'} onClick={function () {
@@ -1398,6 +1422,7 @@ export default function BillsTab(props) {
           <button type="button" disabled={busy || validating.checking} onClick={() => checkValidationShipping(false)} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8' }}>{(validating.bill.price_check?.shipment_orders || []).length ? '↻ Compare again' : '🔎 Find the Warehouse order & compare costs'}</button>
         </div>
         {/* v55.83-AEF (Max 7 Dec: "what does this check shipping costs really do.. or even the flag for review") — said in plain words */}
+        <BillOrders api={api} mode="validate" bill={{ ...validating.bill, bill_type: validating.btype || validating.bill.bill_type, shipment_direction: validating.dir || validating.bill.shipment_direction }} canManage={canManage} onAdded={function (j) { releasesAdded(validating.bill.id, j); }} />
         <div className="mt-2"><ShipmentCompareTable check={validating.bill.price_check || {}} /></div>
         {/* AEL — "Flag for review" no longer dominates: a quiet link opens it */}
         {!validating.flagOpen ? <button type="button" onClick={function () { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { flagOpen: true }) : v0; }); }} className="mt-2" style={{ background: 'none', border: 'none', padding: 0, color: '#1d4ed8', fontSize: 11, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}>⚑ Something else wrong (a new charge, a freight issue)? Flag it for review…</button>
@@ -1612,7 +1637,7 @@ export default function BillsTab(props) {
               style={onD ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{d0[1]}</button>;
           })}
         </span>
-        <input className={inp} style={{ width: 120, borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to — needed for OUTBOUND bills (v55.83-RG/RL)" value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
+        <input className={inp} style={{ width: Math.min(420, Math.max(150, 30 + String(editing.release_number || '').length * 8)), maxWidth: '100%', borderColor: editing.shipment_direction === 'outbound' && !editing.release_number ? '#f87171' : undefined }} placeholder={'Release #' + (editing.shipment_direction === 'outbound' ? ' *' : '')} title="The release this bill belongs to, needed for OUTBOUND bills. More than one release: put a comma between them, or use “Add another release” below." value={editing.release_number || ''} onChange={function (e) { var rv = e.target.value; setEditing(Object.assign({}, editing, { release_number: rv }, directionWhileTyping(editing, rv))); }} />
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>
@@ -1640,6 +1665,7 @@ export default function BillsTab(props) {
             {parties.map(function (p0) { return <option key={p0.name} value={p0.name}>{p0.name}</option>; })}
           </select></label>
         <input className={inp} style={{ width: 220 }} placeholder="Notes" value={editing.notes || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { notes: e.target.value })); }} />
+        <BillOrders api={api} mode="edit" bill={editing} lines={editing.id ? null : editing.lines} canManage={canManage} onChange={changeOrders} />
         {dupBlockBox}<button onClick={saveBill} disabled={busy} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff' }}>Save</button>
         <button onClick={function () { setEditing(null); }} className="px-3 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>Cancel</button>
       </div>
@@ -1686,6 +1712,7 @@ export default function BillsTab(props) {
                 {/* v55.83-AJH — one readable card (it replaces the two loose columns of v55.83-SN; everything they had is on it) */}
                 <div className={cardStyles.dock}><div className={cardStyles.frame}>
                 <BillCard key={b.id} bill={b} payments={paysOf(b.id)} api={api} toast={toast} canManage={canManage} extrasReady={!!(data && data.extras_ready)} category={b.category ? (catLabelOf[b.category] || b.category) + (b.category_source === 'rule' ? ' (set by a rule)' : '') : ''}
+                  orders={<BillOrders api={api} mode="card" bill={b} canManage={canManage} onAdded={function (j) { releasesAdded(b.id, j); }} />}
                   onChanged={load} onClose={function () { setExpanded(null); }} onValidate={canManage && b.record_status === 'active' && b.validation_status !== 'validated' ? function () { openValidationFor(b); } : null}
                   recheck={b.record_status === 'active' && b.validation_status !== 'validated' && !(b.price_check_status === 'flagged' && !b.price_resolved_note)} onChecked={openedCheck}
                   file={<BillDocViewer plain bill={b} api={api} toast={toast} canManage={canManage} onChanged={load}

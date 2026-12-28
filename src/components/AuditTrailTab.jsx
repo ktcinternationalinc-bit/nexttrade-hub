@@ -24,7 +24,7 @@ var ACTION_LABELS = {
   wire_package_cancelled: '✕ cancelled a wire', wire_package_deleted: '🗑 deleted a wire (draft)', wire_package_reversed: '↩ undid a sent wire',
   bill_payments_from_wire: '💵 bills paid by a wire', bill_payments_voided_by_wire_undo: '↩ wire payments voided (undo)', bill_paid_via_set: '🏢 bills marked paid-through',
   wire_audit_run: '🤖 bank-wire check ran', wire_signoff_1: '✍ signed a bank wire (1st)', wire_signoff_2: '✍ signed a bank wire (2nd)',
-  bill_release_set: '🧾 set a release #', bill_reference_set: '🧾 set a bill reference', bill_direction_set: '🧾 set inbound / outbound',
+  bill_release_set: '🧾 set a release #', bill_release_shares: '🧾 set the share of each release on a bill', bill_reference_set: '🧾 set a bill reference', bill_direction_set: '🧾 set inbound / outbound',
   bill_voided: '🗑 voided a bill', bill_payment_voided: '↩ voided a bill payment',
 };
 

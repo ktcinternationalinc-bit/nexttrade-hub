@@ -15,7 +15,7 @@
 //          'unlikely' — still merits review because the evidence suggests separate shipments
 // Nothing here deletes, hides or blocks a bill. It only flags. A person decides.
 
-import { billContainers, billServiceDate, shipmentEvidenceText } from './bill-shipment-evidence';
+import { billContainers, billServiceDate, severalReleases, shipmentEvidenceText } from './bill-shipment-evidence';
 
 function r2s(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 
@@ -88,11 +88,21 @@ export function prepBill(b) {
   var evidence = b.shipment_evidence;
   var order = evidence && evidence.state === 'matched' ? evidence.order : null;
   var containers = billContainers(b);
+  // One bill for several releases: every release is compared by itself, so a second bill for only one of them is still seen
+  var several = severalReleases(b.release_number || b.shipment_release);
+  if (several.length) {
+    var orders = evidence && evidence.state === 'several' ? evidence.orders.map(function (one) { return one.order; }).filter(Boolean) : [];
+    return { b: b, v: normVendor(b.vendor_name), n: normNum(b.bill_number), amt: r2s(b.total_amount), day: dayNo(b.bill_date),
+      rel: several.map(function (one) { return one.key; }).join(', '), rels: several, ref: normNum(b.other_reference || b.warehouse_reference),
+      type: String(b.bill_type || '').toLowerCase(), containers: containers.length ? containers : orders.reduce(function (all, one) { return all.concat(one.containers || []); }, []),
+      serviceDate: billServiceDate(b), order: null };
+  }
   var writtenRelease = normNum(b.release_number);
   var release = normNum((containers.includes(writtenRelease) ? '' : writtenRelease) || (order && order.release) ||
     (b.shipment_release_source === 'Bill reference' && b.shipment_release));
+  var single = containers.includes(release) ? '' : release;
   return { b: b, v: normVendor(b.vendor_name), n: normNum(b.bill_number), amt: r2s(b.total_amount), day: dayNo(b.bill_date),
-    rel: containers.includes(release) ? '' : release, ref: normNum(b.other_reference || b.warehouse_reference),
+    rel: single, rels: single ? [{ key: single, raw: String(b.shipment_release || b.release_number || (order && order.release) || '').toUpperCase() }] : [], ref: normNum(b.other_reference || b.warehouse_reference),
     type: String(b.bill_type || '').toLowerCase(), containers: containers.length ? containers : (order?.containers || []),
     serviceDate: billServiceDate(b), order: order };
 }
@@ -105,7 +115,8 @@ function verdictPrepared(P, Q) {
   var sameNum = !!P.n && P.n === Q.n;
   var sameAmt = P.amt > 0 && Math.abs(P.amt - Q.amt) <= 0.01;
   var days = (P.day === null || Q.day === null) ? null : Math.abs(P.day - Q.day);
-  var sameRel = !!P.rel && P.rel === Q.rel;
+  var shared = P.rels.filter(function (one) { return Q.rels.some(function (other) { return other.key === one.key; }); });
+  var sameRel = shared.length > 0; // one release in common is enough: a bill can be for several
   var sameType = !!P.type && P.type === Q.type;
   var sameContainer = P.containers.length && Q.containers.length && P.containers.some(function (container) { return Q.containers.includes(container); });
   var differentContainers = P.containers.length > 0 && Q.containers.length > 0 && !sameContainer;
@@ -114,13 +125,14 @@ function verdictPrepared(P, Q) {
   var differentOrders = !!P.order && !!Q.order && normNum(P.order.release) !== normNum(Q.order.release);
   var differentShippingDates = !!P.order?.shipped_date && !!Q.order?.shipped_date && P.order.shipped_date !== Q.order.shipped_date;
   // the same code typed as a release # on one bill and as a reference on the other still counts
-  var sharedCode = sameRel || (!!P.ref && P.ref === Q.ref) || (!!P.rel && P.rel === Q.ref) || (!!P.ref && P.ref === Q.rel);
+  var sharedCode = sameRel || (!!P.ref && P.ref === Q.ref) || P.rels.some(function (one) { return one.key === Q.ref; }) || Q.rels.some(function (one) { return one.key === P.ref; });
+  var sharedWords = P.rels.length > 1 || Q.rels.length > 1 ? shared.map(function (one) { return one.raw; }).join(', ').toUpperCase() : '';
 
   // RULE 1 (Max): one trucking bill per release number — any vendor, any amount, any date.
   var sameTruckingRelease = P.type === 'trucking' && Q.type === 'trucking' && sameRel;
   if (sameTruckingRelease) {
     strong = true;
-    reasons.push('SECOND TRUCKING BILL for release ' + String(a.shipment_release || a.release_number || P.order?.release || '').toUpperCase() + ' — only ONE trucking bill is allowed per release. The other one: ' + label(b));
+    reasons.push('SECOND TRUCKING BILL for release ' + (sharedWords || String(a.shipment_release || a.release_number || P.order?.release || '').toUpperCase()) + ' — only ONE trucking bill is allowed per release. The other one: ' + label(b));
   }
   // RULE 2: same vendor + same bill number.
   if (sameVendor && sameNum) {
@@ -139,7 +151,7 @@ function verdictPrepared(P, Q) {
   //  invoice. A real typing slip shares the bill date and is caught by rule 5.)
   // Same vendor and rate on precisely the same bill or service date deserves review.
   // Different releases without container evidence continue to count as separate jobs.
-  var twoJobs = !!P.rel && !!Q.rel && P.rel !== Q.rel;
+  var twoJobs = !!P.rel && !!Q.rel && !sameRel;
   if (sameVendor && sameAmt && (days === 0 || sameService) && !sameNum && (!twoJobs || differentContainers) && !reasons.length) {
     reasons.push('Same vendor, same amount, same ' + (sameService ? 'date of service' : 'bill date') + ': ' + label(b));
   }
@@ -153,7 +165,7 @@ function verdictPrepared(P, Q) {
   }
   // RULE 7: same vendor, same type of bill, same release # (two shipping bills for one release, two brokerage bills…).
   if (sameVendor && sameRel && P.type && P.type === Q.type && P.type !== 'trucking' && !sameNum && !sameAmt) {
-    reasons.push('Same vendor and same type of bill (' + P.type + ') for release ' + String(a.release_number || '').toUpperCase() + ': ' + label(b));
+    reasons.push('Same vendor and same type of bill (' + P.type + ') for release ' + (sharedWords || String(a.release_number || '').toUpperCase()) + ': ' + label(b));
   }
   if (!reasons.length) { return { level: null, reasons: [] }; }
   if (differentContainers) reasons.push('Different containers: ' + P.containers.join(', ') + ' vs ' + Q.containers.join(', ') + '.');
@@ -197,8 +209,8 @@ export function scanBills(bills, dismissed) {
     var P = live[i];
     if (P.v) { put(byVendor, P.v, i); }
     if (P.n) { put(byOther, 'N|' + P.n, i); }
-    if (P.rel) { put(byOther, 'C|' + P.rel, i); }
-    if (P.ref && P.ref !== P.rel) { put(byOther, 'C|' + P.ref, i); }
+    P.rels.forEach(function (one) { put(byOther, 'C|' + one.key, i); });
+    if (P.ref && !P.rels.some(function (one) { return one.key === P.ref; })) { put(byOther, 'C|' + P.ref, i); }
     P.containers.forEach(function (container) { put(byOther, 'ISO|' + container, i); });
   }
   var byId = {}; var pairs = 0;

@@ -12,6 +12,8 @@ import { loadInboundReportContextSafe } from './profitability-inbound-report-ser
 import { indexNtLineCosts, ntLineKey, ntLineLatestId, ntLineUnit, pickNtLineCost } from './nextrade-line-costs';
 import { createHash } from 'node:crypto';
 import { canonicalEstimateSnapshot } from './profitability-estimate-snapshots';
+import { indexWarehouseShippingReferences } from './warehouse-shipping';
+import { releasesOn, sharesOfBill, typedEstimates } from './bill-releases';
 
 const nexttradeContexts = new WeakMap();
 const amount = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -54,13 +56,21 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   // NT typed line costs (Claude, Max 4 Dec) — costs typed on NextTrade lines (none until its SQL is run = costing unchanged).
   const lineCostIndex = options.lineCosts ? indexNtLineCosts(options.lineCosts) : null;
   const releaseBills = new Map();
+  const shareRows = { index: indexWarehouseShippingReferences(list(input.warehouseRows)), typed: typedEstimates(input.partEstimates), saved: input.billShares };
+  const linesByBill = new Map();
+  list(input.billLines).forEach(line => { if (!linesByBill.has(line.bill_id)) linesByBill.set(line.bill_id, []); linesByBill.get(line.bill_id).push(line); });
   list(input.bills).forEach(bill => {
     const rel = String(bill.release_number || '').trim();
     if (!rel || !['trucking', 'shipping', 'other_services'].includes(bill.bill_type) || bill.record_status === 'deleted' || bill.record_status === 'void') return;
     if (options.floor && bill.bill_date && bill.bill_date < options.floor) return;
-    if (!releaseBills.has(rel)) releaseBills.set(rel, []);
-    releaseBills.get(rel).push({ bill_id: bill.id, vendor: bill.vendor_name || null, bill_number: bill.bill_number || null, date: bill.bill_date || null,
-      bill_type: bill.bill_type, amount_cents: cents(bill.total_amount), review_status: bill.disputed ? 'disputed' : bill.validation_status || null });
+    const releases = releasesOn(rel);
+    const shares = releases.length > 1 ? sharesOfBill(bill, releases, linesByBill.get(bill.id) || [], shareRows) : null;
+    releases.forEach((release, i) => {
+      if (!releaseBills.has(release.raw)) releaseBills.set(release.raw, []);
+      releaseBills.get(release.raw).push({ bill_id: bill.id, vendor: bill.vendor_name || null, bill_number: bill.bill_number || null, date: bill.bill_date || null,
+        bill_type: bill.bill_type, amount_cents: shares ? shares.shares[i].cents : cents(bill.total_amount), review_status: bill.disputed ? 'disputed' : bill.validation_status || null,
+        ...(shares ? { share_of_cents: cents(bill.total_amount), shared_with: releases.filter(other => other !== release).map(other => other.raw) } : {}) });
+    });
   });
   const typedLine = (record, invoice, line) => {
     const key = ntLineKey(line), unit = ntLineUnit(record.unit);

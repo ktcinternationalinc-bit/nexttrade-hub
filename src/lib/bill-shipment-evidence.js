@@ -6,6 +6,22 @@ export function shipmentKey(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+// ONE BILL FOR SEVERAL RELEASES: "1002-9001, 1002-9002" names two orders, not one unknown number. Two or more of the parts must be sale
+// releases (100x-…); anything else ("BOL 4455/66", a load number) stays one text, exactly as it was. Split at the same places as
+// splitReleases (warehouse-shipping.js); the wide test for a sale release is mayNameSaleRelease (inbound-load-entry.js). This file has no
+// imports, so both are written out here. → [] for a bill with one number.
+const SALE_RELEASE = /(^|[^0-9])100\d[\s._\u2010-\u2015\u2212\uFF0D-]*\d/;
+export function severalReleases(text) {
+  const parts = new Map();
+  for (const part of String(text || '').split(/\s*(?:[,;&\/+]|\band\b)\s*/i)) {
+    const raw = part.trim();
+    const key = shipmentKey(raw);
+    if (/\d/.test(raw) && !/^[A-Z]{4}\d{7}$/.test(key) && !parts.has(key)) parts.set(key, raw);
+  }
+  const list = [...parts].map(([key, raw]) => ({ key, raw }));
+  return list.filter(part => SALE_RELEASE.test(part.raw)).length > 1 ? list : [];
+}
+
 export function containerNumbers(...values) {
   return [...new Set(values.flatMap(value => (String(value || '').match(CONTAINER) || []).map(shipmentKey)))];
 }
@@ -71,6 +87,8 @@ export function indexShipmentOrders(orders, shipments) {
 
 export function matchShipmentOrder(bill, index) {
   if (!index) return { state: 'unavailable' };
+  const several = severalReleases(bill.release_number || bill.shipment_release);
+  if (several.length) return matchSeveralOrders(bill, several, index);
   const containers = billContainers(bill);
   const release = shipmentKey(bill.release_number || bill.shipment_release);
   const releaseKey = containers.includes(release) ? '' : release;
@@ -96,12 +114,34 @@ export function matchShipmentOrder(bill, index) {
   return { state: 'matched', order: matches[0] };
 }
 
+// Each release is looked up by itself, with the containers on the bill that are its own. A container of an order that is not on the bill is said.
+function matchSeveralOrders(bill, releases, index) {
+  const containers = billContainers(bill);
+  const own = release => containers.filter(container => [...(index.get(release.key) || [])].some(order => order.containers.includes(container)));
+  const orders = releases.map(release => ({ release: release.raw,
+    ...matchShipmentOrder({ notes: bill.notes, service_date: bill.service_date, release_number: release.raw, container_number: own(release).join(' ') }, index) }));
+  const strays = containers.filter(container => index.has(container) && !releases.some(release => own(release).includes(container)));
+  return { state: 'several', orders, ...(strays.length ? { strays } : {}) };
+}
+
+function severalText(evidence) {
+  const found = evidence.orders.filter(one => one.order);
+  const missing = evidence.orders.filter(one => !one.order);
+  return [
+    found.length ? 'NT Warehouse orders ' + found.map(({ order }) => order.release + ' (' + [order.status, order.shipped_date ? 'shipped ' + order.shipped_date
+      : order.load_date ? 'load date ' + order.load_date : 'shipping date unverified', order.containers.length ? 'container ' + order.containers.join(', ') : ''].filter(Boolean).join(', ') + ')').join('; ') + '.' : '',
+    missing.length ? 'No single order found for ' + missing.map(one => one.release).join(', ') + '.' : '',
+    evidence.strays ? 'Container ' + evidence.strays.join(', ') + ' is on another order.' : '',
+  ].filter(Boolean).join(' ');
+}
+
 // said: what this bill is told when that is not the whole look-up (addBillShipmentDetails). The duplicate warning asks for the whole one: an
 // order that WAS found is why two bills are, or are not, for the same shipment.
 export function shipmentEvidenceText(bill, whole) {
   const full = bill.shipment_evidence;
   const evidence = full && full.said !== undefined && !(whole && full.state === 'matched') ? full.said : full;
   if (!evidence) return null;
+  if (evidence.state === 'several') return severalText(evidence);
   const order = evidence.order;
   if (evidence.state === 'matched') {
     const shipment = order.shipped_date ? 'shipped ' + order.shipped_date : 'shipping date unverified';

@@ -117,8 +117,9 @@ check('bill validation and invoice saves can read shipping parts without writing
   var invRoute = fs.readFileSync(path.join(root, 'src/app/api/accounting/invoice-write/route.js'), 'utf8');
   var partQueries = invRoute.split("from('pl_release_part_estimates').").slice(1);
   var shippingReview = fs.readFileSync(path.join(root, 'src/lib/shipping-bill-check.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1);
+  var orders = fs.readFileSync(path.join(root, 'src/lib/bill-releases-server.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1); // the estimates of the releases on one bill: read only
   var preloadChecks = fs.readFileSync(path.join(root, 'src/lib/preload-draft-27.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1);
-  return hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/cost-entry-server.js,src/lib/preload-draft-27.js,src/lib/profitability-load-server.js,src/lib/shipping-bill-check.js' && shippingReview.length === 1 && shippingReview[0].startsWith('select(') &&
+  return orders.length === 1 && orders[0].startsWith('select(') && hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/bill-releases-server.js,src/lib/cost-entry-server.js,src/lib/preload-draft-27.js,src/lib/profitability-load-server.js,src/lib/shipping-bill-check.js' && shippingReview.length === 1 && shippingReview[0].startsWith('select(') &&
     preloadChecks.length === 1 && preloadChecks[0].startsWith('select(') &&
     partQueries.length > 0 && partQueries.every(function (query) { return query.startsWith('select('); });
 })());

@@ -1,4 +1,4 @@
-import { billShipmentDirection, inboundShipment, indexInboundReceipts, indexOutboundOrders, looksForOrder, outboundRelease, receiptNumbers } from './bill-shipment-details';
+import { billShipmentDirection, inboundShipment, indexInboundReceipts, indexOutboundOrders, looksForOrder, outboundRelease, receiptNumbers, severalPossibleReleases } from './bill-shipment-details';
 import { billContainers, indexShipmentOrders, matchShipmentOrder } from './bill-shipment-evidence';
 import { warehouseFeedConfig } from './warehouse-feed-config';
 import { billReferences } from './weight-check';
@@ -82,6 +82,7 @@ export async function addBillShipmentDetails(db, fetchAll, bills, env = process.
       const release = outboundRelease({ ...bill, shipment_direction: 'outbound' }, outboundIndex.value?.references);
       bill.shipment_release = release?.number || null;
       bill.shipment_release_source = release?.source || null;
+      bill.shipment_releases_found = release ? [] : severalPossibleReleases({ ...bill, shipment_direction: 'outbound' }, outboundIndex.value?.references);
     }
     if (direction === 'inbound' && includeReceipts) {
       const details = inboundShipment(bill, inboundIndex.value);
