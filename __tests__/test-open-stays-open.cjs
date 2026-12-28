@@ -82,6 +82,9 @@ var noTeam = function (h) { h.team = []; };
   await click(one('data-do', 'back'));
   await later(1000); check('Back: now the boxes come again', /alert/.test(over()) && screen() === 'home', [over(), screen()]);
 
+  await sign(noTeam); await click(one('data-do', 'menu-customers')); await click(one('data-phone-alerts', 'pop-open')); check('the same from another screen than Home', over() === '' && /orders/.test(screen()), [over(), screen()]);
+  await click(one('data-do', 'back')); await later(1000); check('Back to that screen: finished, the boxes come again', /alert/.test(over()) && screen() === 'customers', [over(), screen()]);
+
   console.log('\n3. NEXT brings one, over the record, and leaves the person in the record');
   await sign(noTeam); await click(one('data-phone-alerts', 'pop-open')); await next();
   check('one box is there', over() === 'ticket list (alert)' || over() === 'alert', over()); var was = screen();
