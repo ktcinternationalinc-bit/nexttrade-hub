@@ -33,10 +33,13 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   { version: 'v55.83-ALG', date: '2026-12-28', label: 'A ticket, a reminder or a meeting from a message, and an alert 15 minutes before a meeting', items: [
-    { type: 'new', text: 'Messages: under every message there is now “Create ticket”. The form is filled in for you: the title from the subject, the words and the files from the message. Choose who does it, the due day and the priority, and press Create ticket.' },
+    { type: 'new', text: 'Messages: under every message there is one new button, “Ticket, reminder, meeting”. Press it and choose: Create ticket, Add reminder to calendar, or Create meeting in calendar.' },
+    { type: 'new', text: 'A ticket: the form is filled in for you: the title from the subject, the words and the files from the message. Choose who does it, the due day and the priority, and press Create ticket.' },
     { type: 'new', text: 'The message then shows its ticket: the number, who does it, the due day, and OPEN or CLOSED. “Open ticket” opens that ticket alone. On the ticket, “Open the message” opens the conversation at that message.' },
     { type: 'new', text: 'When the ticket is closed, on any screen, the message says so by itself: closed, by whom and when. When it is opened again, it says that too.' },
     { type: 'new', text: 'One message has one ticket. A ticket can go to somebody who is not in the conversation: they get the ticket, not the conversation. Closing a ticket does not count as an answer to a message, and it does not end a problem: that still ends with “It is solved”.' },
+    { type: 'new', text: 'A meeting: the title, the words and everybody in the conversation stand there already. Choose the day and the time, and take people off or add them. A reminder is only for you, unless you add somebody, and it rings at its own time.' },
+    { type: 'new', text: 'The message then shows the meeting or your reminder with its day and time. When it is moved or called off in the calendar, the message shows that too. From the calendar, “Open the message” leads back, for the people in that conversation.' },
     'Fifteen minutes before a meeting in the calendar, everybody who is invited gets an alert on the phone, on the computer and as a box in the Hub. It names the meeting and the time. Whoever declined, or is checked in already, gets none. A meeting that was moved rings before its new time, and one that was called off does not ring.',
     'Open it shows that meeting alone: who is invited, what it is about, the link to join, and Check in.',
     'Every time in the calendar now shows on both clocks, for example 9:15 AM New York · 4:15 PM Cairo. When you add something, choose New York time or Cairo time; the other one shows beside it at once.',

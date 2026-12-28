@@ -155,7 +155,7 @@ var keyN = 0; function key() { return 'press-' + ('0000000000000000' + (++keyN))
   var hc = rd('src/components/HubChats.jsx'), pg = rd('src/app/page.jsx'), tt = rd('src/components/TicketsTab.jsx'), rt = rd('src/app/api/chats/route.js'), sv = rd('src/lib/chat-tickets-server.js');
   check('the page connects both ways, on both places where Tickets is drawn', pg.indexOf('onTicket={openTicketOfMessage}') > 0 && (pg.match(/<TicketsTab toast=[^\n]* onMessage=\{openChatHere\} /g) || []).length === 2 && (pg.match(/<TicketsTab\b/g) || []).length === 2);
   check('the ticket has the strip, and a ticket made just now opens too', tt.indexOf('<TicketFrom ') > 0 && tt.indexOf("if (!t && readAgainFor.current !== openTicketId) { readAgainFor.current = openTicketId; loadTickets(); return; }") > 0);
-  check('the button stands only where the Hub’s server allows it', hc.indexOf('onTicket={thread.canTicket ? writeTicket : null}') > 0 && hc.indexOf('onTicket && mayMake(tickets, l.id) ? <button') > 0);
+  check('the button stands only where the Hub’s server allows it', hc.indexOf('onTicket={thread.canTicket ? writeTicket : null}') > 0 && hc.indexOf("(onTicket && mayMake(tickets, id) ? ['ticket'] : [])") > 0);
   check('the super admin’s reading list has words for the small lines', rd('src/components/AlertsMessages.jsx').indexOf('ticketWords(l.kind, l.text)') > 0);
   check('the assistant notes who closed or reopened a ticket', rd('src/app/api/ask/route.js').indexOf('if (up.status) up.updated_by = userId;') > 0);
   check('server files keep to plain var and joined strings', [rt, sv, rd('src/lib/chat-tickets.js')].every(function (s) { return !/=>/.test(s.replace(/\/\/[^\n]*/g, '')) && !/`/.test(s) && !/^\s*(const|let) /m.test(s); }));
@@ -164,7 +164,7 @@ var keyN = 0; function key() { return 'press-' + ('0000000000000000' + (++keyN))
   var table = sql.match(/hub_chat_tickets \(([\s\S]*?)\n\);/)[1]; var cols = sv.match(/LINK_COLS = '([^']*)'/)[1].split(', ');
   check('the server and the script use the same names: every value of the function, every column it reads', args === given && args.split(',').length === 11 && cols.length === 10 && cols.every(function (c) { return new RegExp('^\\s*' + c + '\\s', 'm').test(table); }), [args, given, cols]);
   var badge = pg.match(/\{\/\* (v55\.83-[A-Z]{3}(?:\.\d+)?) — newest build/), top = rd('src/components/WhatsNewWidget.jsx').match(/export const BUILD_HISTORY = \[\s*\{ version: '([^']+)'/);
-  check('the badge and What’s New agree, and What’s New tells it', !!badge && !!top && badge[1] === top[1] && /Create a ticket from a message/.test(rd('src/components/WhatsNewWidget.jsx')));
+  check('the badge and What’s New agree, and What’s New tells it', !!badge && !!top && badge[1] === top[1] && /choose: Create ticket/.test(rd('src/components/WhatsNewWidget.jsx')));
   check('the runner list has this test', rd('scripts/run-accounting-bank-regression.js').indexOf("'test-message-ticket.cjs'") > 0);
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exitCode = fail ? 1 : 0;
 })().catch(function (e) { console.log('TEST CRASHED: ' + (e && e.stack || e)); });
