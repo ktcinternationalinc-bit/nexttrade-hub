@@ -289,9 +289,10 @@ async function executeChange(a, userId, ctx, people) {
     if (a.add_comment || a.comment) { ch.push('Note added'); }
     if (ch.length === 0) return { ok: false, status: 400, answer: '⚠️ Nothing to change on ' + (tk.ticket_number || 'the ticket') + '.' };
     if (up.status === 'Closed') { up.closed_at = new Date().toISOString(); up.closed_by = userId; }
+    if (up.status) up.updated_by = userId; // the message a ticket was made of says who closed or reopened it
     if (Object.keys(up).length > 0) {
       up.updated_at = new Date().toISOString();
-      if (up.assigned_to || up.status) up.updated_by = userId; // the status too: the message a ticket was made of says who closed or reopened it
+      if (up.assigned_to) up.updated_by = userId;
       var upRes = await supabase.from('tickets').update(up).eq('id', tk.id);
       if (upRes && upRes.error) throw upRes.error;
     }

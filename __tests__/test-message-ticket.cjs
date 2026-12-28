@@ -153,11 +153,11 @@ var keyN = 0; function key() { return 'press-' + ('0000000000000000' + (++keyN))
 
   console.log('\n7. Where it is connected');
   var hc = rd('src/components/HubChats.jsx'), pg = rd('src/app/page.jsx'), tt = rd('src/components/TicketsTab.jsx'), rt = rd('src/app/api/chats/route.js'), sv = rd('src/lib/chat-tickets-server.js');
-  check('the page connects both ways, on both places where Tickets is drawn', pg.indexOf('onTicket={openTicketOfMessage}') > 0 && (pg.match(/<TicketsTab onMessage=\{openChatHere\}/g) || []).length === 2 && (pg.match(/<TicketsTab\b/g) || []).length === 2);
+  check('the page connects both ways, on both places where Tickets is drawn', pg.indexOf('onTicket={openTicketOfMessage}') > 0 && (pg.match(/<TicketsTab toast=[^\n]* onMessage=\{openChatHere\} /g) || []).length === 2 && (pg.match(/<TicketsTab\b/g) || []).length === 2);
   check('the ticket has the strip, and a ticket made just now opens too', tt.indexOf('<TicketFrom ') > 0 && tt.indexOf("if (!t && readAgainFor.current !== openTicketId) { readAgainFor.current = openTicketId; loadTickets(); return; }") > 0);
   check('the button stands only where the Hub’s server allows it', hc.indexOf('onTicket={thread.canTicket ? writeTicket : null}') > 0 && hc.indexOf('onTicket && mayMake(tickets, l.id) ? <button') > 0);
   check('the super admin’s reading list has words for the small lines', rd('src/components/AlertsMessages.jsx').indexOf('ticketWords(l.kind, l.text)') > 0);
-  check('the assistant notes who closed or reopened a ticket', rd('src/app/api/ask/route.js').indexOf('if (up.assigned_to || up.status) up.updated_by = userId;') > 0);
+  check('the assistant notes who closed or reopened a ticket', rd('src/app/api/ask/route.js').indexOf('if (up.status) up.updated_by = userId;') > 0);
   check('server files keep to plain var and joined strings', [rt, sv, rd('src/lib/chat-tickets.js')].every(function (s) { return !/=>/.test(s.replace(/\/\/[^\n]*/g, '')) && !/`/.test(s) && !/^\s*(const|let) /m.test(s); }));
   var sql = rd('sql/message-tickets.sql').replace(/--[^\n]*/g, ''); check('the script deletes and changes no row that is there', !/\bDELETE\b|\bTRUNCATE\b|DROP TABLE|DROP COLUMN/i.test(sql) && (sql.match(/\bUPDATE public\./g) || []).length === 1 && /UPDATE public\.hub_chat_tickets SET done/.test(sql));
   var args = sql.match(/hub_ticket_from_message\(([^)]*)\)\s*RETURNS TABLE/)[1].split(',').map(function (x) { return x.trim().split(' ')[0]; }).sort().join(); var given = sv.match(/rpc\('hub_ticket_from_message', \{([^}]*)\}/)[1].match(/\bp_[a-z]+(?=:)/g).sort().join();
