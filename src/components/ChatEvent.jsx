@@ -23,21 +23,25 @@ var quiet = { background: 'transparent', color: C.gold, border: 0, padding: '6px
 // can = which of the three this person can do with this message now; on(what). children = the other small button of that row. One choice only: it
 // stands there by itself. More: one button, and the choices under it.
 export function LineActs({ can, on, children, startOpen }) {
-  var [open, setOpen] = useState(!!startOpen); var list = ['ticket', 'reminder', 'meeting'].filter(function (k) { return can.indexOf(k) !== -1; });
+  var [open, setOpen] = useState(!!startOpen); var box = useRef(null);
+  // under the newest message the choices would open behind the typing box: they are brought into sight
+  useEffect(function () { if (open && box.current && box.current.scrollIntoView) { box.current.scrollIntoView({ block: 'nearest' }); } }, [open]);
+  var list = ['ticket', 'reminder', 'meeting'].filter(function (k) { return can.indexOf(k) !== -1; });
   if (!list.length && !children) { return null; }
   return (
     <React.Fragment>
       <div data-hub-chats="line-tools" style={{ display: 'flex', flexWrap: 'wrap', columnGap: 18, marginTop: 2 }}>
         {list.length === 1 ? <button type="button" data-hub-chats={ACTS[list[0]][0]} title={ACTS[list[0]][1]} onClick={function () { on(list[0]); }} style={quiet}>{ACTS[list[0]][1]}</button> : null}
         {list.length > 1 ? <button type="button" data-hub-chats="act-on-this" aria-expanded={open} title="Make a ticket, a reminder or a meeting of this message" onClick={function () { setOpen(!open); }} style={quiet}>{list.indexOf('ticket') === -1 ? 'Reminder or meeting' : 'Ticket, reminder, meeting'} <span aria-hidden="true">{open ? '▴' : '▾'}</span></button> : null}
-        {children || null}
+        {open && list.length > 1 ? null : children || null}
       </div>
       {open && list.length > 1 ? (
-        <div data-hub-chats="acts" role="group" aria-label="Do something with this message" style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '4px 0 4px' }}>
+        <div ref={box} data-hub-chats="acts" role="group" aria-label="Do something with this message" style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '4px 0 4px' }}>
           {list.map(function (k) {
             return <button key={k} type="button" data-hub-chats={ACTS[k][0]} onClick={function () { setOpen(false); on(k); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44, padding: '8px 12px', background: '#000000', color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, font: '700 13.5px ' + SANS, cursor: 'pointer', textAlign: 'left' }}>
               <span>{ACTS[k][1]}</span><span dir="rtl" lang="ar" style={{ font: '500 13px ' + AR, color: C.sub }}>{ACTS[k][2]}</span></button>;
           })}
+          {children ? <div>{children}</div> : null}
         </div>
       ) : null}
     </React.Fragment>
@@ -108,7 +112,7 @@ export function EventForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
 // Under the message. e = shownEvent (chat-events.js)
 export function EventCard({ e, me, nameOf, onOpen }) {
   var now = Date.now(); var b = eventBlock(e, now); var s = eventState(e, now); var when = eventWhen(e);
-  var name = function (id) { return id === low(me) ? 'you' : nameOf(id) || 'Someone'; };
+  var name = function (id) { return id === low(me) ? 'you' : nameOf(id) || 'Someone'; }; var meets = e.what === 'meeting';
   var no = e.no || []; var who = (e.people || []).filter(function (p) { return no.indexOf(p) === -1; }).map(name).join(', ');
   return (
     <div data-hub-chats="event-card" data-what={e.what} data-state={s} style={{ marginTop: 9, background: '#000000', border: '1px solid ' + TONE[b.tone], borderRadius: 2, padding: '8px 10px' }}>
@@ -116,7 +120,7 @@ export function EventCard({ e, me, nameOf, onOpen }) {
         <span style={{ minWidth: 0 }}>
           <Block color={TONE[b.tone]} mark="event-state">{b.label}</Block>
           {when ? <span data-hub-chats="event-when" style={{ display: 'block', font: '700 13.5px/1.45 ' + SANS, color: C.text, marginTop: 6, textDecoration: s === 'off' ? 'line-through' : 'none' }}>{when}</span> : null}
-          <span dir="auto" data-hub-chats="event-who-says" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2, overflowWrap: 'anywhere' }}>{s === 'gone' ? 'It was taken out of the calendar.' : (who ? 'For ' + who : 'For nobody any more') + (no.length ? ' · not coming: ' + no.map(name).join(', ') : '')}</span>
+          <span dir="auto" data-hub-chats="event-who-says" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2, overflowWrap: 'anywhere' }}>{s === 'gone' ? 'It was taken out of the calendar.' : (!who ? 'For nobody any more' : meets ? who.replace(/^you\b/, 'You') : 'For ' + who) + (no.length ? ' · not coming: ' + no.map(name).join(', ') : '')}</span>
         </span>
         {s !== 'gone' && onOpen ? <MiniBtn mark="event-open" gold onClick={function () { onOpen(e.id); }}>Open</MiniBtn> : null}
       </div>
