@@ -6023,7 +6023,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALG — (an alert 15 minutes before a meeting, every calendar time on both clocks; on ALF). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALG — newest build (an alert 15 minutes before a meeting, every calendar time on both clocks; on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALF — KTC cash categories and payment matching on ALE. */}
               {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
