@@ -49,7 +49,7 @@ import PersonalDashboard from '../components/PersonalDashboard';
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
 import DashboardToolbarTotals from '../components/DashboardToolbarTotals';
-import HomeCalendar from '../components/HomeCalendar'; // v55.83-ALM
+import HomeCalendar from '../components/HomeCalendar'; // v55.83-ALQ
 import { isOn } from '../lib/calendar-rules';
 import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
 import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
@@ -2150,7 +2150,7 @@ function HubApp() {
       // Load calendar events for dashboard
       together.push((async () => { try {
         const todayStr = todayET();
-        const { data: evts } = await supabase.from('calendar_events').select('*').eq('event_date', todayStr); // v55.83-ALM: today is all it is used for (the first 30 of the whole team left most people out)
+        const { data: evts } = await supabase.from('calendar_events').select('*').eq('event_date', todayStr); // v55.83-ALQ: today is all it is used for (the first 30 of the whole team left most people out)
         setDashEvents(evts || []);
       } catch(e) { setDashEvents([]); } })());
       // Load follow-ups for dashboard
@@ -6071,7 +6071,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALM — newest build (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ — newest build (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}

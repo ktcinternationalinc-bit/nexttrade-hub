@@ -277,7 +277,7 @@ ok('4c: Add form has all-day checkbox bound to f.allDay',
   /checked=\{!!f\.allDay\}/.test(cal)
 );
 
-// v55.83-ALM — a new entry and every change go through one door on the server (calendar-change-server.js; what it does with the place, the link
+// v55.83-ALQ — a new entry and every change go through one door on the server (calendar-change-server.js; what it does with the place, the link
 // and "all day" is proved in test-calendar-repairs.cjs). Here only: the screen sends them.
 var edit = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarEdit.jsx'), 'utf8');
 ok('4d-g: the form sends the place, the link, and no time when it is for the whole day',

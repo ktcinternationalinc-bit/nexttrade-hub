@@ -32,7 +32,7 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-ALM', date: '2026-12-28', label: 'The calendar: moving, calling off and postponing work for all days, everybody is told, and your day is on Home', items: [
+  { version: 'v55.83-ALQ', date: '2026-12-28', label: 'The calendar: moving, calling off and postponing work for all days, everybody is told, and your day is on Home', items: [
     { type: 'new', text: 'Home now shows “My calendar”: what is yours today, in the order of the real time, on both clocks. Meetings, calls, visits, tasks and reminders. One press opens that entry alone.' },
     { type: 'new', text: 'A reminder now rings 15 minutes before, and again at its own time, unless you pressed “It is done”. Calls and visits ring 15 minutes before too, like meetings.' },
     { type: 'new', text: 'Every change in the calendar is told at once to the people on that entry, on the phone, on the computer and by e-mail: an invitation, another day or hour, postponed, called off or back on, the place, the link, the title, who is on it, a new note, and “It is done”. Whoever made the change is not told. A meeting made from a message rings for the people invited too; before, they only got an e-mail.' },

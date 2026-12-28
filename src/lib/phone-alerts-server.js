@@ -103,7 +103,7 @@ export async function alertFacts(db, userId, list) {
         meets.forEach(function (a) {
           var over = soonOver((ev.data || []).filter(function (x) { return x.id === a.subject.substring(5, 41); })[0] || null, userId, startOfAlert(a), Date.now());
           if (over) { facts.meetings[a.subject] = over; }
-          var early = earlyOver(a, Date.now()); if (early) { facts.meetings[a.id] = early; } // v55.83-ALM
+          var early = earlyOver(a, Date.now()); if (early) { facts.meetings[a.id] = early; } // v55.83-ALQ
         });
       }
     } catch (eM) { /* not known */ }

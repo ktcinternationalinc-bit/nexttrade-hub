@@ -1,4 +1,4 @@
-// v55.83-ALM — a change to "this one and all that come after it" of a repeating entry (Max 28 Dec 2026, calendar step 1).
+// v55.83-ALQ — a change to "this one and all that come after it" of a repeating entry (Max 28 Dec 2026, calendar step 1).
 // Before: moving a repeating entry moved ONE day whatever was chosen, the new days that the Hub adds every night were copied from the very
 // first day (the old title, time and people came back), and a repeating entry that was called off grew new days.
 // Now: the days from the chosen one on become a repeating entry of their own, with the chosen day as its first; the days before it stay

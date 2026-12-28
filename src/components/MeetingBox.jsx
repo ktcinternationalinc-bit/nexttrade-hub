@@ -1,7 +1,7 @@
 'use client';
 // v55.83-ALK — one meeting alone, over whatever screen is open: what an alert "Meeting in 15 minutes" opens. The time on both clocks, who is
 // coming, what it is about, the link to join, and Check in where the Hub allows it (the same check-in as in the Calendar: /api/meeting-checkin).
-// v55.83-ALM — whoever is invited says here that they cannot come (MeetingAnswer.jsx). Changing it and calling it off stay in one place, the
+// v55.83-ALQ — whoever is invited says here that they cannot come (MeetingAnswer.jsx). Changing it and calling it off stay in one place, the
 // Calendar: the button at the bottom goes there, to this entry.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';

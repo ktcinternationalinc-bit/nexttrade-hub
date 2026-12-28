@@ -1,4 +1,4 @@
-// v55.83-ALM — every change of a calendar entry in one place (Max 28 Dec 2026: "All", step 1, the repairs). The Calendar screen, the box of a
+// v55.83-ALQ — every change of a calendar entry in one place (Max 28 Dec 2026: "All", step 1, the repairs). The Calendar screen, the box of a
 // meeting and the assistant all come here, so the same things always happen: it is checked who may do it, the change is written in one go, the
 // reminder e-mails follow it, the people on it are told, and it is written down who changed what.
 //   changeEntry(db, who, b, env, nowMs)   who = { id, role }   b = { id, action, scope, change, date, yes, reason }
@@ -344,7 +344,7 @@ async function finish(db, me, who, id, b, now, iso, env) {
   var ev = (got[0].data || [])[0]; var fu = (got[1].data || [])[0]; if (!ev && !fu) { return no('gone'); }
   if (!(fu && (who.crm || fu.assigned_to === me || fu.created_by === me)) && !(ev && (mayChange(ev, me, who.role) || peopleOf(ev).indexOf(me) !== -1))) { return no('not_yours'); }
   var rows = ev ? [ev] : [];
-  if (!ev && fu.customer_id && fu.due_date) { // from before v55.83-ALM: the entry (or two of them) of its own, found by its title
+  if (!ev && fu.customer_id && fu.due_date) { // from before v55.83-ALQ: the entry (or two of them) of its own, found by its title
     var old = await ask(db.from('calendar_events').select('*').eq('customer_id', fu.customer_id).eq('event_date', fu.due_date).eq('completed', false).limit(50));
     rows = (old.data || []).filter(function (r) { return String(r.title || '').replace(/^\[Assigned\] /, '').indexOf('Follow-up: ' + fu.task + ' (') === 0; });
   }

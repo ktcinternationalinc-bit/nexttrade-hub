@@ -105,7 +105,7 @@ export var CHANGE_ACTIONS = {
 };
 export function isChangeAction(type) { return Object.prototype.hasOwnProperty.call(CHANGE_ACTIONS, String(type || '')); }
 
-function clockWords(a) { return a.due_time ? ' at ' + String(a.due_time).substring(0, 5) + (a.time_zone === 'America/New_York' ? ' New York time' : a.time_zone === 'Africa/Cairo' ? ' Cairo time' : '') : ''; } // v55.83-ALM
+function clockWords(a) { return a.due_time ? ' at ' + String(a.due_time).substring(0, 5) + (a.time_zone === 'America/New_York' ? ' New York time' : a.time_zone === 'Africa/Cairo' ? ' Cairo time' : '') : ''; } // v55.83-ALQ
 function reminderTargets(a) {
   var t = a && (a.target_users || a.assigned_to);
   if (!t) { return ['all']; }

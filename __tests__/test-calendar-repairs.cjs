@@ -1,4 +1,4 @@
-// The calendar repairs (Max 28 Dec 2026: "Examine calendar. Look for gaps ...", then "All"; step 1). v55.83-ALM.
+// The calendar repairs (Max 28 Dec 2026: "Examine calendar. Look for gaps ...", then "All"; step 1). v55.83-ALQ.
 // PROVES (the REAL rules, planner and server code; a pretend database with the rules of the live one: a day stands once in a repeating entry,
 // a statement writes everything or nothing; invented people; no network, no live data):
 //   1. the rhythm; 2. this one and all after it: moved, changed, ended; 3. called off and put back, and nothing grows afterwards; 4. postponed;

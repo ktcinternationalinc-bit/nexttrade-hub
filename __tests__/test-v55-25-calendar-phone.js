@@ -89,7 +89,7 @@ test('C7 CalendarTab unifies onReload and onRefresh into a single onRefresh vari
     'CalendarTab must alias onReload to onRefresh so all internal calls work');
 });
 
-// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// v55.83-ALQ — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
 // everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 15 checks.
 
 // ============================================================

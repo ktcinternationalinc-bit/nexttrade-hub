@@ -92,7 +92,7 @@ export function nextOccurrence(currentDateStr, pattern, interval) {
 //
 // The "master" object here is the calendar_events row: shape matters.
 //   { event_date, original_event_date, recurring, recurrence_interval, recurring_end }
-// v55.83-ALM — the days are counted from the FIRST day of the entry (its place in the rhythm), never from the last day that happens to be
+// v55.83-ALQ — the days are counted from the FIRST day of the entry (its place in the rhythm), never from the last day that happens to be
 // there: a last day that was moved to a Wednesday no longer moves every later Monday, and "the 31st" is the 31st again after February.
 // (A master without a day of its own is counted from fromDateStr, as before.)
 export function generateOccurrences(master, fromDateStr, untilDateStr, maxN) {
@@ -157,7 +157,7 @@ function clockToUTC(dateStr, timeStr, zone) {
 // Convention:
 //   day_before    = (event_date - 1 day) at 18:00 on the clock of the entry (evening "tomorrow..." ping)
 //   day_of        =  event_date          at 08:00 on the clock of the entry (morning "today..." ping)
-//   (v55.83-ALM: it was always the clock of Cairo, so the morning e-mail about a New York meeting left at 1 AM New York)
+//   (v55.83-ALQ: it was always the clock of Cairo, so the morning e-mail about a New York meeting left at 1 AM New York)
 //   30min_before  =  event_datetime - 30 minutes          (if event_time exists)
 // zone (v55.83-ALK) = the clock the event's time was typed on (calendar_events.time_zone); empty = Cairo, as before.
 export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
@@ -194,7 +194,7 @@ export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
   return result;
 }
 
-// v55.83-ALM — the reminder e-mails an entry really gets (wantedReminder: one that repeats gets one a day, not three)
+// v55.83-ALQ — the reminder e-mails an entry really gets (wantedReminder: one that repeats gets one a day, not three)
 export function reminderTimesOf(ev) {
   if (!ev) return [];
   return computeReminderTimes(ev.event_date, ev.all_day ? null : ev.event_time, ev.time_zone).filter(t => wantedReminder(ev, t.remind_type));

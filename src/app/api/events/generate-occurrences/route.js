@@ -23,7 +23,7 @@ var supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 );
 
-// v55.83-ALM — the days of one repeating entry are worked out and written in calendar-change-server.js (fillSeries), the same way after a
+// v55.83-ALQ — the days of one repeating entry are worked out and written in calendar-change-server.js (fillSeries), the same way after a
 // change and every night: counted from the first day of the entry, on the clock it was typed on, with all its people, place and link
 // (attendees, description, location, join_link, all_day). An entry that was called off makes no new days, and people who left are not
 // invited to new ones. One day once: the unique index (series_id, event_date) passes over a day that is there.

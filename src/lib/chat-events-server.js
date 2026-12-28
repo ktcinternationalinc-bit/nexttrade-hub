@@ -57,7 +57,7 @@ export async function eventsOfChat(db, me, chatId) {
 
 function safe(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 // The same that the Calendar does for a new entry: the notes, an alert and an e-mail to everybody else on it (Max 28 Dec 2026: "even an invite to
-// a meeting should have message or an alert"; before v55.83-ALM only the e-mail), and for a meeting the three reminder e-mails.
+// a meeting should have message or an alert"; before v55.83-ALQ only the e-mail), and for a meeting the three reminder e-mails.
 // (A reminder needs none: it rings at its own time, see meeting-soon-server.js.)
 async function after(db, me, id, row, nowMs) {
   var when = whenWords(row); var others = row.attendees.filter(function (p) { return p !== low(me); });

@@ -56,7 +56,7 @@ check('A.4 still preserves SENT rows (only deletes unsent)',
 // ---------- B: CalendarTab imports the bulk helper ----------
 console.log('\nB. CalendarTab imports cancelEventRemindersBulk');
 
-// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// v55.83-ALQ — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
 // everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 15 checks.
 
 // ---------- C: performDelete uses bulk reminder cancel ----------

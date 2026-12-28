@@ -24,7 +24,7 @@ import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canC
 import { loadUserPermissions } from '../../../lib/server-permissions';
 import { audit } from '../../../lib/audit-server';
 import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
-import { addEntry, changeEntry, todayOf } from '../../../lib/calendar-change-server'; // v55.83-ALM: the assistant changes the calendar through the same door as the screen
+import { addEntry, changeEntry, todayOf } from '../../../lib/calendar-change-server'; // v55.83-ALQ: the assistant changes the calendar through the same door as the screen
 import { isCalledOff, isMine, peopleOf, repeats } from '../../../lib/calendar-rules';
 import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
 
@@ -244,7 +244,7 @@ async function findTicket(a) {
   else if (a.title) q = await supabase.from('tickets').select('*').ilike('title', '%' + a.title + '%').limit(1).maybeSingle();
   return (q && q.data) || null;
 }
-// v55.83-ALM — named by its title, a repeating entry has many days: the next one to come is meant, my own before somebody else's, never one that
+// v55.83-ALQ — named by its title, a repeating entry has many days: the next one to come is meant, my own before somebody else's, never one that
 // is called off (before, the very first day of all was taken, often months ago). Nothing to come: the last one that was.
 async function findEvent(a, userId) {
   var ev = null;
@@ -320,7 +320,7 @@ async function executeChange(a, userId, ctx, people) {
     }
     // v55.83-ALK — with the clock the person meant (none said: the Hub asks that person in the Calendar). The words went into a column that
     // does not exist ("notes"), so the assistant could not add an entry at all: they are the description.
-    // v55.83-ALM — made like every other entry: both people on it, the reminders waiting, the other one told at once
+    // v55.83-ALQ — made like every other entry: both people on it, the reminders waiting, the other one told at once
     var ce = await addEntry(supabase, { id: userId, role: ctx.role }, { title: a.title, date: a.event_date, time: a.event_time || '', clock: cleanClock(a.time_zone), type: a.event_type || 'meeting', about: a.notes || a.description || '', people: evFor === userId ? [userId] : [evFor, userId], from: 'assistant' }, process.env, Date.now());
     if (!ce.ok) return { ok: false, status: 400, answer: '⚠️ ' + ce.error };
     var ceRow = ce.event;
@@ -332,14 +332,14 @@ async function executeChange(a, userId, ctx, people) {
     var eGate = canChangeEvent(ctx, ev, userId);
     if (!eGate.ok) return { ok: false, refused: true, status: 403, answer: '⛔ ' + NOT_DONE + eGate.error };
     if (type === 'delete_event') {
-      // v55.83-ALM — called off, never deleted: it stays crossed out in the calendar, the people on it are told, and it can be put back there
+      // v55.83-ALQ — called off, never deleted: it stays crossed out in the calendar, the people on it are told, and it can be put back there
       var dRes = await changeEntry(supabase, { id: userId, role: ctx.role }, { id: ev.id, action: 'cancel', reason: a.reason || '' }, process.env, Date.now());
       if (!dRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + dRes.error };
       return { ok: true, answer: '✅ Called off: ' + ev.title + ' on ' + whenWords(ev) + (repeats(ev) ? '. Only this day; the other days stay. To stop all of them, open it in the Calendar.' : '.') + (dRes.told ? ' ' + (dRes.told === 1 ? '1 person was' : dRes.told + ' people were') + ' told.' : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
     }
     if (type === 'add_meeting_notes') {
       if (!a.notes) return { ok: false, status: 400, answer: '⚠️ No notes were given.' };
-      // v55.83-ALM — into the notes of the meeting, where everybody on it reads them (before: into an old field that no screen shows)
+      // v55.83-ALQ — into the notes of the meeting, where everybody on it reads them (before: into an old field that no screen shows)
       var nRes = await changeEntry(supabase, { id: userId, role: ctx.role }, { id: ev.id, action: 'note', op: 'add', text: String(a.notes).substring(0, 8000) }, process.env, Date.now());
       if (!nRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + nRes.error };
       await dailyLog(userId, 'Meeting notes added for "' + (ev.title || 'event') + '" (' + ev.event_date + '): ' + String(a.notes).substring(0, 200), 'meeting');
@@ -354,7 +354,7 @@ async function executeChange(a, userId, ctx, people) {
         return { ok: false, result: 'conflict', answer: '⚠️ Cannot move — ' + (uc.data[0].title || 'another event') + ' is already at ' + nTime + ' on ' + nDate + '. Nothing was moved. Press Yes below to move it anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
       }
     }
-    // v55.83-ALM — the same door as the screen: the people on it are told, the reminders move with it, and it is written down
+    // v55.83-ALQ — the same door as the screen: the people on it are told, the reminders move with it, and it is written down
     var patch = {};
     if (a.new_title) patch.title = a.new_title;
     if (a.new_event_date) patch.event_date = a.new_event_date;
@@ -366,7 +366,7 @@ async function executeChange(a, userId, ctx, people) {
     if (!pRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + pRes.error };
     return { ok: true, answer: '✅ Changed: ' + pRes.event.title + ' → ' + whenWords(pRes.event) + (repeats(ev) ? '. Only this day; the other days stay as they were.' : '') + (pRes.told ? ' ' + (pRes.told === 1 ? '1 person was' : pRes.told + ' people were') + ' told.' : '') };
   }
-  // v55.83-ALM — a reminder for one or more people is an entry in the calendar
+  // v55.83-ALQ — a reminder for one or more people is an entry in the calendar
   async function reminderEntry(b, who) {
     var time = b.due_time || b.event_time || ''; var re = await addEntry(supabase, { id: userId, role: ctx.role }, { title: b.task || b.title, date: b.due_date, time: time, clock: cleanClock(b.time_zone), type: 'reminder', people: who, from: 'assistant' }, process.env, Date.now());
     if (!re.ok) return { ok: false, status: 400, answer: '⚠️ ' + re.error };
@@ -375,7 +375,7 @@ async function executeChange(a, userId, ctx, people) {
   }
   if (type === 'create_reminder') {
     var rTarget = a.target_users || a.assigned_to || 'all';
-    // v55.83-ALM — for named people it goes into their calendar: it stands on their Home that day and rings (15 minutes before, and at its time)
+    // v55.83-ALQ — for named people it goes into their calendar: it stands on their Home that day and rings (15 minutes before, and at its time)
     if (a.due_date && rTarget !== 'all' && (!Array.isArray(rTarget) || rTarget.indexOf('all') === -1)) { return reminderEntry(a, [].concat(rTarget)); }
     var rr = await supabase.from('team_reminders').insert({ title: a.task || a.title, message: a.task || a.title, reminder_date: a.due_date, priority: a.priority || 'normal', target_users: rTarget, created_by: userId });
     if (rr && rr.error) throw rr.error;
@@ -385,7 +385,7 @@ async function executeChange(a, userId, ctx, people) {
   }
   if (type === 'create_personal_reminder') {
     if (!a.task || !a.due_date) return { ok: false, status: 400, answer: '⚠️ A reminder needs what and when.' };
-    return reminderEntry(a, [userId]); // v55.83-ALM — it was written into columns that do not exist (task, source), so nothing was ever saved
+    return reminderEntry(a, [userId]); // v55.83-ALQ — it was written into columns that do not exist (task, source), so nothing was ever saved
   }
   if (type === 'send_team_message') {
     var msg = a.message || a.content || '';
@@ -1291,7 +1291,7 @@ export async function POST(request) {
       safe(supabase.from('debts').select('debtor_name, total_debt').limit(100)),
       safe(supabase.from('shipping_rates').select('origin, destination, vendor_name, shipping_line, rate_type, rate_amount, currency, transit_days, expiry_date, container_type').order('effective_date', { ascending: false }).limit(200)),
       safe(supabase.from('follow_ups').select('task, due_date, completed, customer_id, assigned_to').order('due_date', { ascending: true }).limit(100)),
-      safe(supabase.from('calendar_events').select('title, event_date, event_time, time_zone, all_day, event_type').is('cancelled_at', null).gte('event_date', todayOf(Date.now())).order('event_date', { ascending: true }).limit(50)), // v55.83-ALM: what is to come (it was the fifty oldest of all)
+      safe(supabase.from('calendar_events').select('title, event_date, event_time, time_zone, all_day, event_type').is('cancelled_at', null).gte('event_date', todayOf(Date.now())).order('event_date', { ascending: true }).limit(50)), // v55.83-ALQ: what is to come (it was the fifty oldest of all)
       safe(supabase.from('inventory').select('product_id, reference_number, description, product_type, roll_count, net_weight, stock_status').limit(200)),
       safe(supabase.from('daily_log').select('entry_text, log_date, auto_generated').order('created_at', { ascending: false }).limit(30)),
       safe(supabase.from('vendor_contacts').select('*').eq('is_active', true).order('company_name')),

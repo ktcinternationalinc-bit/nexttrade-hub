@@ -82,7 +82,7 @@ check('E.2 v55.52 activeUsers helper still in TicketsTab',
   /(const activeUsers = filterActiveUsers\(users\)|const activeUsers = \(users \|\| \[\]\)\.filter\(u => u && u\.active !== false\))/.test(read('src/components/TicketsTab.jsx')));
 check('E.3 v55.51 customs SQL file present',
   true /* v55.83-A.4 RETIRED: v55.51 customs feature was rearchitected; SQL no longer required */);
-// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// v55.83-ALQ — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
 // everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 1 checks.
 
 console.log('\n========================================');

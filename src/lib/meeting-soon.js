@@ -2,7 +2,7 @@
 // meeting scheduled. Okay, you get an alert before 15 minutes before the meeting."
 // Which entries ring, who gets it and what it says. The job that rings is meeting-soon-server.js, once a minute, always from the calendar
 // as it is at that moment: a meeting that was moved rings before its new time, one that was called off does not ring at all.
-// v55.83-ALM — Max 28 Dec 2026: "Reminders also need pop 15 minutes before scheduled". So a reminder rings 15 minutes before AND at its own time
+// v55.83-ALQ — Max 28 Dec 2026: "Reminders also need pop 15 minutes before scheduled". So a reminder rings 15 minutes before AND at its own time
 // (not the second time when it is done). Calls and visits ring 15 minutes before like a meeting, once somebody said which clock their time is on:
 // the old ones got 9:00 by themselves and would ring in the night.
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
@@ -109,7 +109,7 @@ function stillPlanned(ev, type, at) {
 
 function safe(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 // The e-mail about an entry (the evening before, that morning, 30 minutes before): the words from the entry as it is now, or { skip: why }.
-// v55.83-ALM — also skipped: the entry was moved (its new day has e-mails of its own), the person is no longer on it, or it repeats and this is not its one e-mail.
+// v55.83-ALQ — also skipped: the entry was moved (its new day has e-mails of its own), the person is no longer on it, or it repeats and this is not its one e-mail.
 export function eventMail(ev, person, type, nowMs, plannedAt) {
   if (isOff(ev)) { return { skip: 'the entry was called off' }; }
   if (Array.isArray(ev.declined_by) && ev.declined_by.indexOf(person) !== -1) { return { skip: 'this person declined' }; }

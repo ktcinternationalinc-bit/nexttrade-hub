@@ -34,7 +34,7 @@ export async function POST(request) {
     if(result.error) throw result.error;
     if(!result.data) return reply({error:'Check-in is unavailable for this meeting.'},403);
     const {participants,finished,completed,meetingUntil}=result.data;
-    // v55.83-ALM: a follow-up of a customer that was a meeting is done with it (the same number on both). If this fails, attendance still stands.
+    // v55.83-ALQ: a follow-up of a customer that was a meeting is done with it (the same number on both). If this fails, attendance still stands.
     if(completed===true && body.action!=='status') {
       try { await db.from('follow_ups').update({completed:true,completed_at:new Date().toISOString()}).eq('id',body.eventId).eq('completed',false); } catch { /* it can be ticked on the customer */ }
     }

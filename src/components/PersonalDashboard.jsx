@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
 import { fmtET, todayET } from '../lib/et-time';
 import { bothTimes, startOf } from '../lib/meeting-clock'; // v55.83-ALK
-import { isOn } from '../lib/calendar-rules'; // v55.83-ALM
+import { isOn } from '../lib/calendar-rules'; // v55.83-ALQ
 import AssistantsBar from './AssistantsBar';
 import { SafeSection } from './ErrorBoundary';
 
@@ -139,7 +139,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
   // never leak into my "team activity" view.
   const teamTickets = (tickets || []).filter(t => t.status !== 'Closed' && !isMineByAssign(t) && t.created_by !== myId && canSee(t));
   const needsAck = myTickets.filter(t => t.status === 'New');
-  // v55.83-ALM — mine (also when I am only invited), not called off, not what I said no to, by the real time
+  // v55.83-ALQ — mine (also when I am only invited), not called off, not what I said no to, by the real time
   const todayEvents = (events || []).filter(e => e.event_date === todayStr && isOn(e, myId)).sort((a, b) => (startOf(a) || 0) - (startOf(b) || 0));
   const myFollowUps = (followUps || []).filter(fu => fu.assigned_to === myId || fu.created_by === myId);
   const overdueFollowUps = myFollowUps.filter(fu => fu.due_date && fu.due_date < todayStr);

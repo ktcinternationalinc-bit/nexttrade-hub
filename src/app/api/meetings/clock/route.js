@@ -22,7 +22,7 @@ export async function POST(req) {
     if (!maySayClock(e.data, who.userId, who.role)) { return reply({ ok: false, error: 'Only the person who made this entry can say its clock.' }, 403); }
     var r = await who.db.rpc('calendar_clock_set', { p_event: e.data.id, p_zone: zone });
     if (r.error) { throw r.error; }
-    var told = 0; try { told = await clockSaid(who.db, who.userId, e.data, zone, process.env, Date.now()); } catch (e2) { /* the clock is saved */ } // v55.83-ALM: another hour for the people on it, so they are told
+    var told = 0; try { told = await clockSaid(who.db, who.userId, e.data, zone, process.env, Date.now()); } catch (e2) { /* the clock is saved */ } // v55.83-ALQ: another hour for the people on it, so they are told
     return reply({ ok: true, entries: Number(r.data) || 0, clock: zone, told: told });
   } catch (err) { return reply({ ok: false, error: 'It could not be saved. Please try again.' }, 503); }
 }

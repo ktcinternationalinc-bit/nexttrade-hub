@@ -125,7 +125,7 @@ test('V6 onresult clears silence timer when full command commits via engine', fu
 
 // ===== CALENDAR: always-visible Cancel + Delete buttons =====
 
-// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// v55.83-ALQ — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
 // everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 8 checks.
 
 

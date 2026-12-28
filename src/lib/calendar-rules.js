@@ -1,4 +1,4 @@
-// v55.83-ALM — the rules of the calendar in one place (Max 28 Dec 2026: "Examine calendar. Look for gaps ..."; "All").
+// v55.83-ALQ — the rules of the calendar in one place (Max 28 Dec 2026: "Examine calendar. Look for gaps ..."; "All").
 // Who may change an entry, who is on it, which days of a repeating entry a change takes, when it is over, and what the people on it are told.
 // Used by the screen, by Home, by the assistant and by the server (calendar-change-server.js). Pure: no browser, no database.
 // SWC-safe: var + string concatenation only.
@@ -61,7 +61,7 @@ export function daysOf(rows, ev, scope, today) {
 // What one press called off carries one moment (cancelled_at) on all its days. Only that comes back together: a day that was called off alone,
 // or an earlier "this one and all after it", stays as it is.
 export function sameCancel(a, b) { return isCalledOff(a) && isCalledOff(b) && !!a.cancelled_at && a.cancelled_at === b.cancelled_at; }
-// A repeating entry that was called off makes no new days. "This one and all after it" leaves its mark on the last day; before v55.83-ALM
+// A repeating entry that was called off makes no new days. "This one and all after it" leaves its mark on the last day; before v55.83-ALQ
 // there was no mark: then it is over when everything still to come is called off. One single day called off does not end it.
 // With a last day only the days up to it count: what was called off after it says nothing about the days before.
 export function seriesIsOver(rows, today) {

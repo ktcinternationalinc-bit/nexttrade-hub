@@ -3,7 +3,7 @@ import { useState, useMemo, useEffect, useContext, useRef } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, logActivity } from '../lib/supabase';
 import { newUUID, addDays, VALID_PATTERNS } from '../lib/recurrence';
-import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALM: every change goes through one door on the server
+import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALQ: every change goes through one door on the server
 import { NOTE_OUT, canBeOn, ringWords, isHiddenDay, isCalledOff, isPostponed, mayChange } from '../lib/calendar-rules';
 import CalendarEdit from './CalendarEdit';
 import { ToastContext } from '../lib/toast-context';
@@ -92,7 +92,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // v55.52 — Active users only, for assignee dropdowns / picker buttons.
   // `users` (full list) remains for name lookups so historical event
   // assignees still resolve to their name even if deactivated.
-  const activeUsers = filterActiveUsers(users).filter(canBeOn); // v55.62 — handles active=NULL; v55.83-ALM: the outside accountant has no calendar
+  const activeUsers = filterActiveUsers(users).filter(canBeOn); // v55.62 — handles active=NULL; v55.83-ALQ: the outside accountant has no calendar
   // v54.6 — `lang` was referenced throughout this file (28+ times) but
   // never declared. ANY click that triggered a path using `lang === 'ar'`
   // crashed with "ReferenceError: lang is not defined". Reading it from
@@ -186,7 +186,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // separate useMemo so downstream filters (visibleEvents) see a single
   // unified array.
   var allEvents = useMemo(function() {
-    return (events || []).filter(function (e) { return !isHiddenDay(e); }).concat(ticketEvents); // v55.83-ALM: a repeating entry that was called off is crossed out once, not on every day
+    return (events || []).filter(function (e) { return !isHiddenDay(e); }).concat(ticketEvents); // v55.83-ALQ: a repeating entry that was called off is crossed out once, not on every day
   }, [events, ticketEvents]);
 
   // Filter events based on calView.
@@ -252,7 +252,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     setSelectedUsers(activeUsers.map(u => u.id));
   };
 
-  // v55.83-ALM — a new entry is made on the server (calendar-change-server.js): the people on it are told, the days of a repeating one stand in
+  // v55.83-ALQ — a new entry is made on the server (calendar-change-server.js): the people on it are told, the days of a repeating one stand in
   // the calendar at once. addId stays the same until it is saved, so pressed twice or sent again it is still one entry.
   const [saving, setSaving] = useState(false);
   const [addWrong, setAddWrong] = useState('');
@@ -277,7 +277,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     loadEvents();
   };
 
-  // v55.83-ALM — it is done (a call, a visit, a task; a meeting has its check-in): on the server, together with the follow-up of the customer
+  // v55.83-ALQ — it is done (a call, a visit, a task; a meeting has its check-in): on the server, together with the follow-up of the customer
   const doneEvent = async (id) => { const r = await changeCalendar({ id, action: 'done' }); if (!r.ok && !r.same) throw new Error(r.error); };
 
   // ============================================================
@@ -360,7 +360,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       const checkingIn = meeting ? needsCheckIn(notesEvent) : !wasCompleted;
       if(meeting && checkingIn) await meetingRequest(notesEvent.id,'checkin');
       // Insert the new note row
-      // v55.83-ALM — on the server: the people on it are told that there is a new note
+      // v55.83-ALQ — on the server: the people on it are told that there is a new note
       const posted=await changeCalendar({ id: notesEvent.id, action: 'note', op: 'add', text: text, kind: newNoteKind || 'note' });
       if(!posted.ok) throw Error((meeting && checkingIn ? 'Checked in. Note was not saved. ' : '')+posted.error);
       if(posted.told && toast) toast.success(savedWords('The note is saved', posted));
@@ -433,7 +433,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     }
     if (!confirm('Take this note out? The others will see that a note was taken out. / تشيل الملاحظة دي؟')) return;
     try {
-      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'out', note: noteId }); if (!r.ok) throw Error(r.error); // v55.83-ALM — never deleted: its words stay in the log
+      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'out', note: noteId }); if (!r.ok) throw Error(r.error); // v55.83-ALQ — never deleted: its words stay in the log
       await loadNotesThread(notesEvent.id);
       loadEvents();
     } catch (err) { alert('Error: ' + err.message); }
@@ -504,7 +504,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     } catch (err) { alert('Error: ' + err.message); }
   };
 
-  // v55.83-ALM — the box of one entry; start = 'postpone' opens it where a new day is chosen
+  // v55.83-ALQ — the box of one entry; start = 'postpone' opens it where a new day is chosen
   const openEditEvent = (ev, start) => { setEditStart(start || ''); setEditEvent(ev); };
   const closeEditEvent = () => { setEditEvent(null); setEditStart(''); };
   // v55.83-ALK — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
@@ -560,7 +560,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             // v55.36 — when looking at a teammate's calendar, pre-fill them as
             // the primary attendee so the new event lands on their calendar
             // instead of the current user's.
-            // v55.83-ALM — otherwise I am on it myself: before, the person who made a meeting for others was not on it and heard nothing about it
+            // v55.83-ALQ — otherwise I am on it myself: before, the person who made a meeting for others was not on it and heard nothing about it
             const presetUsers = (calViewUser && calViewUser !== myId) ? [calViewUser] : [myId];
             setF({eventDate: selDate || todayStr, recurringInterval: 1, clock: hereClock()});
             setSelectedUsers(presetUsers);
@@ -1160,7 +1160,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         );
       })()}
 
-      {/* v55.83-ALM — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
+      {/* v55.83-ALQ — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
       {editEvent && <CalendarEdit event={editEvent} start={editStart} me={myId} role={userProfile?.role} users={users} customers={customers} today={todayStr}
         fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock}
         onDone={words => { if (toast) toast.success(words); closeEditEvent(); loadEvents(); if (onRefresh) onRefresh(); }}

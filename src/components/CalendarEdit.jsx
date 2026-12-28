@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALM — the box of one calendar entry, where it is changed (Max 28 Dec 2026, step 1). One box for everything that was spread over a form
+// v55.83-ALQ — the box of one calendar entry, where it is changed (Max 28 Dec 2026, step 1). One box for everything that was spread over a form
 // and four boxes on top of it: change it, put it off, call it off, put it back, say you cannot come, and see who changed what.
 // Who may change it: the person who made it, the person it is given to, a manager and the owner. The others see it and answer. It is the
 // server that decides and that tells the people (calendar-change-server.js); this is only the form. Nothing here can delete.

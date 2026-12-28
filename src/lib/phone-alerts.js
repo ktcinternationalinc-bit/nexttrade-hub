@@ -482,7 +482,7 @@ export function alertSubject(payload) {
     s = 'SETUP:both';
   } else if (kind === 'meeting_soon' || kind === 'calendar_reminder') { // v55.83-ALK — MEET:<calendar entry>:<its start, in minutes>
     s = p.id ? 'MEET:' + String(p.id) : '';
-  } else if (kind === 'meeting_change') { // v55.83-ALM — CHNG:<calendar entry>: its newest change
+  } else if (kind === 'meeting_change') { // v55.83-ALQ — CHNG:<calendar entry>: its newest change
     s = p.id ? 'CHNG:' + String(p.id) : '';
   } else if (kind === 'answer_late') { // v55.83-AKO — ANSW:<conversation>:<message>, and :team for the manager's one
     s = p.id ? 'ANSW:' + String(p.id) : '';

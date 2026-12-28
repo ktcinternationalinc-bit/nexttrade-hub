@@ -1,4 +1,4 @@
-// v55.83-ALM — how a screen asks for a change of a calendar entry. Everything is checked and done on the server (calendar-change-server.js).
+// v55.83-ALQ — how a screen asks for a change of a calendar entry. Everything is checked and done on the server (calendar-change-server.js).
 import { hubFetch } from './hub-fetch';
 
 var LOST = 'It could not be saved. Please check your connection and try again.';

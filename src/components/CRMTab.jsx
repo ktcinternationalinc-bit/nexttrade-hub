@@ -6,7 +6,7 @@ import { notifyClientAssigned, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
 import { hereClock } from '../lib/meeting-clock'; // v55.83-ALK
 import { ClockPick } from './MeetingClock';
-import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALM
+import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALQ
 import { newUUID } from '../lib/recurrence';
 import EmailComposer from './EmailComposer';
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
@@ -305,7 +305,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
     } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
   };
 
-  // v55.83-ALM — a follow-up and its entry in the calendar are one thing now: made together on the server under the same number, with both people
+  // v55.83-ALQ — a follow-up and its entry in the calendar are one thing now: made together on the server under the same number, with both people
   // on ONE entry (before, there were two entries and nobody was told of a change). Moved in the calendar, it moves here; done in one, done in both.
   // Without a time it is for the whole day (before, 9:00 was written by itself).
   const [fuBusy, setFuBusy] = useState(false);

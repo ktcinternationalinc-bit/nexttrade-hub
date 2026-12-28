@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALM — my calendar on Home (Max 28 Dec 2026, step 1): what is mine today, by the real time, on both clocks. One press opens that entry
+// v55.83-ALQ — my calendar on Home (Max 28 Dec 2026, step 1): what is mine today, by the real time, on both clocks. One press opens that entry
 // alone (MeetingBox.jsx). Before, Home showed everybody's entries that were given to nobody, called-off ones too, in the order of the typed
 // hour, and a press opened the whole calendar.
 // The question "Which clock is this time on?" stands here too, for the entries this person made. When the person who made it does not work

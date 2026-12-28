@@ -1,4 +1,4 @@
-// v55.83-ALM — the one door for the calendar (calendar-change-server.js): a new entry, move, call off, put back, postpone, done, yes or no.
+// v55.83-ALQ — the one door for the calendar (calendar-change-server.js): a new entry, move, call off, put back, postpone, done, yes or no.
 // The person is always the one who is signed in, never an id from the page; who may do what is checked there again.
 //   POST { id, action, scope, change, date, yes, reason }, or { action: 'add', ...the new entry }     GET ?id=...  → who changed what
 import { requireSignedIn, guardFail } from '../../../../lib/route-guards';

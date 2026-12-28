@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALM — "I can come" / "I cannot come", for somebody who is invited: in the box of a meeting and in the Calendar, the same everywhere.
+// v55.83-ALQ — "I can come" / "I cannot come", for somebody who is invited: in the box of a meeting and in the Calendar, the same everywhere.
 // The person who made the meeting is told. A repeating one: only this day, or this day and all that come after it.
 import React, { useState } from 'react';
 import { C, SANS, Btn, Wrong, Label, FIELD } from './chat-look';
