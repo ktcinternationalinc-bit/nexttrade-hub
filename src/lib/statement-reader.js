@@ -13,6 +13,7 @@
 // Pure functions: no file, no network, no storage. SWC-safe: var + string concatenation.
 import { statementLines } from './pdf-statement';
 import { readUsStatementText } from './us-bank-statement-pdf';
+import { readCitiBusiness } from './citi-business-statement';
 import { pncStatementSummary } from './pnc-statement-summary';
 
 export var STATEMENT_BANKS = [
@@ -446,6 +447,8 @@ export function readStatement(pages, options) {
   var result = { bank: null, bankName: null, accounts: [], warnings: [] };
   try {
     var raw = statementLines(pages);
+    var citi = readCitiBusiness(raw, isoDate);
+    if (citi) return citi;
     if (!raw.length) { result.warnings.push('No words were found in this PDF (it may be a scanned picture). Type the closing balance and tick the lines by hand.'); return result; }
     var lines = raw.map(function (l) { return { page: l.page, y: l.y, words: wordsOf(l) }; });
     var allText = lines.map(function (l) { return lineText(l.words); }).join('\n');

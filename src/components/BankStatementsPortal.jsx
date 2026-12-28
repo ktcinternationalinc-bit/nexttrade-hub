@@ -331,6 +331,7 @@ function withPdfOpening(d, pdf, file) {
 function openingKnown(d) { return d.prior ? d.prior.closing_minor : d.statement.opening_approved_by_name ? d.statement.opening_minor : null; }
 
 var ADD_BLOCK = {
+  card_history: 'Review the earlier Citi card history before adding a second copy.',
   right: 'Adding bank lines is for the people who may import bank lines and reconcile this company. The super admin gives that right.',
   currency: 'This account is not in US dollars, so its lines are not added from a statement. Add them under Bank transactions.',
   not_linked: 'This account is not in the Hub’s bank list, so there is no place to add the line to. Add the account in the Bank screen first.',
@@ -1812,15 +1813,41 @@ export function SuggestedAdditions({ groups, card, busy, onAdd, sideOf, firstOpe
 }
 
 function fixColor(t) { return /^Done/.test(t) ? '#86efac' : /^Working/.test(t) ? C.dim : '#fca5a5'; }
+export function citiEvidence(pdf, ledger) {
+  if (pdf?.layout !== 'citi-business' || !pdf.checked || !Array.isArray(ledger?.citi_history) ||
+      !['0030', '1055'].includes(pdf.lastFour) || pdf.periodFrom !== ledger.period?.from ||
+      pdf.periodTo !== ledger.period?.to || ledger.company !== 'ktc' || ledger.last_four !== '1055') return null;
+  const available = ledger.hub.concat(ledger.citi_history);
+  const matches = pdf.lines.map(line => ({ line, hit: null }));
+  const used = new Set();
+  // Reserve exact dates first. An amount on a nearby date is a lead only.
+  for (let days = 0; days <= 5; days++) {
+    for (const row of matches) {
+      if (row.hit) continue;
+      const hits = available.filter(h => !used.has(h.id) && h.amount === row.line.amount &&
+        Math.abs(Date.parse(h.date) - Date.parse(row.line.date)) === days * 86400000);
+      if (!hits.length || (days && hits.length > 1)) continue;
+      row.hit = hits[0];
+      used.add(row.hit.id);
+    }
+  }
+  return matches;
+}
+
 function CompareView(props) {
   var [showMatch, setShowMatch] = useState(false);
+  const [feedOnlyFile, setFeedOnlyFile] = useState(null);
   var cm = props.cmp; var c = cm && cm.c; var j = cm && cm.j; var card = props.card;
+  const evidence = cm && c && citiEvidence(cm.read, j);
+  const showHistory = evidence && (!cm.file || cm.file !== feedOnlyFile);
   var again = props.canPdf && props.hasPdf ? <button type="button" style={btn} disabled={props.busy} onClick={props.onAgain}>{props.busy ? 'Checking…' : 'Check again'}</button> : null;
   var top = <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
     <b style={{ fontSize: 14 }}>Statement compared with the Hub</b>{again}
     {cm && cm.alternate ? <button type="button" style={btn} disabled={props.busy || props.fixBusy} onClick={props.onSwitch}>
       {j.bank_view ? 'Compare with Wave archive' : 'Compare with bank transactions'}</button> : null}
-    {c ? <button type="button" style={btn} onClick={props.onExcel}>Excel (comparison)</button> : null}
+    {evidence && cm.file ? <button type="button" style={btn} onClick={()=>setFeedOnlyFile(showHistory ? cm.file : null)}>
+      {showHistory ? 'Compare with feed only' : 'Review earlier Citi entries'}</button> : null}
+    {c && !showHistory ? <button type="button" style={btn} onClick={props.onExcel}>Excel (comparison)</button> : null}
     {cm && cm.at ? <span style={{ color: C.dim, fontSize: 12 }}>checked {String(cm.at).replace('T', ' ').substring(0, 16)} UTC</span> : null}
   </div>;
   if (!c) {
@@ -1851,6 +1878,25 @@ function CompareView(props) {
     ['Closing', c.statement.closing, c.hub.closing]
   ];
   var order = ['missing', 'extra', 'close', 'match'];
+  if (showHistory) {
+    const exact = evidence.filter(r => r.hit?.date === r.line.date).length;
+    const nearby = evidence.filter(r => r.hit && r.hit.date !== r.line.date).length;
+    return <div data-compare="1" style={{border:'1px solid '+C.line,padding:10,marginTop:10}}>
+      {top}
+      <p>Printed card •{cm.read.lastFour} · Saved under Citi •1055 · {evidence.length} PDF entries</p>
+      <p>Opening {money(cm.read.opening)} · Charges {money(evidence.reduce((total,r)=>total+Math.max(0,-r.line.amount),0))} · Payments and credits {money(evidence.reduce((total,r)=>total+Math.max(0,r.line.amount),0))} · Closing {money(cm.read.closing)}</p>
+      <p>{exact} same date and amount · {nearby} other dates to check · {evidence.length-exact-nearby} without a match</p>
+      <p>Review only. The earlier •0030 history and •1055 feed are shown separately. Check dates and card ownership before reconciling or adding anything.</p>
+      <div style={{overflowX:'auto'}}><table style={{width:'100%',textAlign:'left'}}>
+        <thead><tr><th>Posted</th><th>PDF description</th><th>Charge</th><th>Payment or credit</th><th>Possible Hub entry</th></tr></thead>
+        <tbody>{evidence.map(({line,hit},i)=><tr key={i}>
+          <td>{line.date}</td><td>{line.text}</td><td>{line.amount<0?money(-line.amount):'—'}</td>
+          <td>{line.amount>0?money(line.amount):'—'}</td>
+          <td>{hit ? (hit.source==='feed'?'•1055 feed':'•0030 history')+' · '+hit.date+' · '+hit.text : 'Review'}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </div>;
+  }
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>

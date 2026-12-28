@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALG', date: '2026-12-27', label: 'Citi Costco Business statements show charges, payments and credits', items: [
+    'Transactions and Reconciliation read both Citi statement layouts. Each section must match the printed totals before the reader accepts the statement.',
+    'When an older Citi statement is filed under the newer card, the owner can review previously recorded amounts and dates alongside the PDF. This check leaves the books unchanged.'
+  ] },
   { version: 'v55.83-ALF', date: '2026-12-27', label: 'KTC cash reports follow bank categories and distinguish equal payments', items: [
     'In Income & expenses, open a category and choose Change on an eligible KTC bank line. This updates the same record you see in Transactions. Linked payments and split allocations stay with their source.',
     'For same-day payments of the same amount, the Hub checks the full description before filling a blank historical category. It also recognizes IRS tax payments categorized by rule.',
