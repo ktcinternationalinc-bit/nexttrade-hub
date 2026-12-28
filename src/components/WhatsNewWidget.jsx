@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALG', date: '2026-12-28', label: 'Create a ticket from a message, and the message says when it is closed', items: [
+    { type: 'new', text: 'Messages: under every message there is now “Create ticket”. The form is filled in for you: the title from the subject, the words and the files from the message. Choose who does it, the due day and the priority, and press Create ticket.' },
+    { type: 'new', text: 'The message then shows its ticket: the number, who does it, the due day, and OPEN or CLOSED. “Open ticket” opens that ticket alone. On the ticket, “Open the message” opens the conversation at that message.' },
+    { type: 'new', text: 'When the ticket is closed, on any screen, the message says so by itself: closed, by whom and when. When it is opened again, it says that too.' },
+    { type: 'new', text: 'One message has one ticket. A ticket can go to somebody who is not in the conversation: they get the ticket, not the conversation. Closing a ticket does not count as an answer to a message, and it does not end a problem: that still ends with “It is solved”.' },
+  ] },
   { version: 'v55.83-ALF', date: '2026-12-27', label: 'KTC cash reports follow bank categories and distinguish equal payments', items: [
     'In Income & expenses, open a category and choose Change on an eligible KTC bank line. This updates the same record you see in Transactions. Linked payments and split allocations stay with their source.',
     'For same-day payments of the same amount, the Hub checks the full description before filling a blank historical category. It also recognizes IRS tax payments categorized by rule.',

@@ -2360,6 +2360,12 @@ function HubApp() {
     } else if (billsToCheck) { setAcctDeepLink({ sub: 'waiting' }); } else { setAcctDeepLink({ sub: 'wires', wire: { id: rid } }); }
     if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
   };
+  // the ticket that was made of a message (its button in Messages, Max 27 Dec 2026): that ticket alone; closing it goes back to the screen before it
+  const openTicketOfMessage = (id) => {
+    setSidebarOpen(false); setTicketBox(null); setTicketBack(null);
+    if (tab !== 'tickets') setReturnToTabAfterTicket(tab);
+    setTab('tickets'); setOpenTicketId(id);
+  };
   const [invoiceOver, setInvoiceOver] = useState(null); // v55.83-AKS: the invoice of an agreement, shown over Messages
   // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
   const openBillHere = (id, back) => {
@@ -6016,6 +6022,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
+              {/* v55.83-ALG — newest build (a ticket made of a message, tied both ways; on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALF — KTC cash categories and payment matching on ALE. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
@@ -6365,7 +6372,7 @@ function HubApp() {
           It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
-        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere} onTicket={openTicketOfMessage}
         onInvoice={accountingScreenVisible('invoices', { isSuper: isSuperAdmin, mp: modulePerms, role: userProfile?.role }) ? setInvoiceOver : null}
         onAll={isSuperAdmin && alertsOwner ? () => { showEveryMessage(); setTab('alertsmessages'); } : null}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
@@ -15409,7 +15416,7 @@ function HubApp() {
         {/* v55.83-AJG — the ticket on the screen was opened from a daily ticket list: one press brings the list again */}
         {tab === 'tickets' && <TicketListStrip back={ticketBack} onBack={() => backToTicketList(false)} />}
         {tab === 'tickets' && (
-          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
+          <SafeSection label="Tickets"><TicketsTab onMessage={openChatHere} toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
             if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
             // v55.83-A.6.13 — return to whichever tab the user was on
             // when they clicked the ticket link (e.g. dashboard).
@@ -15562,7 +15569,7 @@ function HubApp() {
         {tab === 'ticketsmerged' && isSuperAdmin && (
           <SafeSection label="Tickets (try-out)"><TicketsMergedTab
             onExportWork={() => exportExcel(dashTickets.map(t => ({ Number: t.ticket_number, Title: t.title, Status: t.status, Priority: t.priority, Assigned: getUserName(t.assigned_to), Created: t.created_at, Due: t.due_date, Client: t.client_name })), 'Tickets_Export', 'Tickets')}
-            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
+            work={<TicketsTab onMessage={openChatHere} toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
               if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
               // v55.83-A.6.13 — return to whichever tab the user was on
               // when they clicked the ticket link (e.g. dashboard).

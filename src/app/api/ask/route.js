@@ -291,7 +291,7 @@ async function executeChange(a, userId, ctx, people) {
     if (up.status === 'Closed') { up.closed_at = new Date().toISOString(); up.closed_by = userId; }
     if (Object.keys(up).length > 0) {
       up.updated_at = new Date().toISOString();
-      if (up.assigned_to) up.updated_by = userId;
+      if (up.assigned_to || up.status) up.updated_by = userId; // the status too: the message a ticket was made of says who closed or reopened it
       var upRes = await supabase.from('tickets').update(up).eq('id', tk.id);
       if (upRes && upRes.error) throw upRes.error;
     }

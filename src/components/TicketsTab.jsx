@@ -8,6 +8,7 @@ import { fmtET, todayET } from '../lib/et-time';
 import RichCommentComposer from './RichCommentComposer';
 import PriorityBoard from './PriorityBoard';
 import AlertTicks, { RANG_EVENT } from './AlertTicks'; // v55.83-AJA — how far the phone alert got, for the person who assigned or answered
+import { TicketFrom } from './ChatTicket'; // the message a ticket was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-AIG — a ticket assigned or answered also rings the phone and pops up in the Hub
 
 // v55.83-AIG (Max 20 Dec 2026: "1 and 2") — tell the Hub that this person just assigned or answered a ticket. The Hub reads the
@@ -44,7 +45,7 @@ const STATUS_DESC = {New:'Just created — nobody has looked at it yet',Acknowle
   'On Hold':'Paused intentionally — not urgent right now',Review:'Work done — needs someone to check/approve',Closed:'Complete — no more action needed',Reopened:'Was closed but needs more work'};
 const USER_COLORS = ['#8b5cf6','#0ea5e9','#f59e0b','#10b981','#ec4899','#ef4444','#6366f1','#14b8a6','#f97316','#06b6d4','#a855f7','#84cc16'];
 
-export default function TicketsTab({ toast, customers, user, userProfile, users, onReload, lang, isAdmin, modulePerms, openTicketId, onOpenTicketHandled, onTicketModalClosed, detailOnly, show }) {
+export default function TicketsTab({ toast, customers, user, userProfile, users, onReload, lang, isAdmin, modulePerms, openTicketId, onOpenTicketHandled, onTicketModalClosed, detailOnly, show, onMessage }) {
   const myId = userProfile?.id || user?.id;
   const canManage = isAdmin || userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
   const isSuperAdmin = userProfile?.role === 'super_admin';
@@ -169,9 +170,13 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
   useEffect(() => { if (!loaded) loadTickets(); /* eslint-disable-next-line */ }, []);
 
   // Auto-open ticket from dashboard click
+  const readAgainFor = useRef('');
   useEffect(() => {
     if (openTicketId && tickets.length > 0) {
       const t = tickets.find(x => x.id === openTicketId);
+      // a ticket made after this list was read (from a message, while Tickets shows): the list is read once more
+      if (!t && readAgainFor.current !== openTicketId) { readAgainFor.current = openTicketId; loadTickets(); return; }
+      readAgainFor.current = '';
       if (t) { setSel(t); loadComments(t.id); setStatusF('all'); }
       if (onOpenTicketHandled) onOpenTicketHandled();
     }
@@ -997,6 +1002,10 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
             + Add description / إضافة وصف
           </button>
         ) : null}
+
+        {/* it was made of a message: back to that message, for the people of that conversation */}
+        <TicketFrom ticketId={sel.id} me={myId} nameOf={getUserName} fmtWhen={(iso) => fmtDate(iso)} onMessage={onMessage}
+          call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
 
         {/* KEY DETAILS GRID */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
