@@ -44,5 +44,42 @@ for (const last of ['1094','1107','4213','4221','4205','4301','8097']) {
   const internal=combineKtcSources(ledger,[{...fee,classification:'transfer'}],{labels:{[last]:'PNC '+last}},true,'2026-10-31');
   assert.deepEqual(internal.archive,[]);assert.deepEqual(internal.bank,[]);
 }
+// Equal debits on the same day must not trade journals because of row order.
+const when='2026-06-30', checking='PLAT BUS CHECKING (338)';
+const work=archive('work',checking,when,-7300,'Zelle  Fixture');
+Object.assign(work[1],{account_name:'Uncategorized Expense',account_type:'Uncategorized Expense',account_group:'Expense'});
+const loan=archive('loan',checking,when,-7300,'SBA interest');
+Object.assign(loan[1],{account_name:'Interest',account_type:'Expense',account_group:'Expense'});
+const zelle={...bank('z','b',when,-7300,'ZELLE fixture'),classification:'services',category_source:'classification'};
+const sba={...bank('s','b',when,-7300,'SBA interest'),classification:'interest',category_source:'rule'};
+const merge=(a,b)=>combineKtcSources(a,b,accounts,true,'2026-10-31',new Set(),null,new Set(['services']));
+for(const journals of [[...loan,...work],[...work,...loan]]) {
+  for(const pick of [zelle,{...zelle,category_verified:true}]) {
+    for(const feed of [[pick,sba],[sba,pick]]) {
+      const result=merge(journals,feed);
+      assert.deepEqual(result.bank,[pick]);assert.deepEqual(result.archive,loan);
+      assert.equal(result.matched,2);
+    }
+  }
+}
+for(const change of [{name:'Other'}, {category_source:'rule'}, {cashPick:false},
+    {classification:'inactive'}, {date:'2026-07-01'}, {linked_type:'invoice'}, {matched_invoice_id:'123'},
+    {hasAllocations:true}]){
+  assert.deepEqual(merge(work,[{...zelle,...change}]).archive,work);
+}
+assert.deepEqual(merge(work,[zelle,{...zelle,id:'same'}]).archive,work);
+const taxMemo='ORIG CO NAME:IRS ORIG ID:TEST DESCR:USATAXPYMTSEC:CCD';
+const taxCase=(name,change={})=>combineKtcSources([{...work[0],description:name},work[1]],
+  [{...zelle,name,category_source:'rule',classification:'taxes',...change}],accounts,true,
+  '2026-10-31',new Set(),null,new Set(['taxes','returned_checks']));
+assert.equal(taxCase(taxMemo).bank.length,1);
+assert.equal(taxCase(taxMemo,{linked_id:'test'}).bank.length,0);
+assert.equal(taxCase(taxMemo,{classification:'returned_checks',category_source:'classification'}).bank.length,0);
+assert.equal(taxCase('ORIG CO NAME:IRS DESCR:OTHER').bank.length,0);
+assert.deepEqual(merge([...work,{...work[1]}],[zelle]).bank,[]);
+assert.deepEqual(merge(loan,[{...zelle,name:'SBA interest'}]).bank,[]);
+assert.deepEqual(merge(work,[{...zelle,transfer_group_id:'pair'}]).archive,[]);
+assert.deepEqual(merge(work,[{...zelle,transfer_group_id:'pair'}]).bank,[]);
+assert.deepEqual(merge(work,[{...zelle,classification:null,category_source:'cleared'}]).archive,[]);
 console.log('PASS saved history, KTC feed-only entries, occurrence matching, approvals, private history, transfers, date shifts and refunds');
 

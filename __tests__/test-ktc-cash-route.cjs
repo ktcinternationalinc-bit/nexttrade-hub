@@ -89,5 +89,36 @@ async function run(y,report,extras={}){
    check(res.status===200&&res.d.net_minor===3099700,k+' counts a receipt with repeated splits once and holds unclassified brokerage movements');
    if(k!=='pnl_months')check(res.j.notes.some(n=>n.includes('review the splits')),k+' split note');
  }
+ // A single approved receipt, two invoice allocations, one missing category.
+ bank=[];wave=[];splits=[];
+ cats.push({key:'customer_payment',label:'Customer payment',kind:'income',active:true});
+ add('2026-06-16','allocation',-75,{classification:'customer_payment',category_source:'classification',account_id:'c',bank_source:'Chase'});
+ splits.push({bank_transaction_id:'allocation',category:'customer_payment',split_amount:30,linked_type:'invoice'},
+             {bank_transaction_id:'allocation',category:null,split_amount:45,linked_type:'invoice'});
+ for(const report of ['profit_loss','pnl_months','ie_categories'])assert.equal((await run(2026,report)).d.net_minor,7500);
+ for(const report of ['drill','ie_lines']){
+   const details=(await run(2026,report,{account:'Customer payment'})).d;
+   assert.equal(details.credit_minor,7500);assert.equal(details.count,2);
+ }
+ assert.equal(splits[1].category,null);
+ const blank=async()=>assert.equal((await run(2026,'ie_lines',{account:'Uncategorized Income'})).d.credit_minor,4500);
+ splits[1].category_source='cleared';await blank();splits[1].category_source=null;
+ splits[1].linked_type='other';await blank();splits[1].linked_type='invoice';
+ bank[0].category_source='rule';await blank();
+ bank[0].category_source='cleared';bank[0].classification=null;await blank();
+ bank[0].category_source='classification';bank[0].classification='customer_payment';splits[0].category='sale';await blank();
+ splits[0].category=null;
+ assert.equal((await run(2026,'ie_lines',{account:'Customer payment'})).d.credit_minor,7500);
+ const real='12121212-1234-4567-8910-112233445566';
+ bank[0].id=real;splits.forEach(p=>p.bank_transaction_id=real);
+ assert((await run(2026,'ie_lines',{account:'Customer payment'})).d.rows.every(l=>!l.move));
+ bank=[];splits=[];
+ add('2026-12-21',real,100,{classification:'office',account_id:'b'});
+ const linesFor=async account=>(await run(2026,'ie_lines',{account})).d.rows;
+ assert.deepEqual((await linesFor('Office Supplies'))[0].move,{book:'hub_bank',id:real,category_key:'office'});
+ bank[0].classification='travel';
+ assert.equal((await linesFor('Office Supplies')).length,0);
+ assert.equal((await linesFor('Travel'))[0].move.category_key,'travel');
+ bank[0].linked_type='invoice';assert.equal((await linesFor('Travel'))[0].move,null);
  console.log('Failed checks',bad);process.exitCode=bad?1:0;
 })().catch(e=>{console.error(e);process.exitCode=1});

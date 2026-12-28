@@ -41,7 +41,26 @@ function sameCompanyWires(lines) {
   return paired;
 }
 
-export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, protectedIds = new Set(), isBankPayroll) {
+// Two debits can have the same account, date and amount (e.g. Zelle and SBA).
+// Reserve unique, full-description matches first, independent of feed order.
+function prioritizeExact(pairs) {
+  const memo = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const byBank = new Map(), byArchive = new Map(), exact = new Set();
+  const candidates = pairs.filter(([a,b]) => {
+    const text = memo(a.description);
+    if (!text || text !== memo(b.name)) return false;
+    byBank.set(b, (byBank.get(b) || 0) + 1);
+    byArchive.set(a, (byArchive.get(a) || 0) + 1);
+    return true;
+  });
+  for (const pair of candidates) {
+    const [a,b] = pair;
+    if (byBank.get(b) === 1 && byArchive.get(a) === 1) exact.add(pair);
+  }
+  return exact;
+}
+
+export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, protectedIds = new Set(), isBankPayroll, active = new Set()) {
   const protectedBank = new Set(), protectedArchive = new Set();
   const removed = new Set(), skip = new Set(), buckets = new Map();
   const pairs = new Map(), reserved = new Set();
@@ -84,14 +103,23 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, 
     }
   }
   const matched = new Set();
-  const journalSizes = new Map(), pnl = new Set();
+  const journalSizes = new Map(), pnl = new Set(), placeholders = new Set();
   for (const line of archive) {
     journalSizes.set(txn(line), (journalSizes.get(txn(line)) || 0) + 1);
     if (line.account_group === 'Income' || line.account_group === 'Expense') pnl.add(txn(line));
+    if (/^Uncategorized (Income|Expense)$/i.test(line.account_type) && !line.hub_follow) placeholders.add(txn(line));
   }
+  const sameDay = pairs.get(0) || [];
+  const exact = new Set([...prioritizeExact(sameDay)].filter(([a,b]) =>
+    !b.parts && !b.hasAllocations && !b.matched_invoice_id && !b.linked_type && !b.linked_id &&
+    (b.category_verified || b.cashPick === true || b.category_source === 'classification' ||
+      (b.category_source === 'rule' && b.classification === 'taxes')) &&
+    placeholders.has(txn(a)) && journalSizes.get(txn(a)) === 2 && pnl.has(txn(a))));
+  if (exact.size) pairs.set(0, [...exact, ...sameDay.filter(p => !exact.has(p))]);
   for (const diff of [0,1,2,3,4]) {
     const options = pairs.get(diff) || [];
-    for (const [a,b] of options) {
+    for (const pair of options) {
+      const [a,b] = pair;
       if (reserved.has(a) || matched.has(b)) continue;
       // Do not guess between equal candidates on different days.
       if (diff && options.some(([x,y]) => (x === a && y !== b && day(y) !== day(b)) ||
@@ -104,7 +132,13 @@ export function combineKtcSources(archive, lines, accounts, privateAll, cutoff, 
       const statementFee = /^\[(PDF|CSV)\] PNC$/.test(b.bank_source) &&
         ['bank_charges', 'bank_fee', 'bank_fees', 'merchant_account_fees'].includes(b.classification);
       // Never replace an entire multi-line allocation with one category pick.
-      const picked = b.cashPick === true && journalSizes.get(txn(a)) === 2 && pnl.has(txn(a));
+      // Only use an unambiguous, active pick against a simple blank journal.
+      // A return needs both sides reviewed. A generic rule isn't an approval.
+      const taxPayment = b.category_source === 'rule' && b.classification === 'taxes' &&
+        b.direction === 'out' && /\bORIG CO NAME:\s*IRS\b.*\bDESCR:\s*USATAXPYMT(?:SEC:|\b)/i.test(b.name);
+      const legacy = exact.has(pair) && b.cashPick === undefined && active.has(b.classification) &&
+        (taxPayment || (b.category_source === 'classification' && b.classification !== 'returned_checks'));
+      const picked = (b.cashPick === true || legacy) && journalSizes.get(txn(a)) === 2 && pnl.has(txn(a));
       if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified || statementFee || picked ||
           b.category_source === 'cleared') removed.add(txn(a));
       else skip.add(b);

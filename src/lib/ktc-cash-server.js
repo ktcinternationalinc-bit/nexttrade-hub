@@ -1,4 +1,4 @@
-import { KTC_WAVE_LAST_DAY } from './tax-pack-reports';
+import { KTC_WAVE_LAST_DAY, categoryGroup } from './tax-pack-reports';
 import { bankAccounts, bankLines, waveLines } from './tax-pack-server';
 import { waveLinesFollow } from './hub-follow-server';
 import { combineKtcSources } from './ktc-cash-reconciliation';
@@ -31,7 +31,8 @@ export async function applyCashPicks(db, lines) {
         const line = remaining.get(a.entity_id);
         if (!line) continue;
         remaining.delete(a.entity_id);
-        if (a.details?.company === 'ktc' && a.details.cash_pick === true && a.details.after === line.classification) line.cashPick = true;
+        // A stale pick or undo must not revive the previous classification.
+        line.cashPick = a.details?.company === 'ktc' && a.details.cash_pick === true && a.details.after === line.classification;
       }
       if (r.data.length < 500) break;
     }
@@ -77,7 +78,7 @@ async function load(db, who, s) {
   for (let i = 0; i < ids.length; i += 500) {
     const queries = [];
     for (let j = i; j < Math.min(ids.length, i + 500); j += 100) {
-      queries.push(db.from('bank_transaction_splits').select('bank_transaction_id,category,split_amount')
+      queries.push(db.from('bank_transaction_splits').select('bank_transaction_id,category,split_amount,category_source,linked_type')
         .in('bank_transaction_id', ids.slice(j, j + 100)));
     }
     for (const splits of await Promise.all(queries)) {
@@ -86,7 +87,9 @@ async function load(db, who, s) {
         const line = byId.get(sp.bank_transaction_id);
         if (!line) continue;
         if (!line.parts) line.parts = [];
-        line.parts.push({ category: sp.category, minor: Math.round(Math.abs(Number(sp.split_amount)) * 100) });
+        line.hasAllocations = true;
+        line.parts.push({ category: sp.category, source: sp.category_source, linkedType: sp.linked_type,
+          minor: Math.round(Math.abs(Number(sp.split_amount)) * 100) });
       }
     }
   }
@@ -124,8 +127,10 @@ async function load(db, who, s) {
     }
   }
   // The feed holds approved choices. A read must never promote a suggestion to a saved category.
+  const active = new Set(categories.data.filter(c => c.active && categoryGroup(c.kind) &&
+    c.label && !/^uncategori[sz]ed/i.test(c.label)).map(c => c.key));
   const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll,
-    KTC_WAVE_LAST_DAY, protectedIds, who.payroll ? null : bankPayrollCheck(accounts, categories.data));
+    KTC_WAVE_LAST_DAY, protectedIds, who.payroll ? null : bankPayrollCheck(accounts, categories.data), active);
   return { documents, held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
     archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
     categories: categories.data, hidden: eligible.filter(l => inRange(l,s) && !allowed(l)).length };

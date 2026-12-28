@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALF', date: '2026-12-27', label: 'KTC cash reports follow bank categories and distinguish equal payments', items: [
+    'In Income & expenses, open a category and choose Change on an eligible KTC bank line. This updates the same record you see in Transactions. Linked payments and split allocations stay with their source.',
+    'For same-day payments of the same amount, the Hub checks the full description before filling a blank historical category. It also recognizes IRS tax payments categorized by rule.',
+    'When a customer deposit is divided between invoices, blank portions can follow the approved deposit category if the allocations balance. The total deposit is counted once.'
+  ]},
   { version: 'v55.83-ALE', date: '2026-12-27', label: 'One clean loading screen when you sign in, never the old dashboard first', items: [
     'After you sign in, or refresh the page, you now see one plain black screen with the KTC Hub name until your Home is ready. The old dashboard with the three pictures no longer shows up for a few seconds in between.',
     'It also opens sooner. The Hub now asks who you are first and shows your menu and your Home right away, while the long lists go on loading behind it.',

@@ -102,7 +102,7 @@ export async function bankLines(db, company, from, to) {
   var hiddenFilter = hidden.map(function (id) { return '"' + String(id).replace(/["\\]/g, '\\$&') + '"'; }).join(',');
   var out = [];
   for (var pg = 0; pg < 40; pg++) {
-    var cols = company === 'ktc' ? LINE_COLS + ', bank_source, classification, category_source, category_verified, authorized_date, iso_currency, card_owner:raw->>account_owner' : LINE_COLS;
+    var cols = company === 'ktc' ? LINE_COLS + ', bank_source, classification, category_source, category_verified, authorized_date, iso_currency, matched_invoice_id, linked_type, linked_id, card_owner:raw->>account_owner' : LINE_COLS;
     var q = db.from('bank_transactions').select(cols).eq('wave_business_id', cid).or('review_status.is.null,review_status.neq.duplicate').not('pending', 'is', true)
       .or('and(posted_date.gte.' + from + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + from + ',date.lte.' + to + ')');
     if (hiddenFilter) { q = q.or('account_id.is.null,account_id.not.in.(' + hiddenFilter + ')'); }

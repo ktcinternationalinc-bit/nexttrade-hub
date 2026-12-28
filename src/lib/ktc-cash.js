@@ -188,6 +188,7 @@ export function cardCopies(lines, labels) {
     if (!pair || !pair.length) { kept.push(r); continue; }
     const own = pair.shift();
     if (!own.classification && !own.parts && own.category_source !== 'cleared' && !own.category_verified) {
+      if (r.classification || r.parts) own.inheritedFromCopy = true;
       own.classification = r.classification;
       if (r.parts) own.parts = r.parts;
     }
@@ -232,15 +233,30 @@ export function bankCash(lines, accounts, categories) {
     const parts = r.parts || [{ category: r.classification, minor: cents(r) }];
     if (parts.reduce((s, x) => s + x.minor, 0) !== cents(r)) throw Error('Unbalanced split');
     const payroll = isBankPayroll(r);
+    // Invoice allocation can leave the category blank. Inherit only on a
+    // balanced, approved customer receipt. Never modify the stored allocation.
+    const parent = byKey.get(r.classification);
+    const inherit = r.parts && !card && incoming && !payroll && r.classification === 'customer_payment' &&
+      parent?.active && parent.kind === 'income' && r.category_source !== 'cleared' &&
+      parts.every(p => p.source !== 'cleared' && p.linkedType === 'invoice' &&
+        (p.category == null || p.category === r.classification)) &&
+      (r.category_verified || r.category_source === 'classification' ||
+        (r.category_source == null && parts.some(p => p.category === r.classification)));
+    // Use the same guarded category editor as Transactions, with the original
+    // classification for its concurrency check. Never edit a parent from a part.
+    const bankMove = !payroll && !r.waveRestricted && !r.parts && !r.hasAllocations &&
+      !r.inheritedFromCopy && !r.matched_invoice_id && !r.linked_type && !r.linked_id &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(r.id || '')
+      ? { book: 'hub_bank', id: r.id, category_key: r.classification || null } : null;
     for (const p of parts) {
-      const c = byKey.get(p.category);
+      const c = inherit && p.category == null ? parent : byKey.get(p.category);
       if (c && (c.kind === 'transfer' || c.kind === 'not_pnl')) { excluded++; continue; }
       const kind = c && categoryGroup(c.kind);
       const group = kind || (incoming && !card ? 'income' : 'expense');
       const unknown = !kind || !c.label || /^uncategori[sz]ed/i.test(c.label);
       const account = unknown ? (group === 'income' ? 'Uncategorized Income' : 'Uncategorized Expense') : c.label;
       rows.push({ account, group, uncategorized: unknown, bank: amex && /\d{4}$/.test(r.card_owner || '') ? 'Amex ••' + r.card_owner.slice(-4) : accounts.labels[r.account_id] || 'Bank',
-        payroll, restricted: !!r.waveRestricted,
+        payroll, restricted: !!r.waveRestricted, bankMove,
         line: { posted_date: day(r), description: r.name || r.merchant_name, vendor: r.merchant_name,
           credit_minor: incoming ? p.minor : 0, debit_minor: incoming ? 0 : p.minor } });
     }
@@ -276,8 +292,8 @@ export function cashDetails(result, source, accept, who) {
     l.account = r.account;
     l.source = source;
     if (r.bank || r.settlement) {
-      l.move = null;
-      l.no_move = r.bank ? 'Edit the category in KTC Bank transactions.' : 'This receipt or payment follows its invoice or bill.';
+      l.move = r.bankMove || null;
+      l.no_move = l.move ? null : r.bank ? 'Review the source or allocation in KTC Bank transactions.' : 'This receipt or payment follows its invoice or bill.';
       if (r.bank) { l.bank = r.bank; l.ref = 'KTC bank feed'; }
     }
     rows.push(l);
