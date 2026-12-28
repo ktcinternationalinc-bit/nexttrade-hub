@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMA', date: '2026-12-28', label: 'An Android phone that opens “Desktop site” is a phone again', items: [
+    { type: 'fix', text: 'On an Android phone, Chrome can be set to “Desktop site”. The Hub then took the phone for a computer: it asked you to turn on alerts “on this computer”, and it reminded you every day to set up your phone, also when you had done it. Now it knows that this is a phone.' },
+    { type: 'fix', text: 'Alerts are on already on that phone? Open the Hub there once, and the phone counts. If they are not on yet, press Turn on in the bar at the bottom of the screen.' },
+    { type: 'fix', text: 'The Hub had counted that phone as your computer. If your real computer does not get alerts yet, the Hub now asks you for it.' },
+    { type: 'fix', text: 'The page hub.ktcus.com/phone shows the steps for the phone in that case too, not the code for the camera.' },
+    { type: 'fix', text: 'لو متصفح Chrome على موبايلك الأندرويد مفتوح على “Desktop site”، النظام كان بيفتكر الموبايل كمبيوتر وبيفكرك كل يوم تجهز الموبايل. ده اتصلح. لو التنبيهات شغالة عندك على الموبايل، افتح النظام منه مرة واحدة وخلاص. لو لسه، دوس “Turn on” في الشريط اللي تحت.' },
+    { superAdminOnly: true, text: 'No SQL. A phone that was saved as “Other device” gets its right name by itself the next time the Hub is opened on it. A Linux laptop with a touch screen stays a computer. A tablet in this mode is listed as “Android phone”.' },
+  ]},
   { version: 'v55.83-ALY', date: '2026-12-28', label: 'A message right from a meeting, and several people on a ticket from a message', items: [
     { type: 'new', text: 'Open a meeting, a visit, a call or anything else in the Calendar and press “Send a message about this meeting”. Choose the people and type your message. The meeting goes along by itself: its title, its time on both clocks and a button that opens it. The people on the meeting stand on top of the list, and one press ticks them all.' },
     { type: 'new', text: 'The same button stands in the box of a meeting that opens from an alert or from Home.' },

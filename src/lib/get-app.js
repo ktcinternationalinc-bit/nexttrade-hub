@@ -16,12 +16,13 @@ export var QR_PATH = 'M0 0h7v1h-7zM9 0h1v1h-1zM14 0h1v1h-1zM19 0h1v1h-1zM22 0h7v
 //   android       Chrome and its relatives on an Android phone: one press installs it
 //   android_app   the browser inside another app on an Android phone: open it in Chrome first
 //   computer      not a phone: show the code
-export function phoneKind(ua, touchPoints) {
+// v55.83-AMA: asDesktop = an Android phone with "Desktop site" on (isPhoneInDesktopMode in desktop-mode.js); it does not say Android itself
+export function phoneKind(ua, touchPoints, asDesktop) {
   var s = String(ua || '');
   var ios = /iPhone|iPad|iPod/i.test(s) || (/Macintosh/i.test(s) && Number(touchPoints) > 1);
   if (ios) { return /Version\/[\d.]+.*Safari\//i.test(s) && !/CriOS|FxiOS|EdgiOS|GSA|OPiOS|DuckDuckGo/i.test(s) ? 'iphone' : 'iphone_other'; }
   if (/Android/i.test(s)) { return /; wv\)|FBAN|FBAV|Instagram/i.test(s) ? 'android_app' : 'android'; }
-  return 'computer';
+  return asDesktop === true ? 'android' : 'computer';
 }
 
 // Android: this link opens the page in Chrome itself, whatever app the phone is in now

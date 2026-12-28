@@ -2,6 +2,7 @@
 // screen and the server route). An alert on the lock screen says only WHO sent a team message; the message itself is read in the Hub.
 // SWC-safe: var + string concatenation only.
 import { filterActiveUsers } from './active-users';
+import { saysLinuxComputer } from './desktop-mode'; // v55.83-AMA
 import { CHAT_LINK, shownSubject, withTopic } from './chats'; // v55.83-AIH — <hub>/?chat=<conversation id> opens that conversation
 
 export var PUSH_TABLE = 'hub_push_subscriptions';
@@ -42,6 +43,7 @@ export function cleanSubscription(raw) {
 }
 
 // touch = the device itself says it is a touch device. An iPad in "desktop site" mode calls itself a Mac; with touch it is an iPad.
+// v55.83-AMA: an Android phone in that mode calls itself a Linux computer. The device decides with desktop-mode.js before it says touch.
 export function deviceLabel(ua, touch) {
   var s = String(ua || '');
   if (/iPhone/i.test(s)) { return 'iPhone'; }
@@ -49,6 +51,7 @@ export function deviceLabel(ua, touch) {
   if (/Android/i.test(s)) { return /Mobile/i.test(s) ? 'Android phone' : 'Android tablet'; }
   if (/Windows/i.test(s)) { return 'Windows computer'; }
   if (/Macintosh|Mac OS X/i.test(s)) { return touch === true ? 'iPad' : 'Mac'; }
+  if (touch === true && saysLinuxComputer(s)) { return 'Android phone'; }
   return 'Other device';
 }
 

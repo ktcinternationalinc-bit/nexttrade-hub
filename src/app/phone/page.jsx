@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PhonePage, PHONE_PAGE } from '../../components/GetPhoneApp';
 import { phoneKind } from '../../lib/get-app';
+import { isPhoneInDesktopMode } from '../../lib/desktop-mode'; // v55.83-AMA
 
 // Chrome on Android offers the install question once, sometimes before this page has started: this keeps it until the button is pressed
 var KEEP = "window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__hubInstall=e;window.dispatchEvent(new Event('hub-install'));});";
@@ -18,7 +19,7 @@ export default function GetTheHubOnYourPhone() {
   var ask = useRef(null);
 
   useEffect(function () {
-    setKind(phoneKind(navigator.userAgent, navigator.maxTouchPoints));
+    setKind(phoneKind(navigator.userAgent, navigator.maxTouchPoints, isPhoneInDesktopMode(window)));
     try { setInApp(navigator.standalone === true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)); } catch (e) { /* an old browser: not the app */ }
     var take = function () { if (window.__hubInstall) { ask.current = window.__hubInstall; setCanInstall(true); setPressed(false); } };
     var done = function () { ask.current = null; window.__hubInstall = null; setCanInstall(false); setInstalled(true); };

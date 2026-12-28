@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
   alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue,
   alertSleeps, ALERT_SLEEP_WORDS, deskGateState, DESK_SLOW_MS } from '../lib/phone-alerts';
+import { isPhoneInDesktopMode } from '../lib/desktop-mode'; // v55.83-AMA: an Android phone with "Desktop site" on is a phone
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
@@ -286,7 +287,7 @@ export function readDevice() {
   var permission = 'default';
   try { permission = typeof Notification !== 'undefined' ? Notification.permission : 'default'; } catch (e2) { permission = 'default'; }
   return { hasSW: 'serviceWorker' in navigator, hasPush: 'PushManager' in window, hasNotification: typeof Notification !== 'undefined',
-    isIos: isIos, isAndroid: /Android/i.test(ua), standalone: standalone, permission: permission };
+    isIos: isIos, isAndroid: /Android/i.test(ua) || isPhoneInDesktopMode(window), standalone: standalone, permission: permission };
 }
 
 export function keyBytes(b64u) {
