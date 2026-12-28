@@ -36,6 +36,8 @@ import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
 import { MESSAGES_TAB_CSS, tabState } from '../lib/side-tabs'; // v55.83-ALD
+import { nowOpen, somethingOpen, forgetOpen } from '../lib/now-open'; // v55.83-ALN: what the person opened stays alone; the other boxes wait and are counted
+import WaitStrip, { useHeld, useWaits } from './WaitStrip';
 import { TicketForm, TicketCard } from './ChatTicket'; // a ticket made from a message (Max 27 Dec 2026)
 import { LineActs, EventForm, EventCard } from './ChatEvent'; // and a reminder or a meeting in the calendar
 import { eventsOf, eventWords, mayMakeEvent, firstPeople, FIRST_TIME } from '../lib/chat-events';
@@ -48,7 +50,7 @@ function low(v) { return String(v || '').toLowerCase(); }
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
 var box = { call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
-  boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, front: null, typeIn: null, sideUp: 0, typedAt: 0, liveAt: 0,
+  boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, front: null, typeIn: null, sideUp: 0, sideWas: 0, bySelf: false, typedAt: 0, liveAt: 0,
   asks: [], askLater: {}, askDone: {}, askFront: null, askUp: null, agreeN: 0 }; // v55.83-AKF: the agreements that wait for my answer, and mine that ended (ended) until I saw it; askUp = the one on the screen; agreeN goes up when one was made or answered here
 // // front (v55.83-AKC): the conversation whose alert was tapped // v55.83-AJF: the message boxes; showing = the conversation on the screen now, typeIn = the one opened from a box: its text box gets the keyboard; sideUp = the newest message the side was opened for; typedAt, liveAt = the last key anywhere, the last thing done in a conversation
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
@@ -77,21 +79,21 @@ export function loadMyChats(force) {
 // Are conversations switched on? Only when the Hub itself said so.
 export function chatsAreReady() { return box.ready === true; }
 // Open the Messages panel on its list.
-export function openChatsPanel() { box.panel = true; box.want = null; box.wantN++; tell(); }
+export function openChatsPanel() { box.bySelf = false; box.panel = true; box.want = null; box.wantN++; tell(); }
 // v55.83-AKM (Max 26 Dec 2026: "I should have option to open a message, with title of this shipment as subject that I can update") — open
 // Messages on a NEW conversation that already has its subject and its words. slot = what it is about ('order:1724'): it is kept apart
 // from the new conversation the person may already be writing, and from the one about another order.
 export function openNewMessage(f) {
   var text = cleanLine(f && f.text); if (!text) { return false; }
   box.fill = { slot: String(f.slot || 'other'), subject: cleanSubject(f.subject), text: text };
-  box.panel = true; box.want = null; box.wantN++; tell(); return true;
+  box.bySelf = false; box.panel = true; box.want = null; box.wantN++; tell(); return true;
 }
 // Open the Messages panel on one conversation (an alert about it was opened, or its line in the list was pressed).
 export function openChatHere(id, line) { // line = the message it opens at (from a ticket that was made of it); without one, at the newest
   var v = String(id || '').toLowerCase();
   if (!isChatId(v)) { return; }
   box.atLine = Number(line) > 0 ? { id: v, line: Number(line), looks: 0 } : null;
-  box.panel = true; box.want = v; box.wantN++; tell();
+  box.bySelf = false; box.panel = true; box.want = v; box.wantN++; nowOpen('messages', v); tell();
 }
 // v55.83-AKC — a phone alert about a message was tapped (Max 25 Dec 2026: "I should first be able to see the box alert ... and then I should
 // go on to see it"): the box with that message comes in front of all others, also when it was put off. Answers false when there is no such
@@ -127,12 +129,16 @@ function keepShown(list) {
 // person types, while it is put off, or when an alert just took them to a record.
 export function askInFront(nowMs) {
   if (!box.ready || !box.asks.length || (box.off && nowMs < Number(box.off.until))) { box.askUp = null; return null; }
-  var due = box.asks.filter(function (a) { return a && box.askDone[a.id] !== true && !(Number(box.askLater[a.id]) > nowMs); });
+  // v55.83-ALN: while the person is in something they opened, only the one they ask for is there. One that came by itself, and lay under the
+  // box they opened something from, waits like all others.
+  var held = somethingOpen(nowMs, 'agreement');
+  var due = asksDue(nowMs).filter(function (a) { return !held || a.id === box.askFront; });
   var a = due.filter(function (x) { return x.id === box.askUp; })[0] || due.filter(function (x) { return x.id === box.askFront; })[0] || due[0] || null;
   if (a && !box.askUp && box.askFront !== a.id && nowMs - box.typedAt < CHAT_BOX_TYPING_MS) { return null; }
   box.askUp = a ? a.id : null;
   return a;
 }
+function asksDue(nowMs) { return box.asks.filter(function (a) { return a && box.askDone[a.id] !== true && !(Number(box.askLater[a.id]) > nowMs); }); }
 // when a box that waits may come (it was put off, or the person was typing), or 0
 function askNextAt(nowMs) {
   var at = box.asks.filter(function (a) { return a && box.askDone[a.id] !== true; }).map(function (a) { return Math.max(Number(box.askLater[a.id]) || 0, box.typedAt + CHAT_BOX_TYPING_MS, box.off ? Number(box.off.until) || 0 : 0); }).filter(function (t) { return t > nowMs; });
@@ -141,15 +147,16 @@ function askNextAt(nowMs) {
 // the person wants to answer this one now: its box comes to the front, also when it was put off
 function askNow(a) {
   if (!box.asks.some(function (x) { return x.id === a.id; })) { box.asks = [a].concat(box.asks); }
-  delete box.askLater[a.id]; delete box.askDone[a.id]; box.off = null; box.askUp = null; box.askFront = a.id; tell();
+  delete box.askLater[a.id]; delete box.askDone[a.id]; box.off = null; box.askUp = null; box.askFront = a.id; nowOpen('agreement', a.id); tell();
 }
 // v55.83-ALI — OPEN beside an agreement on the morning list: its box comes to the front, with the answer buttons; when it does not wait for me
 // any more, its conversation opens.
 export function openAskHere(id, chat) {
   var v = String(id || '').toLowerCase();
+  nowOpen('agreement', v); // v55.83-ALN: it is on its way: no other box in between
   return loadMyChats(true).catch(function () { return null; }).then(function () {
     var a = box.asks.filter(function (x) { return x && !x.ended && String(x.id).toLowerCase() === v; })[0];
-    if (a) { askNow(a); } else { openChatHere(chat); }
+    if (a) { askNow(a); } else { openChatHere(chat); nowOpen('agreement', null); }
   });
 }
 // Reply to a team message from its pop-up: the Hub starts (or finds) the conversation with its sender. Answers { ok, error, id }.
@@ -162,8 +169,9 @@ export function replyToTeamMessage(messageId, text, key) {
   }).catch(function () { return { ok: false, error: 'Your reply could not be sent. Check the internet connection and try again.' }; });
 }
 // for the tests, and when the person signs out: start again with nothing known
-export function forgetChats() { box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
-// v55.83-AJF — a phone alert took the person straight to a record: no message box over it. They come back in 30 minutes, as every other box does.
+export function forgetChats() { forgetOpen(); box.bySelf = false; box.sideWas = 0; box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
+// v55.83-AJF — put every message box off for 30 minutes. (Until v55.83-ALN this was done when an alert opened a record. Now they wait until the
+// person is finished there: lib/now-open.js. No screen calls it any more, only the tests.)
 // (The Hub has just opened and the messages are not here yet: the ones of its first answer count, see loadMyChats.)
 export function putMessageBoxesOff() { box.off = { upTo: box.list === null ? null : topBox(box.boxes), until: Date.now() + CHAT_BOX_LATER_MS }; tell(); }
 function topBox(list) { return Math.max.apply(null, [0].concat((list || []).map(function (b) { return Number(b && b.id) || 0; }))); }
@@ -407,11 +415,17 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   var now = Date.now();
   var facts = { nowMs: now, later: box.later, done: box.done, held: box.held, off: box.off, showing: box.showing };
   var due = s.ready ? boxesToShow(box.boxes, facts) : [];
+  // v55.83-ALN: the person is in something they opened: only the conversation they ask for comes (its alert was tapped, or NEXT)
+  var held = useHeld('message-box'); var asked = box.front && due.some(function (b) { return b.chat === box.front; }) ? box.front : null;
+  useEffect(function () { if (s.ready && box.front && !asked) { box.front = null; } });
+  if (held) { due = due.filter(function (b) { return b.chat === asked; }); }
   var wait = !up.current && due.length ? CHAT_BOX_TYPING_MS - (now - box.typedAt) : 0;
   if (wait > 0) { due = []; }
   var front = (box.front && due.filter(function (b) { return b.chat === box.front; })[0]) || due.filter(function (b) { return b.id === frontId; })[0] || due[0] || null;
   var id = front ? front.id : null;
   up.current = !!front;
+  var tapped = front && front.chat === asked ? asked : null; // it was asked for: nothing covers it either
+  useEffect(function () { nowOpen('message-box', tapped); return function () { nowOpen('message-box', null); }; }, [tapped]);
   var next = nextBoxAt(box.boxes, facts);
   useEffect(function () {
     if (typeof window === 'undefined') { return undefined; }
@@ -439,7 +453,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   useEffect(function () {
     var at = wait > 0 ? Date.now() + wait : next;
     if (!at) { return undefined; }
-    var t = setTimeout(function () { setTick(function (k) { return k + 1; }); }, Math.max(0, at - Date.now()) + 50);
+    var t = setTimeout(function () { setTick(function (k) { return k + 1; }); tell(); }, Math.max(0, at - Date.now()) + 50);
     return function () { clearTimeout(t); };
   }, [next, wait > 0]);
   if (!front) { return null; }
@@ -447,7 +461,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   var waiting = Math.max(due.length, s.waiting - (box.boxes.length - due.length));
   // the second half of a double press on a pop-up that just closed over the boxes presses nothing here
   var may = function () { return armed && !busy && Date.now() - elsewhere.current >= CHAT_BOX_ARM_MS; };
-  var open = function () { if (!may()) { return; } box.held[front.chat] = Date.now() + CHAT_BOX_HOLD_MS; box.typeIn = front.chat; openChatHere(front.chat); };
+  var open = function () { if (!may()) { return; } box.held[front.chat] = Date.now() + CHAT_BOX_HOLD_MS; box.front = null; box.typeIn = front.chat; openChatHere(front.chat); };
   var later = function () { if (!may()) { return; } box.later[id] = Date.now() + CHAT_BOX_LATER_MS; tell(); };
   var ack = function () {
     if (!may() || working.current || !box.call) { return; }
@@ -869,6 +883,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (s.want) { openThread(s.want, false); } else { keepFailed(live.current.id); stopLooking(); setView('list'); loadMyChats(true); }
   }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v55.83-ALN: the side that opened by itself, and that nobody touched, goes when the person opens something; it comes again when they are finished
+  var heldHere = useHeld('messages');
+  useEffect(function () { if (heldHere && s.panel && box.bySelf) { closeChatsPanel(); box.sideUp = box.sideWas || 0; } }, [heldHere, s.panel]);
   // v55.83-AJF: something new came: the side opens by itself, on the list, where it blinks (never inside the conversation: that would count
   // as opened). Not while the person types, and not on a phone, where the side would cover everything: there the Messages tab blinks.
   var [sideN, setSideN] = useState(0);
@@ -876,12 +893,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var top = newsTop(s.list, { nowMs: Date.now(), off: box.off, showing: box.showing });
     if (!signedIn || !s.ready || !(top > box.sideUp)) { return undefined; }
     if (s.panel) { box.sideUp = top; return undefined; }
+    if (heldHere) { return undefined; } // v55.83-ALN: never over what the person opened; it comes when they are finished there
     if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { return undefined; }
     var wait = CHAT_BOX_TYPING_MS - (Date.now() - box.typedAt);
     if (wait > 0) { var t = setTimeout(function () { setSideN(function (k) { return k + 1; }); }, wait + 50); return function () { clearTimeout(t); }; }
-    box.sideUp = top; openChatsPanel();
+    box.sideWas = box.sideUp; box.sideUp = top; openChatsPanel(); box.bySelf = true;
     return undefined;
-  }, [s.at, s.panel, s.ready, sideN]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s.at, s.panel, s.ready, sideN, heldHere]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // what is on the screen counts as read, and the newest line is kept in view
   var shownTop = thread && view === 'thread' ? newestLine(thread.lines) : 0;
@@ -953,6 +971,20 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
 
   var goRecord = function (open, v) { if (from) { cameFor.current = 0; onLeft(true); } if (typeof window !== 'undefined' && window.innerWidth < CHAT_SIDE_MIN_PX) { closeChatsPanel(); } open(v); };
 
+  // (these stand before the line below: a screen that is not there yet must run the same hooks)
+  // v55.83-ALN — what the person is in here: a conversation, something they write, one agreement or one answer of the search. Not the list alone.
+  var on = !!signedIn && !!myId && !!s.ready; var plain = view === 'list' && s.more;
+  var inHere = !on || !s.panel ? null : view === 'thread' && thread ? thread.id : view !== 'list' ? view : s.want ? s.want : plain && tab === 'agreements' && ag.show ? 'agreement ' + ag.show.id : plain && find.active && find.view ? 'found' : null;
+  useEffect(function () { nowOpen('messages', inHere); }, [inHere]);
+  // and the agreement they asked for, until it is answered, put off or closed
+  var askedFor = !on ? null : signed && signed.who === myId ? 'signed' : ask && box.askFront === ask.id ? ask.id : null;
+  useEffect(function () { nowOpen('agreement', askedFor); }, [askedFor]);
+  // what waits here, for the strip: one for a conversation, however many messages it has
+  var boxesDue = on ? boxesToShow(box.boxes, { nowMs: Date.now(), later: box.later, done: box.done, held: box.held, off: box.off, showing: box.showing }) : [];
+  var chatsDue = []; boxesDue.filter(function (b) { return b.problem; }).concat(boxesDue).forEach(function (b) { if (b.chat !== box.front && b.chat !== s.want && !chatsDue.some(function (x) { return x.chat === b.chat; })) { chatsDue.push(b); } });
+  var chat1 = chatsDue[0]; var ask1 = (on ? asksDue(Date.now()) : []).filter(function (a) { return !ask || a.id !== ask.id; });
+  useWaits('messages', chatsDue.length, chat1 ? (chat1.problem ? 'Problem' : 'Message') + ' from ' + (nameOf(chat1.from) || 'someone') + (chat1.subject ? ': ' + chat1.subject : '') : '', !!chat1 && !!chat1.problem, function () { box.front = chat1.chat; tell(); });
+  useWaits('agreements', ask1.length, ask1[0] ? ask1[0].ended ? 'Agreement: ' + (ask1[0].subject || '') : (nameOf(ask1[0].by) || 'Somebody') + ' asks you to agree: ' + (ask1[0].subject || '') : '', false, function () { askNow(ask1[0]); });
   if (!signedIn || !myId || !s.ready) { return null; }
 
   // words that did not go out: in the box when their conversation shows, else kept for it
@@ -1185,6 +1217,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var lostNew = isNew(lostId);
   var lostRow = lostId ? (s.list || []).filter(function (r) { return r && r.id === lostId; })[0] : null;
   var others = (s.list || []).filter(function (r) { return r && r.news && !(thread && view === 'thread' && r.id === thread.id); }); // new, and not on the screen
+  others = others.filter(function (r) { return !inHere || !chatsDue.some(function (b) { return b.chat === String(r.id).toLowerCase(); }); }); // those are on the strip
   // v55.83-ALD — the tab: it blinks while something waits for me, and pressing it opens what waits: my conversations, where the new ones
   // blink, or the agreement itself when nothing but an agreement waits
   var edge = tabState(s.list, box.asks, box.askDone);
@@ -1265,12 +1298,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       );
     }
     inner = (
-      <div data-hub-chats="panel" role="dialog" aria-modal="false" aria-label="Messages"
+      <div data-hub-chats="panel" role="dialog" aria-modal="false" aria-label="Messages" onPointerDownCapture={function () { box.bySelf = false; }} onKeyDownCapture={function () { box.bySelf = false; }}
         style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: side ? 'min(1200px, 100vw)' : 'min(440px, 100vw)', zIndex: 950, background: C.panel, color: C.text, borderLeft: '1px solid ' + C.gold, display: 'flex', flexDirection: 'column', boxShadow: '-18px 0 60px rgba(0,0,0,0.6)', paddingTop: room.current, paddingBottom: 'env(safe-area-inset-bottom, 0px)', fontFamily: SANS }}>
         <div style={{ background: C.gold, color: '#000000', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? ' · ' + count + ' new' : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
           <button type="button" data-hub-chats="close-panel" onClick={closeChatsPanel} aria-label="Close Messages" style={{ background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '5px 10px', font: '700 12px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>CLOSE ✕</button>
         </div>
+        <WaitStrip place="panel" />
         {lostId ? (
           <div data-hub-chats="not-sent" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 14px', background: C.amber, color: '#000000', font: '600 13px/1.4 ' + SANS }}>
             <span dir="auto">{lostNew ? 'Your new conversation was not started.' : 'Your message to ' + (lostRow ? chatTitle(lostRow, myId, nameOf) : 'another conversation') + ' was not sent.'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>رسالتك ما اتبعتتش.</span></span>

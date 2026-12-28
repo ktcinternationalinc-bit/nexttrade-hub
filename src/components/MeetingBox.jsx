@@ -9,6 +9,7 @@ import { ClockAsk } from './MeetingClock';
 import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
 import { invited, isOff } from '../lib/meeting-soon';
 import { todayET } from '../lib/et-time';
+import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
 import { hubFetch } from '../lib/hub-fetch';
 import { supabase, dbUpdate } from '../lib/supabase';
 import { cancelEventReminders } from '../lib/reminders';
@@ -102,6 +103,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
               {onCalendar ? <Btn mark="meeting-calendar" flex="1 1 160px" onClick={function () { onCalendar(ev); }} ar="افتحه في التقويم">Open in the calendar</Btn> : null}
             </div>
             <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 8 }}>{note ? 'To move it or take it away: open it in the calendar.' : 'To change it, call it off or say you cannot come: open it in the calendar.'}</div>
+            <WaitLine of="meeting" />
           </div>
         ) : null}
       </div>

@@ -9,6 +9,7 @@ import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, 
 import { mayAskChange } from '../lib/agreement-extras'; // v55.83-AKS
 import { Attached, AttachFields, ChangesAsked, AskChange } from './AgreementExtras';
 import { markParts } from '../lib/chat-find';
+import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
 import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 
 function low(v) { return String(v === undefined || v === null ? '' : v).toLowerCase(); }
@@ -344,6 +345,7 @@ export function AgreementPick({ rows, copy, me, nameOf, onPick, onBack, onNew })
 // agreement and person: an answer never belongs to other words than the ones on the screen.
 // v55.83-ALH: about (here and in AgreementEnded) = the subject of the conversation it belongs to, the one the phone alert shows. '' = nothing is said.
 function About({ about }) { return about ? <div data-hub-chats="agree-about" style={{ font: '700 15px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{about}</bdi></div> : null; }
+var typedWhy = {}; // v55.83-ALN: the reason somebody was typing, while the box waits (kept on this page only, per person)
 export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst, onInvoice, onAsked }) {
   // v55.83-AKS: the links that open its files are read once, when the box opens
   var hasFiles = !!(ask.attached && ask.attached.files && ask.attached.files.length); var [full, setFull] = useState(null); var [reading, setReading] = useState(hasFiles);
@@ -352,7 +354,8 @@ export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, o
     var on = true; soon(call, { action: 'agreement', id: ask.id }).then(function (j) { if (on) { setReading(false); if (j && j.ok && j.agreement) { setFull(j.agreement.attached); } } }, function () { if (on) { setReading(false); } });
     return function () { on = false; };
   }, [ask.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  var [step, setStep] = useState('ask'); var [note, setNote] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [over, setOver] = useState(false);
+  var mine = low(me) + '|' + ask.id;
+  var [step, setStep] = useState('ask'); var [note, setNote] = useState(typedWhy[mine] || ''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [over, setOver] = useState(false);
   var one = useRef(false); var id = ask.id; var bx = useBox(step + (over ? '|over' : '')); var host = bx.host;
   var from = nameIn(ask, ask.by, nameOf); var ready = bx.armed && !busy; var may = function () { return ready && bx.may(); }; var when = '';
   try { when = fmtWhen && ask.at ? fmtWhen(ask.at) : ''; } catch (e) { when = ''; }
@@ -363,7 +366,7 @@ export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, o
     one.current = true; setBusy(true); setWrong('');
     soon(call, { action: 'agree_answer', id: id, answer: what, note: what === 'not_agreed' ? note : '' }).then(function (j) {
       one.current = false; setBusy(false);
-      if (j && j.ok) { onDone(id, { ask: ask, answer: what, row: j.agreement || null }); return; }
+      if (j && j.ok) { delete typedWhy[mine]; onDone(id, { ask: ask, answer: what, row: j.agreement || null }); return; }
       setWrong((j && j.error) || 'Your answer could not be saved. Try again.');
       if (j && /^agree_(gone|refused|already|not_yours)$/.test(String(j.why || ''))) { setOver(true); }
     }).catch(function () { one.current = false; setBusy(false); setWrong('Your answer could not be saved.' + NO_NET); });
@@ -401,9 +404,10 @@ export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, o
           {!over && step === 'change' ? <AskChange id={id} open call={call} onBack={function () { setStep('ask'); }} onDone={function (j) { onAsked(ask, j); }} /> : null}
           {!over && step === 'no' ? <>
             <Label ar="السبب" note="you can leave it empty">Why not</Label>
-            <textarea data-hub-chats="agree-note" dir="auto" aria-label="Why not" value={note} maxLength={AGREE_NOTE_MAX} rows={3} onChange={function (e) { setNote(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} />
+            <textarea data-hub-chats="agree-note" dir="auto" aria-label="Why not" value={note} maxLength={AGREE_NOTE_MAX} rows={3} onChange={function (e) { typedWhy[mine] = e.target.value; setNote(e.target.value); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: 10 })} />
             <div style={{ display: 'flex', gap: 8 }}>{big('agree-no-sure', busy ? 'Saving…' : 'I do not agree', 'لا أوافق', C.red, function () { answer('not_agreed'); }, '2 1 0')}{big('agree-step-back', 'Back', 'رجوع', null, function () { go('ask'); }, '1 1 0')}</div>
           </> : null}
+          <WaitLine of="agreement" />
         </div>
       </div>
     </Veil>

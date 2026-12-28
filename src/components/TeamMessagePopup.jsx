@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
 import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
 import { useChats, replyToTeamMessage } from './HubChats';
+import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALN: it waits while the person is in something they opened
 
 var C = { bg: '#000000', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97' };
@@ -120,8 +121,11 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   var list = all.filter(function (m) { return !!m && !(Number(later[m.id]) > nowMs); }); // a message put off waits; the others still show
   var nextLater = 0;
   all.forEach(function (m) { var until = m ? Number(later[m.id]) : 0; if (until > nowMs && (!nextLater || until < nextLater)) { nextLater = until; } });
-  var a = list[0] || null;
+  // v55.83-ALN: the person opened something: it does not cover that. It is counted there, and NEXT brings it (asked).
+  var held = useHeld(); var [asked, setAsked] = useState(null);
+  var a = (held ? list.filter(function (m) { return m.id === asked; })[0] : list[0]) || null;
   var aId = a ? a.id : null;
+  useWaits('team', list.length - (a ? 1 : 0), list[0] ? (list[0].priority === 'urgent' ? 'URGENT message to the team: ' : 'Message to the team: ') + (list[0].title || '') : '', !!list[0] && list[0].priority === 'urgent', function () { setHiddenUntil(0); setAsked(list[0].id); });
   var [replyText, setReplyText] = useState('');
   var working = useRef(false); // v55.83-AIH — one save at a time, also for two presses in the same instant (a reply must never go out twice)
   // the Reply box shows only when the Hub says conversations are switched on (a test may say so itself with canReply)
@@ -161,8 +165,9 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     return function () { clearTimeout(t); };
   }, [aId, showing, mounted]);
 
-  // a new message on top starts with an empty reply box
-  useEffect(function () { setReplyText(''); }, [aId]);
+  // a new message on top starts with an empty reply box; one that had to wait (v55.83-ALN) has the words that were typed in it
+  var typed = useRef({}); var write = function (words) { typed.current[aId] = words; setReplyText(words); };
+  useEffect(function () { setReplyText(typed.current[aId] || ''); }, [aId]);
   // v55.83-AIH — a message put off with "Remind me later" comes back by itself when its time is up
   useEffect(function () {
     if (!nextLater) return undefined;
@@ -193,8 +198,8 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     if (busy || !armed || working.current || !mayReply || !cleanLine(replyText)) return;
     working.current = true;
     setBusy(true); setError('');
-    try { await sendReply(a, cleanLine(replyText)); setReplyText(''); }
-    catch (e) { if (e && e.sent) { setReplyText(''); } setError((e && e.message) || REPLY_FAILED); } // a reply that was sent is not offered again
+    try { await sendReply(a, cleanLine(replyText)); write(''); }
+    catch (e) { if (e && e.sent) { write(''); } setError((e && e.message) || REPLY_FAILED); } // a reply that was sent is not offered again
     finally { working.current = false; setBusy(false); }
   };
   var remindLater = function () {
@@ -208,7 +213,7 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     <div ref={hostRef} data-team-popup="host">
       <TeamMessageCard message={a} count={list.length} acks={acks} teamUsers={teamUsers} myId={myId} fmtWhen={fmtWhen}
         armed={armed} busy={busy} error={error} onAcknowledge={acknowledge} onCloseForNow={closeForNow}
-        canReply={mayReply} replyText={replyText} onReplyText={setReplyText} onReply={reply} onRemindLater={remindLater} />
+        canReply={mayReply} replyText={replyText} onReplyText={write} onReply={reply} onRemindLater={remindLater} />
     </div>
   );
   // On the page itself it is drawn at the very top of the document, above every other window of the Hub.

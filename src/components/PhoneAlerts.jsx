@@ -24,7 +24,9 @@ import { startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALK: th
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
-import { useChats, putMessageBoxesOff, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
+import { useChats, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
+import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALN: what the person opened stays alone; the other boxes wait and are counted
+import { nowOpen } from '../lib/now-open';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
@@ -133,12 +135,6 @@ export function showAlertBox(url, tapped) {
 }
 function putInFront(id) { delete alertsBox.later[id]; alertsBox.front = id; alertsBox.frontAt = Date.now(); tellAlerts(); }
 function frontGone(id) { if (alertsBox.front === id) { alertsBox.front = null; } }
-// The person goes to a record now: the other boxes do not cover it. They wait on Home and come back like after "Remind me later".
-function clearTheWay(id) {
-  if (!alertsBox.list) { return; }
-  alertsToPop(alertsBox.list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o) { if (o.id !== id) { alertsBox.later[o.id] = Date.now() + ALERT_REMIND_MS; } });
-  putMessageBoxesOff();
-}
 // Why am I looking at this record? The words of the alert that brought the person here (kept on this page only, for half a day), or null.
 function cameFrom(a) { if (a.url) { alertsBox.why = { url: a.url, title: String(a.title || '').replace(/^KTC Hub · /, ''), body: a.body || '', point: alertPoint(a), at: Date.now() }; } }
 // v55.83-AKM — the same for a person who came from another list of the Hub ("Out of the ordinary"): from = the name of that list.
@@ -702,12 +698,19 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again, chats: chats }) : [];
   // v55.83-AKC: the alert that was tapped comes first, also when it was opened before
   var front = alertsBox.front && alertsBox.list ? alertsBox.list.filter(function (x) { return x && x.id === alertsBox.front; })[0] || null : null;
+  // v55.83-ALN: a meeting that starts soon is the next one, then the newest. While the person is in something they opened (held), only the alert
+  // they ask for comes: the one that was tapped, or NEXT. The others are counted there and nothing about them changes.
+  var held = useHeld('alert-box'); var waiting = due.filter(function (x) { return x !== front && !(alertsBox.asking && x.what === 'setup_both'); });
+  var nextUp = waiting.filter(function (x) { return meetingWaits(x); })[0] || waiting[0] || null;
+  useWaits('alerts', waiting.length, nextUp ? (meetingWaits(nextUp) ? soonTitle(nextUp, now + alertsBox.skew) : nextUp.title || '').replace(/^KTC Hub · /, '') : '', !!nextUp && !!meetingWaits(nextUp), function () { putInFront(nextUp.id); });
   if (front) { due = [front].concat(due.filter(function (x) { return x.id !== front.id; })); }
-  if (ticketLists && ticketLists.busy) { due = due.filter(function (x) { return !listLink(x.url); }); } // v55.83-AJG: one ticket list at a time; the next one comes when this one is put away
-  if (openLists && openLists.busy) { due = due.filter(function (x) { return !openLink(x.url); }); } // v55.83-AKZ
+  if (ticketLists && ticketLists.busy) { due = due.filter(function (x) { return x === front || !listLink(x.url); }); } // v55.83-AJG: one ticket list at a time; the next one comes when this one is put away
+  if (openLists && openLists.busy) { due = due.filter(function (x) { return x === front || !openLink(x.url); }); } // v55.83-AKZ
   if (alertsBox.asking) { due = due.filter(function (x) { return x.what !== 'setup_both'; }); } // v55.83-AKN
-  var a = !front && tappedMessageWaits() ? null : due[0] || null; // the message that was tapped is read first
+  var a = !front && (held || tappedMessageWaits()) ? null : due[0] || null; // the message that was tapped is read first
   var aId = a ? a.id : null;
+  var tapped = front && a === front ? a.id : null; // it was asked for: nothing covers it either
+  useEffect(function () { nowOpen('alert-box', tapped); return function () { nowOpen('alert-box', null); }; }, [tapped]);
   var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
   // an alert comes on top: take the keyboard off the screen below, and let the buttons answer after a moment
   useEffect(function () {
@@ -731,7 +734,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var open = function () {
     if (!armed) { return; }
     alertsBox.done[a.id] = true; frontGone(a.id);
-    if (a.url) { clearTheWay(a.id); cameFrom(a); } // v55.83-AKC
+    if (a.url) { cameFrom(a); } // v55.83-AKC. ALN: the page says what is open now (nowOpen), so the other boxes wait
     // v55.83-AIG: a reminder at sign-in was opened before; the box goes, and the alert keeps waiting on Home until it is finished
     if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }
     if (a.url && onOpenLink) { onOpenLink(a.url); }
@@ -744,9 +747,9 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
       {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
-        onOpen={function (row) { if (armed) { clearTheWay(a.id); seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { clearTheWay(a.id); seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
+        onOpen={function (row) { if (armed) { seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
         : list ? <OpenListPop key={a.id} list={list} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={openLists.seen} call={openLists.call}
-          onOpen={function (row, data) { if (armed) { clearTheWay(a.id); seen(); openLists.onOpen(list, row, data); } }} onDone={seen} onLater={later} />
+          onOpen={function (row, data) { if (armed) { seen(); openLists.onOpen(list, row, data); } }} onDone={seen} onLater={later} />
         : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} onSleep={sleep} />}
     </div>
   );
@@ -1260,7 +1263,10 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     setGetBox(''); setHidden(false); setError('');
     if (deskGateState(facts) === 'none' && onOpen) { onOpen(); }
   };
-  useEffect(function () { return onOpenSetup(function (place) { steps.current(place); }); }, []);
+  // v55.83-ALN: the steps the person asked for: no other box over them until they are closed
+  var [askedSteps, setAskedSteps] = useState(0);
+  useEffect(function () { return onOpenSetup(function (place) { nowOpen('setup', 'steps'); setAskedSteps(function (k) { return k + 1; }); steps.current(place); }); }, []);
+  useEffect(function () { if (!getBox && !open && desk === 'none') { nowOpen('setup', null); } }, [askedSteps, getBox, open, desk]);
   // read on the phone: is the computer there now? Every 10 seconds with its steps open, else every 5 minutes, and only in front
   var wantsComputer = !!places && !places.computer && places.here === 'phone';
   useEffect(function () {

@@ -30,7 +30,10 @@ function mount(element) {
       var at = place + '<' + node.type.name + '>'; seen.add(at);
       if (!kept.has(at)) { kept.set(at, []); }
       var before = now; now = { hooks: kept.get(at), i: 0 }; internals.ReactCurrentDispatcher.current = hooks;
-      var out; try { out = node.type(node.props); } finally { now = before; }
+      var mine = now, list = kept.get(at), out; try { out = node.type(node.props); } finally { now = before; }
+      // React stops the whole screen when a component runs more or fewer hooks than the time before (a hook below an early return)
+      if (list.ran !== undefined && list.ran !== mine.i) { throw new Error(node.type.name + ' ran ' + mine.i + ' hooks, and ' + list.ran + ' the time before: React would stop the screen'); }
+      list.ran = mine.i;
       return draw(out, at);
     }
     var kids = draw(node.props.children, place + (typeof node.type === 'string' ? '<' + node.type + '>' : ''));

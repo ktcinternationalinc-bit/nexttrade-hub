@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALN', date: '2026-12-28', label: 'Open shows that one thing, and no other alert covers it', items: [
+    { type: 'fix', text: 'When several alerts waited and you pressed Open on one, the next alert came over it at once. Now Open shows that one thing alone: the message, the order, the bill, the ticket, the list, the agreement or the meeting. Nothing covers it until you go back or close it.' },
+    { type: 'new', text: 'The others wait and are counted. A strip on top says for example “4 more wait for you” and names the next one. Press NEXT to see it. When you have answered it, you are back where you were.' },
+    { type: 'improvement', text: 'A new alert that comes while you are in something you opened does not cover it either. It is added to the number on the strip. Waiting changes nothing: the others are not opened, not read and not acknowledged for you.' },
+    { type: 'improvement', text: 'Press Back, close it or go Home, and the alerts come one by one as before. If you leave it open and do nothing, they come again after half an hour.' },
+    { type: 'improvement', text: 'If an alert takes you away while you are typing a reply to a team message, or why you do not agree, your words are still there when you come back.' },
+  ] },
   { version: 'v55.83-ALK', date: '2026-12-28', label: 'A ticket, a reminder or a meeting from a message, and an alert 15 minutes before a meeting', items: [
     { type: 'new', text: 'Messages: under every message there is one new button, “Ticket, reminder, meeting”. Press it and choose: Create ticket, Add reminder to calendar, or Create meeting in calendar.' },
     { type: 'new', text: 'A ticket: the form is filled in for you: the title from the subject, the words and the files from the message. Choose who does it, the due day and the priority, and press Create ticket.' },

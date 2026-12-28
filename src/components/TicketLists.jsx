@@ -9,6 +9,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { useSeen } from './chat-look'; // v55.83-AKQ
+import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
 import { createPortal } from 'react-dom';
 import { C, SANS, AR, LBL } from './alerts-ui';
 import { LIST_HEAD, MY_HEAD, listTitle, listArabic, lateWords, dueWords, addDays, linkOf } from '../lib/ticket-reminders';
@@ -109,6 +110,7 @@ export function TicketListCard({ list, of, data, error, pop, count, when, ready,
             {pop && !closed ? button('done', 'Close for today', 'اقفل لليوم', onDone, false, 150) : null}
           </div>
           <div style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, marginTop: 10 }}>{NOTE[list]}{pop ? ' Close for today puts this box away until tomorrow morning.' : ''}{pop && more > 0 ? ' ' + more + (more === 1 ? ' more alert' : ' more alerts') + ' after this one.' : ''}</div>
+          {pop ? null : <WaitLine of="list" />}
         </div>
       </div>
     </div>

@@ -603,6 +603,7 @@ var MANIFEST = [
   { f: 'test-message-calendar.cjs', label: 'new', why: 'Max 27 Dec 2026 ("add reminder to calendar, or create meeting in calendar ... right from that message"): one button with three choices under a message; the message follows the calendar; the way back only for the conversation.' },
   { f: 'test-meeting-soon.cjs', label: 'new', why: 'Max 27 Dec 2026 ("you get an alert before 15 minutes before the meeting", "both times"): everybody invited is rung once per meeting and start; every calendar time on both clocks.' },
   { f: 'test-inbound-load-found.js', label: 'new', why: 'Max 24 Dec 2026 — inbound truck bills: a load the Hub does not hold is asked from the warehouse by itself (saving, opening, Check warehouse; light, never for a viewer or a batch); a load number in Release # never picks Outbound; a load the warehouse received never gets the outbound order issues; the typed load number is remembered' },
+  { f: 'test-open-stays-open.cjs', label: 'new', why: 'Max 28 Dec 2026 ("You click on once to open but it just takes you to the next alert"): what a person opened stays alone on the screen; the other alerts, lists, messages, agreements and team messages wait, are counted and are marked in no way; NEXT brings one; run through the page\'s own doors with several kinds waiting at once.' },
 ];
 
 var results = [];

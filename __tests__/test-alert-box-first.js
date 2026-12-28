@@ -40,7 +40,7 @@ check('since when: the alert\'s own words, without the task\'s name and without 
 // the REAL file of the box, with its one store handed to the test
 function box() {
   var f = path.join(root, 'src/components/PhoneAlerts.jsx'); var m = new Module(f, module); m.filename = f; m.paths = Module._nodeModulePaths(path.dirname(f));
-  m._compile(require('sucrase').transform(rd('src/components/PhoneAlerts.jsx') + '\nexport { alertsBox as testBox, cameFrom as testCameFrom, clearTheWay as testClear };\n', { transforms: ['jsx', 'imports'], filePath: f }).code, f); return m.exports;
+  m._compile(require('sucrase').transform(rd('src/components/PhoneAlerts.jsx') + '\nexport { alertsBox as testBox, cameFrom as testCameFrom };\n', { transforms: ['jsx', 'imports'], filePath: f }).code, f); return m.exports;
 }
 function al(id, extra) { return Object.assign({ id: id, subject: 'TASK:o9301:abc:invoice_docs', what: 'task_late', title: 'KTC Hub · Order 1002-9301 is late', body: late.body, url: '/?order=9301', at: new Date(Date.now() - 60000).toISOString(), times: 1, devices: 1, delivered: 1, on: [], opened_at: null, done_at: null, done_how: '' }, extra); }
 
@@ -64,8 +64,9 @@ function al(id, extra) { return Object.assign({ id: id, subject: 'TASK:o9301:abc
   check('no answer at all: after ' + B.BOX_WAIT_MS / 1000 + ' seconds the record opens', await B.showAlertBox('/?order=9301', false) === false && Date.now() - t0 < B.BOX_WAIT_MS + 1500, Date.now() - t0);
   var two = [al(1, { opened_at: 'x' }), al(2), al(3), al(9, { url: '/?order=9302' })];
   check('two alerts about one order: the one not opened yet, then the newest', B.alertForLink(two, '/?order=9301', { tapped: true, nowMs: Date.now() }).id === 3 && B.alertForLink([al(1), al(7, { opened_at: 'x' })], '/?order=9301', { tapped: true, nowMs: Date.now() }).id === 1);
-  T.busy = null; T.list = two.slice(1); T.later = {}; T.front = 3; B.testCameFrom(two[2]); B.testClear(3);
-  check('Open it: the other boxes wait 30 minutes, so none covers the record; the page knows why the person is there', T.later[2] > Date.now() + 1500000 && T.later[9] > Date.now() + 1500000 && !T.later[3] && B.whyHere('/?order=9301').point === 'invoice_docs' && B.whyHere('/?order=9301').title === 'Order 1002-9301 is late' && B.whyHere('/?order=9302') === null, [T.later, B.whyHere('/?order=9301')]);
+  T.busy = null; T.list = two.slice(1); T.later = {}; T.front = 3; B.testCameFrom(two[2]);
+  // v55.83-ALN: the other boxes are not put off any more, they wait until the person is finished there (test-open-stays-open.cjs)
+  check('Open it: the page knows why the person is there', B.whyHere('/?order=9301').point === 'invoice_docs' && B.whyHere('/?order=9301').title === 'Order 1002-9301 is late' && B.whyHere('/?order=9302') === null, [T.later, B.whyHere('/?order=9301')]);
   B.forgetMyAlerts();
   check('signed out: nothing of it stays', T.front === null && T.why === null && B.whyHere('/?order=9301') === null);
   var RDS = require('react-dom/server'), React = require('react');

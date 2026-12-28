@@ -10,6 +10,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { useSeen } from './chat-look';
+import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
 import { createPortal } from 'react-dom';
 import { C, SANS, AR, LBL } from './alerts-ui';
 import { OPEN_HEAD, OPEN_AR, OPEN_NOTE, MESSAGES_LIST, openHead, openLinkOf } from '../lib/open-lists';
@@ -111,6 +112,7 @@ export function OpenListCard({ list, data, error, pop, count, when, ready, seen,
             {pop ? button('later', 'Remind me in 30 minutes', 'ذكّرني بعد نص ساعة', onLater, false, 150) : button('close', 'Close', 'إغلاق', onClose, false, 160)}
           </div>
           <div style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, marginTop: 10 }}>{OPEN_NOTE[head]}{pop && more > 0 ? ' ' + more + (more === 1 ? ' more alert' : ' more alerts') + ' after this one.' : ''}</div>
+          {pop ? null : <WaitLine of="list" />}
         </div>
       </div>
     </div>

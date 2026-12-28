@@ -281,9 +281,12 @@ async function screen() {
   await later(1000); await press('box-later'); check('Remind me in 30 minutes puts only that box away', front() === 32 && same(behind(), [31]) && !calls.some(function (c) { return c.action === 'ack'; }));
   await later(29 * 60000); check('not back after 29 minutes', front() === 32 && behind().indexOf(33) < 0); await later(2 * 60000); check('back after 30', behind().indexOf(33) !== -1);
   await press('box-open');
-  check('Open and reply opens the real conversation, with its text box, and closes EVERY box of it', !!one('thread') && !!one('text') && calls.some(function (c) { return c.action === 'open' && c.id === C1; }) && front() === 33 && behind().length === 0);
-  await later(40000); check('it is read now: they do not come back', front() === 33 && behind().length === 0);
-  hub.push(bx(60, C1, DANA, 'new line')); await later(31000); check('a new line of the conversation on the screen gets no box', front() === 33 && behind().length === 0);
+  // v55.83-ALN: until 28 Dec the box of the OTHER conversation lay over the one just opened ("it just takes you to the next alert")
+  var strip = function () { var out = null; (function look(t) { if (Array.isArray(t)) { t.forEach(look); } else if (t && typeof t === 'object') { if (t.props['data-wait-strip'] === 'panel') { out = t; } look(t.props.children); } })(tree); return out; };
+  check('Open and reply opens the real conversation, with its text box, and NO box lies over it: the other one waits, counted', !!one('thread') && !!one('text') && calls.some(function (c) { return c.action === 'open' && c.id === C1; }) && front() === null && behind().length === 0 && /^1 more waits for you/.test(words(strip())), words(strip()));
+  await later(40000); check('it is read now, and still nothing covers it', front() === null && /^1 more/.test(words(strip())));
+  hub.push(bx(60, C1, DANA, 'new line')); await later(31000); check('a new line of the conversation on the screen gets no box, and is not counted', front() === null && /^1 more/.test(words(strip())));
+  HC.closeChatsPanel(); draw(); await settle(); check('the conversation is closed: now the other one comes, not acknowledged and not opened meanwhile', front() === 33 && !calls.some(function (c) { return c.action === 'ack' || (c.action === 'open' && c.id === C2); }), [front(), calls.map(function (c) { return c.action + (c.id || ''); })]);
 
   await fresh([]); check('nothing waits: no box', front() === null && one('boxes-veil') === null);
   hub = [bx(31, C1, DANA, 'one')]; await later(29000); for (var i = 0; i < 4; i++) { fire('keydown', { target: { tagName: 'TEXTAREA' } }); await later(1000); }

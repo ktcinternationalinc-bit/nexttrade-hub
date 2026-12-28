@@ -824,7 +824,7 @@ function makeDb(o) {
   var tmText = rd('src/components/TeamMessagePopup.jsx');
   check('the reply goes to the sender first; then the message is acknowledged the usual way', /var r = await replyToTeamMessage\(m\.id, words, replyTry\.current\.key\);\n    if \(!r \|\| !r\.ok\) \{ throw new Error\(\(r && r\.error\) \|\| REPLY_FAILED\); \}\n    replyTry\.current = null;\n    try \{ await onAcknowledge\(m\); \}/.test(tmText) &&
     tmText.indexOf("replyTry.current = keyForSend(replyTry.current, String(m.id) + '|' + words, Date.now(), CHAT_KEPT_KEY_MS);") > 0);
-  check('a reply that was sent is never offered again, even when the acknowledgement failed', tmText.indexOf('if (e && e.sent) { setReplyText(\'\'); }') > 0 && TM.REPLY_SENT_NOT_ACKED.indexOf('Your reply was sent.') === 0);
+  check('a reply that was sent is never offered again, even when the acknowledgement failed', tmText.indexOf('if (e && e.sent) { write(\'\'); }') > 0 && TM.REPLY_SENT_NOT_ACKED.indexOf('Your reply was sent.') === 0);
   check('the Reply box shows only when the Hub says conversations are on', tmText.indexOf('var mayReply = canReply === undefined ? chatStore.ready : !!canReply;') > 0);
   check('a message put off waits; the others still show', tmText.indexOf('var list = all.filter(function (m) { return !!m && !(Number(later[m.id]) > nowMs); });') > 0);
 

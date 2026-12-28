@@ -77,6 +77,8 @@ import { listLink, linkOf } from '../lib/ticket-reminders';
 import OpenListBox from '../components/OpenLists'; // v55.83-AKZ — the daily lists of work that is still open: own alerts, new bills, Egypt invoices with no transaction
 import { openLink, openLinkOf } from '../lib/open-lists';
 import { GetPhoneFeedLine, openGetPhone, openSetup } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
+import WaitStrip from '../components/WaitStrip'; // v55.83-ALN — how many alerts wait while the person is in one they opened
+import { nowOpen, somethingOpen } from '../lib/now-open';
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup, showAlertBox, hereBecause } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
@@ -556,20 +558,31 @@ function HubApp() {
     setTab('accounting');
   };
   const returnToFeed = () => {
-    var r0 = feedReturn; setFeedReturn(null); setSelectedInvoice(null);
+    var r0 = feedReturn; setFeedReturn(null); setSelectedInvoice(null); leftRecord();
     if (r0 && r0.openList) { setTab(r0.tab || 'dashboard'); setOpenListBox({ list: r0.openList, n: Date.now() }); return; } // v55.83-AKZ — back to the list
     setFeedBackN(function (k) { return k + 1; }); setTab('dashboard');
     setTimeout(function () { try { window.scrollTo(0, (r0 && r0.y) || 0); } catch (e1) {} }, 80);
   };
   const returnFromAccounting = () => {
     var r0 = acctReturn; if (!r0) { return; }
-    setAcctReturn(null); setAcctDeepLink(null); if (r0.tab === 'dashboard') { setFeedBackN(function (k) { return k + 1; }); } setTab(r0.tab);
+    leftRecord(); setAcctReturn(null); setAcctDeepLink(null); if (r0.tab === 'dashboard') { setFeedBackN(function (k) { return k + 1; }); } setTab(r0.tab);
     if (r0.openList) { setOpenListBox({ list: r0.openList, n: Date.now() }); return; } // v55.83-AKZ — back to the list
     // The warning list loads after the dashboard. Let it find the same release and cost once loaded.
     setShippingReview(r0.shippingReview || null);
     if (r0.shippingReview) return;
     setTimeout(function () { try { window.scrollTo(0, r0.y || 0); } catch (e1) {} }, 80);
   };
+  // v55.83-ALN (Max 28 Dec 2026: "You click on once to open but it just takes you to the next alert") — the record an alert, a list or a
+  // message took the person to. While they are in it no other box comes over it (lib/now-open.js). It is over when they press Back, close the
+  // ticket or go Home. Left by the menu for another screen, the boxes stay away until half an hour after it was opened.
+  // was = the record they were in when NEXT brought another one: finished with that, and back on its screen, they are in the first one again.
+  const [inRecord, setInRecord] = useState(null); // { id, tab, at, left, was, back } | null
+  const goInto = (id, where) => { nowOpen('record', id); setInRecord(r => ({ id, tab: where, at: Date.now(), left: false, was: r && !r.left && r.id !== id && r.tab === tab ? r : null })); };
+  const leftRecord = () => setInRecord(r => (r && r.was ? { ...r.was, back: true } : null));
+  useEffect(() => {
+    if (inRecord && tab === 'dashboard') { setInRecord(null); return; }
+    nowOpen('record', inRecord && inRecord.id, inRecord && (inRecord.left || tab !== inRecord.tab) ? inRecord.at + 1800000 : 0);
+  }, [inRecord, tab]);
   // v55.83-A.6.13 (Max May 14 2026) — when user clicks a ticket from
   // dashboard (or any non-tickets tab), we switch to tickets, open the
   // ticket modal, and remember which tab to return to when modal closes.
@@ -1499,6 +1512,7 @@ function HubApp() {
     const unacked = active.filter(a => !myAcks.has(a.id) && !(Number(annPutOff.current[myId + '|' + a.id]) > Date.now()));
     if (unacked.length > 0) {
       const hasUrgent = unacked.some(a => a.priority === 'urgent');
+      if (!hasUrgent && somethingOpen(Date.now())) return; // v55.83-ALN: its box waits until the person is finished with what they opened; so does its sound
       playAlarmSound(hasUrgent);
     }
   }, [announcements, announcementAcks, userProfile]);
@@ -2310,7 +2324,7 @@ function HubApp() {
     if (sc) setFrameLastTab(m => ({ ...m, [sc.id]: tb.id }));
     setSidebarOpen(false);
     if (!tb.s) { navigate(tb.t); return; }
-    if (tab === 'accounting') { setAcctReturn(null); setFeedReturn(null); setFrameAcctSub({ k: tb.s, n: Date.now() }); return; } // already there: a fresh pick, like its strip button
+    if (tab === 'accounting') { setAcctReturn(null); setFeedReturn(null); setInRecord(r => r && { ...r, left: true }); setFrameAcctSub({ k: tb.s, n: Date.now() }); return; } // already there: a fresh pick, like its strip button
     navigate('accounting'); setAcctDeepLink({ sub: tb.s }); // opens Accounting ON that screen (the same door "Match in Bank Review" uses)
   };
   // v55.83-AIA — a phone alert opens the record it is about (Max 20 Dec 2026: "I should be able to click on it to see it").
@@ -2330,9 +2344,10 @@ function HubApp() {
       setAcctReturn(null); setFeedReturn(null);
       setAcctDeepLink({ sub: 'invoices', ask });
       if (newFrameOn) setFrameAcctSub({ k: 'invoices', n: ask.n }); else setAskFrameSub({ k: 'invoices', n: ask.n });
+      goInto('ask ' + orderNo, 'accounting');
       return;
     }
-    navigate('accounting'); setAcctDeepLink({ sub: 'invoices', ask });
+    navigate('accounting'); setAcctDeepLink({ sub: 'invoices', ask }); goInto('ask ' + orderNo, 'accounting');
   };
   // v55.83-AIG (Max 20 Dec 2026: "1 and 2") — an alert about a ticket (<hub>/?tkt=<id>) or about a wire that waits for a signature
   // (<hub>/?wire=<id>) opens that record, through the doors the Hub already has: the ticket link every screen uses, and the door the
@@ -2344,7 +2359,8 @@ function HubApp() {
   // v55.83-ALK — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
   const [meetingOpen, setMeetingOpen] = useState('');
   const [calendarEvent, setCalendarEvent] = useState(null);
-  const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); };
+  useEffect(() => { nowOpen('meeting', meetingOpen); }, [meetingOpen]); // v55.83-ALN: nothing covers it
+  const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); goInto('event ' + ev.id, 'calendar'); };
   const openRecordAlert = (kind, id, back) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
     const order = k === 'order' && /^[1-9][0-9]{0,9}$/.test(rid) ? rid : ''; // a task alert: that order in the Order Monitor
@@ -2353,10 +2369,11 @@ function HubApp() {
     if (!billsToCheck && !order && !tasks && ((k !== 'tkt' && k !== 'wire' && k !== 'chat' && k !== 'meet') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid))) return;
     alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
     if (k === 'chat') { setSidebarOpen(false); openChatHere(rid); return; } // v55.83-AIH — a conversation opens in the Messages panel, over whatever screen shows (every time it is asked for)
-    if (k === 'meet') { setSidebarOpen(false); setMeetingOpen(rid); return; } // v55.83-ALK — that meeting alone, over whatever screen shows
+    if (k === 'meet') { setSidebarOpen(false); nowOpen('meeting', rid); setMeetingOpen(rid); return; } // v55.83-ALK — that meeting alone, over whatever screen shows
     if (!back && lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
+    goInto(k + ' ' + rid, k === 'tkt' ? 'tickets' : tasks ? 'mytasks' : 'accounting'); // v55.83-ALN
     if (k === 'tkt') { setTab('tickets'); setOpenTicketId(rid); return; }
     if (tasks) { setTab('mytasks'); return; }
     const from = tab === 'accounting' ? 'dashboard' : tab;
@@ -2372,7 +2389,7 @@ function HubApp() {
   const openTicketOfMessage = (id) => {
     setSidebarOpen(false); setTicketBox(null); setTicketBack(null);
     if (tab !== 'tickets') setReturnToTabAfterTicket(tab);
-    setTab('tickets'); setOpenTicketId(id);
+    setTab('tickets'); setOpenTicketId(id); goInto('tkt ' + id, 'tickets');
   };
   const [invoiceOver, setInvoiceOver] = useState(null); // v55.83-AKS: the invoice of an agreement, shown over Messages
   // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
@@ -2381,6 +2398,7 @@ function HubApp() {
     const from = tab === 'accounting' ? 'dashboard' : tab;
     setAcctReturn(back || { tab: from, y: (typeof window !== 'undefined' && window.scrollY) || 0, label: from === 'dashboard' ? 'Home' : 'where you were', note: '' });
     setAcctDeepLink({ sub: 'bills', bill: { id: id, bill_number: '', title: '', section: '', fromLink: true } });
+    goInto('bill ' + id, 'accounting');
     if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
   };
   // v55.83-AJG (Max 24 Dec 2026: "if I close it, I should be able to go back and open that so I can look at all the tickets that were
@@ -2393,6 +2411,7 @@ function HubApp() {
   const ticketListCall = (b) => hubFetch('/api/ticket-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
   const openTicketList = (list, of) => {
     alertOpenedHere(linkOf(list, of)); // the alert about it now counts as opened
+    nowOpen('list', 'tickets ' + list);
     setSidebarOpen(false); setTicketBox({ list, of, n: Date.now(), from: tab });
   };
   const openTicketFromList = (where, row) => {
@@ -2400,11 +2419,11 @@ function HubApp() {
     if (where.list === 'closed') { ticketListCall({ action: 'looked', id: row.id }).catch(() => null); }
     setReturnToTabAfterTicket(null); setSidebarOpen(false); setTicketBox(null);
     setTicketBack({ list: where.list, of: where.of, from: ticketBox ? ticketBox.from : tab });
-    setTab('tickets'); setOpenTicketId(row.id);
+    setTab('tickets'); setOpenTicketId(row.id); goInto('tkt ' + row.id, 'tickets');
   };
   const showTicketsOfList = (where) => { // "Open my tickets": the Tickets screen on my open tickets (somebody else's list: on all the late ones)
     setTicketBox(null); setTicketBack(null); setReturnToTabAfterTicket(null); setSidebarOpen(false);
-    setTicketShow({ f: where.of ? (where.list === 'late' ? 'overdue' : 'open') : 'mine', n: Date.now() }); setTab('tickets');
+    setTicketShow({ f: where.of ? (where.list === 'late' ? 'overdue' : 'open') : 'mine', n: Date.now() }); setTab('tickets'); goInto('tickets ' + where.list, 'tickets');
   };
   const backToTicketList = (after) => { if (ticketBack) { setTicketBox({ list: ticketBack.list, of: ticketBack.of, from: ticketBack.from, after, n: Date.now() }); } };
   const closeTicketList = () => {
@@ -2412,6 +2431,10 @@ function HubApp() {
     if (b && b.after) { setTicketBack(null); if (b.from && b.from !== 'tickets') { setTab(b.from); } }
   };
   useEffect(() => { if (tab !== 'tickets') { setTicketBack(null); setTicketShow(null); } }, [tab]); // left by the menu: no list comes back by itself
+  // v55.83-ALN: nothing covers a list the person opened
+  const listOpen = ticketBox ? 'tickets ' + ticketBox.list : openListBox ? openListBox.list : '';
+  useEffect(() => { nowOpen('list', listOpen); }, [listOpen, openListBox]);
+  useEffect(() => { if (inRecord && inRecord.back && !inRecord.left && !listOpen && tab !== inRecord.tab) setInRecord(null); }, [inRecord, listOpen, tab]); // the first one is not on the screen any more
   // what the pop-up of the alerts needs to show such a list (busy = one list at a time), and the same list opened again: from a tapped
   // alert, from Home, or after Back on a ticket. Both are mounted with the windows that open on every screen.
   const ticketLists = { call: ticketListCall, seen: ticketsLooked.current, busy: !!(ticketBox || ticketBack), onOpen: openTicketFromList, onAll: showTicketsOfList };
@@ -2425,6 +2448,7 @@ function HubApp() {
   const openListCall = (b) => hubFetch('/api/open-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).then(j => { if (b.action === 'ack' && j && j.ok) loadMyChats(true); return j; }); // v55.83-ALI: acknowledged on the list, so the Messages tab counts again
   const showOpenList = (list) => {
     alertOpenedHere(openLinkOf(list)); // the alert about it now counts as opened
+    nowOpen('list', list);
     setSidebarOpen(false); setOpenListBox({ list, n: Date.now() });
   };
   // v55.83-ALI (Max 27 Dec 2026: "any open message gets a reminder every morning") — a message opened from its list: when Messages is closed
@@ -2433,7 +2457,8 @@ function HubApp() {
   const listChatLeft = (away) => {
     const was = listChat; setListChat(null);
     if (!was || away === true || Date.now() - was.n > 1800000) return; // away: they went on to an order or a bill
-    openListCall({ action: 'list', list: was.list }).then(j => { if (j && j.ok && j.rows.length) setOpenListBox({ list: was.list, n: Date.now() }); }).catch(() => { /* it comes again tomorrow morning */ });
+    nowOpen('list', was.list); // v55.83-ALN: the list is on its way back: no other box in between
+    openListCall({ action: 'list', list: was.list }).then(j => { if (j && j.ok && j.rows.length) setOpenListBox({ list: was.list, n: Date.now() }); else nowOpen('list', ''); }).catch(() => { nowOpen('list', ''); /* it comes again tomorrow morning */ });
   };
   const openFromList = (list, row, data) => {
     if (row.kind === 'chat' || row.kind === 'agreement') {
@@ -2448,7 +2473,7 @@ function HubApp() {
       if (!inv) { toast.error('The invoices are not on this screen yet. Wait a moment, then press OPEN again.'); return; }
       setSidebarOpen(false); setAcctReturn(null); setAcctDeepLink(null);
       setFeedReturn({ y: 0, title: 'Invoice ' + (inv.order_number || ''), todo: 'attach the transaction to this invoice', openList: list, tab: from });
-      setTab('sales'); setSelectedInvoice(inv);
+      setTab('sales'); setSelectedInvoice(inv); goInto('invoice ' + inv.id, 'sales');
     } else if (row.kind === 'bill') { openBillHere(row.open, back); }
     else if (row.kind === 'order') {
       hereBecause('/?order=' + row.open, { title: row.why || (data && data.title) || '', body: '', point: row.point, from: 'Still open' });
@@ -3430,6 +3455,7 @@ function HubApp() {
   const navigate = (t, opts) => {
     setTabLoading(true);
     if (t !== 'accounting') { setAcctDeepLink(null); } // v55.83-IN — clear stale Bank Review deep-link on manual nav elsewhere
+    setInRecord(r => r && { ...r, left: true }); // v55.83-ALN
     setAcctReturn(null); // v55.83-SO — a manual move to another tab is a fresh start, no Back
     setFeedReturn(null); // v55.83-AAA — same for a jump from the work feed
     setShippingReview(null);
@@ -6043,7 +6069,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALK — newest build (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALN — newest build (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALJ — (one bill for several releases; on ALI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALI — (the morning reminder of messages that wait for an answer: one alert, one list with Open and Acknowledge; on ALH). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALH — (every alert about a conversation names its subject; on ALF). The badge reads BUILD_HISTORY[0]. */}
@@ -6368,6 +6395,8 @@ function HubApp() {
             </div>
           </div>
         )}
+        {/* v55.83-ALN — in a record that an alert opened: how many others wait, with NEXT */}
+        <WaitStrip place="page" />
       </div>
 
       {/* v55.83-AHY (Max 19 Dec 2026: "they have to acknowledge it ... It comes as a pop-up on the dashboard") — a team message
@@ -6529,7 +6558,7 @@ function HubApp() {
         {/* SIDEBAR — terminal navigation. Pure black with zinc-800 dividers,
             mono uppercase group labels, sharp left-border accent for active. */}
         <aside role="navigation" aria-label="Main navigation"
-          className={'fixed lg:sticky top-[var(--menu-top)] bottom-0 lg:top-[56px] lg:bottom-auto lg:h-[calc(100vh-56px)] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
+          className={'fixed lg:sticky top-[var(--menu-top)] bottom-0 lg:top-[calc(56px_+_var(--wait-h,0px))] lg:bottom-auto lg:h-[calc(100vh_-_56px_-_var(--wait-h,0px))] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
           style={{ width: 220, '--menu-top': menuTop + 'px', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
           <div className="h-6 lg:h-0"></div>
           <div className="py-2">
@@ -15444,7 +15473,7 @@ function HubApp() {
         {/* v55.83-AJG — the ticket on the screen was opened from a daily ticket list: one press brings the list again */}
         {tab === 'tickets' && <TicketListStrip back={ticketBack} onBack={() => backToTicketList(false)} />}
         {tab === 'tickets' && (
-          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => {
+          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => { leftRecord();
             if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
             // v55.83-A.6.13 — return to whichever tab the user was on
             // when they clicked the ticket link (e.g. dashboard).
@@ -15597,7 +15626,7 @@ function HubApp() {
         {tab === 'ticketsmerged' && isSuperAdmin && (
           <SafeSection label="Tickets (try-out)"><TicketsMergedTab
             onExportWork={() => exportExcel(dashTickets.map(t => ({ Number: t.ticket_number, Title: t.title, Status: t.status, Priority: t.priority, Assigned: getUserName(t.assigned_to), Created: t.created_at, Due: t.due_date, Client: t.client_name })), 'Tickets_Export', 'Tickets')}
-            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => {
+            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => { leftRecord();
               if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
               // v55.83-A.6.13 — return to whichever tab the user was on
               // when they clicked the ticket link (e.g. dashboard).

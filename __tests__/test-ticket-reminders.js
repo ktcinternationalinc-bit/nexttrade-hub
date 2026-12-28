@@ -254,7 +254,7 @@ const BREAKS=[
   const whole=tab.split('// Auto-open ticket from dashboard click')[1].split('}, [openTicketId, tickets]);')[0];
   check('and it is the whole ticket: the Tickets screen opens it with its messages',/if \(t\) \{ setSel\(t\); loadComments\(t\.id\); setStatusF\('all'\); \}/.test(whole));
   check('OPEN goes to the ticket and remembers the list; a closed one is marked as looked at',/setTab\('tickets'\); setOpenTicketId\(row\.id\)/.test(list1) && /setTicketBack\(\{ list: where\.list/.test(list1) && /where\.list === 'closed'\) \{ ticketListCall\(\{ action: 'looked'/.test(list1));
-  check('Back on the ticket brings the list again, before anything else',/onTicketModalClosed=\{\(\) => \{\s*if \(ticketBack\) \{ backToTicketList\(true\); return; \}/.test(page));
+  check('Back on the ticket brings the list again, before anything else',/onTicketModalClosed=\{\(\) => \{ leftRecord\(\);\s*if \(ticketBack\) \{ backToTicketList\(true\); return; \}/.test(page));
   check('one list at a time',/busy: !!\(ticketBox \|\| ticketBack\)/.test(page) && /ticketLists\.busy\) \{ due = due\.filter/.test(pop));
   check('both are mounted with the windows that open on every screen',/<PhoneAlertsPopup [^\n]* ticketLists=\{ticketLists\} openLists=\{openLists\} \/>\n      \{ticketListBox\}\n/.test(page));
   check('every way in: tapped alert, address, Home, and a signed-out tap',/const tl = listLink\(link\)/.test(page) && /listLink\('\/' \+ window\.location\.search\)/.test(page) && /My tickets that others closed/.test(page) && /var tl = listLink\('\/' \+ String\(window\.location\.search/.test(pop));
