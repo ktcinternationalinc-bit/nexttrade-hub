@@ -1,4 +1,4 @@
-// v55.83-ALI — rings everybody invited 15 minutes before a meeting (meeting-soon.js says which, who and what). Once a minute, from
+// v55.83-ALK — rings everybody invited 15 minutes before a meeting (meeting-soon.js says which, who and what). Once a minute, from
 // /api/meetings/soon. One small read of three days of the calendar; nothing more when no meeting is near.
 // Each person is rung ONCE per start: one line is added to hub_alert_marks first, and the database refuses the same line twice.
 // A reminder in the calendar (made from a message) rings the same way, at its own time.

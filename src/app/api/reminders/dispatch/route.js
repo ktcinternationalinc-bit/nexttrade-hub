@@ -18,7 +18,7 @@ import { notifyServer } from '../../../../lib/notify-server';
 import { isCronCall, requireSignedIn, guardFail } from '../../../../lib/route-guards';
 import { createNoStoreClient } from '../../../../lib/no-store-db';
 import { watchAlertsSoon } from '../../../../lib/alert-watch-server'; // v55.83-AIJ
-import { eventMail } from '../../../../lib/meeting-soon'; // v55.83-ALI
+import { eventMail } from '../../../../lib/meeting-soon'; // v55.83-ALK
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — the Vercel cron (Authorization: Bearer CRON_SECRET) or a signed-in person
 // (the Calendar screen flushes due reminders when it opens). The batch stays capped at BATCH_LIMIT.
 
@@ -37,7 +37,7 @@ var supabase = createClient(
 
 var BATCH_LIMIT = 200;
 
-// v55.83-ALI — the words of an e-mail about a calendar entry are made when it leaves, from the entry as it is now: the time on both
+// v55.83-ALK — the words of an e-mail about a calendar entry are made when it leaves, from the entry as it is now: the time on both
 // clocks, and no e-mail about a meeting that was called off, or that this person declined, or "in 30 minutes" after it started.
 // An entry that cannot be read keeps the words that were written down with the reminder.
 async function eventsOf(rows) {

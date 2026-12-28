@@ -1,4 +1,4 @@
-// v55.83-ALI — under my own message in Messages: ONE short line that says how far it got, and a press opens who did what (Max 27 Dec 2026).
+// v55.83-ALK — under my own message in Messages: ONE short line that says how far it got, and a press opens who did what (Max 27 Dec 2026).
 // Invented people. The real rules (lib/chats.js) and the real drawing (ChatReceipts.jsx, ChatThreadView).
 require('sucrase/register');
 var fs = require('fs'); var path = require('path'); var ROOT = path.join(__dirname, '..');

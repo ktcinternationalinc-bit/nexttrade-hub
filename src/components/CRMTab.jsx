@@ -4,7 +4,7 @@ import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { notifyClientAssigned, notifyFollowUp, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
-import { hereClock } from '../lib/meeting-clock'; // v55.83-ALI
+import { hereClock } from '../lib/meeting-clock'; // v55.83-ALK
 import EmailComposer from './EmailComposer';
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';

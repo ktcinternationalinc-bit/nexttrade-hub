@@ -1,4 +1,4 @@
-// v55.83-ALI — the clock of a calendar entry. Max 27 Dec 2026, asked on which clock a daily 9:15 AM meeting is: "both times".
+// v55.83-ALK — the clock of a calendar entry. Max 27 Dec 2026, asked on which clock a daily 9:15 AM meeting is: "both times".
 // The team works in New York and in Cairo, so every time in the calendar is shown on both clocks:
 //   bothTimes(event) = "9:15 AM New York · 4:15 PM Cairo"
 // calendar_events.time_zone says on which clock the time was typed. Entries from before that column do not say it: they are read as

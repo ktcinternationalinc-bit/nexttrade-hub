@@ -23,7 +23,7 @@ import * as briefingEngine from '../../../lib/briefing-engine';
 import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canChangeTicket, canChangeEvent, proposalFor, isChangeAction, summarizeLoginEvents, NOT_DONE } from '../../../lib/assistant-guard';
 import { loadUserPermissions } from '../../../lib/server-permissions';
 import { audit } from '../../../lib/audit-server';
-import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALI: every time on both clocks
+import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
 import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
 
 var supabase = createClient(
@@ -313,7 +313,7 @@ async function executeChange(a, userId, ctx, people) {
         return { ok: false, result: 'conflict', answer: '⚠️ Time conflict: ' + (cf.data[0].title || 'another event') + ' is already at ' + a.event_time + ' on ' + a.event_date + '. Nothing was booked. Press Yes below to book both anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
       }
     }
-    // v55.83-ALI — with the clock the person meant (none said: the Hub asks that person in the Calendar). The words went into a column that
+    // v55.83-ALK — with the clock the person meant (none said: the Hub asks that person in the Calendar). The words went into a column that
     // does not exist ("notes"), so the assistant could not add an entry at all: they are the description.
     var ceRow = { title: a.title, event_date: a.event_date, event_time: a.event_time || null, event_type: a.event_type || 'meeting', description: a.notes || a.description || null, assigned_to: evFor, attendees: [evFor], created_by: userId };
     if (a.event_time && cleanClock(a.time_zone)) ceRow.time_zone = a.time_zone;
@@ -355,7 +355,7 @@ async function executeChange(a, userId, ctx, people) {
     if (a.new_title) patch.title = a.new_title;
     if (a.new_event_date) patch.event_date = a.new_event_date;
     if (a.new_event_time !== undefined) patch.event_time = a.new_event_time || null;
-    if (cleanClock(a.time_zone) && nTime) patch.time_zone = a.time_zone; // v55.83-ALI
+    if (cleanClock(a.time_zone) && nTime) patch.time_zone = a.time_zone; // v55.83-ALK
     if (a.new_event_type) patch.event_type = a.new_event_type;
     if (a.new_assigned_to) patch.assigned_to = a.new_assigned_to;
     var pRes = await supabase.from('calendar_events').update(patch).eq('id', ev.id);
@@ -1032,7 +1032,7 @@ export async function POST(request) {
             userId: userId,
             todayStr: new Date().toISOString().substring(0, 10),
             nowMs: Date.now(),
-            clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALI
+            clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALK
             tickets: visibleTickets,
             // Assistant lock-down — money only with the screen's own switch (Sales / Treasury-Checks / Customers), like the menu
             invoices: askScope.sales ? ((briefingDataRes[1] && briefingDataRes[1].data) || []) : [],
@@ -1386,7 +1386,7 @@ export async function POST(request) {
     context += 'When computing day-of-week for any date, ALWAYS match the weekday provided in CALENDAR EVENTS. Never compute it yourself.\n';
     // S22.7 (Apr 23 2026) — Timezone awareness. Max works from US Eastern.
     // The team is in Cairo (Egypt, UTC+2 / +3 with DST). Every
-    // entry says on which clock its time is (v55.83-ALI; none = Cairo, as before).
+    // entry says on which clock its time is (v55.83-ALK; none = Cairo, as before).
     // Tell Nadia so she says every time on BOTH clocks.
     context += '\n===== TIMEZONE CONTEXT =====\n';
     context += 'Company HQ timezone: Cairo, Egypt (UTC+2 / UTC+3 DST)\n';

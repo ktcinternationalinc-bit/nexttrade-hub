@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALI — the two clocks on screen (meeting-clock.js). ClockPick: in the form of a calendar entry, on which clock the time is typed, with
+// v55.83-ALK — the two clocks on screen (meeting-clock.js). ClockPick: in the form of a calendar entry, on which clock the time is typed, with
 // the same time on the other clock beside it at once. ClockAsk: on an entry from before, "This is New York time" / "This is Cairo time".
 import React, { useState } from 'react';
 import { CLOCKS, cleanClock, clockName, clockSaid, hasTime, maySayClock, otherTime } from '../lib/meeting-clock';

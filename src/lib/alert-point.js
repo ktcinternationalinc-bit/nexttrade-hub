@@ -49,7 +49,7 @@ export function boxWords(alert) {
   if (how) { return { body: body.replace(/ ?Open it to finish it\.$/, ''), how: how }; }
   if (a.what === 'setup_both') { return { body: body, how: 'Press Open it: the steps are there.\nاضغط Open it: الخطوات موجودة هناك.' }; } // v55.83-AKN
   if (a.what === 'calendar_reminder') { return { body: body, how: 'Press Open it: what it is about is there. When you did it, press It is done.\nاضغط Open it: الموضوع هناك. ولما تخلصه اضغط It is done.' }; } // a reminder made from a message
-  if (a.what === 'meeting_soon') { return { body: body, how: 'Press Open it: the meeting, the link to join and Check in are there.\nاضغط Open it: الاجتماع والرابط وتسجيل الحضور هناك.' }; } // v55.83-ALI
+  if (a.what === 'meeting_soon') { return { body: body, how: 'Press Open it: the meeting, the link to join and Check in are there.\nاضغط Open it: الاجتماع والرابط وتسجيل الحضور هناك.' }; } // v55.83-ALK
   if (a.what === 'answer_late') { // v55.83-AKO
     return { body: body, how: /:team$/.test(String(a.subject || '')) ? 'Press Open it. Make sure they write back or press Acknowledge.\nاضغط Open it، واتأكد إنهم يردوا أو يضغطوا Acknowledge.'
       : 'Press Open it. Write back, or press Acknowledge.\nاضغط Open it واكتب ردك، أو اضغط Acknowledge.' };

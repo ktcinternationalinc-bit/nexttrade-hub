@@ -26,7 +26,7 @@ import { scanForAlerts } from '../../../../lib/decision-engine';
 import { loadUserPermissions, revenueSwitchedOff } from '../../../../lib/server-permissions'; // v55.83-XK
 import { egyptAllowedCtx } from '../../../../lib/egypt-access'; // v55.83-AFJ
 import * as briefingEngine from '../../../../lib/briefing-engine';
-import { bothTimes, startOf } from '../../../../lib/meeting-clock'; // v55.83-ALI
+import { bothTimes, startOf } from '../../../../lib/meeting-clock'; // v55.83-ALK
 import { isCronCall, requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the Vercel cron only (Authorization: Bearer CRON_SECRET); POST (manual flush) = a signed-in
 // person for THEMSELVES (the super admin: anyone, or every owner when no user_id is given).
@@ -51,7 +51,7 @@ async function loadUserBusinessContext(userId) {
   return {
     todayStr: today,
     nowMs: Date.now(),
-    clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALI
+    clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALK
     userId: userId,
     tickets: (results[0] && results[0].data) || [],
     invoices: (results[1] && results[1].data) || [],

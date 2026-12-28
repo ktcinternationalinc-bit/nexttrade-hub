@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react';
 import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
 import { fmtET, todayET } from '../lib/et-time';
-import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALI
+import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALK
 import AssistantsBar from './AssistantsBar';
 import { SafeSection } from './ErrorBoundary';
 

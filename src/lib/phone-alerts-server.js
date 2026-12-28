@@ -7,7 +7,7 @@ import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
 import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { answeredNow } from './answer-waiting'; // v55.83-AKO
-import { isCalendarAlert, startOfAlert, soonOver } from './meeting-soon'; // v55.83-ALI
+import { isCalendarAlert, startOfAlert, soonOver } from './meeting-soon'; // v55.83-ALK
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
@@ -76,7 +76,7 @@ export async function noteRing(db, people, payload, per, actorId, ring) {
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
   var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null, answered: {}, meetings: {} };
-  var meets = (list || []).filter(function (a) { return a && !a.done_at && isCalendarAlert(a.what) && startOfAlert(a); }).slice(0, 60); // v55.83-ALI
+  var meets = (list || []).filter(function (a) { return a && !a.done_at && isCalendarAlert(a.what) && startOfAlert(a); }).slice(0, 60); // v55.83-ALK
   var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }

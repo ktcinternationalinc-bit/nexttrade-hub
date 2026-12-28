@@ -16,7 +16,7 @@
 
 import { supabase } from './supabase';
 import { computeReminderTimes } from './recurrence';
-import { bothTimes, dayWords } from './meeting-clock'; // v55.83-ALI: every time on both clocks
+import { bothTimes, dayWords } from './meeting-clock'; // v55.83-ALK: every time on both clocks
 
 // ------------------------------------------------------------
 // Event reminders
@@ -92,7 +92,7 @@ export async function scheduleEventReminders(eventRow, userIds, createdBy) {
 // Cancel all pending reminders for a given event. Used when the event is
 // completed, cancelled, or deleted. Only clears UNSENT rows; sent rows are
 // preserved for the audit trail.
-// userId (v55.83-ALI) = only that person's: one person who declines must not take the e-mails of everybody else away.
+// userId (v55.83-ALK) = only that person's: one person who declines must not take the e-mails of everybody else away.
 export async function cancelEventReminders(eventId, userId) {
   if (!eventId) return { deleted: 0 };
   try {

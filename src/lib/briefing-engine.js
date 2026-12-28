@@ -147,7 +147,7 @@ function scoreUnacknowledgedTickets(tickets, userId, todayStr) {
   return items;
 }
 
-// clock (v55.83-ALI) = meeting-clock.js, handed over by the route: this file is kept in the old form (module.exports), which cannot import it.
+// clock (v55.83-ALK) = meeting-clock.js, handed over by the route: this file is kept in the old form (module.exports), which cannot import it.
 // With it a meeting starts on its own clock and shows both times; without it (the tests) the time is read as the clock of the computer.
 function scoreImminentMeetings(events, userId, todayStr, nowMs, clock) {
   var items = [];

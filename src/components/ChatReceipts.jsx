@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALI — under my own message in Messages: ONE short line that says how far it got, and a press on it opens who did what (Max
+// v55.83-ALK — under my own message in Messages: ONE short line that says how far it got, and a press on it opens who did what (Max
 // 27 Dec 2026: "make the responses i made which shows who read or whatever as a drill down so it doesn't take so much space and i can see
 // who didn't read if i drill it or maybe in light green if all have seen it"). What the line says: fatesLine in lib/chats.js. The rows that
 // open are the ones that always stood here (v55.83-AJF): name, what that person did, when, and whether the alert reached a phone or computer.

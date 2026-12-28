@@ -40,7 +40,7 @@ import { LineActs, EventForm, EventCard } from './ChatEvent'; // and a reminder 
 import { eventsOf, eventWords, mayMakeEvent, firstPeople, FIRST_TIME } from '../lib/chat-events';
 import { hereClock } from '../lib/meeting-clock';
 import { firstFor, firstTitle, ticketOf, mayMake, ticketWords } from '../lib/chat-tickets';
-import { LineFates, RECEIPTS_CSS } from './ChatReceipts'; // v55.83-ALI: under my own message, one line that opens
+import { LineFates, RECEIPTS_CSS } from './ChatReceipts'; // v55.83-ALK: under my own message, one line that opens
 export { LineFates };
 
 function low(v) { return String(v || '').toLowerCase(); }

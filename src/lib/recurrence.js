@@ -7,7 +7,7 @@
 // Calendar date strings everywhere are 'YYYY-MM-DD'.
 // Times are 'HH:mm' or 'HH:mm:ss'.
 // ============================================================
-import { CAIRO, cleanClock, momentOf } from './meeting-clock'; // v55.83-ALI: real time zones, summer time included
+import { CAIRO, cleanClock, momentOf } from './meeting-clock'; // v55.83-ALK: real time zones, summer time included
 
 // ------------------------------------------------------------
 // Date helpers
@@ -120,7 +120,7 @@ export function generateOccurrences(master, fromDateStr, untilDateStr, maxN) {
 // ------------------------------------------------------------
 // Cairo ⇄ UTC conversion
 // ------------------------------------------------------------
-// v55.83-ALI — by the real clock of Cairo, summer time included (it was a fixed UTC+2, an hour off from the end of April to the end of
+// v55.83-ALK — by the real clock of Cairo, summer time included (it was a fixed UTC+2, an hour off from the end of April to the end of
 // October: "30 minutes before" came 30 minutes after the start).
 // Given a Cairo local 'YYYY-MM-DD' + optional 'HH:mm', return the UTC ISO string.
 // If time missing, uses 00:00 local.
@@ -146,7 +146,7 @@ export function cairoToUTC(dateStr, timeStr) {
 //   day_before    = (event_date - 1 day) at 18:00 Cairo  (evening "tomorrow..." ping)
 //   day_of        =  event_date          at 08:00 Cairo  (morning "today..." ping)
 //   30min_before  =  event_datetime - 30 minutes          (if event_time exists)
-// zone (v55.83-ALI) = the clock the event's time was typed on (calendar_events.time_zone); empty = Cairo, as before.
+// zone (v55.83-ALK) = the clock the event's time was typed on (calendar_events.time_zone); empty = Cairo, as before.
 export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
   if (!parseDateStr(eventDateStr)) return [];
   const result = [];

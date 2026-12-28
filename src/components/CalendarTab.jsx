@@ -7,7 +7,7 @@ import { newUUID, VALID_PATTERNS } from '../lib/recurrence';
 import { scheduleEventReminders, rescheduleEventReminders, cancelEventReminders, cancelEventRemindersBulk } from '../lib/reminders';
 import { ToastContext } from '../lib/toast-context';
 import { fmtET, todayET } from '../lib/et-time';
-import { bothTimes, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, maySayClock, startOf } from '../lib/meeting-clock'; // v55.83-ALI: every time on both clocks
+import { bothTimes, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, maySayClock, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
 import { ClockPick, ClockAsk } from './MeetingClock';
 import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
@@ -16,7 +16,7 @@ const EVENT_TYPES = [{v:'task',l:'Task / مهمة',c:'#3b82f6'},{v:'meeting',l:'
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 
-// v55.83-ALI — the time of an entry, New York and Cairo ("9:15 AM New York · 4:15 PM Cairo"); and the order of a day by the real start.
+// v55.83-ALK — the time of an entry, New York and Cairo ("9:15 AM New York · 4:15 PM Cairo"); and the order of a day by the real start.
 function TimeWords({ ev }) {
   if (ev.all_day || !hasTime(ev)) return ev.all_day ? <span className="font-semibold text-blue-600">🌅 All day</span> : <span>All day</span>;
   return <span data-meeting="times" className="font-semibold text-slate-800">{bothTimes(ev)}{clockSaid(ev) ? '' : ' (read as Cairo time)'}</span>;
@@ -130,7 +130,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const lang = (userProfile && userProfile.preferred_language === 'ar') ? 'ar' : 'en';
 
   const loadEvents = async () => {
-    // v55.83-ALI — read a thousand at a time: the database gives at most a thousand lines in one answer, so with 1,115 entries the calendar
+    // v55.83-ALK — read a thousand at a time: the database gives at most a thousand lines in one answer, so with 1,115 entries the calendar
     // stopped at the beginning of April 2027
     let all = [];
     for (let from = 0; from < 20000; from += 1000) {
@@ -339,7 +339,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         // the form's time input is disabled and we belt-and-suspenders here
         // so a stray value can't slip through.
         event_time: f.allDay ? null : (f.eventTime || null),
-        // v55.83-ALI — on which clock that time is; only together with a time
+        // v55.83-ALK — on which clock that time is; only together with a time
         ...(!f.allDay && f.eventTime ? { time_zone: cleanClock(f.clock) || hereClock() } : {}),
         event_type: f.eventType || 'task',
         // v55 Stage 1 — three new optional fields. Empty strings stored as null
@@ -727,7 +727,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       title: ev.title || '',
       eventDate: ev.event_date || '',
       eventTime: ev.event_time || '',
-      clock: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), // v55.83-ALI: '' = nobody said it yet
+      clock: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), // v55.83-ALK: '' = nobody said it yet
       // v55 Stage 1 — preload the three new fields so the modal shows
       // current values and the diff in saveEditEvent works correctly.
       location: ev.location || '',
@@ -742,7 +742,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     });
     setEditScope('single');
   };
-  // v55.83-ALI — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
+  // v55.83-ALK — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
   const saidClock = (zone, n) => {
     if (toast) toast.success((zone === 'Africa/Cairo' ? 'Saved: Cairo time' : 'Saved: New York time') + (n > 1 ? ', for all days to come' : ''));
     closeEditEvent(); loadEvents(); if (onRefresh) onRefresh();
@@ -1121,7 +1121,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       };
       await dbUpdate('calendar_events', editEvent.id, declinePatch, myId);
 
-      // v55.83-ALI — only this person's reminders go. (It took away everybody's: one person declining left the others without e-mails.)
+      // v55.83-ALK — only this person's reminders go. (It took away everybody's: one person declining left the others without e-mails.)
       try { await cancelEventReminders(editEvent.id, myId); } catch (e) {}
 
       // Email the creator
@@ -1228,7 +1228,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (!editEvent) return;
     const hasDateChange = editForm.eventDate && editForm.eventDate !== editEvent.event_date;
     const hasTimeChange = (editForm.eventTime || null) !== (editEvent.event_time || null);
-    // v55.83-ALI — another clock moves the meeting just as another time does
+    // v55.83-ALK — another clock moves the meeting just as another time does
     const newClock = !editForm.allDay && editForm.eventTime ? cleanClock(editForm.clock) : '';
     const hasClockChange = !!newClock && newClock !== cleanClock(editEvent.time_zone);
     const hasTitleChange = (editForm.title || '') !== (editEvent.title || '');
@@ -1439,7 +1439,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         </div>
       )}
 
-      {/* v55.83-ALI — my own entries from before that do not say their clock: one question for each, a repeating one counts once */}
+      {/* v55.83-ALK — my own entries from before that do not say their clock: one question for each, a repeating one counts once */}
       {(() => {
         const mine = clocksToSay(events, myId, todayStr);
         if (!mine.length) return null;
@@ -1656,7 +1656,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Click to edit / cancel / delete">
                     <div className={'text-sm font-bold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
                     <div className="text-[10px] text-slate-500">
-                      {/* v55.83-ALI — both clocks; "All day" when there is no time */}
+                      {/* v55.83-ALK — both clocks; "All day" when there is no time */}
                       <TimeWords ev={ev} /> | {ev.event_type}
                       {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
                       {ev.recurring && ev.recurring !== 'none' && <span className="ml-1">🔄 {recurrenceLabel(ev.recurring, ev.recurrence_interval)}</span>}

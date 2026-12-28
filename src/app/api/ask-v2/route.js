@@ -30,7 +30,7 @@ import { revenueScope, AI_REFUSAL } from '../../../lib/revenue-visibility'; // v
 import { loadUserPermissions } from '../../../lib/server-permissions'; // Assistant lock-down (8 Dec 2026)
 import { readScope, filterVisibleTickets, changeRule, proposalFor, NOT_DONE } from '../../../lib/assistant-guard';
 import { audit } from '../../../lib/audit-server';
-import { whenWords } from '../../../lib/meeting-clock'; // v55.83-ALI
+import { whenWords } from '../../../lib/meeting-clock'; // v55.83-ALK
 
 // Assistant lock-down — a read tool answers only inside the person's own screens (same rule as the menu)
 function notYours(what) { return { error: 'Not your access — ' + what + '. Nothing was looked up.' }; }
@@ -139,7 +139,7 @@ async function toolGetCalendar(input, ctx) {
   if (input.user_id) q = q.eq('assigned_to', input.user_id);
   var r = await q.limit(Math.min(100, Number(input.limit) || 30)).order('event_date', { ascending: true });
   if (r.error) return { error: sanitizeErr(r.error) };
-  var events = (r.data || []).map(function (e) { return Object.assign({}, e, { when: whenWords(e) }); }); // v55.83-ALI: the time on both clocks
+  var events = (r.data || []).map(function (e) { return Object.assign({}, e, { when: whenWords(e) }); }); // v55.83-ALK: the time on both clocks
   return { events: events, count: events.length };
 }
 

@@ -32,7 +32,7 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-ALI', date: '2026-12-28', label: 'A ticket, a reminder or a meeting from a message, and an alert 15 minutes before a meeting', items: [
+  { version: 'v55.83-ALK', date: '2026-12-28', label: 'A ticket, a reminder or a meeting from a message, and an alert 15 minutes before a meeting', items: [
     { type: 'new', text: 'Messages: under every message there is one new button, “Ticket, reminder, meeting”. Press it and choose: Create ticket, Add reminder to calendar, or Create meeting in calendar.' },
     { type: 'new', text: 'A ticket: the form is filled in for you: the title from the subject, the words and the files from the message. Choose who does it, the due day and the priority, and press Create ticket.' },
     { type: 'new', text: 'The message then shows its ticket: the number, who does it, the due day, and OPEN or CLOSED. “Open ticket” opens that ticket alone. On the ticket, “Open the message” opens the conversation at that message.' },

@@ -1,4 +1,4 @@
-// v55.83-ALI — an alert 15 minutes before a meeting in the calendar. Max 27 Dec 2026: "the alert should also remind you if there's a
+// v55.83-ALK — an alert 15 minutes before a meeting in the calendar. Max 27 Dec 2026: "the alert should also remind you if there's a
 // meeting scheduled. Okay, you get an alert before 15 minutes before the meeting."
 // Which entries ring, who gets it and what it says. The job that rings is meeting-soon-server.js, once a minute, always from the calendar
 // as it is at that moment: a meeting that was moved rings before its new time, one that was called off does not ring at all.
