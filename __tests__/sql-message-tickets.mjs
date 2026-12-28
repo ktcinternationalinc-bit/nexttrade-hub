@@ -28,7 +28,14 @@ try {
     create table public.tickets (id uuid primary key default gen_random_uuid(), title text not null, description text, customer_id uuid, order_number text, status text not null default 'New', priority text default 'medium' check (priority is null or priority in ('critical','urgent','high','medium','normal','low')),
       assigned_to uuid references public.users(id), due_date date, created_by uuid references public.users(id), closed_by uuid references public.users(id), closed_at timestamptz, created_at timestamptz default now(), updated_at timestamptz default now(), client_name text, ticket_number text,
       updated_by uuid references public.users(id), additional_assignees text, is_private boolean not null default false, private_to uuid, is_confidential boolean not null default false);
-    alter table public.tickets enable row level security; create policy all_tickets on public.tickets for all using (true) with check (true);`);
+    alter table public.tickets enable row level security; create policy all_tickets on public.tickets for all using (true) with check (true);
+    -- the step for the work grades that live has on every ticket (shortened): it runs inside the new function too
+    create table public.ticket_grade_states_22 (id bigint generated always as identity primary key, ticket uuid, owner_id uuid, due date, phase text);
+    revoke all on public.ticket_grade_states_22 from anon, authenticated, service_role;
+    create function public.capture_ticket_grade_22() returns trigger language plpgsql security definer set search_path = '' as $g$ begin
+      if new.is_private or new.is_confidential then return new; end if;
+      insert into public.ticket_grade_states_22 (ticket, owner_id, due, phase) values (new.id, new.assigned_to, new.due_date, case when new.status = 'Closed' then 'closed' else 'open' end); return new; end $g$;
+    create trigger ticket_grade_state_22 after insert or update of status, assigned_to, due_date on public.tickets for each row execute function public.capture_ticket_grade_22();`);
   await o.query(sql('v55-83-AIH-conversations.sql')); await o.query(sql('v55-83-AKF-message-search-subject-agreements.sql'));
   await o.query("insert into public.users (id, name) values ($1,'Dana'),($2,'Sam'),($3,'Lee'),($4,'Kim')", [DANA, SAM, LEE, KIM]);
   await o.query("insert into public.hub_chats (id, started_by, people, people_key) values ($1,$2,$3,$4),($5,$2,$6,$7)", [CHAT, DANA, [DANA, SAM, LEE], 'a'.repeat(64), OTHER, [DANA, KIM], 'b'.repeat(64)]);
@@ -61,6 +68,9 @@ try {
     const had = await tix(); await assert.rejects(() => make(s, p), re, w); assert.equal(await tix(), had); ok('refused, and no ticket is left behind: ' + w);
   }
 
+  const grade = async (t) => (await o.query('select owner_id, due::text, phase from public.ticket_grade_states_22 where ticket = $1 order by id desc limit 1', [t])).rows[0];
+  assert.deepEqual(await grade(t1.ticket_id), { owner_id: SAM, due: '2026-12-29', phase: 'open' }); ok('the work grades see it like every other ticket');
+
   // closing, from a signed-in browser as the Tickets screen does it, and in the other ways the Hub has
   const upd = (c, t, set) => { const k = Object.keys(set); return c.query('update public.tickets set ' + k.map((x, i) => x + ' = $' + (i + 2)).join(', ') + ' where id = $1', [t, ...k.map((x) => set[x])]); };
   const lastLine = async () => (await small()).pop(); const count = async () => (await small()).length; let had = await count();
@@ -80,7 +90,7 @@ try {
   await o.query("alter table public.hub_chat_lines add constraint broken check (kind <> 'ticket_closed') not valid"); await upd(b, t5, { status: 'Closed', updated_by: KIM }); assert.equal((await o.query('select status from public.tickets where id = $1', [t5])).rows[0].status, 'Closed'); await o.query('alter table public.hub_chat_lines drop constraint broken'); ok('a ticket is closed even when the message could not be told');
   // deleting a ticket works as today; then the message may get a new one
   await b.query('delete from public.tickets where id = $1', [t1.ticket_id]); const fresh = await make(s, {}); assert.equal(fresh.made, true); assert.notEqual(fresh.ticket_id, t1.ticket_id); ok('a ticket can still be deleted, and its message can get a new one');
-  await o.query("insert into public.tickets (ticket_number, title) values ('TKT-9999','x')"); const big = await make(s, { me: KIM, chat: OTHER, line: await line(OTHER, KIM, 'z'), only: true, files: true, due: null }); assert.equal(big.ticket_number, 'TKT-10000'); const bt = (await o.query('select is_confidential, due_date from public.tickets where id = $1', [big.ticket_id])).rows[0]; assert.deepEqual([bt.is_confidential, bt.due_date, (await link(big.ticket_id)).with_files], [true, null, true]); ok('number 10000 comes after 9999; only for its people, without a day, with the files');
+  await o.query("insert into public.tickets (ticket_number, title) values ('TKT-9999','x')"); const big = await make(s, { me: KIM, chat: OTHER, line: await line(OTHER, KIM, 'z'), only: true, files: true, due: null }); assert.equal(big.ticket_number, 'TKT-10000'); const bt = (await o.query('select is_confidential, due_date from public.tickets where id = $1', [big.ticket_id])).rows[0]; assert.deepEqual([bt.is_confidential, bt.due_date, (await link(big.ticket_id)).with_files], [true, null, true]); assert.equal(await grade(big.ticket_id), undefined); ok('number 10000 comes after 9999; only for its people, so not in the grades, without a day, with the files');
 
   for (const role of ['anon', 'authenticated']) {
     await b.query('reset role'); await b.query('set role ' + role);
