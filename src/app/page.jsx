@@ -12,6 +12,7 @@ import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/chec
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
 import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALG: every time in the calendar on both clocks, New York and Cairo
 import MeetingBox from '../components/MeetingBox';
+import { EventFrom } from '../components/ChatEvent';
 import * as XLSX from 'xlsx';
 import CRMTab from '../components/CRMTab';
 import TicketsTab from '../components/TicketsTab';
@@ -6379,7 +6380,7 @@ function HubApp() {
           It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
       <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
-        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere} onTicket={openTicketOfMessage}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)} onOrder={(id) => openRecordAlert('order', id)} onBill={openBillHere} onTicket={openTicketOfMessage} onEvent={setMeetingOpen}
         onInvoice={accountingScreenVisible('invoices', { isSuper: isSuperAdmin, mp: modulePerms, role: userProfile?.role }) ? setInvoiceOver : null}
         onAll={isSuperAdmin && alertsOwner ? () => { showEveryMessage(); setTab('alertsmessages'); } : null}
         call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
@@ -6387,7 +6388,9 @@ function HubApp() {
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
       {/* v55.83-ALG (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
-      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null} /> : null}
+      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
+        extra={<EventFrom eventId={meetingOpen} me={userProfile.id} nameOf={(id) => (teamUsers.find(u => u.id === id) || {}).name} fmtWhen={(iso) => fmtET(iso, 'datetime')} onMessage={(c, l) => { setMeetingOpen(''); openChatHere(c, l); }}
+          call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} /> : null}
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
@@ -15442,7 +15445,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'calendar' && (
-          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} /></SafeSection>
+          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} onMessage={openChatHere} /></SafeSection>
         )}
 
         {/* ==========================================

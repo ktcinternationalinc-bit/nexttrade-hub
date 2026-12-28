@@ -6,10 +6,14 @@
 import { startOf, hasTime, bothTimes, dayWords, onClock, NEW_YORK } from './meeting-clock';
 
 export var MEETING_SOON = 'meeting_soon';
+export var REMINDER_NOW = 'calendar_reminder'; // a reminder somebody put in the calendar (made from a message): it rings at its own time
+export function soonKind(ev) { return ev && ev.event_type === 'reminder' ? REMINDER_NOW : MEETING_SOON; }
+export function isCalendarAlert(what) { return what === MEETING_SOON || what === REMINDER_NOW; }
 export var SOON_MIN = 15;                 // minutes before the start
 export var SOON_EARLY_MS = 30 * 1000;     // the job runs once a minute: the run nearest to 15 minutes before rings (14 and a half to 15 and a half)
 export var OVER_AFTER_MS = 30 * 60 * 1000; // this long after the start an unopened alert closes by itself
-export var LEADS = { meeting: SOON_MIN }; // which kinds of entries ring, and how many minutes before
+export var LEADS = { meeting: SOON_MIN, reminder: 0 }; // which kinds of entries ring, and how many minutes before
+export var LATE_MS = 20 * 60 * 1000; // a reminder that could not ring at its time still rings up to 20 minutes later; a meeting that started does not
 
 var OFF = ['cancelled', 'canceled', 'postponed'];
 export function isOff(ev) { return !ev || !!ev.cancelled_at || OFF.indexOf(String(ev.status || '').toLowerCase()) !== -1 || OFF.indexOf(String(ev.event_status || '').toLowerCase()) !== -1; }
@@ -26,7 +30,7 @@ export function dueNow(events, nowMs) {
   return (events || []).filter(function (ev) {
     if (!ringsBefore(ev)) { return false; }
     var left = startOf(ev) - nowMs;
-    return left > 0 && left <= LEADS[ev.event_type] * 60000 + SOON_EARLY_MS;
+    return left > (ev.event_type === 'reminder' ? -LATE_MS : 0) && left <= LEADS[ev.event_type] * 60000 + SOON_EARLY_MS;
   });
 }
 // the days to look at: today in New York and in Cairo are at most one day apart
@@ -38,6 +42,10 @@ export function soonMark(ev, person) { return 'meet:' + soonId(ev) + ':' + Strin
 
 function minutesLeft(ev, nowMs) { return Math.max(1, Math.round((startOf(ev) - nowMs) / 60000)); }
 export function soonPush(ev, names, nowMs) {
+  if (soonKind(ev) === REMINDER_NOW) {
+    return { kind: REMINDER_NOW, id: soonId(ev), title: 'KTC Hub · Reminder: ' + String(ev.title || 'Reminder').trim().substring(0, 90), body: bothTimes(ev) + '\nتذكير في ميعاده.',
+      tag: 'meet-' + ev.id, urgent: true, url: '/?meet=' + String(ev.id).toLowerCase() };
+  }
   var n = minutesLeft(ev, nowMs); var left = Math.ceil((startOf(ev) - nowMs) / 1000);
   var who = (names || []).filter(Boolean); var withWho = who.slice(0, 3).join(', ') + (who.length > 3 ? ' and ' + (who.length - 3) + ' more' : '');
   return { kind: MEETING_SOON, id: soonId(ev), title: 'KTC Hub · Meeting in ' + n + (n === 1 ? ' minute: ' : ' minutes: ') + String(ev.title || 'Meeting').trim().substring(0, 70),
@@ -54,7 +62,13 @@ export function soonTitle(a, nowMs) {
 
 // Is such an alert finished without being opened? ev = the entry as it is now (null = it is no longer there). '' = no, else the words.
 export function soonOver(ev, person, startMs, nowMs) {
-  if (!ev) { return 'Closed: the meeting was taken out of the calendar'; }
+  if (ev && ev.event_type === 'reminder') {
+    if (isOff(ev)) { return 'Closed: the reminder was called off'; }
+    if (ev.completed) { return 'Closed: the reminder is done'; }
+    if (Math.abs(startOf(ev) - startMs) > 60000 || !hasTime(ev)) { return 'Closed: the reminder was moved'; }
+    return invited(ev).indexOf(person) === -1 ? 'Closed: this reminder is not for you any more' : ''; // it waits until it is opened or done
+  }
+  if (!ev) { return 'Closed: it was taken out of the calendar'; }
   if (isOff(ev)) { return 'Closed: the meeting was called off'; }
   if (Math.abs(startOf(ev) - startMs) > 60000 || !hasTime(ev)) { return 'Closed: the meeting was moved'; }
   if (invited(ev).indexOf(person) === -1) { return 'Closed: you are not coming to this meeting'; }

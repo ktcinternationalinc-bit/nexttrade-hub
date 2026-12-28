@@ -20,6 +20,7 @@ import { keepFiles, withFiles } from './chat-files-server';
 import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_CONFIRMED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson } from './chat-problem'; // v55.83-AKO
 import { problemOnce, problemRow, problemLines, issueOf, checkOnPress } from './problem-check-server'; // v55.83-AKP
 import { ticketsOfChat } from './chat-tickets-server'; // the tickets made of its messages (Max 27 Dec 2026)
+import { eventsOfChat } from './chat-events-server'; // and the calendar entries made of them
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
@@ -326,7 +327,7 @@ export async function openChat(db, me, chatId, before) {
   if (!chat) { return { ok: false, why: 'not_yours' }; }
   var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
-  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id]), ticketsOfChat(db, me, chat.id)]);
+  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id]), ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
   chat = await healNewest(db, chat, got[1].data || []);
@@ -338,7 +339,7 @@ export async function openChat(db, me, chatId, before) {
     var msg = !a.error && (a.data || [])[0];
     if (msg) { about = { title: String(msg.title || '').substring(0, 300), body: String(msg.body || '').substring(0, 4000), posted_by: msg.posted_by || null, created_at: msg.created_at || null }; }
   }
-  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [], problem: got[3] ? problemNow(got[3]) : undefined, tickets: got[4].list || undefined, can_ticket: got[4].can };
+  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [], problem: got[3] ? problemNow(got[3]) : undefined, tickets: got[4].list || undefined, can_ticket: got[4].can, events: got[5].list || undefined, can_event: got[5].can };
 }
 
 // The look while a conversation is open on the screen: the lines newer than the ones the screen has (after = its newest line; with
@@ -382,7 +383,10 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var pr = got[3] || (from > 0 && lines.length ? await problemsOf(db, [chat.id]) : null);
   if (pr) { out.problem = problemNow(pr); }
   // how its tickets stand: with every "on my screen", and at once with a new line (closing a ticket writes one)
-  if (here === true || (from > 0 && lines.length)) { var tk = await ticketsOfChat(db, me, chat.id); if (tk.list) { out.tickets = tk.list; } if (tk.can !== undefined) { out.can_ticket = tk.can; } }
+  if (here === true || (from > 0 && lines.length)) {
+    var two = await Promise.all([ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]); var tk = two[0], ev = two[1];
+    if (ev.list) { out.events = ev.list; } if (ev.can !== undefined) { out.can_event = ev.can; }
+    if (tk.list) { out.tickets = tk.list; } if (tk.can !== undefined) { out.can_ticket = tk.can; } }
   return out;
 }
 

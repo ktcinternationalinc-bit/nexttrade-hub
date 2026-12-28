@@ -9,7 +9,7 @@ import { TICKET_LEVELS, TICKET_TITLE_MAX, TICKET_TEXT_MAX, cleanTitle, dayFrom, 
 
 function low(v) { return String(v || '').toLowerCase(); }
 var small = { font: '400 13px/1.5 ' + SANS, color: C.sub };
-function Pick({ mark, on, onClick, children, disabled }) {
+export function Pick({ mark, on, onClick, children, disabled }) {
   return <button type="button" data-hub-chats={mark} aria-pressed={on} disabled={!!disabled} onClick={onClick} style={{ background: on ? C.gold : '#000000', color: on ? '#000000' : C.text, border: '1px solid ' + (on ? C.gold : C.sub), borderRadius: 2, padding: '8px 12px', minHeight: 44, font: '700 13.5px ' + SANS, cursor: 'pointer' }}>{children}</button>;
 }
 var row = { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 };

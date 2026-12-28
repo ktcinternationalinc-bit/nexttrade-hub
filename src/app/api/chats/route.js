@@ -31,7 +31,9 @@
 // start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
 //   POST { action: 'ticket_make', id, line, title, text, who, due, level, only, files, key } -> { ok, ticket, number, already }  a ticket made of one message (sql/message-tickets.sql); already = somebody made one of it before
 //   POST { action: 'ticket_from', ticket }                -> { ok, from }                      on a ticket: the message it was made of (null = none); the way to the conversation only for the people in it
-// open / look then also say tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
+//   POST { action: 'event_make', id, line, what, title, text, date, time, clock, people, place, key } -> { ok, event, already }  a reminder or a meeting in the calendar, made of one message (sql/message-calendar.sql)
+//   POST { action: 'event_from', event }                  -> { ok, from }                      on a calendar entry: the message it was made of; null also when this person is not in that conversation
+// open / look then also say events and can_event, in the same way, and tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says only who wrote.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
@@ -45,6 +47,7 @@ import { FILE_WORDS } from '../../../lib/chat-files';
 import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack, askAgreementChange } from '../../../lib/agreements-server';
 import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
 import { ticketFromMessage, messageOfTicket } from '../../../lib/chat-tickets-server';
+import { eventFromMessage, messageOfEvent } from '../../../lib/chat-events-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -111,6 +114,15 @@ var WHY = {
   ticket_line: ['A ticket cannot be made of that message.', 409],
   ticket_write: ['The ticket could not be saved right now. Press Create ticket again: it is never made twice.', 503],
   ticket_not_ready: ['Tickets from messages are not switched on in the Hub yet.', 503],
+  event_title: ['Type a title first.', 400],
+  event_when: ['Choose the day, the time and the clock.', 400],
+  event_past: ['That time has passed already. Choose a later one.', 400],
+  event_people: ['Choose who it is for: people of the company who are active in the Hub.', 400],
+  event_long: ['The words are too long. Nothing was saved.', 400],
+  event_off: ['The Calendar is switched off for you, so nothing was saved.', 403],
+  event_line: ['This cannot be made of that message.', 409],
+  event_write: ['It could not be saved right now. Press the button again: it is never made twice.', 503],
+  event_not_ready: ['Reminders and meetings from messages are not switched on in the Hub yet.', 503],
   same_subject: ['The same people already have an open conversation with this subject.', 409],
   gone: ['That message is no longer active, so it cannot be answered.', 404],
   file_name: [FILE_WORDS.file_name, 400], file_kind: [FILE_WORDS.file_kind, 400], file_empty: [FILE_WORDS.file_empty, 400], file_big: [FILE_WORDS.file_big, 413],
@@ -165,12 +177,12 @@ export async function POST(req) {
   if (action === 'open') {
     var o = await openChat(db, me, body.id, body.before);
     if (!o.ok) { return refused(o); }
-    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, problem: o.problem, tickets: o.tickets, can_ticket: o.can_ticket, now: Date.now() });
+    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, problem: o.problem, tickets: o.tickets, can_ticket: o.can_ticket, events: o.events, can_event: o.can_event, now: Date.now() });
   }
   if (action === 'look') {
     var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
     if (!k.ok) { return refused(k); }
-    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, tickets: k.tickets, can_ticket: k.can_ticket, now: Date.now() });
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, tickets: k.tickets, can_ticket: k.can_ticket, events: k.events, can_event: k.can_event, now: Date.now() });
   }
   if (action === 'leave') {
     var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());
@@ -260,6 +272,14 @@ export async function POST(req) {
   if (action === 'ticket_make') {
     var tkm = await ticketFromMessage(db, me, body, process.env, Date.now());
     return tkm.ok ? answer(tkm) : refused(tkm);
+  }
+  if (action === 'event_make') {
+    var evm = await eventFromMessage(db, me, body, Date.now());
+    return evm.ok ? answer(evm) : refused(evm);
+  }
+  if (action === 'event_from') {
+    var evf = await messageOfEvent(db, me, body.event);
+    return evf.ok ? answer(evf) : refused(evf);
   }
   if (action === 'ticket_from') {
     var tkf = await messageOfTicket(db, me, body.ticket);

@@ -478,7 +478,7 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'setup_both') { // v55.83-AKN — one entry, always the newest
     s = 'SETUP:both';
-  } else if (kind === 'meeting_soon') { // v55.83-ALG — MEET:<calendar entry>:<its start, in minutes>
+  } else if (kind === 'meeting_soon' || kind === 'calendar_reminder') { // v55.83-ALG — MEET:<calendar entry>:<its start, in minutes>
     s = p.id ? 'MEET:' + String(p.id) : '';
   } else if (kind === 'answer_late') { // v55.83-AKO — ANSW:<conversation>:<message>, and :team for the manager's one
     s = p.id ? 'ANSW:' + String(p.id) : '';
@@ -759,7 +759,7 @@ export function settleAlerts(list, facts) {
     }
     if (closes === 'setup') { return f.places && f.places.phone && f.places.computer ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.both_on }) : a; }
     if (closes === 'answered') { return f.answered && f.answered[id] === true ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.answered }) : a; }
-    if (a.what === 'meeting_soon') { var over = f.meetings && f.meetings[a.subject]; return over ? Object.assign({}, a, { done_at: a.at, done_how: over }) : a; }
+    if (a.what === 'meeting_soon' || a.what === 'calendar_reminder') { var over = f.meetings && f.meetings[a.subject]; return over ? Object.assign({}, a, { done_at: a.at, done_how: over }) : a; }
     if (closes === 'read') { // v55.83-AIH — completed once the person has read the conversation up to the line the alert rang for
       var cm = chats[id.toLowerCase()];
       if (cm && Number(a.line) > 0 && Number(cm.read_line_id) >= Number(a.line)) { return Object.assign({}, a, { done_at: cm.read_at || a.at, done_how: ALERT_DONE.read }); }

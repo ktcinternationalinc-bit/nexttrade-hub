@@ -10,7 +10,7 @@ import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
 import { invited, isOff } from '../lib/meeting-soon';
 import { todayET } from '../lib/et-time';
 import { hubFetch } from '../lib/hub-fetch';
-import { supabase } from '../lib/supabase';
+import { supabase, dbUpdate } from '../lib/supabase';
 import { cancelEventReminders } from '../lib/reminders';
 
 var KIND = { meeting: 'Meeting', call: 'Call', visit: 'Visit', task: 'Task', reminder: 'Reminder' };
@@ -40,6 +40,11 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
         else if (action === 'checkin') { setWrong((x.j && x.j.error) || 'The check-in could not be saved. Please try again.'); }
       }).catch(function () { if (action === 'checkin') { setWrong('The check-in could not be saved. Please try again.'); } });
   };
+  // a reminder that is done: the same that "Attended" does in the Calendar
+  var finish = function () {
+    setBusy(true); setWrong('');
+    Promise.resolve().then(function () { return dbUpdate('calendar_events', id, { completed: true, event_status: 'attended' }, me); }).then(read).then(function () { setBusy(false); }, function () { setBusy(false); setWrong('It could not be saved. Please try again.'); });
+  };
   useEffect(function () {
     setMounted(true); setEv(null); setCame(null); setWrong(''); setMinutes('60'); read(); ask('status');
     var t = setInterval(function () { tick(function (n) { return n + 1; }); }, 20000);
@@ -50,7 +55,8 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   var off = ev ? isOff(ev) : false; var at = ev ? startOf(ev) : NaN; var left = Math.round((at - Date.now()) / 60000);
-  var says = !ev ? '' : off ? 'Called off' : !isFinite(at) ? '' : left > 60 ? '' : left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -60 ? 'It has started' : '';
+  var note = !!ev && ev.event_type === 'reminder'; var done = note && !!ev.completed;
+  var says = !ev ? '' : off ? 'Called off' : done ? 'Done' : note && isFinite(at) && left < 1 ? 'It is time' : !isFinite(at) ? '' : left > 60 ? '' : left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -60 ? 'It has started' : '';
   var coming = ev ? invited(ev) : []; var no = (ev && ev.declined_by) || [];
   var mine = ev && (coming.indexOf(me) !== -1 || ev.created_by === me) && no.indexOf(me) === -1;
   var here = (came || []).indexOf(me) !== -1 || (ev && ev.checked_in_by === me && !!ev.checked_in_at);
@@ -61,7 +67,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
     <div data-meeting="veil" onClick={function (e) { if (e.target === e.currentTarget) { onClose(); } }} style={Object.assign({ position: 'fixed', zIndex: 985, background: 'rgba(0,0,0,0.78)', display: 'flex', padding: 12, boxSizing: 'border-box', overflow: 'auto' }, seen)}>
       <div ref={box} data-meeting="box" role="dialog" aria-modal="true" aria-label="Meeting" tabIndex={-1} style={{ margin: 'auto', width: '100%', maxWidth: 540, background: C.panel, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, outline: 'none', fontFamily: SANS, boxShadow: '0 24px 80px rgba(0,0,0,0.9)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>
-          <span style={{ font: '700 15px/1.3 ' + SANS }}>{(ev && KIND[ev.event_type]) || 'Meeting'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{!ev || ev.event_type === 'meeting' ? 'اجتماع' : ''}</span></span>
+          <span style={{ font: '700 15px/1.3 ' + SANS }}>{(ev && KIND[ev.event_type]) || 'Meeting'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{!ev || ev.event_type === 'meeting' ? 'اجتماع' : note ? 'تذكير' : ''}</span></span>
           <MiniBtn mark="meeting-close" onClick={onClose}>Close ✕</MiniBtn>
         </div>
         <div style={{ padding: 14 }}>
@@ -71,10 +77,10 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
             <React.Fragment>
               <h2 dir="auto" style={{ font: '700 21px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere', textDecoration: off ? 'line-through' : 'none' }}>{ev.title}</h2>
               <div data-meeting="when" style={{ font: '700 16px/1.5 ' + SANS, color: C.gold, marginTop: 8 }}>{dayWords(ev.event_date)}<br />{bothTimes(ev) || 'All day'}</div>
-              {says ? <div style={{ marginTop: 8 }}><Block color={off ? TONE.red : TONE.amber} mark="meeting-state">{says}</Block></div> : null}
+              {says ? <div style={{ marginTop: 8 }}><Block color={off ? TONE.red : done ? TONE.green : TONE.amber} mark="meeting-state">{says}</Block></div> : null}
               {off && ev.cancellation_reason ? <div dir="auto" style={Object.assign({}, line, { marginTop: 6 })}>{ev.cancellation_reason}</div> : null}
               <div style={{ marginTop: 12 }}><ClockAsk event={ev} me={me} role={role} dark onSaid={read} /></div>
-              <div style={{ marginTop: 14 }}><Label ar="مين جاي">Who is invited</Label>
+              <div style={{ marginTop: 14 }}><Label ar={note ? 'لمين' : 'مين جاي'}>{note ? 'For whom' : 'Who is invited'}</Label>
                 <div style={line}>{coming.map(function (p) { return <span key={p} data-meeting="person" style={{ display: 'inline-block', marginRight: 12 }}><bdi>{p === me ? 'You' : nameOf(p)}</bdi>{(came || []).indexOf(p) !== -1 ? <b style={{ color: C.green }}> ✓ checked in</b> : null}</span>; })}
                   {no.length ? <span data-meeting="not-coming" style={{ display: 'block', color: C.sub }}>Not coming: {no.map(function (p) { return p === me ? 'you' : nameOf(p); }).join(', ')}</span> : null}</div></div>
               {ev.location ? <div style={{ marginTop: 14 }}><Label ar="المكان">Where</Label><div dir="auto" style={line}>{ev.location}</div></div> : null}
@@ -91,10 +97,11 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
               <input data-meeting="minutes" type="number" inputMode="numeric" min="1" max="480" value={minutes} onChange={function (e) { setMinutes(e.target.value); }} style={Object.assign({}, FIELD, { width: 96 })} /></label> : null}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {canCheck && !early ? <Btn mark="meeting-checkin" gold flex="1 1 160px" disabled={busy} onClick={function () { setBusy(true); ask('checkin').then(function () { setBusy(false); }); }} ar="تسجيل الحضور">{busy ? 'Saving…' : '✓ Check in'}</Btn> : null}
+              {note && mine && !off && !done ? <Btn mark="meeting-done" gold flex="1 1 160px" disabled={busy} onClick={finish} ar="خلصته">{busy ? 'Saving…' : '✓ It is done'}</Btn> : null}
               {link && !off ? <a data-meeting="join" href={link} target="_blank" rel="noreferrer" style={{ flex: '1 1 160px', boxSizing: 'border-box', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: '1px solid ' + C.gold, color: C.gold, textAlign: 'center', textDecoration: 'none', font: '700 12.5px/1.4 ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Join the meeting<span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, letterSpacing: 0 }}>ادخل الاجتماع</span></a> : null}
               {onCalendar ? <Btn mark="meeting-calendar" flex="1 1 160px" onClick={function () { onCalendar(ev); }} ar="افتحه في التقويم">Open in the calendar</Btn> : null}
             </div>
-            <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 8 }}>To change it, call it off or say you cannot come: open it in the calendar.</div>
+            <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 8 }}>{note ? 'To move it or take it away: open it in the calendar.' : 'To change it, call it off or say you cannot come: open it in the calendar.'}</div>
           </div>
         ) : null}
       </div>

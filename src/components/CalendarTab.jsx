@@ -9,6 +9,7 @@ import { ToastContext } from '../lib/toast-context';
 import { fmtET, todayET } from '../lib/et-time';
 import { bothTimes, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, maySayClock, startOf } from '../lib/meeting-clock'; // v55.83-ALG: every time on both clocks
 import { ClockPick, ClockAsk } from './MeetingClock';
+import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
 
 const EVENT_TYPES = [{v:'task',l:'Task / مهمة',c:'#3b82f6'},{v:'meeting',l:'Meeting / اجتماع',c:'#8b5cf6'},{v:'call',l:'Call / مكالمة',c:'#f59e0b'},{v:'visit',l:'Visit / زيارة',c:'#10b981'}];
@@ -32,7 +33,7 @@ function recurrenceLabel(pattern, interval) {
   return '';
 }
 
-export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened }) {
+export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened, onMessage }) {
   // v55.25 — Two long-standing bugs that made cancel/delete look broken:
   //
   //   (1) `toast` was referenced throughout this file but never declared
@@ -2024,6 +2025,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
           <div className="bg-white rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto my-4" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-bold mb-1">✏️ Edit Event / تعديل الحدث</h3>
             <div className="text-sm text-slate-500 mb-3">{editEvent.title} — <span className="font-semibold text-slate-800">{whenWords(editEvent)}</span></div>
+            {/* made of a message: back to that message, for the people of that conversation */}
+            <div className="mb-3"><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
+              call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} /></div>
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2"><label className="text-[10px] font-semibold">Title / العنوان</label>
                 <input value={editForm.title||''} onChange={e=>setEditForm({...editForm,title:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
