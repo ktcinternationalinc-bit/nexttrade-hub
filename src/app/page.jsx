@@ -6043,7 +6043,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALK — newest build (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALO — newest build (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALJ — (one bill for several releases; on ALI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALI — (the morning reminder of messages that wait for an answer: one alert, one list with Open and Acknowledge; on ALH). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALH — (every alert about a conversation names its subject; on ALF). The badge reads BUILD_HISTORY[0]. */}
