@@ -7,11 +7,20 @@ import { newUUID, VALID_PATTERNS } from '../lib/recurrence';
 import { scheduleEventReminders, rescheduleEventReminders, cancelEventReminders, cancelEventRemindersBulk } from '../lib/reminders';
 import { ToastContext } from '../lib/toast-context';
 import { fmtET, todayET } from '../lib/et-time';
+import { bothTimes, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, maySayClock, startOf } from '../lib/meeting-clock'; // v55.83-ALG: every time on both clocks
+import { ClockPick, ClockAsk } from './MeetingClock';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
 
 const EVENT_TYPES = [{v:'task',l:'Task / مهمة',c:'#3b82f6'},{v:'meeting',l:'Meeting / اجتماع',c:'#8b5cf6'},{v:'call',l:'Call / مكالمة',c:'#f59e0b'},{v:'visit',l:'Visit / زيارة',c:'#10b981'}];
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+
+// v55.83-ALG — the time of an entry, New York and Cairo ("9:15 AM New York · 4:15 PM Cairo"); and the order of a day by the real start.
+function TimeWords({ ev }) {
+  if (ev.all_day || !hasTime(ev)) return ev.all_day ? <span className="font-semibold text-blue-600">🌅 All day</span> : <span>All day</span>;
+  return <span data-meeting="times" className="font-semibold text-slate-800">{bothTimes(ev)}{clockSaid(ev) ? '' : ' (read as Cairo time)'}</span>;
+}
+function byStart(a, b) { const x = startOf(a), y = startOf(b); return (isFinite(x) ? x : 0) - (isFinite(y) ? y : 0); }
 
 // Human label for "every N of unit" shown on the event chip.
 function recurrenceLabel(pattern, interval) {
@@ -23,7 +32,7 @@ function recurrenceLabel(pattern, interval) {
   return '';
 }
 
-export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp }) {
+export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened }) {
   // v55.25 — Two long-standing bugs that made cancel/delete look broken:
   //
   //   (1) `toast` was referenced throughout this file but never declared
@@ -120,8 +129,16 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const lang = (userProfile && userProfile.preferred_language === 'ar') ? 'ar' : 'en';
 
   const loadEvents = async () => {
-    const { data } = await supabase.from('calendar_events').select('*').order('event_date');
-    setEvents(data || []);
+    // v55.83-ALG — read a thousand at a time: the database gives at most a thousand lines in one answer, so with 1,115 entries the calendar
+    // stopped at the beginning of April 2027
+    let all = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data, error } = await supabase.from('calendar_events').select('*').order('event_date').order('id').range(from, from + 999);
+      if (error || !data) break;
+      all = all.concat(data);
+      if (data.length < 1000) break;
+    }
+    setEvents(all);
     setLoaded(true);
   };
 
@@ -321,6 +338,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         // the form's time input is disabled and we belt-and-suspenders here
         // so a stray value can't slip through.
         event_time: f.allDay ? null : (f.eventTime || null),
+        // v55.83-ALG — on which clock that time is; only together with a time
+        ...(!f.allDay && f.eventTime ? { time_zone: cleanClock(f.clock) || hereClock() } : {}),
         event_type: f.eventType || 'task',
         // v55 Stage 1 — three new optional fields. Empty strings stored as null
         // so the DB doesn't fill up with '' values that look meaningful.
@@ -385,7 +404,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       await logActivity(myId, 'Created ' + (f.eventType || 'task') + ': ' + f.title + ' on ' + f.eventDate
         + (isRecurring ? ' (' + recurrenceLabel(pattern, interval) + ')' : ''), 'calendar');
       const otherAssignees = assignees.filter(uid => uid !== myId);
-      if (otherAssignees.length) notifyEventScheduled(otherAssignees, f.title, f.eventDate, myId);
+      if (otherAssignees.length) notifyEventScheduled(otherAssignees, f.title, whenWords(row), myId);
 
       // Reset form, hide modal
       setShowAdd(false); setF({}); setSelectedUsers([]);
@@ -413,7 +432,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
       // User-visible success confirmation so Max knows it saved
       const parts = [];
-      parts.push('✅ Saved "' + f.title + '" on ' + f.eventDate);
+      parts.push('✅ Saved "' + f.title + '": ' + whenWords(row));
       if (assignees.length > 1) parts.push(' for ' + assignees.length + ' people');
       if (isRecurring) {
         parts.push(' — ' + recurrenceLabel(pattern, interval));
@@ -645,7 +664,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     };
     const lines = [];
     lines.push('MEETING: ' + notesEvent.title);
-    lines.push('DATE: ' + notesEvent.event_date + (notesEvent.event_time ? ' ' + notesEvent.event_time : ''));
+    lines.push('DATE: ' + notesEvent.event_date + (bothTimes(notesEvent) ? ' ' + bothTimes(notesEvent) : ''));
     lines.push('NOTES COUNT: ' + notesThread.length);
     lines.push('EXPORTED: ' + fmtET(new Date(), 'datetime'));
     lines.push('---');
@@ -707,6 +726,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       title: ev.title || '',
       eventDate: ev.event_date || '',
       eventTime: ev.event_time || '',
+      clock: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), // v55.83-ALG: '' = nobody said it yet
       // v55 Stage 1 — preload the three new fields so the modal shows
       // current values and the diff in saveEditEvent works correctly.
       location: ev.location || '',
@@ -721,6 +741,21 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     });
     setEditScope('single');
   };
+  // v55.83-ALG — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
+  const saidClock = (zone, n) => {
+    if (toast) toast.success((zone === 'Africa/Cairo' ? 'Saved: Cairo time' : 'Saved: New York time') + (n > 1 ? ', for all days to come' : ''));
+    closeEditEvent(); loadEvents(); if (onRefresh) onRefresh();
+  };
+  // an entry opened from somewhere else (its box, a message): its day, and the box where it can be changed
+  useEffect(() => {
+    if (!openEvent || !loaded) return;
+    const ev = events.find(e => e.id === openEvent.id);
+    if (ev) {
+      const p = String(ev.event_date).split('-').map(Number);
+      setCurDate(new Date(p[0], p[1] - 1, 1)); setSelDate(ev.event_date); openEditEvent(ev);
+    } else if (toast) toast.error('This entry is no longer in the calendar.');
+    if (onEventOpened) onEventOpened();
+  }, [openEvent, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeEditEvent = () => {
     setEditEvent(null);
     setEditForm({});
@@ -1085,11 +1120,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       };
       await dbUpdate('calendar_events', editEvent.id, declinePatch, myId);
 
-      // Cancel reminders for just this user (server handles per-user list
-      // internally; we best-effort call the existing cancel function which
-      // clears all reminders for the event, then the event still stays
-      // scheduled for the rest — reminders will regenerate via cron).
-      try { await cancelEventReminders(editEvent.id); } catch (e) {}
+      // v55.83-ALG — only this person's reminders go. (It took away everybody's: one person declining left the others without e-mails.)
+      try { await cancelEventReminders(editEvent.id, myId); } catch (e) {}
 
       // Email the creator
       try {
@@ -1107,8 +1139,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               subject: myName + ' declined: ' + editEvent.title,
               body:
                 myName + ' declined your meeting "' + editEvent.title + '"' +
-                ' on ' + editEvent.event_date +
-                (editEvent.event_time ? ' at ' + editEvent.event_time : '') + '.' +
+                ' on ' + whenWords(editEvent) + '.' +
                 (reason ? '\n\nReason: ' + reason : '\n\n(No reason provided)'),
               triggeredBy: myId,
             }),
@@ -1196,6 +1227,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (!editEvent) return;
     const hasDateChange = editForm.eventDate && editForm.eventDate !== editEvent.event_date;
     const hasTimeChange = (editForm.eventTime || null) !== (editEvent.event_time || null);
+    // v55.83-ALG — another clock moves the meeting just as another time does
+    const newClock = !editForm.allDay && editForm.eventTime ? cleanClock(editForm.clock) : '';
+    const hasClockChange = !!newClock && newClock !== cleanClock(editEvent.time_zone);
     const hasTitleChange = (editForm.title || '') !== (editEvent.title || '');
     // v55 Stage 1 — detect changes to the three new fields. Trim/normalize
     // so trailing spaces don't trigger a phantom "edit".
@@ -1219,7 +1253,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     const oldCust = editEvent.customer_id || null;
     const hasCustChange = newCust !== oldCust;
 
-    if (!hasDateChange && !hasTimeChange && !hasTitleChange
+    if (!hasDateChange && !hasTimeChange && !hasClockChange && !hasTitleChange
         && !hasLocationChange && !hasJoinLinkChange && !hasAllDayChange
         && !hasDescChange && !hasTypeChange && !hasCustChange) {
       closeEditEvent();
@@ -1233,6 +1267,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       const fieldUpdate = {};
       if (hasTitleChange)    fieldUpdate.title       = editForm.title;
       if (hasTimeChange)     fieldUpdate.event_time  = editForm.eventTime || null;
+      if (hasClockChange)    fieldUpdate.time_zone   = newClock;
       if (hasLocationChange) fieldUpdate.location    = newLoc || null;
       if (hasJoinLinkChange) fieldUpdate.join_link   = newLink || null;
       if (hasAllDayChange) {
@@ -1262,7 +1297,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         // applies only to the current row to avoid merging dates.
         let q = supabase
           .from('calendar_events')
-          .select('id, event_date, event_time, attendees, assigned_to')
+          .select('id, title, event_date, event_time, attendees, assigned_to')
           .eq('series_id', editEvent.series_id);
         if (editScope === 'following') q = q.gte('event_date', editEvent.event_date);
         const sibRes = await q;
@@ -1287,7 +1322,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
         // Reschedule reminders for every affected sibling on time change.
         // For date change, only the current row's reminders need refresh.
-        if (hasTimeChange) {
+        if (hasTimeChange || hasClockChange) {
           for (const sib of sibList) {
             // Build the recipient list: union of assigned_to + attendees[].
             var sibRecipients = [];
@@ -1298,7 +1333,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               sibRecipients.push(sib.assigned_to);
             }
             if (!sibRecipients.length) continue;
-            const asIf = { ...sib, event_time: editForm.eventTime || null };
+            const asIf = { ...sib, event_time: editForm.eventTime || null, time_zone: newClock || editEvent.time_zone };
             try { await rescheduleEventReminders(asIf, sibRecipients, myId); }
             catch (e) { /* per-row swallow */ }
           }
@@ -1322,7 +1357,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         await dbUpdate('calendar_events', editEvent.id, singleUpdate, myId);
         await logActivity(myId, 'Edited event: ' + (editForm.title || editEvent.title), 'calendar');
 
-        if (hasDateChange || hasTimeChange) {
+        if (hasDateChange || hasTimeChange || hasClockChange) {
           const fresh = { ...editEvent, ...singleUpdate };
           var freshRecipients = [];
           if (Array.isArray(fresh.attendees) && fresh.attendees.length) {
@@ -1380,7 +1415,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             // the primary attendee so the new event lands on their calendar
             // instead of the current user's.
             const presetUsers = (calViewUser && calViewUser !== myId) ? [calViewUser] : [];
-            setF({eventDate: selDate || todayStr, recurringInterval: 1});
+            setF({eventDate: selDate || todayStr, recurringInterval: 1, clock: hereClock()});
             setSelectedUsers(presetUsers);
           }}
             className="px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs font-semibold">+ Event / حدث</button>
@@ -1402,6 +1437,23 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
           </button>
         </div>
       )}
+
+      {/* v55.83-ALG — my own entries from before that do not say their clock: one question for each, a repeating one counts once */}
+      {(() => {
+        const mine = clocksToSay(events, myId, todayStr);
+        if (!mine.length) return null;
+        return (
+          <div data-meeting="clock-strip" className="bg-white border-2 border-slate-900 rounded-xl p-3 mb-3">
+            <div className="text-sm font-extrabold text-slate-900">{mine.length === 1 ? 'One of your entries does' : mine.length + ' of your entries do'} not say which clock the time is on</div>
+            {mine.map(e => (
+              <div key={e.id} className="mt-2">
+                <div className="text-xs font-semibold text-slate-900 mb-1">{e.title} · from {whenWords(e)}{e.series_id ? ' · repeats' : ''}</div>
+                <ClockAsk event={e} me={myId} role="" onSaid={saidClock} />
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Month Navigation */}
       <div className="flex justify-between items-center bg-white rounded-xl p-3 mb-3">
@@ -1431,6 +1483,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               <input type="date" value={f.eventDate||''} onChange={e=>setF({...f,eventDate:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
             <div><label className="text-[10px] font-semibold">Time / الوقت</label>
               <input type="time" value={f.eventTime||''} onChange={e=>setF({...f,eventTime:e.target.value})} disabled={!!f.allDay} className={'w-full px-3 py-2 rounded border text-sm ' + (f.allDay ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : '')} title={f.allDay ? 'Time is disabled for all-day events' : ''} /></div>
+              <div className="col-span-2"><label className="text-[10px] font-semibold">This time is on which clock? / بتوقيت إيه</label>
+                <ClockPick value={f.clock} date={f.eventDate} time={f.eventTime} disabled={!!f.allDay} onChange={z => setF({ ...f, clock: z })} /></div>
             {/* v55 Stage 1 — All-day toggle. When on, event has no clock time
                 and displays as "All day" everywhere (cards, month grid, edit). */}
             <div className="col-span-2">
@@ -1564,7 +1618,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <button onClick={() => {var d = new Date(selDate || todayStr); d.setDate(d.getDate()+1); setSelDate(fmtET(d, 'iso'));}} className="px-2 py-1 border rounded text-xs">→</button>
           </div>
           {(visibleEvents.filter(e => e.event_date === (selDate || todayStr))).length > 0 ? (
-            visibleEvents.filter(e => e.event_date === (selDate || todayStr)).sort((a,b) => (a.event_time||'').localeCompare(b.event_time||'')).map(ev => {
+            visibleEvents.filter(e => e.event_date === (selDate || todayStr)).sort(byStart).map(ev => {
               // Ticket pseudo-events render as a distinct clickable card that
               // jumps straight to the ticket. No check-in/postpone/edit —
               // those are handled in the Tickets tab.
@@ -1601,10 +1655,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Click to edit / cancel / delete">
                     <div className={'text-sm font-bold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
                     <div className="text-[10px] text-slate-500">
-                      {/* v55 Stage 1 — All-day badge replaces the time when set.
-                          Otherwise show clock time, falling back to "All day"
-                          for legacy rows that have no event_time and no all_day. */}
-                      {ev.all_day ? <span className="font-semibold text-blue-600">🌅 All day</span> : (ev.event_time || 'All day')} | {ev.event_type}
+                      {/* v55.83-ALG — both clocks; "All day" when there is no time */}
+                      <TimeWords ev={ev} /> | {ev.event_type}
                       {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
                       {ev.recurring && ev.recurring !== 'none' && <span className="ml-1">🔄 {recurrenceLabel(ev.recurring, ev.recurrence_interval)}</span>}
                       {ev.original_event_date && ev.original_event_date !== ev.event_date && <span className="ml-1 text-amber-900 font-bold" title={'Moved from ' + ev.original_event_date}>↪</span>}
@@ -1679,7 +1731,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {view === 'month' && selDate && selectedDayEvents.length > 0 && (
         <div className="bg-white rounded-xl p-4 mt-3">
           <h3 className="text-sm font-bold mb-2">{selDate}</h3>
-          {selectedDayEvents.sort((a,b) => (a.event_time||'').localeCompare(b.event_time||'')).map(ev => {
+          {selectedDayEvents.sort(byStart).map(ev => {
             if (ev._ticket) {
               const assignedName = getUserName(ev.assigned_to);
               return (
@@ -1709,8 +1761,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                 <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Click to edit / cancel / delete">
                   <div className={'text-xs font-semibold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
                   <div className="text-[10px] text-slate-500">
-                    {/* v55 Stage 1 — All-day badge replaces clock time. */}
-                    {ev.all_day ? <span className="font-semibold text-blue-600">🌅 All day</span> : (ev.event_time || 'All day')} | {ev.event_type}
+                    <TimeWords ev={ev} /> | {ev.event_type}
                     {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
                     {ev.recurring && ev.recurring !== 'none' ? ' | 🔄 ' + recurrenceLabel(ev.recurring, ev.recurrence_interval) : ''}
                   </div>
@@ -1796,7 +1847,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                       : '📝 Add Meeting Notes / إضافة ملاحظات'}
                 </h3>
                 <div className="text-xs text-slate-500 truncate">{notesEvent.title}</div>
-                <div className="text-[10px] text-slate-500">{notesEvent.event_date} {notesEvent.event_time || ''} · {notesThread.length} note{notesThread.length === 1 ? '' : 's'}</div>
+                <div className="text-[10px] text-slate-500">{whenWords(notesEvent)} · {notesThread.length} note{notesThread.length === 1 ? '' : 's'}</div>
                 {notesEvent.description && (
                   <div className="mt-2 px-2 py-1.5 rounded bg-blue-50 border border-blue-100 text-[11px] text-blue-900 whitespace-pre-wrap leading-snug">
                     <span className="font-semibold">📋 Agenda: </span>{notesEvent.description}
@@ -1972,7 +2023,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               content overflows. */}
           <div className="bg-white rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto my-4" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-bold mb-1">✏️ Edit Event / تعديل الحدث</h3>
-            <div className="text-sm text-slate-500 mb-3">{editEvent.title} — {editEvent.event_date}</div>
+            <div className="text-sm text-slate-500 mb-3">{editEvent.title} — <span className="font-semibold text-slate-800">{whenWords(editEvent)}</span></div>
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2"><label className="text-[10px] font-semibold">Title / العنوان</label>
                 <input value={editForm.title||''} onChange={e=>setEditForm({...editForm,title:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
@@ -1980,6 +2031,14 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                 <input type="date" value={editForm.eventDate||''} onChange={e=>setEditForm({...editForm,eventDate:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
               <div><label className="text-[10px] font-semibold">Time / الوقت</label>
                 <input type="time" value={editForm.eventTime||''} onChange={e=>setEditForm({...editForm,eventTime:e.target.value})} disabled={!!editForm.allDay} className={'w-full px-3 py-2 rounded border text-sm ' + (editForm.allDay ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : '')} title={editForm.allDay ? 'Time is disabled for all-day events' : ''} /></div>
+              {!hasTime(editEvent) || clockSaid(editEvent) ? (
+                <div className="col-span-2"><label className="text-[10px] font-semibold">This time is on which clock? / بتوقيت إيه</label>
+                  <ClockPick value={editForm.clock} date={editForm.eventDate} time={editForm.eventTime} disabled={!!editForm.allDay} onChange={z => setEditForm({ ...editForm, clock: z })} /></div>
+              ) : maySayClock(editEvent, myId, userProfile?.role) ? (
+                <div className="col-span-2"><ClockAsk event={editEvent} me={myId} role={userProfile?.role} onSaid={saidClock} /></div>
+              ) : (
+                <div className="col-span-2 text-xs font-semibold text-slate-700">Read as Cairo time: the person who made this entry has not said on which clock it is.</div>
+              )}
               {/* v55 Stage 1 — All-day toggle. Mirrors Add form. When on,
                   the time input above becomes disabled and event_time is
                   cleared on save. */}

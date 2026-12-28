@@ -20,6 +20,7 @@ import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily tic
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
 import { openLink } from '../lib/open-lists';
+import { startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALG: the minutes to a meeting go on in the box
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
@@ -148,9 +149,10 @@ export function whyHere(url) {
 }
 
 // v55.83-AIC.3 — "Remind me later" on the pop-up: the box closes, the alert keeps waiting on Home, and the box comes back later.
-export function remindMyAlertLater(id) {
+// at (v55.83-ALG) = when, on the Hub's clock: a meeting that starts soon comes back when it starts, not half an hour later.
+export function remindMyAlertLater(id, at) {
   if (!id) { return; }
-  alertsBox.later[id] = Date.now() + ALERT_REMIND_MS;
+  alertsBox.later[id] = at ? at - alertsBox.skew : Date.now() + ALERT_REMIND_MS;
   tellAlerts();
 }
 // v55.83-AJK — "Sleep" on the pop-up, for the owner only (Max 24 Dec 2026: "I can sleep, like a sleep button, so it doesn't come up
@@ -613,6 +615,8 @@ export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
 export var ALERT_POP_ARM_MS = 900;
 // onSleep (v55.83-AJK) = the owner's third button, only on an alert about work somebody else has to finish; null = no such button.
 // seen (v55.83-AKC) = the alert was tapped again after it was opened: the box says so, and its second button only closes it.
+// v55.83-ALG — an alert about a meeting: 'soon' until a minute before it starts, then 'on'; '' for every other alert
+function meetingWaits(a) { var at = a && a.what === 'meeting_soon' ? startOfAlert(a) : 0; return !at ? '' : Date.now() + alertsBox.skew < at - 60000 ? 'soon' : 'on'; }
 export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
   var part = useSeen();
   var a = alert;
@@ -624,6 +628,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
   try { when = fmtWhen ? fmtWhen(a.at) : ''; } catch (e) { when = ''; }
   var goes = !!a.url;
   var ready = !!armed;
+  var meets = meetingWaits(a); // v55.83-ALG: 'soon' | 'on' | ''
+  var second = seen || meets === 'on' ? ['Close', 'إغلاق'] : meets ? ['Remind me when it starts', 'فكّرني لما يبدأ'] : ['Remind me later', 'ذكّرني لاحقاً'];
   return (
     <div data-phone-alerts="pop-veil" style={Object.assign({ position: 'fixed', zIndex: 990, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box', overflow: 'auto' }, part)}>
       <div data-phone-alerts="pop" role="dialog" aria-modal="true" aria-labelledby="alert-pop-title" tabIndex={-1}
@@ -633,7 +639,7 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
           <span style={{ font: '700 11px ' + SANS, letterSpacing: '.08em', color: '#000000', whiteSpace: 'nowrap' }}>{more > 0 ? '1 OF ' + (more + 1) : 'KTC HUB'}</span>
         </div>
         <div style={{ padding: '16px 16px 4px', overflowY: 'auto', minHeight: 0 }}>
-          <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{String(a.title || '').replace(/^KTC Hub · /, '')}</h2>
+          <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{soonTitle(a, Date.now() + alertsBox.skew)}</h2>
           {words.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ whiteSpace: 'pre-line', unicodeBidi: 'plaintext', font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{words.body}</div> : null}
           {how ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4, whiteSpace: 'pre-line', unicodeBidi: 'plaintext' }}>{how}</div></div> : null}
           <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>
@@ -649,8 +655,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
             </button>
             <button type="button" data-phone-alerts="pop-later" disabled={!ready} onClick={onLater}
               style={{ flex: '1 1 160px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
-              <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{seen ? 'Close' : 'Remind me later'}</span>
-              <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>{seen ? 'إغلاق' : 'ذكّرني لاحقاً'}</span>
+              <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{second[0]}</span>
+              <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>{second[1]}</span>
             </button>
             {onSleep ? (
               <button type="button" data-phone-alerts="pop-sleep" disabled={!ready} onClick={onSleep}
@@ -661,8 +667,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
             ) : null}
           </div>
           <div style={{ font: '400 12px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>
-            {goes ? 'Open it takes you there and leaves the screen you are on: save what you are typing first, or press ' + (seen ? 'Close' : 'Remind me later') + '. ' : ''}
-            {seen ? 'Close only closes this box.' : 'Remind me later closes this box. The alert stays on Home under Phone alerts, and this box comes back in 30 minutes.'}{more > 0 ? ' ' + more + ' more after this one.' : ''}
+            {goes ? 'Open it takes you there and leaves the screen you are on: save what you are typing first, or press ' + second[0] + '. ' : ''}
+            {seen ? 'Close only closes this box.' : meets === 'on' ? 'Close puts this alert away. The meeting stays in the calendar.' : meets ? 'Remind me when it starts closes this box until the meeting starts.' : 'Remind me later closes this box. The alert stays on Home under Phone alerts, and this box comes back in 30 minutes.'}{more > 0 ? ' ' + more + ' more after this one.' : ''}
           </div>
           {onSleep ? (
             <div data-phone-alerts="pop-sleep-note" style={{ font: '400 12px/1.45 ' + SANS, color: C.sub, marginTop: 6 }}>
@@ -728,7 +734,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
     if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }
     if (a.url && onOpenLink) { onOpenLink(a.url); }
   };
-  var later = function () { if (armed) { frontGone(a.id); if (a.done_at || a.slept_at) { tellAlerts(); } else { remindMyAlertLater(a.id); } } };
+  var later = function () { if (armed) { frontGone(a.id); var m = meetingWaits(a); if (a.done_at || a.slept_at) { tellAlerts(); } else if (m === 'on') { seen(); } else { remindMyAlertLater(a.id, m ? startOfAlert(a) : 0); } } };
   var sleep = alertsBox.maySleep && alertSleeps(a.what) && !a.done_at && !a.slept_at ? function () { if (armed) { frontGone(a.id); sleepMyAlert(a.id); } } : null; // v55.83-AJK: the owner only, a task alert only
   var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
   var list = openLists ? openLink(a.url) : ''; // v55.83-AKZ: with OPEN beside every record

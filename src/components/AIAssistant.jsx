@@ -1,6 +1,7 @@
 'use client';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { fmtET, todayET } from '../lib/et-time';
+import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALG
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { HistoricalReportResult, HistoricalReportTemplates } from './HistoricalReports';
 
@@ -979,7 +980,7 @@ ${today}`;
                   {pendingAction._summary || pendingAction.title || pendingAction.task}
                   {pendingAction.priority && <span className="ml-2 text-[10px] font-bold" style={{color: pendingAction.priority === 'high' ? '#f87171' : pendingAction.priority === 'urgent' ? '#ef4444' : '#fbbf24'}}>({pendingAction.priority})</span>}
                   {pendingAction.due_date && <span className="ml-2 text-[10px]" style={{color:'var(--text-muted)'}}>Due: {pendingAction.due_date}</span>}
-                  {pendingAction.event_date && <span className="ml-2 text-[10px]" style={{color:'var(--text-muted)'}}>{pendingAction.event_date} {pendingAction.event_time || ''}</span>}
+                  {pendingAction.event_date && <span className="ml-2 text-[10px]" style={{color:'var(--text-muted)'}}>{pendingAction.event_date} {bothTimes(pendingAction) || pendingAction.event_time || ''}</span>}
                 </div>
                 <div className="flex gap-2">
                   <button onClick={executeAction}

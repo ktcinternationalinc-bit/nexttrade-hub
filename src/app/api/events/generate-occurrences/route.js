@@ -16,6 +16,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { generateOccurrences } from '../../../../lib/recurrence';
 import { computeReminderTimes } from '../../../../lib/recurrence';
+import { bothTimes, dayWords, cleanClock } from '../../../../lib/meeting-clock'; // v55.83-ALG: every time on both clocks
 import { requireSignedIn, isCronCall, guardFail } from '../../../../lib/route-guards';
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the nightly timer (CRON_SECRET) or a signed-in person; POST = a signed-in person.
 
@@ -75,8 +76,10 @@ async function generateForSeries(seriesId) {
   // from the master. Previously these were dropped, so each new occurrence
   // showed up with no attendees, no agenda, no Zoom link, etc. — the recurring
   // event was effectively broken from the second instance onward.
+  // v55.83-ALG — the clock the time was typed on goes with it. Written only when it is known, so an old entry stays "not said".
+  var clock = cleanClock(master.time_zone);
   var childRows = dates.map(function(d) {
-    return {
+    return Object.assign(clock ? { time_zone: clock } : {}, {
       title: master.title,
       event_date: d,
       event_time: master.event_time,
@@ -96,7 +99,7 @@ async function generateForSeries(seriesId) {
       join_link: master.join_link || null,
       all_day: !!master.all_day,
       // completed, event_status, meeting_notes, checked_in_* left null (fresh occurrence)
-    };
+    });
   });
 
   // Insert with onConflict do-nothing on (series_id, event_date) — the unique
@@ -126,13 +129,14 @@ async function generateForSeries(seriesId) {
       recipients.push(occ.assigned_to);
     }
     if (recipients.length === 0) continue;
-    var times = computeReminderTimes(occ.event_date, master.event_time);
+    var times = computeReminderTimes(occ.event_date, master.event_time, clock);
     var nowIso = new Date().toISOString();
     var fut = times.filter(function(t) { return t.scheduled_for > nowIso; });
     if (fut.length === 0) continue;
+    var at = bothTimes({ event_date: occ.event_date, event_time: master.event_time, time_zone: clock, all_day: master.all_day });
     var subject = 'Upcoming: ' + (master.title || 'Event');
-    var body = '<p>Reminder: <strong>' + escapeHtml(master.title || '') + '</strong> on <strong>' + occ.event_date + '</strong>'
-      + (master.event_time ? ' at <strong>' + master.event_time + '</strong>' : '') + '</p>';
+    var body = '<p>Reminder: <strong>' + escapeHtml(master.title || '') + '</strong> on <strong>' + dayWords(occ.event_date) + '</strong>'
+      + (at ? ' at <strong>' + at + '</strong>' : '') + '</p>';
     var remRows = [];
     for (var ri = 0; ri < recipients.length; ri++) {
       for (var ti = 0; ti < fut.length; ti++) {

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
 import { fmtET, todayET } from '../lib/et-time';
+import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALG
 import AssistantsBar from './AssistantsBar';
 import { SafeSection } from './ErrorBoundary';
 
@@ -316,7 +317,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
           return (<div key={ev.id} className="flex justify-between items-center py-2 border-b border-slate-50">
             <div className="flex-1 min-w-0">
               <div className="text-xs font-semibold truncate">{ev.title}</div>
-              <div className="text-xs text-slate-600">{ev.event_time?ev.event_time.substring(0,5):'All day'} • {ev.event_type||'Event'}</div>
+              <div className="text-xs text-slate-600">{bothTimes(ev)||'All day'} • {ev.event_type||'Event'}</div>
             </div>
             <span className={'text-[10px] font-bold '+(ev.completed?'text-emerald-500':'text-amber-500')}>{ev.completed?'✅':'⏳'}</span>
           </div>);

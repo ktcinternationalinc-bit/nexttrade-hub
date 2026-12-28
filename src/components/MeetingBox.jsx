@@ -1,0 +1,104 @@
+'use client';
+// v55.83-ALG — one meeting alone, over whatever screen is open: what an alert "Meeting in 15 minutes" opens. The time on both clocks, who is
+// coming, what it is about, the link to join, and Check in where the Hub allows it (the same check-in as in the Calendar: /api/meeting-checkin).
+// Changing, calling off and declining stay in one place, the Calendar: "Open in the calendar" goes there, to this meeting.
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { C, SANS, AR, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD, useSeen } from './chat-look';
+import { ClockAsk } from './MeetingClock';
+import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
+import { invited, isOff } from '../lib/meeting-soon';
+import { todayET } from '../lib/et-time';
+import { hubFetch } from '../lib/hub-fetch';
+import { supabase } from '../lib/supabase';
+import { cancelEventReminders } from '../lib/reminders';
+
+var KIND = { meeting: 'Meeting', call: 'Call', visit: 'Visit', task: 'Task', reminder: 'Reminder' };
+function safeLink(u) { return /^https?:\/\//i.test(String(u || '')) ? u : ''; }
+
+// extra = something more to show under the meeting (the way back to a message)
+export default function MeetingBox({ id, me, role, users, onClose, onCalendar, extra }) {
+  var [ev, setEv] = useState(null); var [wrong, setWrong] = useState(''); var [busy, setBusy] = useState(false);
+  var [came, setCame] = useState(null); var [minutes, setMinutes] = useState('60'); var [mounted, setMounted] = useState(false); var [, tick] = useState(0);
+  var seen = useSeen(); var box = useRef(null); var now = useRef(id); now.current = id;
+  var nameOf = function (p) { var u = (users || []).filter(function (x) { return x && x.id === p; })[0]; return u ? u.name : 'Someone'; };
+  var read = function () {
+    return supabase.from('calendar_events').select('*').eq('id', id).maybeSingle().then(function (r) {
+      if (now.current !== id) { return; }
+      if (r.error) { setWrong('This meeting could not be opened. Please try again.'); return; }
+      if (!r.data) { setWrong('This meeting is no longer in the calendar.'); return; }
+      setWrong(''); setEv(r.data);
+    }, function () { setWrong('This meeting could not be opened. Please try again.'); });
+  };
+  var ask = function (action) {
+    var body = { eventId: id, action: action, minutes: 60 };
+    if (action === 'checkin') { body.minutes = Number(minutes); if (!Number.isInteger(body.minutes) || body.minutes < 1 || body.minutes > 480) { setWrong('Choose 1 to 480 minutes.'); return Promise.resolve(); } }
+    return hubFetch('/api/meeting-checkin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (x) {
+        if (now.current !== id) { return; }
+        if (x.ok && Array.isArray(x.j.participants)) { setCame(x.j.participants); if (action === 'checkin') { setWrong(''); read(); if (x.j.finished) { cancelEventReminders(id).catch(function () { /* the e-mails say it themselves */ }); } } }
+        else if (action === 'checkin') { setWrong((x.j && x.j.error) || 'The check-in could not be saved. Please try again.'); }
+      }).catch(function () { if (action === 'checkin') { setWrong('The check-in could not be saved. Please try again.'); } });
+  };
+  useEffect(function () {
+    setMounted(true); setEv(null); setCame(null); setWrong(''); setMinutes('60'); read(); ask('status');
+    var t = setInterval(function () { tick(function (n) { return n + 1; }); }, 20000);
+    var esc = function (e) { if (e.key === 'Escape') { onClose(); } };
+    window.addEventListener('keydown', esc);
+    try { if (box.current) { box.current.focus(); } } catch (e) { /* it opens anyway */ }
+    return function () { clearInterval(t); window.removeEventListener('keydown', esc); };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  var off = ev ? isOff(ev) : false; var at = ev ? startOf(ev) : NaN; var left = Math.round((at - Date.now()) / 60000);
+  var says = !ev ? '' : off ? 'Called off' : !isFinite(at) ? '' : left > 60 ? '' : left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -60 ? 'It has started' : '';
+  var coming = ev ? invited(ev) : []; var no = (ev && ev.declined_by) || [];
+  var mine = ev && (coming.indexOf(me) !== -1 || ev.created_by === me) && no.indexOf(me) === -1;
+  var here = (came || []).indexOf(me) !== -1 || (ev && ev.checked_in_by === me && !!ev.checked_in_at);
+  var canCheck = ev && ev.event_type === 'meeting' && mine && !off && !here; var today = todayET(); var early = canCheck && ev.event_date > today;
+  var link = ev ? safeLink(ev.join_link) : '';
+  var line = { font: '400 15px/1.5 ' + SANS, color: C.body, overflowWrap: 'anywhere' };
+  var card = (
+    <div data-meeting="veil" onClick={function (e) { if (e.target === e.currentTarget) { onClose(); } }} style={Object.assign({ position: 'fixed', zIndex: 985, background: 'rgba(0,0,0,0.78)', display: 'flex', padding: 12, boxSizing: 'border-box', overflow: 'auto' }, seen)}>
+      <div ref={box} data-meeting="box" role="dialog" aria-modal="true" aria-label="Meeting" tabIndex={-1} style={{ margin: 'auto', width: '100%', maxWidth: 540, background: C.panel, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, outline: 'none', fontFamily: SANS, boxShadow: '0 24px 80px rgba(0,0,0,0.9)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>
+          <span style={{ font: '700 15px/1.3 ' + SANS }}>{(ev && KIND[ev.event_type]) || 'Meeting'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{!ev || ev.event_type === 'meeting' ? 'اجتماع' : ''}</span></span>
+          <MiniBtn mark="meeting-close" onClick={onClose}>Close ✕</MiniBtn>
+        </div>
+        <div style={{ padding: 14 }}>
+          <Wrong mark="meeting-wrong">{wrong}</Wrong>
+          {!ev && !wrong ? <div style={line}>Loading…</div> : null}
+          {ev ? (
+            <React.Fragment>
+              <h2 dir="auto" style={{ font: '700 21px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere', textDecoration: off ? 'line-through' : 'none' }}>{ev.title}</h2>
+              <div data-meeting="when" style={{ font: '700 16px/1.5 ' + SANS, color: C.gold, marginTop: 8 }}>{dayWords(ev.event_date)}<br />{bothTimes(ev) || 'All day'}</div>
+              {says ? <div style={{ marginTop: 8 }}><Block color={off ? TONE.red : TONE.amber} mark="meeting-state">{says}</Block></div> : null}
+              {off && ev.cancellation_reason ? <div dir="auto" style={Object.assign({}, line, { marginTop: 6 })}>{ev.cancellation_reason}</div> : null}
+              <div style={{ marginTop: 12 }}><ClockAsk event={ev} me={me} role={role} dark onSaid={read} /></div>
+              <div style={{ marginTop: 14 }}><Label ar="مين جاي">Who is invited</Label>
+                <div style={line}>{coming.map(function (p) { return <span key={p} data-meeting="person" style={{ display: 'inline-block', marginRight: 12 }}><bdi>{p === me ? 'You' : nameOf(p)}</bdi>{(came || []).indexOf(p) !== -1 ? <b style={{ color: C.green }}> ✓ checked in</b> : null}</span>; })}
+                  {no.length ? <span data-meeting="not-coming" style={{ display: 'block', color: C.sub }}>Not coming: {no.map(function (p) { return p === me ? 'you' : nameOf(p); }).join(', ')}</span> : null}</div></div>
+              {ev.location ? <div style={{ marginTop: 14 }}><Label ar="المكان">Where</Label><div dir="auto" style={line}>{ev.location}</div></div> : null}
+              {ev.description ? <div style={{ marginTop: 14 }}><Label ar="الموضوع">What it is about</Label><div dir="auto" data-meeting="about" style={Object.assign({}, line, { whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto' })}>{ev.description}</div></div> : null}
+              {extra || null}
+            </React.Fragment>
+          ) : null}
+        </div>
+        {ev ? (
+          <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
+            {here ? <div data-meeting="here" style={{ font: '700 14px/1.45 ' + SANS, color: C.green, marginBottom: 10 }}>✓ You are checked in.</div> : null}
+            {early ? <div data-meeting="early" style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginBottom: 10 }}>Check in opens on {dayWords(ev.event_date)}, New York time.</div> : null}
+            {canCheck && !early && ev.event_date === today ? <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', font: '400 14px/1.45 ' + SANS, color: C.body, marginBottom: 10 }}>How long is it, in minutes?
+              <input data-meeting="minutes" type="number" inputMode="numeric" min="1" max="480" value={minutes} onChange={function (e) { setMinutes(e.target.value); }} style={Object.assign({}, FIELD, { width: 96 })} /></label> : null}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {canCheck && !early ? <Btn mark="meeting-checkin" gold flex="1 1 160px" disabled={busy} onClick={function () { setBusy(true); ask('checkin').then(function () { setBusy(false); }); }} ar="تسجيل الحضور">{busy ? 'Saving…' : '✓ Check in'}</Btn> : null}
+              {link && !off ? <a data-meeting="join" href={link} target="_blank" rel="noreferrer" style={{ flex: '1 1 160px', boxSizing: 'border-box', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: '1px solid ' + C.gold, color: C.gold, textAlign: 'center', textDecoration: 'none', font: '700 12.5px/1.4 ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Join the meeting<span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, letterSpacing: 0 }}>ادخل الاجتماع</span></a> : null}
+              {onCalendar ? <Btn mark="meeting-calendar" flex="1 1 160px" onClick={function () { onCalendar(ev); }} ar="افتحه في التقويم">Open in the calendar</Btn> : null}
+            </div>
+            <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 8 }}>To change it, call it off or say you cannot come: open it in the calendar.</div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+  return mounted && typeof document !== 'undefined' && document.body ? createPortal(card, document.body) : null;
+}

@@ -10,6 +10,8 @@ import { egyptAccess, egyptLoadGate } from '../lib/egypt-access'; // Max 9 Dec �
 import { fmt, fE, COLORS, EXPENSE_CATS, getReconStatus, STATUS_STYLES, today, inRange, monthOf, getWarehouseCat, sanitize, stripBankMatchMetadata, resolveCatName, buildCatOptions, isKnownCat, aggregatePaymentSources, PAYMENT_SOURCE_META, parseAmount, isValidAmount } from '../lib/utils';
 import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/check-reconcile';
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
+import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALG: every time in the calendar on both clocks, New York and Cairo
+import MeetingBox from '../components/MeetingBox';
 import * as XLSX from 'xlsx';
 import CRMTab from '../components/CRMTab';
 import TicketsTab from '../components/TicketsTab';
@@ -2338,14 +2340,19 @@ function HubApp() {
   const lastRecordOpened = useRef({ key: '', at: 0 }); // one tap can reach the page by two roads: it opens once
   const annSendBusy = useRef(false); // v55.83-AIG — Message the team: one send at a time (a double press must not send twice)
   // back (v55.83-AKZ) = the record was opened from a daily list of open work: Back goes to that list again
+  // v55.83-ALG — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
+  const [meetingOpen, setMeetingOpen] = useState('');
+  const [calendarEvent, setCalendarEvent] = useState(null);
+  const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); };
   const openRecordAlert = (kind, id, back) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
     const order = k === 'order' && /^[1-9][0-9]{0,9}$/.test(rid) ? rid : ''; // a task alert: that order in the Order Monitor
     const tasks = k === 'work' && rid === 'today'; // a task alert without an order: My tasks
     const billsToCheck = k === 'bills' && rid === 'check'; // v55.83-AIJ — <hub>/?bills=check: Accounting on "Waiting for me", where Bills to validate is
-    if (!billsToCheck && !order && !tasks && ((k !== 'tkt' && k !== 'wire' && k !== 'chat') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid))) return;
+    if (!billsToCheck && !order && !tasks && ((k !== 'tkt' && k !== 'wire' && k !== 'chat' && k !== 'meet') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid))) return;
     alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
     if (k === 'chat') { setSidebarOpen(false); openChatHere(rid); return; } // v55.83-AIH — a conversation opens in the Messages panel, over whatever screen shows (every time it is asked for)
+    if (k === 'meet') { setSidebarOpen(false); setMeetingOpen(rid); return; } // v55.83-ALG — that meeting alone, over whatever screen shows
     if (!back && lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
@@ -2477,7 +2484,7 @@ function HubApp() {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', String(link)); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(task[1], task[2]); return;
     }
-    const rec = String(link || '').match(/^\/\?(tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG (AIH: + a conversation)
+    const rec = String(link || '').match(/^\/\?(tkt|wire|chat|meet)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG (AIH: + a conversation)
     if (rec) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(rec[1], rec[2]); return;
@@ -2512,7 +2519,7 @@ function HubApp() {
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
     if (!userProfile?.id) return;
-    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
+    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat|meet)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     boxThenOpen('/?' + m[1].toLowerCase() + '=' + m[2].toLowerCase());
@@ -6022,7 +6029,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALG — newest build (a ticket made of a message, tied both ways; on ALF). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALG — newest build (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALF — KTC cash categories and payment matching on ALE. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
@@ -6379,6 +6386,8 @@ function HubApp() {
       {/* v55.83-AKS (Max 26 Dec 2026: "I want you to be able to attach an invoice") — an invoice that goes with an agreement, over Messages and its box.
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
+      {/* v55.83-ALG (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
+      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null} /> : null}
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
@@ -11528,7 +11537,7 @@ function HubApp() {
                         {todayEvents.slice(0, 6).map(ev => (
                           <div key={ev.id} onClick={() => setTab('calendar')}
                             style={{ flexShrink: 0, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.15)', borderRadius: 8, padding: '8px 12px', cursor: 'pointer', minWidth: 180 }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', fontFamily: 'monospace' }}>{ev.event_time ? ev.event_time.substring(0,5) : 'All day'}</div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', fontFamily: 'monospace' }}>{bothTimes(ev) || 'All day'}</div>
                             <div style={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginTop: 2 }}>{ev.title}</div>
                             {ev.event_type && <div style={{ fontSize: 9, color: '#64748b', marginTop: 2 }}>{ev.event_type}</div>}
                           </div>
@@ -15433,7 +15442,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'calendar' && (
-          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} /></SafeSection>
+          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} /></SafeSection>
         )}
 
         {/* ==========================================

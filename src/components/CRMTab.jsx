@@ -4,6 +4,7 @@ import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { notifyClientAssigned, notifyFollowUp, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
+import { hereClock } from '../lib/meeting-clock'; // v55.83-ALG
 import EmailComposer from './EmailComposer';
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';
@@ -312,14 +313,14 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       // Create calendar event for assignee
       await dbInsert('calendar_events', {
         title: 'Follow-up: ' + f.task + ' (' + sel.name + ')',
-        event_date: f.dueDate, event_time: f.dueTime || '09:00',
+        event_date: f.dueDate, event_time: f.dueTime || '09:00', time_zone: hereClock(),
         event_type: 'call', customer_id: sel.id, assigned_to: assignTo,
       }, myId);
       // Also create on creator's calendar if different from assignee
       if (assignTo && assignTo !== myId) {
         await dbInsert('calendar_events', {
           title: '[Assigned] Follow-up: ' + f.task + ' (' + sel.name + ') → ' + (users?.find(u => u.id === assignTo)?.name || ''),
-          event_date: f.dueDate, event_time: f.dueTime || '09:00',
+          event_date: f.dueDate, event_time: f.dueTime || '09:00', time_zone: hereClock(),
           event_type: 'call', customer_id: sel.id, assigned_to: myId,
         }, myId);
       }

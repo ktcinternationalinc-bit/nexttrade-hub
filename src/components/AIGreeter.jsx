@@ -675,7 +675,7 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
     // S22.7 — Timezone awareness for cross-team scheduling.
     ctx += '\nTIMEZONE CONTEXT:\n';
     ctx += 'Company HQ: Cairo, Egypt (UTC+2/+3). User may be working from US Eastern (UTC-4/-5). Cairo is typically 6-7 hours ahead of US Eastern.\n';
-    ctx += 'All event_time values are stored in Cairo local time (company convention). When showing a time to the user, mention both zones when it would reduce confusion, e.g. "3:00 PM Cairo (9:00 AM Eastern)". When the user asks you to schedule an event for the Egypt team, default to Cairo time unless they specify otherwise.\n';
+    ctx += 'Every calendar entry has a clock (time_zone: America/New_York or Africa/Cairo); an entry without one is read as Cairo time. Always show both, e.g. "9:15 AM New York · 4:15 PM Cairo". When the user asks you to schedule something and does not say the clock, ask: New York time or Cairo time?\n';
     ctx += '\nLOGIN HISTORY:\n';
     if (visitNumberToday <= 1) {
       ctx += 'This is ' + firstName + "'s FIRST login today.\n";

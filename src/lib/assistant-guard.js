@@ -12,6 +12,7 @@
 //   • A failed permission read refuses (fail closed). An outside accountant gets nothing from the assistant.
 import { loadUserPermissions, assertPermission } from './server-permissions.js';
 import { isAccountantRole } from './accountant-fence.js';
+import { bothTimes } from './meeting-clock.js'; // v55.83-ALG: a time is always said on both clocks
 
 export var NOT_DONE = 'Not done — ';
 
@@ -193,8 +194,8 @@ export function describeAssistantAction(a, users) {
     if (a.add_comment || a.comment) { ch.push('add a note'); }
     return 'Change ticket ' + s(a.ticket_number || a.title || '') + (ch.length ? ': ' + ch.join(', ') : '');
   }
-  if (t === 'create_event') { return 'Add “' + s(a.title) + '” to the calendar on ' + s(a.event_date) + (a.event_time ? ' at ' + s(a.event_time) : '') + (a.assigned_to ? ' for ' + nameOf(users, a.assigned_to) : ''); }
-  if (t === 'update_event') { return 'Change the event “' + s(a.title_match || a.event_id || '') + '”' + (a.new_event_date ? ' → ' + s(a.new_event_date) : '') + (a.new_event_time ? ' at ' + s(a.new_event_time) : '') + (a.new_title ? ', new title “' + s(a.new_title) + '”' : ''); }
+  if (t === 'create_event') { return 'Add “' + s(a.title) + '” to the calendar on ' + s(a.event_date) + (a.event_time ? ' at ' + (bothTimes(a) || s(a.event_time)) : '') + (a.assigned_to ? ' for ' + nameOf(users, a.assigned_to) : ''); }
+  if (t === 'update_event') { return 'Change the event “' + s(a.title_match || a.event_id || '') + '”' + (a.new_event_date ? ' → ' + s(a.new_event_date) : '') + (a.new_event_time ? ' at ' + (a.time_zone && bothTimes({ event_date: a.new_event_date || a.event_date, event_time: a.new_event_time, time_zone: a.time_zone }) || s(a.new_event_time)) : '') + (a.new_title ? ', new title “' + s(a.new_title) + '”' : ''); }
   if (t === 'delete_event') { return 'Cancel the event “' + s(a.title_match || a.event_id || '') + '”' + (a.event_date ? ' on ' + s(a.event_date) : ''); }
   if (t === 'add_meeting_notes') { return 'Add notes to the meeting “' + s(a.event_title || a.event_id || '') + '”'; }
   if (t === 'create_reminder') { return 'Reminder for ' + reminderTargets(a).map(function (x) { return nameOf(users, x); }).join(', ') + ': “' + s(a.task || a.title) + '”' + (a.due_date ? ' on ' + s(a.due_date) : ''); }
