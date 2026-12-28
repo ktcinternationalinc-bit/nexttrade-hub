@@ -135,10 +135,10 @@ test('V6 onresult clears silence timer when full command commits via engine', fu
 // ===== CALENDAR: clickable event opens edit modal =====
 
 test('CL1 Day-detail event title is clickable to open edit modal', function() {
-  // The text/title div now has onClick={() => openEditEvent(ev)}
-  // and cursor-pointer styling.
-  var m = calendar.match(/<div onClick=\{\(\) => openEditEvent\(ev\)\} className="cursor-pointer flex-1[\s\S]{0,500}\{ev\.title\}/);
-  assert(m, 'event body clickable in day-detail view');
+  // v55.83-ALT — a line of the day is one button (CalendarBits.jsx EventLine); a ticket opens its ticket, everything else the box of the entry.
+  var bits = fs.readFileSync(path.join(REPO, 'src/components/CalendarBits.jsx'), 'utf8');
+  assert(/onClick=\{function \(\) \{ onOpen\(ev\); \}\}[\s\S]{0,1800}\{ev\.title\}/.test(bits), 'event body clickable in day-detail view');
+  assert(/const openAny = [^\n]*else openEditEvent\(ev\)/.test(calendar) && /onOpen: openAny/.test(calendar), 'the press opens the box of the entry');
 });
 
 

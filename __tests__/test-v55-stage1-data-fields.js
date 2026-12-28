@@ -265,23 +265,26 @@ var calPath = path.join(__dirname, '..', 'src', 'components', 'CalendarTab.jsx')
 var cal = fs.readFileSync(calPath, 'utf8');
 
 // 4a. Add-event form has the three new inputs
-ok('4a: Add form has location input bound to f.location',
-  /value=\{f\.location\|\|''\}/.test(cal) && /onChange=\{e=>setF\(\{\.\.\.f,location:e\.target\.value\}\)\}/.test(cal)
+// v55.83-ALT — the new entry is its own box (CalendarNew.jsx), the lines of a day are CalendarBits.jsx; both are run in test-calendar-screen.cjs
+var neu = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarNew.jsx'), 'utf8');
+var bits = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarBits.jsx'), 'utf8');
+ok('4a: Add form has a place',
+  /data-calendar="n-place"[^>]*value=\{x\.place \|\| ''\}/.test(neu) && /set\(\{ place: e\.target\.value \}\)/.test(neu)
 );
 
 ok('4b: Add form has join link input bound to f.joinLink',
-  /value=\{f\.joinLink\|\|''\}/.test(cal)
+  /data-calendar="n-link"[^>]*value=\{x\.link \|\| ''\}/.test(neu)
 );
 
 ok('4c: Add form has all-day checkbox bound to f.allDay',
-  /checked=\{!!f\.allDay\}/.test(cal)
+  /data-calendar="n-all_day" checked=\{!!x\.allDay\}/.test(neu)
 );
 
 // v55.83-ALQ — a new entry and every change go through one door on the server (calendar-change-server.js; what it does with the place, the link
 // and "all day" is proved in test-calendar-repairs.cjs). Here only: the screen sends them.
 var edit = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarEdit.jsx'), 'utf8');
 ok('4d-g: the form sends the place, the link, and no time when it is for the whole day',
-  /place: f\.location, link: f\.joinLink/.test(cal) && /time: f\.allDay \? '' : f\.eventTime/.test(cal)
+  /place: x\.place \|\| '', link: x\.link \|\| ''/.test(neu) && /time: x\.allDay \? '' : x\.time/.test(neu)
 );
 ok('4h-m: the box shows the three fields as they are, and they can be changed',
   /location: ev\.location \|\| ''/.test(edit) && /join_link: ev\.join_link \|\| ''/.test(edit) && /all_day: !!ev\.all_day/.test(edit) && /field\('location'\)/.test(edit) && /field\('join_link'\)/.test(edit) && /f-all_day/.test(edit)
@@ -291,44 +294,42 @@ ok('4n-s: only what was changed is sent, and "all day" empties the time',
 );
 
 // 4t-w. Display: all-day badge, location pin, join link
-ok('4t: All-day badge "🌅 All day" rendered when ev.all_day',
-  cal.indexOf('🌅 All day') > -1
+ok('4t: "whole day" stands where the time stands',
+  /timed \? clockTime\(a\.time\) : 'whole day'/.test(bits)
 );
 
-ok('4u: Location rendered with 📍 icon on event cards',
-  cal.indexOf('📍') > -1 && /ev\.location/.test(cal)
+ok('4u: the place stands under the title',
+  /ev\.location \|\| ''/.test(bits)
 );
 
-ok('4v: Join link rendered as <a> with stopPropagation',
-  /href=\{ev\.join_link\}/.test(cal)
-    && /onClick=\{\(e\) => e\.stopPropagation\(\)\}/.test(cal)
+ok('4v: Join is a link beside the line, not inside its button; only https',
+  /href=\{ev\.join_link\}/.test(cal) && /\^https\?:/.test(cal)
 );
 
-ok('4w: Month-grid tile shows 📍 prefix when location set',
-  /ev\.location \? '📍 ' : ''/.test(cal)
+ok('4w: the next entry shows its place too',
+  /next\.location \|\| ''/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarViews.jsx'), 'utf8'))
 );
 
-ok('4x: Month-grid tile shows 🌅 prefix when all_day',
-  /ev\.all_day \? '🌅 ' : ''/.test(cal)
+ok('4x: the week has its own row for what is for the whole day',
+  /data-calendar="whole"/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarViews.jsx'), 'utf8'))
 );
 
 // ---------- 5. Regression — existing fields still work ----------
 
 ok('5a: Title input still wired',
-  /value=\{f\.title\|\|''\}/.test(cal)
+  /data-calendar="n-title"/.test(neu) && /set\(\{ title: e\.target\.value \}\)/.test(neu)
 );
 
 ok('5b: Date input still wired',
-  /value=\{f\.eventDate\|\|''\}/.test(cal)
+  /data-calendar="n-date" value=\{x\.date \|\| ''\}/.test(neu)
 );
 
 ok('5c: Time input still wired (now with all-day disable)',
-  /value=\{f\.eventTime\|\|''\}/.test(cal)
-    && /disabled=\{!!f\.allDay\}/.test(cal)
+  /data-calendar="n-time" value=\{x\.time \|\| ''\} disabled=\{x\.allDay\}/.test(neu)
 );
 
 ok('5d-e: the people go with a new entry, and title, day and time can be changed',
-  /people: selectedUsers\.length \? selectedUsers : \[myId\]/.test(cal) && /field\('title'\)/.test(edit) && /field\('event_date'\)/.test(edit) && /field\('event_time'/.test(edit)
+  /people: x\.people/.test(neu) && /field\('title'\)/.test(edit) && /field\('event_date'\)/.test(edit) && /field\('event_time'/.test(edit)
 );
 
 

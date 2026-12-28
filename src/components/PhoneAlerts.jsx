@@ -234,6 +234,7 @@ export function keepAddressTap() {
     if (!m && !m2) { var tl = listLink('/' + String(window.location.search || '')); if (tl) { m2 = ['', 'tickets', tl.list + (tl.of ? '&of=' + tl.of : '')]; } } // v55.83-AJG: a ticket list
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](setup)=(both)(?:&|$)/i); } // v55.83-AKN
     if (!m && !m2) { var ol = openLink('/' + String(window.location.search || '')); if (ol) { m2 = ['', 'list', ol]; } } // v55.83-AKZ: a daily list of open work
+    if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](cal)=(hours|(?:off-)?\d{4}-\d{2}-\d{2})(?:&|$)/i); } // v55.83-ALT: the calendar, on its hours or on a day
     if (!m && !m2) { return ''; }
     var url = m ? '/?ask=' + m[1] : '/?' + m2[1].toLowerCase() + '=' + m2[2].toLowerCase();
     window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));

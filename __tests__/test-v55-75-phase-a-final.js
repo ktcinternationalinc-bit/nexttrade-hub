@@ -32,10 +32,11 @@ var shipping = read('src/components/ShippingRatesTab.jsx');
 var whatsapp = read('src/components/WhatsAppInbox.jsx');
 var pending = read('src/components/PendingNadiaMessages.jsx');
 
-check('A4.1.1 Calendar Postponed badge → amber-900 + border for legibility',
-  /bg-amber-100 text-amber-900 rounded text-\[10px\] font-bold border border-amber-300/.test(calTab));
-check('A4.1.2 Calendar Postponed mini → amber-800 (was amber-600)',
-  /text-\[9px\] text-amber-(?:800|900) font-extrabold/.test(calTab));
+// v55.83-ALT — the Calendar is true black now: "Postponed" is black letters on a solid amber block, or white with a dashed amber line
+check('A4.1.1 Calendar Postponed badge → black on solid amber',
+  /isPostponed\(ev\) \? <Block color=\{TONE\.amber\}>Postponed<\/Block>/.test(read('src/components/CalendarBits.jsx')));
+check('A4.1.2 Calendar Postponed in the week and the month → white on black with a dashed amber line',
+  (read('src/components/CalendarViews.jsx').match(/'1px dashed ' \+ C\.amber/g) || []).length === 2);
 check('A4.1.3 DailyLog historical entry warning → amber-900 (was amber-600)',
   /text-\[10px\] text-amber-900 font-bold px-1/.test(dailyLog));
 check('A4.1.4 DailyLog edited badge → amber-800 (was amber-600)',
@@ -62,8 +63,8 @@ check('A4.1.13 WhatsApp Unclaimed badge → amber-900 + border (was amber-700)',
   /text-\[9px\] bg-amber-100 text-amber-900 px-1\.5 py-0\.5 rounded font-bold border border-amber-200/.test(whatsapp));
 check('A4.1.14 Pending priority chip amber → amber-900',
   /'text-amber-900 bg-amber-100'/.test(pending));
-check('A4.1.15 Calendar moved-from arrow → amber-800 + bold (was amber-600)',
-  /text-amber-(?:800|900) font-bold" title=\{'Moved from /.test(calTab));
+check('A4.1.15 Calendar "Moved from" is said in words in the box of the entry',
+  /Moved from \{dayWords\(ev\.original_event_date\)\}/.test(read('src/components/CalendarEdit.jsx')));
 
 group('A4.2 — Small text bumped from text-slate-400 to text-slate-500');
 

@@ -77,6 +77,7 @@ import MyTasks from '../components/MyTasks'; // My tasks: a person's own open ta
 import AlertsMessages, { showEveryMessage } from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
 import { listLink, linkOf } from '../lib/ticket-reminders';
+import { CAL_LINK } from '../lib/phone-alerts'; // v55.83-ALT
 import OpenListBox from '../components/OpenLists'; // v55.83-AKZ — the daily lists of work that is still open: own alerts, new bills, Egypt invoices with no transaction
 import { openLink, openLinkOf } from '../lib/open-lists';
 import { GetPhoneFeedLine, openGetPhone, openSetup } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
@@ -2365,6 +2366,9 @@ function HubApp() {
   const [calendarEvent, setCalendarEvent] = useState(null);
   useEffect(() => { nowOpen('meeting', meetingOpen); }, [meetingOpen]); // v55.83-ALP: nothing covers it
   const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); goInto('event ' + ev.id, 'calendar'); };
+  // v55.83-ALT — an alert about working hours or days off: the calendar, with the box of the hours or on that day
+  const [calendarAt, setCalendarAt] = useState(null);
+  const openCalendarAt = (at) => { const a = String(at).toLowerCase(); alertOpenedHere('/?cal=' + a); setSidebarOpen(false); setCalendarAt({ at: a, n: Date.now() }); setTab('calendar'); goInto('cal ' + a, 'calendar'); };
   const openRecordAlert = (kind, id, back) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
     const order = k === 'order' && /^[1-9][0-9]{0,9}$/.test(rid) ? rid : ''; // a task alert: that order in the Order Monitor
@@ -2532,6 +2536,11 @@ function HubApp() {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(rec[1], rec[2]); return;
     }
+    const cal = String(link || '').match(CAL_LINK); // v55.83-ALT
+    if (cal) {
+      if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', String(link)); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      openCalendarAt(cal[1]); return;
+    }
     const m = String(link || '').match(/^\/\?ask=([1-9][0-9]{0,14})$/);
     if (!m) return;
     if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?ask=' + m[1]); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
@@ -2574,6 +2583,14 @@ function HubApp() {
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     boxThenOpen('/?' + m[1].toLowerCase() + '=' + m[2].toLowerCase());
+  }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-ALT — the same for the calendar: <hub>/?cal=hours, <hub>/?cal=<day>
+  useEffect(() => {
+    if (!userProfile?.id) return;
+    let m = null; try { m = String(window.location.search || '').match(/[?&]cal=(hours|(?:off-)?\d{4}-\d{2}-\d{2})(?:&|$)/i); } catch (e) { m = null; }
+    if (!m) return;
+    try { const u = new URL(window.location.href); u.searchParams.delete('cal'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
+    boxThenOpen('/?cal=' + m[1].toLowerCase());
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AIJ — the same for <hub>/?bills=check
   useEffect(() => {
@@ -6073,7 +6090,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALQ.2 — newest build (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALT — newest build (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ.2 — before it (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
@@ -15501,7 +15519,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'calendar' && (
-          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} onMessage={openChatHere} /></SafeSection>
+          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} openAt={calendarAt} onAtOpened={() => setCalendarAt(null)} onMessage={openChatHere} /></SafeSection>
         )}
 
         {/* ==========================================

@@ -99,14 +99,10 @@ test('VM Bug 5: transcribe-cron passes INTERNAL_SECRET on voicemail calls', func
 // ============================================================
 
 test('Cal Bug 1/2: cancelled events get strikethrough + ❌ in month view', function() {
-  // Month view render path
-  assert(/isCancelled = isCalledOff\(ev\)/.test(calTab),
-    'cancelled detection in render');
-  assert(/isCancelled \? '❌ ' :/.test(calTab),
-    '❌ prefix on cancelled events');
-  // line-through opacity-50 should appear in the visualClasses logic
-  assert(/(ev\.completed \|\| isCancelled)[\s\S]{0,80}line-through opacity-50/.test(calTab),
-    'cancelled events get line-through styling');
+  // v55.83-ALT — the month is CalendarViews.jsx: a called off entry has no colour, only a line through it
+  var views = fs.readFileSync(path.join(REPO, 'src/components/CalendarViews.jsx'), 'utf8');
+  assert(/var off = isCalledOff\(e\)/.test(views), 'cancelled detection in render');
+  assert(/textDecoration: off \? 'line-through' : 'none'/.test(views), 'cancelled events get line-through styling');
 });
 
 test('Cal Bug 11: declined events filtered from "My" calendar view', function() {

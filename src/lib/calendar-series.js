@@ -6,7 +6,7 @@
 // statement, so either everything is changed or nothing.
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
 import { nthOccurrence, addDays } from './recurrence';
-import { REPEATS, REPLACED, rhythmDay, isCalledOff } from './calendar-rules';
+import { REPEATS, REPLACED, rhythmDay, isCalledOff, hasLength } from './calendar-rules';
 
 export var HORIZON_DAYS = 180; // this far ahead the days of a repeating entry stand in the calendar (the nightly job adds the next ones)
 var MOST = 20000;
@@ -23,7 +23,8 @@ export function horizonOf(today) { return addDays(today, HORIZON_DAYS); }
 // The columns every line of the plan carries (one statement needs the same columns on every line).
 export var PLAN_COLS = ['id', 'title', 'event_date', 'event_time', 'time_zone', 'all_day', 'event_type', 'customer_id', 'location', 'join_link', 'description', 'attendees', 'assigned_to',
   'recurring', 'recurrence_interval', 'recurring_end', 'series_id', 'is_series_master', 'original_event_date', 'status', 'event_status', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'declined_by', 'decline_reasons'];
-export function planLine(row) { var o = {}; PLAN_COLS.forEach(function (c) { o[c] = row[c] === undefined ? null : row[c]; }); if (o.all_day === null) { o.all_day = false; } return o; }
+// v55.83-ALT — how long it takes goes along only where the calendar has that column (sql/calendar-screen.sql): before the script was run no line names it.
+export function planLine(row) { var o = {}; PLAN_COLS.forEach(function (c) { o[c] = row[c] === undefined ? null : row[c]; }); if (o.all_day === null) { o.all_day = false; } if (hasLength(row)) { o.length_min = row.length_min || null; } return o; }
 
 // rows = all days of the entry; ev = the chosen day; patch = the changed columns; ctx = { today, now (ISO), me, newId }.
 // Answers { ok, why } or { ok: true, lines (what is written), pivot (the chosen day as it will be), series, days (how many days it takes), gone (days taken away) }.

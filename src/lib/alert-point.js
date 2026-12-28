@@ -49,6 +49,10 @@ export function boxWords(alert) {
   if (how) { return { body: body.replace(/ ?Open it to finish it\.$/, ''), how: how }; }
   if (a.what === 'setup_both') { return { body: body, how: 'Press Open it: the steps are there.\nاضغط Open it: الخطوات موجودة هناك.' }; } // v55.83-AKN
   if (a.what === 'calendar_reminder') { return { body: body, how: 'Press Open it: what it is about is there. When you did it, press It is done.\nاضغط Open it: الموضوع هناك. ولما تخلصه اضغط It is done.' }; } // a reminder made from a message
+  if (a.what === 'meeting_change' && /^CHNG:(hours$|off-|away-)/.test(String(a.subject || ''))) { // v55.83-ALT: working hours and days off
+    return { body: body, how: /^CHNG:hours/.test(a.subject) ? 'Press Open it: the hours are there. If they are wrong, change them there.\nاضغط Open it: المواعيد هناك، ولو فيها غلط غيّرها هناك.'
+      : 'Press Open it: the calendar opens on that day.\nاضغط Open it: الكالندر هيفتح على اليوم ده.' };
+  }
   if (a.what === 'meeting_change') { return { body: body, how: 'Press Open it to see it. If you are invited, say there if you can come.\nاضغط Open it عشان تشوفه. ولو انت معزوم قول هناك هتيجي ولا لأ.' }; } // v55.83-ALQ
   if (a.what === 'meeting_soon') { return { body: body, how: 'Press Open it: the meeting, the link to join and Check in are there.\nاضغط Open it: الاجتماع والرابط وتسجيل الحضور هناك.' }; } // v55.83-ALK
   if (a.what === 'answer_late') { // v55.83-AKO

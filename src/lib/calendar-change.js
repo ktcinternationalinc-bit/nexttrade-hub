@@ -13,3 +13,11 @@ export function calendarHistory(id) {
 export function savedWords(said, r) {
   return said + (r.days > 1 ? ' for ' + r.days + ' days' : '') + '.' + (r.gone ? ' ' + r.gone + (r.gone === 1 ? ' day was' : ' days were') + ' taken away.' : '') + (r.told ? ' ' + (r.told === 1 ? '1 person was' : r.told + ' people were') + ' told.' : '');
 }
+// v55.83-ALT — working hours, days off and free days (calendar-hours-server.js). ready = false: the script was not run yet, and nothing of it is shown.
+export function readHours() {
+  return hubFetch('/api/calendar/hours').then(function (r) { return r.json(); }).then(function (j) { return j && j.ok ? { ready: !!j.ready, hours: j.hours || [], off: j.off || [], free: j.free || [] } : null; }).catch(function () { return null; });
+}
+export function saveHours(b) {
+  return hubFetch('/api/calendar/hours', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
+    .then(function (r) { return r.json(); }).then(function (j) { return j && typeof j === 'object' ? j : { ok: false, error: LOST }; }).catch(function () { return { ok: false, error: LOST }; });
+}

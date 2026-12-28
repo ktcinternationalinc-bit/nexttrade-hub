@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { C, SANS, AR, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD, useSeen } from './chat-look';
 import { ClockAsk } from './MeetingClock';
 import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
+import { lengthOf, lengthWords, timeWords } from '../lib/calendar-time';
 import { invited, isOff } from '../lib/meeting-soon';
 import { KIND_WORD, KIND_AR, isPostponed, mayChange, reasonWords } from '../lib/calendar-rules';
 import { changeCalendar } from '../lib/calendar-change';
@@ -79,7 +80,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
           {ev ? (
             <React.Fragment>
               <h2 dir="auto" style={{ font: '700 21px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere', textDecoration: off ? 'line-through' : 'none' }}>{ev.title}</h2>
-              <div data-meeting="when" style={{ font: '700 16px/1.5 ' + SANS, color: C.gold, marginTop: 8 }}>{dayWords(ev.event_date)}<br />{bothTimes(ev) || 'All day'}</div>
+              <div data-meeting="when" style={{ font: '700 16px/1.5 ' + SANS, color: C.gold, marginTop: 8 }}>{dayWords(ev.event_date)}<br />{lengthOf(ev) ? timeWords(ev) + ' · ' + lengthWords(lengthOf(ev)) : bothTimes(ev) || 'All day'}</div>
               {says ? <div style={{ marginTop: 8 }}><Block color={off ? TONE.red : done ? TONE.green : TONE.amber} mark="meeting-state">{says}</Block></div> : null}
               {off && reasonWords(ev) ? <div dir="auto" style={Object.assign({}, line, { marginTop: 6 })}>{reasonWords(ev)}</div> : null}
               <div style={{ marginTop: 12 }}><ClockAsk event={ev} me={me} role={role} dark onSaid={read} /></div>

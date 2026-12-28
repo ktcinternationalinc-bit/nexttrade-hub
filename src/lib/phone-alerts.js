@@ -113,6 +113,7 @@ export var OPEN_LINK = /^\/\?list=(egypt|bills|messages|own_[a-z0-9]{6,12})$/i;
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
 export var MEET_LINK = new RegExp('^/\\?meet=(' + UUID_TEXT + ')$', 'i'); // v55.83-ALK — <hub>/?meet=<calendar entry id> opens that meeting alone
+export var CAL_LINK = /^\/\?cal=(hours|(?:off-)?\d{4}-\d{2}-\d{2})$/i; // v55.83-ALT — the calendar: the box of the hours, or a day (off- = my own days off)
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -482,7 +483,7 @@ export function alertSubject(payload) {
     s = 'SETUP:both';
   } else if (kind === 'meeting_soon' || kind === 'calendar_reminder') { // v55.83-ALK — MEET:<calendar entry>:<its start, in minutes>
     s = p.id ? 'MEET:' + String(p.id) : '';
-  } else if (kind === 'meeting_change') { // v55.83-ALQ — CHNG:<calendar entry>: its newest change
+  } else if (kind === 'meeting_change') { // v55.83-ALQ — CHNG:<calendar entry>: its newest change; hours, off-<first day>, away-<first day>-<person> (calendar-hours-server.js)
     s = p.id ? 'CHNG:' + String(p.id) : '';
   } else if (kind === 'answer_late') { // v55.83-AKO — ANSW:<conversation>:<message>, and :team for the manager's one
     s = p.id ? 'ANSW:' + String(p.id) : '';
@@ -500,7 +501,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) || OPEN_LINK.test(u) || MEET_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) || OPEN_LINK.test(u) || MEET_LINK.test(u) || CAL_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their

@@ -14,7 +14,7 @@
 import { reminderTimesOf, addDays, newUUID } from './recurrence';
 import { bothTimes, dayWords, cleanClock, startOf, onClock, whenWords, NEW_YORK } from './meeting-clock';
 import { invited, isOff } from './meeting-soon';
-import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords } from './calendar-rules';
+import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords, hasLength, cleanLength, notThere } from './calendar-rules';
 import { planFollowing, missingDays, saidNoToAll, planLine } from './calendar-series';
 import { isActiveUser } from './active-users';
 import { OUTSIDE, readRule } from './alert-rules-server';
@@ -28,7 +28,7 @@ var WAIT_MS = 6000; // telling people goes on while the person waits, at most th
 export var WHY = {
   bad: 'Something is missing. Please open it again.', gone: 'This entry is no longer in the calendar.', read: 'The calendar could not be read. Nothing was changed. Please try again.',
   write: 'It could not be saved. Nothing was changed. Please try again.', not_yours: 'Only the person who made it, the person it is given to, or a manager can change this.',
-  title: 'Type a title.', date: 'Choose the day.', time: 'Choose the time.', clock: 'Say which clock this time is on: New York or Cairo.', past: 'That time has passed already.', people: 'Choose who is on it, from the people who work here now.',
+  title: 'Type a title.', date: 'Choose the day.', time: 'Choose the time.', length: 'It can take from 5 minutes to 24 hours.', clock: 'Say which clock this time is on: New York or Cairo.', past: 'That time has passed already.', people: 'Choose who is on it, from the people who work here now.',
   end: 'The last day is before the first one.', link: 'The link must start with https://', long: 'That is too long.', taken: 'This repeating entry already has a day on that date. Choose another day.', over: 'This day is over. Open the next one to change all that come after it.',
   repeat: 'To change how it repeats, choose “This one and all that come after it”.', off: 'It was called off. Put it back first.', on: 'It is not called off.', nothing: 'Nothing was changed.', not_invited: 'You are not on this one.', customer: 'This customer was not found.', note: 'Type the note first.', note_gone: 'This note is no longer there.', note_yours: 'Only the person who wrote it, or a manager, can change this note.'
 };
@@ -54,6 +54,10 @@ export function cleanChange(ev, c) {
   if (allDay) { if (ev.event_time) { p.event_time = null; } }
   else if (has('event_time')) { var tm = c.event_time ? cleanTime(c.event_time) : null; if (tm === '') { return no('time'); } if (!sameTime(tm, ev.event_time)) { p.event_time = tm; } }
   if (has('time_zone') && c.time_zone) { if (!cleanClock(c.time_zone)) { return no('clock'); } if (c.time_zone !== ev.time_zone && !allDay && (p.event_time || ev.event_time)) { p.time_zone = c.time_zone; } }
+  if (hasLength(ev)) { // v55.83-ALT: only when the calendar has this column (sql/calendar-screen.sql)
+    var len = ev.length_min || null; if (allDay || (p.event_time === null && !p.all_day)) { len = null; } else if (has('length_min')) { len = c.length_min ? cleanLength(c.length_min) : null; if (len === 0) { return no('length'); } }
+    if (len && !(p.event_time || ev.event_time)) { len = null; } if (len !== (ev.length_min || null)) { p.length_min = len; }
+  }
   if (has('event_type')) { if (KINDS.indexOf(c.event_type) === -1) { return no('bad'); } if (c.event_type !== ev.event_type) { p.event_type = c.event_type; } }
   if (has('customer_id')) { var cu = c.customer_id ? low(c.customer_id) : null; if (cu && !ID.test(cu)) { return no('customer'); } if (cu !== (ev.customer_id || null)) { p.customer_id = cu; } }
   if (has('location')) { var pl = words(c.location); if (pl.length > PLACE_MAX) { return no('long'); } if (pl !== words(ev.location)) { p.location = pl || null; } }
@@ -111,7 +115,7 @@ export async function fillSeries(db, seriesId, nowMs, gaps) {
     if (!here.length) { out.nobody = true; return out; }
     var declined = saidNoToAll(rows, today).filter(function (p) { return here.indexOf(p) !== -1; }); var clock = cleanClock(master.time_zone);
     var made = miss.days.map(function (d) {
-      return Object.assign(clock ? { time_zone: clock } : {}, { title: master.title, event_date: d, event_time: master.event_time, event_type: master.event_type, recurring: master.recurring, recurring_end: master.recurring_end,
+      return Object.assign(clock ? { time_zone: clock } : {}, hasLength(master) ? { length_min: master.length_min || null } : {}, { title: master.title, event_date: d, event_time: master.event_time, event_type: master.event_type, recurring: master.recurring, recurring_end: master.recurring_end,
         recurrence_interval: master.recurrence_interval, assigned_to: here.indexOf(master.assigned_to) !== -1 ? master.assigned_to : here[0], customer_id: master.customer_id, created_by: master.created_by, series_id: seriesId, is_series_master: false,
         attendees: here, declined_by: declined, description: master.description || null, location: master.location || null, join_link: master.join_link || null, all_day: !!master.all_day });
     });
@@ -126,8 +130,9 @@ export async function fillSeries(db, seriesId, nowMs, gaps) {
 }
 
 // ---- telling the people ----
-// list = [{ to: [ids], what, d }]. Each person: an alert in the Hub and on the phone, and an e-mail. Never the one who made the change.
-async function tell(db, me, list, env, nowMs) {
+// list = [{ to: [ids], mail, say: function (by) → { id, title, body, inside, url, tag, urgent, subject, html } }]. Each person: an alert in the Hub
+// and on the phone, and an e-mail. Never the one who made the change. title and body stand on a locked phone, inside is only read in the Hub.
+export async function tellPeople(db, me, list, env) {
   var ids = []; list.forEach(function (x) { x.to = x.to.filter(function (p, i, a) { return p && p !== me && a.indexOf(p) === i; }); x.to.forEach(function (p) { if (ids.indexOf(p) === -1) { ids.push(p); } }); });
   if (!ids.length) { return 0; }
   var got = await Promise.all([ask(db.from('users').select('id, name, role, active').in('id', ids.concat([me])).limit(200)), readRule(db, CHANGE_ALERT)]);
@@ -138,16 +143,21 @@ async function tell(db, me, list, env, nowMs) {
   list.forEach(function (x) {
     var to = x.to.filter(function (p) { return fine[p]; }); if (!to.length) { return; }
     to.forEach(function (p) { told[p] = true; });
-    var ev = x.d.after || x.d.before; var w = tellWords(x.what, Object.assign({}, x.d, { by: name || 'Someone' })); var at = startOf(ev);
-    if (bell) {
-      jobs.push(bell.ringPeople(db, to, { kind: CHANGE_ALERT, id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: x.what !== 'note' && x.what !== 'done' && isFinite(at) && at > nowMs && at - nowMs < 86400000, url: '/?meet=' + low(ev.id) }, env, { actorId: me }));
-    }
-    jobs.push(post.notifyServer(x.what === 'no' ? 'event_declined' : 'event_scheduled', to, w.subject, w.html, me));
+    var w = x.say(name || 'Someone');
+    if (bell) { jobs.push(bell.ringPeople(db, to, { kind: CHANGE_ALERT, id: w.id, title: w.title, body: w.body, inside: w.inside, tag: w.tag, urgent: !!w.urgent, url: w.url }, env, { actorId: me })); }
+    jobs.push(post.notifyServer(x.mail || 'event_scheduled', to, w.subject, w.html, me));
   });
   var t = null; var cap = new Promise(function (r) { t = setTimeout(r, WAIT_MS); });
   await Promise.race([Promise.all(jobs.map(function (j) { return Promise.resolve(j).catch(function () { return null; }); })), cap]);
   clearTimeout(t);
   return Object.keys(told).length;
+}
+// the same for a change of an entry: list = [{ to: [ids], what, d }]
+function tell(db, me, list, env, nowMs) {
+  return tellPeople(db, me, list.map(function (x) {
+    var ev = x.d.after || x.d.before; var at = startOf(ev); var soon = x.what !== 'note' && x.what !== 'done' && isFinite(at) && at > nowMs && at - nowMs < 86400000;
+    return { to: x.to, mail: x.what === 'no' ? 'event_declined' : 'event_scheduled', say: function (by) { var w = tellWords(x.what, Object.assign({}, x.d, { by: by })); return { id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: soon, url: '/?meet=' + low(ev.id), subject: w.subject, html: w.html }; } };
+  }), env);
 }
 // an entry that was made somewhere else (from a message, chat-events-server.js): the same invitation as from the Calendar
 export function tellInvited(db, me, ev, env, nowMs) { return tell(db, low(me), [{ to: peopleOf(ev), what: 'added', d: { before: ev, after: ev } }], env, Number(nowMs) || Date.now()); }
@@ -156,7 +166,7 @@ function onIt(ev) { return invited(ev).concat(ev.created_by && !saidNo(ev, ev.cr
 function toCome(ev, nowMs) { var at = startOf(ev); return isFinite(at) ? at > nowMs : ev.event_date >= todayOf(nowMs); }
 
 // ---- who changed what ----
-var OLD_COLS = ['title', 'event_date', 'event_time', 'time_zone', 'all_day', 'event_type', 'customer_id', 'location', 'join_link', 'description', 'attendees', 'assigned_to', 'recurring', 'recurrence_interval', 'recurring_end', 'status', 'event_status'];
+var OLD_COLS = ['title', 'event_date', 'event_time', 'time_zone', 'all_day', 'event_type', 'customer_id', 'location', 'join_link', 'description', 'attendees', 'assigned_to', 'recurring', 'recurrence_interval', 'recurring_end', 'status', 'event_status', 'length_min'];
 function writeDown(db, me, ev, changed, said, nowMs) {
   var old = {}; OLD_COLS.forEach(function (k) { if (ev[k] !== undefined && ev[k] !== null) { old[k] = ev[k]; } });
   return Promise.all([
@@ -401,7 +411,7 @@ export async function clockSaid(db, me, ev, zone, env, nowMs) {
 
 // A new entry: the Calendar, the page of a customer and the assistant all make them this way. Its maker, its clock, the people on it told, the
 // e-mails waiting, the days of a repeating one in the calendar at once, and written down.
-//   b = { id, title, date, time, clock, type, about, place, link, customer, people (the first is the main one), repeat, every, until, task }
+//   b = { id, title, date, time, clock, length (minutes), type, about, place, link, customer, people (the first is the main one), repeat, every, until, task }
 //   id   = chosen by the screen: pressed twice, or sent again after a lost answer, it is still one entry
 //   task = a follow-up: it also stands on the page of the customer, under the same id
 export async function addEntry(db, who, b, env, nowMs) {
@@ -409,7 +419,8 @@ export async function addEntry(db, who, b, env, nowMs) {
   var people = (Array.isArray(b.people) && b.people.length ? b.people : [me]).map(low).filter(function (p, i, a) { return a.indexOf(p) === i; });
   var many = REPEATS.indexOf(b.repeat) !== -1; if (b.repeat && b.repeat !== 'none' && !many) { return no('bad'); }
   var blank = { title: '', event_date: '', event_type: '', attendees: [], assigned_to: null, all_day: false };
-  var c = cleanChange(blank, Object.assign({ title: b.title, event_date: b.date, event_time: b.time || null, time_zone: b.clock || null, event_type: KINDS.indexOf(b.type) === -1 ? 'meeting' : b.type, description: b.about || '', location: b.place || '', join_link: b.link || '',
+  if (b.length) { var col = await ask(db.from('calendar_events').select('length_min').limit(1)); if (!col.error) { blank.length_min = null; } else if (!notThere(col.error)) { return no('read'); } } // only when the script was not run yet it is saved without a length
+  var c = cleanChange(blank, Object.assign({ title: b.title, event_date: b.date, event_time: b.time || null, time_zone: b.clock || null, event_type: KINDS.indexOf(b.type) === -1 ? 'meeting' : b.type, length_min: b.length || null, description: b.about || '', location: b.place || '', join_link: b.link || '',
     customer_id: b.customer || null, people: people }, many ? { recurring: b.repeat, recurrence_interval: b.every || 1, recurring_end: b.until || null } : {}));
   if (!c.ok) { return c; }
   if (c.patch.event_time && !cleanClock(c.patch.time_zone) && b.from !== 'assistant') { return no('clock'); } // the assistant: nobody said it, so the Hub asks the person in the calendar

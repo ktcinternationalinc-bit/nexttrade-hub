@@ -107,12 +107,14 @@ console.log('\nE. CalendarTab — activeUsers in dropdowns');
 var calSrc = read('src/components/CalendarTab.jsx');
 check('E.1 activeUsers helper defined',
   /(const activeUsers = filterActiveUsers\(users\)|const activeUsers = \(users \|\| \[\]\)\.filter\(u => u && u\.active !== false\))/.test(calSrc));
-check('E.2 selectAllUsers picks active users only',
-  /setSelectedUsers\(activeUsers\.map\(u => u\.id\)\)/.test(calSrc));
-check('E.3 "All Team" highlight compared against activeUsers.length',
-  /selectedUsers\.length === activeUsers\.length/.test(calSrc));
-check('E.4 assignee picker buttons render activeUsers',
-  /\{activeUsers\.map\(u => \(\s*<button key=\{u\.id\} onClick=\{\(\) => toggleUser\(u\.id\)\}/.test(calSrc));
+// v55.83-ALT — the names are PeoplePick in CalendarBits.jsx; it shows whom it is given, and the Calendar gives only active people
+var bitsSrc = read('src/components/CalendarBits.jsx');
+check('E.2 "Everybody" picks the people it was given, and that is active users only',
+  /onChange\(full \? \[me\] : ids\)/.test(bitsSrc) && (calSrc.match(/<(CalendarNew|WhoIsFree|HoursBox)\b/g) || []).length === 4 && (calSrc.match(/<(CalendarNew|WhoIsFree|HoursBox)\b[^\n]*users=\{activeUsers\}/g) || []).length === 4);
+check('E.3 "Everybody" is lit only when all of them are chosen',
+  /ids\.every\(function \(p\) \{ return value\.indexOf\(p\) !== -1; \}\)/.test(bitsSrc));
+check('E.4 the box of an entry gets active users only',
+  /<CalendarEdit [\s\S]{0,300}users=\{users\}/.test(calSrc) && /filterActiveUsers|isActiveUser|canBeOn/.test(read('src/components/CalendarEdit.jsx')));
 // Existing v55.40-era filter is still there (super-admin user-switcher).
 // v55.62 — accept EITHER the old inline pattern OR the new filterActiveUsers helper.
 check('E.5 super-admin user-switcher still filters active (v55.40 fix preserved)',

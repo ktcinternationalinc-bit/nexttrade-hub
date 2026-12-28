@@ -11,8 +11,23 @@ export var KIND_AR = { meeting: 'اجتماع', visit: 'زيارة', call: 'مك
 export var REPEATS = ['daily', 'weekly', 'biweekly', 'monthly'];
 export var TITLE_MAX = 200; export var TEXT_MAX = 4000; export var PLACE_MAX = 500; export var PEOPLE_MAX = 40;
 
+// How long an entry takes, in minutes (calendar_events.length_min, sql/calendar-screen.sql); empty = nobody said it. An entry read with all its
+// columns says by itself if the column is there, so the new parts stay hidden until the script was run.
+export var LENGTH_LEAST = 5; export var LENGTH_MOST = 1440;
+export function cleanLength(v) { var n = Number(v); return Number.isInteger(n) && n >= LENGTH_LEAST && n <= LENGTH_MOST ? n : 0; }
+export function hasLength(ev) { return !!ev && Object.prototype.hasOwnProperty.call(ev, 'length_min'); }
+export function lengthWords(n) {
+  var m = cleanLength(n); if (!m) { return ''; }
+  var h = Math.floor(m / 60); var r = m % 60;
+  return (h ? h + (h === 1 ? ' hour' : ' hours') : '') + (h && r ? ' ' : '') + (r ? r + ' minutes' : '');
+}
+// ", 1 hour" after the time in what people are told; nothing when nobody said it
+function takes(ev) { return ev && !ev.all_day && ev.event_time && cleanLength(ev.length_min) ? ' · ' + lengthWords(ev.length_min) : ''; }
+
 function list(v) { return Array.isArray(v) ? v.filter(Boolean) : []; }
 function low(v) { return String(v || '').toLowerCase(); }
+// v55.83-ALT — the table or the column is not there: the script (sql/calendar-screen.sql) was not run, or was taken back
+export function notThere(e) { return /^(42P01|42703|PGRST204|PGRST205)$/.test(String((e && e.code) || '')) || /does not exist|schema cache/i.test(String((e && e.message) || '')); }
 
 // everybody on it: the people invited and the person it is given to, each once (also those who said no)
 export function peopleOf(ev) {
@@ -96,6 +111,7 @@ export function whoCameAndWent(before, after) {
 export function changeParts(o, n) {
   var p = []; var ch = function (k) { return n[k] !== undefined && (n[k] || null) !== (o[k] || null); };
   if (ch('all_day') && !moved(o, Object.assign({}, o, n))) { p.push(['the time', n.all_day ? 'It is for the whole day' : 'It has a time now']); }
+  if (ch('length_min') && !n.all_day) { p.push(['how long it takes', cleanLength(n.length_min) ? 'It takes ' + lengthWords(n.length_min) + ' now' : 'It has no end time any more']); }
   if (ch('title')) { p.push(['the title', 'New title: ' + n.title]); }
   if (ch('recurring')) { p.push(['how it repeats', REPEATS.indexOf(n.recurring) === -1 ? 'It does not repeat any more' : 'It repeats: ' + repeatWords(Object.assign({}, o, n)).toLowerCase()]); }
   else if (ch('recurring_end')) { p.push(['how it repeats', n.recurring_end ? 'It repeats until ' + dayWords(n.recurring_end) : 'It repeats without an end']); }
@@ -129,9 +145,9 @@ export function tellWords(what, d) {
   var by = String(d.by || 'Someone'); var all = d.all ? '\nThis counts for this day and all days after it.' : '';
   var mine = ['task', 'reminder', 'deadline'].indexOf(ev.event_type) !== -1; // nobody is invited to a task: it is for that person
   var lines = [];
-  if (what === 'moved') { lines.push('Before: ' + whenWords(d.before)); lines.push('Now: ' + whenWords(d.after)); }
+  if (what === 'moved') { lines.push('Before: ' + whenWords(d.before) + takes(d.before)); lines.push('Now: ' + whenWords(d.after) + takes(d.after)); }
   else if (what === 'no' || what === 'yes') { lines.push(whenWords(ev)); }
-  else { lines.push((what === 'off' || what === 'postponed' ? 'It was on ' : '') + whenWords(ev)); }
+  else { lines.push((what === 'off' || what === 'postponed' ? 'It was on ' : '') + whenWords(ev) + takes(ev)); }
   var head = what === 'no' || what === 'yes' ? by + ' ' + says[0] + (shown || ': ' + kind.toLowerCase()) : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : kind + shown + ' · ' + says[0]) : what === 'removed' || what === 'note' ? kind + shown + ' · ' + says[0] : kind + ' ' + says[0] + shown;
   var ar = what === 'no' || what === 'yes' ? '' : '\n' + (what === 'added' && mine ? 'عندك' : says[1]) + ' ' + (KIND_AR[ev.event_type] || '') + (what === 'added' && mine ? ' جديد' + (ev.event_type === 'task' ? 'ة' : '') : '') + '.';
   var short = parts.length ? '\n' + (what === 'moved' ? 'Also changed: ' : 'Changed: ') + parts.map(function (x) { return x[0]; }).join(', ') + '.' : ''; // a locked phone: what changed, never the typed words

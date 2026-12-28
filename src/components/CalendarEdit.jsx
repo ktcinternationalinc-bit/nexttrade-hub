@@ -8,30 +8,36 @@ import { createPortal } from 'react-dom';
 import { C, SANS, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD, useSeen } from './chat-look';
 import { ClockPick, ClockAsk } from './MeetingClock';
 import MeetingAnswer, { WhichDays } from './MeetingAnswer';
+import { WaitLine } from './WaitStrip'; // how many alerts wait behind it
+import { AreTheyFree, LengthPick } from './CalendarBits'; // v55.83-ALT: how long it takes, and who has something at that time
 import { canBeOn, ringWords, KINDS, KIND_WORD, KIND_AR, REPEATS, peopleOf, saidNo, mayChange, isCalledOff, isPostponed, repeats, repeatWords, reasonWords, historyLine } from '../lib/calendar-rules';
 import { changeCalendar, calendarHistory, savedWords } from '../lib/calendar-change';
-import { bothTimes, clockSaid, cleanClock, dayWords, hasTime, hereClock, maySayClock, whenWords } from '../lib/meeting-clock';
+import { nowOpen } from '../lib/now-open';
+import { bothTimes, clockSaid, cleanClock, dayWords, hasTime, hereClock, maySayClock, momentOf, onClock, whenWords } from '../lib/meeting-clock';
+import { MIN, busyMinutes, hasLength, lengthOf, lengthWords, timeWords } from '../lib/calendar-time';
 
 var REPEAT_WORD = { none: 'No', daily: 'Every day', weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month' };
 var UNIT = { daily: 'days', weekly: 'weeks', biweekly: 'times 2 weeks', monthly: 'months' };
 function formOf(ev) {
-  return { title: ev.title || '', event_date: ev.event_date, event_time: String(ev.event_time || '').substring(0, 5), time_zone: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), all_day: !!ev.all_day, event_type: ev.event_type || 'task', customer_id: ev.customer_id || '',
-    location: ev.location || '', join_link: ev.join_link || '', description: ev.description || '', people: peopleOf(ev), recurring: REPEATS.indexOf(ev.recurring) === -1 ? 'none' : ev.recurring, recurrence_interval: ev.recurrence_interval || 1, recurring_end: ev.recurring_end || '' };
+  return Object.assign(hasLength(ev) ? { length_min: ev.length_min || 0 } : {}, { title: ev.title || '', event_date: ev.event_date, event_time: String(ev.event_time || '').substring(0, 5), time_zone: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), all_day: !!ev.all_day, event_type: ev.event_type || 'task', customer_id: ev.customer_id || '',
+    location: ev.location || '', join_link: ev.join_link || '', description: ev.description || '', people: peopleOf(ev), recurring: REPEATS.indexOf(ev.recurring) === -1 ? 'none' : ev.recurring, recurrence_interval: ev.recurrence_interval || 1, recurring_end: ev.recurring_end || '' });
 }
 // only what was changed on this screen goes to the server: what somebody else changed in the meantime stays
 export function changedOnly(was, is) { var out = {}; Object.keys(is).forEach(function (k) { if (JSON.stringify(is[k]) !== JSON.stringify(was[k])) { out[k] = is[k]; } }); if (out.event_time !== undefined || out.event_date !== undefined || out.all_day !== undefined) { out.time_zone = is.time_zone; } return out; }
 
+// around = who is busy when (calendar-time.js busyList, the working hours and the days off); take = { date, time, clock }: a free time somebody pressed
 // start = '' | 'postpone' | 'cancel'. onDone(words, result) = it was saved. extra = something to show under the title (the way back to a message)
-export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onSaid, extra }) {
-  var ev = event; var was = useMemo(function () { return formOf(ev); }, [ev]);
-  var [f, setF] = useState(was); var [scope, setScope] = useState('one'); var [stage, setStage] = useState(start || ''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
+export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onSaid, extra, around, take }) {
+  var ev = event; var was = useMemo(function () { return formOf(ev); }, [ev]); var given = function () { return take ? Object.assign({}, was, { event_date: take.date, event_time: take.time, time_zone: take.clock, all_day: false }) : was; };
+  var [f, setF] = useState(given); var [scope, setScope] = useState('one'); var [stage, setStage] = useState(start || ''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
   var [list, setList] = useState(undefined); var [mounted, setMounted] = useState(false); var box = useRef(null); var seen = useSeen(); var id = useRef(ev.id); id.current = ev.id;
-  useEffect(function () { setF(was); setScope('one'); setStage(start || ''); setWhy(''); setBusy(false); setWrong(''); setList(undefined); }, [ev.id, start]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { setF(given()); setScope('one'); setStage(start || ''); setWhy(''); setBusy(false); setWrong(''); setList(undefined); }, [ev.id, start]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () {
     setMounted(true); var esc = function (e) { if (e.key === 'Escape') { onClose(); } }; window.addEventListener('keydown', esc);
     try { if (box.current) { box.current.focus(); } } catch (e) { /* it opens anyway */ }
     return function () { window.removeEventListener('keydown', esc); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { nowOpen('calendar-entry', ev.id); return function () { nowOpen('calendar-entry', null); }; }, [ev.id]); // v55.83-ALT: while a person is in it no other box covers it (lib/now-open.js), as in MeetingBox
   var set = function (k, v) { setWrong(''); setF(function (o) { var n = Object.assign({}, o); n[k] = v; return n; }); };
   var nameOf = function (p) { var u = (users || []).filter(function (x) { return x && x.id === p; })[0]; return u ? u.name : 'Somebody'; };
   var may = mayChange(ev, me, role); var off = isCalledOff(ev); var late = isPostponed(ev); var many = repeats(ev); var over = ev.event_date < today; var team = many && !over;
@@ -50,6 +56,10 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
   };
   var text = { font: '400 15px/1.5 ' + SANS, color: C.body, overflowWrap: 'anywhere' }; var small = { font: '400 13px/1.45 ' + SANS, color: C.sub }; var gap = { marginTop: 14 };
   var field = function (k, more) { return Object.assign({ value: f[k], onChange: function (e) { set(k, e.target.value); }, 'data-calendar': 'f-' + k, disabled: busy, style: FIELD }, more || {}); };
+  // who is on it and has something else then: said, never a block. In the form only those who are not free, where a new day is chosen everybody.
+  var from = f.event_time && !f.all_day ? momentOf(f.event_date, f.event_time, f.time_zone || 'Africa/Cairo') : NaN; var takes = busyMinutes({ event_type: f.event_type, event_date: f.event_date, event_time: f.event_time, length_min: f.length_min });
+  var free = around && isFinite(from) && takes && from + takes * MIN > Date.now() ? <AreTheyFree around={around} people={f.people.filter(function (p) { return !saidNo(ev, p) || (stage === 'postpone' && p !== ev.created_by); })} from={from} minutes={takes} sure={!!f.length_min} me={me} nameOf={nameOf} not={ev} now={Date.now()} clock={f.time_zone || 'Africa/Cairo'} brief={stage !== 'postpone'}
+    onTake={function (ms) { var z = f.time_zone || hereClock(); var w = onClock(ms, z); setWrong(''); setF(function (o) { return Object.assign({}, o, { event_date: w.date, event_time: w.time, time_zone: z, all_day: false }); }); }} /> : null;
   var when = (
     <div style={gap}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -59,6 +69,8 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
       {f.event_time && !f.all_day ? <ClockPick dark value={f.time_zone} date={f.event_date} time={f.event_time} onChange={function (z) { set('time_zone', z); }} /> : null}
       {f.event_time && !f.all_day && ringWords(f.event_type, f.event_time) ? <div data-calendar="rings" style={Object.assign({}, small, { marginTop: 6 })}>{ringWords(f.event_type, f.event_time)}</div> : null}
       <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, marginTop: 6, font: '600 14px/1.3 ' + SANS, color: C.body }}><input type="checkbox" checked={f.all_day} disabled={busy} data-calendar="f-all_day" onChange={function (e) { var on = e.target.checked; setF(function (o) { return Object.assign({}, o, { all_day: on, event_time: on ? '' : o.event_time }); }); }} style={{ width: 20, height: 20 }} />All day</label>
+      {hasLength(ev) && !f.all_day ? <LengthPick value={f.length_min || 0} date={f.event_date} time={f.event_time} zone={f.time_zone} type={f.event_type} disabled={busy} onChange={function (n) { set('length_min', n); }} /> : null}
+      {free}
     </div>
   );
   var which = team ? <div style={gap}><Label ar="أنهي أيام">Which days</Label><WhichDays value={days} onChange={setScope} disabled={busy} only={rhythm ? 'following' : ''} /></div> : null;
@@ -149,9 +161,10 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
         <div style={{ padding: 14 }}>
           <Wrong mark="edit-wrong">{wrong}</Wrong>
           <h2 dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere', textDecoration: off ? 'line-through' : 'none' }}>{ev.title}</h2>
-          <div data-calendar="when" style={{ font: '700 15px/1.5 ' + SANS, color: C.gold, margin: '6px 0 10px' }}>{whenWords(ev) + (bothTimes(ev) ? '' : ' · All day')}</div>
+          <div data-calendar="when" style={{ font: '700 15px/1.5 ' + SANS, color: C.gold, margin: '6px 0 10px' }}>{lengthOf(ev) ? dayWords(ev.event_date) + ' · ' + timeWords(ev) + ' · ' + lengthWords(lengthOf(ev)) : whenWords(ev) + (bothTimes(ev) ? '' : ' · All day')}</div>
           {off || late || ev.completed ? <div style={{ marginBottom: 12 }}><Block color={off ? TONE.red : late ? TONE.amber : TONE.green} mark="edit-state">{off ? 'Called off' : late ? 'Postponed, no new day yet' : 'Done'}</Block></div> : null}
           {ev.original_event_date && ev.original_event_date !== ev.event_date ? <div style={Object.assign({}, small, { marginBottom: 10 })}>Moved from {dayWords(ev.original_event_date)}.</div> : null}
+          <WaitLine of="calendar-entry" />
           {extra || null}
           {body}
           <MeetingAnswer ev={ev} me={me} today={today} onDone={function (r, words) { onDone(words, r); }} />

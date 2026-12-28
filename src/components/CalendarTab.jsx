@@ -1,40 +1,26 @@
 'use client';
-import { useState, useMemo, useEffect, useContext, useRef } from 'react';
+import { useState, useMemo, useEffect, useContext } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, logActivity } from '../lib/supabase';
-import { newUUID, addDays, VALID_PATTERNS } from '../lib/recurrence';
-import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALQ: every change goes through one door on the server
-import { NOTE_OUT, canBeOn, ringWords, isHiddenDay, isCalledOff, isPostponed, mayChange } from '../lib/calendar-rules';
+import { addDays, addMonthsClamp } from '../lib/recurrence';
+import { changeCalendar, savedWords, readHours } from '../lib/calendar-change'; // v55.83-ALQ: every change goes through one door on the server
+import { NOTE_OUT, canBeOn, isHiddenDay, isCalledOff, isPostponed, isOn, mayChange, peopleOf } from '../lib/calendar-rules';
 import CalendarEdit from './CalendarEdit';
+// v55.83-ALT — the new screen (Max 28 Dec 2026, calendar step 2): week, day, month and list, an entry from one line, who is free, search
+import CalendarNew from './CalendarNew';
+import { WhoIsFree, HoursBox } from './CalendarPeople';
+import { WeekView, DayStrip, DayView, MonthView, ListView, SearchBox, Legend, byDay, weekTitle, monthTitle, monthAr, longDay } from './CalendarViews';
+import { Card, EventLine, HeadBtn, SMALL } from './CalendarBits';
+import { MIN, busyList, clashMap, dayHere, firstFree, fromWords, bothOffices, searchEvents, timeWords } from '../lib/calendar-time';
+import { C, SANS, Btn, MiniBtn, Block, TONE } from './chat-look';
 import { ToastContext } from '../lib/toast-context';
 import { fmtET, todayET } from '../lib/et-time';
-import { bothTimes, dayWords, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
-import { ClockPick, ClockAsk } from './MeetingClock';
+import { bothTimes, dayWords, whenWords, clocksToSay, hereClock, onClock } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
+import { ClockAsk } from './MeetingClock';
 import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
 
-const EVENT_TYPES = [{v:'task',l:'Task / مهمة',c:'#3b82f6'},{v:'meeting',l:'Meeting / اجتماع',c:'#8b5cf6'},{v:'call',l:'Call / مكالمة',c:'#f59e0b'},{v:'visit',l:'Visit / زيارة',c:'#10b981'}];
-const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const MONTHS_AR = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-
-// v55.83-ALK — the time of an entry, New York and Cairo ("9:15 AM New York · 4:15 PM Cairo"); and the order of a day by the real start.
-function TimeWords({ ev }) {
-  if (ev.all_day || !hasTime(ev)) return ev.all_day ? <span className="font-semibold text-blue-600">🌅 All day</span> : <span>All day</span>;
-  return <span data-meeting="times" className="font-semibold text-slate-800">{bothTimes(ev)}{clockSaid(ev) ? '' : ' (read as Cairo time)'}</span>;
-}
-function byStart(a, b) { const x = startOf(a), y = startOf(b); return (isFinite(x) ? x : 0) - (isFinite(y) ? y : 0); }
-
-// Human label for "every N of unit" shown on the event chip.
-function recurrenceLabel(pattern, interval) {
-  const n = Number.isFinite(+interval) && +interval >= 1 ? +interval : 1;
-  if (pattern === 'daily')    return n === 1 ? 'Daily'    : 'Every ' + n + ' days';
-  if (pattern === 'weekly')   return n === 1 ? 'Weekly'   : 'Every ' + n + ' weeks';
-  if (pattern === 'biweekly') return n === 1 ? 'Biweekly' : 'Every ' + (n*2) + ' weeks';
-  if (pattern === 'monthly')  return n === 1 ? 'Monthly'  : 'Every ' + n + ' months';
-  return '';
-}
-
-export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened, onMessage }) {
+export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened, openAt, onAtOpened, onMessage }) {
   // v55.25 — Two long-standing bugs that made cancel/delete look broken:
   //
   //   (1) `toast` was referenced throughout this file but never declared
@@ -52,12 +38,21 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const onRefresh = onRefreshProp || onReload;
   const [events, setEvents] = useState([]);
   const [loaded, setLoaded] = useState(false);
-  const [view, setView] = useState('month');
-  const [curDate, setCurDate] = useState(new Date());
-  const [selDate, setSelDate] = useState(null);
-  const [showAdd, setShowAdd] = useState(false);
-  const [f, setF] = useState({});
-  const [selectedUsers, setSelectedUsers] = useState([]);
+  // the clock of the computer or phone somebody looks on: every entry stands on the day it falls on there, with the other clock beside it
+  const zone = useMemo(() => hereClock(), []);
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  const [view, setView] = useState(() => { // week | day | month | list. A phone opens on the day, a computer on what was chosen last
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return 'day';
+    try { const v = window.localStorage.getItem('hub-calendar-view'); return ['week', 'day', 'month', 'list'].indexOf(v) !== -1 ? v : 'week'; } catch (e) { return 'week'; }
+  });
+  const [selDate, setSelDate] = useState(() => onClock(Date.now(), hereClock()).date);
+  const [many, setMany] = useState(30); // how many days the list shows
+  const [search, setSearch] = useState(null); // null = closed
+  const [adding, setAdding] = useState(null); // the box of a new entry: what stands in it already
+  const [asking, setAsking] = useState(null); // who is free: { people, date }
+  const [hoursOpen, setHoursOpen] = useState(false);
+  const [hours, setHours] = useState({ ready: false, read: false, hours: [], off: [], free: [] }); // ready = sql/calendar-screen.sql was run; until then nothing of it is shown
+  const [now, setNow] = useState(() => Date.now());
   const [calView, setCalView] = useState('my');
   // v55.36 — Pick a specific team member to view their calendar.
   // null = current user (default for everyone). For super admin only,
@@ -88,6 +83,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // the entry whose box is open (CalendarEdit.jsx), and where in it: '' or 'postpone'
   const [editEvent, setEditEvent] = useState(null);
   const [editStart, setEditStart] = useState('');
+  const [editTake, setEditTake] = useState(null); // a free time that was pressed for it
   const myId = userProfile?.id;
   // v55.52 — Active users only, for assignee dropdowns / picker buttons.
   // `users` (full list) remains for name lookups so historical event
@@ -102,14 +98,14 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const loadEvents = async () => {
     // v55.83-ALK — read a thousand at a time: the database gives at most a thousand lines in one answer, so with 1,115 entries the calendar
     // stopped at the beginning of April 2027
-    let all = [];
+    let all = []; let bad = false;
     for (let from = 0; from < 20000; from += 1000) {
       const { data, error } = await supabase.from('calendar_events').select('*').order('event_date').order('id').range(from, from + 999);
-      if (error || !data) break;
+      if (error || !data) { bad = true; break; }
       all = all.concat(data);
       if (data.length < 1000) break;
     }
-    setEvents(all);
+    setEvents(was => (bad && was.length ? was : all)); // could not be read to the end: what is on the screen stays
     setLoaded(true);
   };
 
@@ -117,6 +113,17 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // render body — that fires on EVERY render until the async resolves and updates
   // `loaded`, producing a burst of redundant network calls. useEffect fires once.
   useEffect(() => { loadEvents(); }, []);
+  const loadHours = () => readHours().then(h => { if (h) setHours({ ...h, read: true }); else setHours(was => ({ ...was, read: true })); });
+  useEffect(() => { loadHours(); }, []);
+  // "in 25 minutes" goes on by itself; what others changed is read again every five minutes while somebody looks
+  useEffect(() => {
+    const a = setInterval(() => setNow(Date.now()), 30000);
+    const b = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) { loadEvents(); loadHours(); } }, 300000);
+    const size = () => setNarrow(window.innerWidth < 768);
+    window.addEventListener('resize', size);
+    return () => { clearInterval(a); clearInterval(b); window.removeEventListener('resize', size); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (narrow && view === 'week') setView('day'); }, [narrow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Client-side fallback for the reminder dispatcher. If Vercel cron tier throttles
   // to daily-only, the dispatcher still fires whenever ANY team member opens the
@@ -127,11 +134,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     } catch (e) { /* swallow — cosmetic */ }
   }, []);
 
-  const year = curDate.getFullYear();
-  const month = curDate.getMonth();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDay = new Date(year, month, 1).getDay();
-  const todayStr = todayET();
+  const todayStr = todayET(); // the check-in and the rules of the server go by the day in New York
+  const today = onClock(now, zone).date; // the day of the person who looks
 
   // ============================================================
   // Ticket due-dates as calendar entries
@@ -233,47 +237,23 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     return allEvents; // team view shows all
   }, [allEvents, calView, user, myId, calViewUser]);
 
-  const dayEvents = (day) => {
-    const ds = year + '-' + String(month + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
-    return visibleEvents.filter(e => e.event_date === ds);
-  };
-
-  const selectedDayEvents = selDate ? visibleEvents.filter(e => e.event_date === selDate) : [];
-
-  const prevMonth = () => setCurDate(new Date(year, month - 1, 1));
-  const nextMonth = () => setCurDate(new Date(year, month + 1, 1));
-
-  const toggleUser = (uid) => {
-    setSelectedUsers(prev => prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]);
-  };
-
-  const selectAllUsers = () => {
-    if (!users) return;
-    setSelectedUsers(activeUsers.map(u => u.id));
-  };
-
-  // v55.83-ALQ — a new entry is made on the server (calendar-change-server.js): the people on it are told, the days of a repeating one stand in
-  // the calendar at once. addId stays the same until it is saved, so pressed twice or sent again it is still one entry.
-  const [saving, setSaving] = useState(false);
-  const [addWrong, setAddWrong] = useState('');
-  const addId = useRef('');
-  const handleAddEvent = async () => {
-    if (saving) return;
-    if (!f.title || !f.title.trim()) { setAddWrong('Please write a title.'); return; }
-    if (!f.eventDate) { setAddWrong('Please choose a day.'); return; }
-    if (!f.allDay && !f.eventTime) { setAddWrong('Please choose a time, or tick All day.'); return; }
-    setSaving(true); setAddWrong('');
-    if (!addId.current) addId.current = newUUID();
-    const pattern = VALID_PATTERNS.indexOf(f.recurring) !== -1 ? f.recurring : 'none';
-    const r = await changeCalendar({ action: 'add', id: addId.current, title: f.title, date: f.eventDate, time: f.allDay ? '' : f.eventTime, clock: cleanClock(f.clock) || hereClock(),
-      type: f.eventType || 'task', about: f.description, place: f.location, link: f.joinLink, customer: f.customerId || null, people: selectedUsers.length ? selectedUsers : [myId],
-      repeat: pattern, every: f.recurringInterval || 1, until: f.recurringEnd || null });
-    setSaving(false);
-    if (!r.ok) { setAddWrong(r.error); return; }
-    addId.current = ''; setShowAdd(false); setF({}); setSelectedUsers([]);
-    const p = String(f.eventDate).split('-').map(Number);
-    setCurDate(new Date(p[0], p[1] - 1, 1)); setSelDate(f.eventDate);
-    if (toast) toast.success(savedWords('Saved: ' + whenWords(r.event), r));
+  // ---- v55.83-ALT: what the views need ----
+  const days = useMemo(() => byDay(visibleEvents, zone), [visibleEvents, zone]);
+  const busy = useMemo(() => busyList(events), [events]);
+  const around = useMemo(() => ({ list: busy, hours: hours.hours, off: hours.off, free: hours.free, zone }), [busy, hours, zone]);
+  // two entries of one person at the same time, among what is on the screen
+  const clash = useMemo(() => { const on = {}; visibleEvents.forEach(e => { on[e.id] = true; }); return clashMap(busy.filter(x => on[x.ev.id])); }, [busy, visibleEvents]);
+  const customerOf = (id) => (customers || []).find(c => c.id === id)?.name || '';
+  const found = useMemo(() => (search && search.trim().length > 1 ? searchEvents(visibleEvents, search, id => (users || []).find(u => u.id === id)?.name || '', customerOf, today) : null), [search, visibleEvents, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const step = (n) => setSelDate(d => (view === 'month' ? addMonthsClamp(d.slice(0, 7) + '-01', n) : addDays(d, view === 'week' ? 7 * n : n)));
+  const chooseView = (v) => { setView(v); setSearch(null); if (!narrow) { try { window.localStorage.setItem('hub-calendar-view', v); } catch (e) { /* it opens on the week next time */ } } };
+  const goDay = (d) => { setSelDate(d); setView('day'); setSearch(null); };
+  // v55.36 — when looking at a teammate's calendar, that person stands on the new entry; otherwise I am on it myself (v55.83-ALQ)
+  const presetUsers = calViewUser && calViewUser !== myId ? [calViewUser] : null;
+  const openNew = (o) => setAdding(Object.assign(presetUsers ? { people: presetUsers } : {}, o || {}));
+  const savedNew = (words, r) => {
+    setAdding(null); if (toast) toast.success(words);
+    if (r && r.event) setSelDate(dayHere(r.event, zone));
     loadEvents();
   };
 
@@ -470,7 +450,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     });
     const txt = lines.join('\n');
     // Copy to clipboard AND download as .txt
-    try { navigator.clipboard.writeText(txt); } catch (e) {}
+    try { navigator.clipboard.writeText(txt).catch(() => {}); } catch (e) {} // a browser may refuse it: the file is saved all the same
     const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -505,8 +485,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   };
 
   // v55.83-ALQ — the box of one entry; start = 'postpone' opens it where a new day is chosen
-  const openEditEvent = (ev, start) => { setEditStart(start || ''); setEditEvent(ev); };
-  const closeEditEvent = () => { setEditEvent(null); setEditStart(''); };
+  const openEditEvent = (ev, start, take) => { setEditStart(start || ''); setEditTake(take || null); setEditEvent(ev); };
+  const closeEditEvent = () => { setEditEvent(null); setEditStart(''); setEditTake(null); };
+  const openAny = (ev) => { if (ev._ticket) { if (onOpenTicket) onOpenTicket(ev._ticket_id); } else openEditEvent(ev); };
+  const openNotes = (ev) => { closeEditEvent(); setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); };
   // v55.83-ALK — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
   const saidClock = (zone, n) => {
     if (toast) toast.success((zone === 'Africa/Cairo' ? 'Saved: Cairo time' : 'Saved: New York time') + (n > 1 ? ', for all days to come' : ''));
@@ -517,71 +499,93 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (!openEvent || !loaded) return;
     const ev = events.find(e => e.id === openEvent.id);
     if (ev) {
-      const p = String(ev.event_date).split('-').map(Number);
-      setCurDate(new Date(p[0], p[1] - 1, 1)); setSelDate(ev.event_date); openEditEvent(ev);
+      setSelDate(dayHere(ev, zone)); setSearch(null); openEditEvent(ev);
     } else if (toast) toast.error('This entry is no longer in the calendar.');
     if (onEventOpened) onEventOpened();
   }, [openEvent, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-ALT — opened by an alert about hours or days off: the box of the hours, or that day
+  useEffect(() => {
+    if (!openAt || !loaded || !hours.read) return;
+    if (openAt.at === 'hours') { if (hours.ready) setHoursOpen(true); } else { const d = openAt.at.slice(-10); if (addDays(d, 0) === d) goDay(d); }
+    if (onAtOpened) onAtOpened();
+  }, [openAt, loaded, hours.read]); // eslint-disable-line react-hooks/exhaustive-deps
   const isSuperAdmin = userProfile && userProfile.role === 'super_admin';
 
   const getUserName = (id) => users?.find(u => u.id === id)?.name || '';
 
+  // ---- v55.83-ALT: the buttons of one entry ----
+  // checking in and the notes: the same box as before
+  const notesButton = (ev) => <MiniBtn key="notes" mark="line-notes" gold={ev.completed ? needsCheckIn(ev) : ev.event_type !== 'meeting' || needsCheckIn(ev)} onClick={() => openNotes(ev)}>
+    {(ev.completed ? needsCheckIn(ev) : ev.event_type !== 'meeting' || needsCheckIn(ev)) ? '✓ Check in' : (ev.notes_count > 0 || ev.meeting_notes) ? 'Notes (' + (ev.notes_count || 1) + ')' : 'Add a note'}</MiniBtn>;
+  const joinButton = (ev) => /^https?:\/\//i.test(ev.join_link || '') ? <a key="join" href={ev.join_link} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', background: C.gold, color: '#000000', borderRadius: 2, padding: '6px 14px', minHeight: 36, boxSizing: 'border-box', font: '700 12.5px ' + SANS, textDecoration: 'none' }}>Join</a> : null;
+  const buttonsOf = (ev) => {
+    if (ev._ticket || isCalledOff(ev)) return null;
+    if (isPostponed(ev)) return mayChange(ev, myId, userProfile?.role) ? <MiniBtn mark="line-new-day" gold onClick={() => openEditEvent(ev, 'postpone')}>Give it a new day</MiniBtn> : null;
+    return <>{joinButton(ev)}{notesButton(ev)}{!ev.completed && mayChange(ev, myId, userProfile?.role) ? <MiniBtn mark="line-postpone" onClick={() => openEditEvent(ev, 'postpone')}>Postpone</MiniBtn> : null}</>;
+  };
+
+  // ---- what stands beside the week ----
+  const focus = calViewUser || myId;
+  const nextOne = busy.find(x => x.from > now && isOn(x.ev, focus)) || null;
+  const firstClash = (() => { // the next two of this person that surely lie over each other, both still to come
+    const l = busy.filter(x => x.from > now && x.from < now + 14 * 1440 * MIN && x.people.indexOf(focus) !== -1);
+    for (let i = 0; i < l.length; i++) for (let k = i + 1; k < l.length && l[k].from < l[i].least; k++) return [l[i], l[k]];
+    return null;
+  })();
+  const clashCard = (() => {
+    if (!firstClash) return null;
+    const mine = firstClash.filter(x => mayChange(x.ev, myId, userProfile?.role)); const move = mine.find(x => !x.ev.series_id) || mine[0] || null; const who = move ? move.people : [focus];
+    const free = move ? firstFree(around, who, move.from, Math.round((move.to - move.from) / MIN), now, move.ev, move.ev.time_zone || zone) : null; const w = free ? onClock(free, zone) : null;
+    return (
+      <Card tone={C.red} mark="clash-card">
+        <Block color={TONE.red}>Clash</Block>
+        <div style={{ font: '400 15px/1.55 ' + SANS, color: C.text, margin: '10px 0' }}>{dayWords(onClock(firstClash[1].from, zone).date)}, {fromWords(firstClash[1].from, zone)}: {focus === myId ? 'you have' : getUserName(focus) + ' has'} two things.</div>
+        {firstClash.map(x => <div key={x.ev.id} style={{ marginBottom: 6 }}><button type="button" dir="auto" onClick={() => openEditEvent(x.ev)} style={{ background: 'transparent', border: 0, padding: '4px 0', minHeight: 32, textAlign: 'left', cursor: 'pointer', color: C.text, font: '700 15px/1.4 ' + SANS, textDecoration: 'underline', overflowWrap: 'anywhere' }}>{x.ev.title}</button><div style={SMALL}>{timeWords(x.ev)}</div></div>)}
+        {move && free ? <><div style={{ ...SMALL, marginTop: 8 }}>First free time for {who.length === 1 ? (who[0] === myId ? 'you' : getUserName(who[0])) : 'everybody on it'}:</div><div style={{ font: '700 15px/1.5 ' + SANS, color: C.text, margin: '2px 0 10px' }}>{dayWords(w.date)} · {fromWords(free, zone)}</div>
+          <div style={{ display: 'flex' }}><Btn mark="clash-move" gold flex="1 1 100%" onClick={() => openEditEvent(move.ev, 'postpone', { date: onClock(free, move.ev.time_zone || zone).date, time: onClock(free, move.ev.time_zone || zone).time, clock: move.ev.time_zone || zone })}>Move “{move.ev.title.length > 24 ? move.ev.title.slice(0, 23) + '…' : move.ev.title}”</Btn></div></> : null}
+      </Card>
+    );
+  })();
+  const waiting = visibleEvents.filter(e => !e._ticket && isPostponed(e) && !e.completed && (e.created_by === focus || peopleOf(e).indexOf(focus) !== -1)).slice(-6);
+  const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}</div>;
+  const waitCard = waiting.length ? <Card title="Needs a new day" ar="محتاج ميعاد" mark="waiting-card">{waiting.map(e => <div key={e.id} style={{ marginBottom: 10 }}><div dir="auto" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{e.title}</div><div style={{ ...SMALL, marginBottom: 6 }}>It was on {whenWords(e)}</div>{mayChange(e, myId, userProfile?.role) ? <MiniBtn mark="waiting-day" gold onClick={() => openEditEvent(e, 'postpone')}>Give it a new day</MiniBtn> : null}</div>)}</Card> : null;
+  const both = view === 'week' && bothOffices(around, selDate, zone).length > 0;
+  const title = view === 'week' ? weekTitle(selDate) : view === 'month' ? monthTitle(selDate) : view === 'list' ? 'from ' + dayWords(selDate) : longDay(selDate);
+  const VIEWS = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['list', 'List']].filter(v => !(narrow && v[0] === 'week'));
+  const common = { zone, today, now, me: myId, nameOf: getUserName, customerOf, clash, around, onOpen: openAny };
+
   return (
-    <div>
-      <div className="flex justify-between flex-wrap gap-2 mb-3">
-        <h2 className="text-xl font-extrabold">Calendar / التقويم</h2>
-        <div className="flex gap-2 items-center flex-wrap">
-          <div className="flex bg-slate-100 rounded-lg p-0.5">
-            <button onClick={() => { setCalView('my'); setCalViewUser(null); }}
-              className={'px-3 py-1 rounded text-xs font-semibold transition ' + (calView === 'my' && !calViewUser ? 'bg-white shadow text-slate-900' : 'text-slate-500')}>My Calendar</button>
-            <button onClick={() => { setCalView('team'); setCalViewUser(null); }}
-              className={'px-3 py-1 rounded text-xs font-semibold transition ' + (calView === 'team' ? 'bg-white shadow text-slate-900' : 'text-slate-500')}>Team</button>
-          </div>
-          {/* v55.36 — Super admin can drop into any team member's personal calendar.
-              When a person is picked, the calendar filters to their events and the
-              "+ Event" button pre-fills them as primary attendee. */}
+    <div data-calendar="screen" style={{ background: C.bg, color: C.text, fontFamily: SANS, padding: narrow ? '14px 10px 16px' : '18px 20px 24px', borderRadius: 2, boxSizing: 'border-box' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: narrow ? 8 : 18, marginBottom: 14 }}>
+        <div style={{ flex: narrow ? '1 1 100%' : '1 1 260px', minWidth: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+          {narrow ? <><h2 style={{ flex: '1 1 0', minWidth: 0, font: '700 23px/1.2 ' + SANS, margin: 0, color: C.text }}>{title}</h2><HeadBtn mark="before" label="Earlier" onClick={() => step(-1)}>←</HeadBtn><HeadBtn mark="after" label="Later" onClick={() => step(1)}>→</HeadBtn></>
+            : <h2 style={{ font: '700 27px/1.2 ' + SANS, margin: 0, color: C.text }}>Calendar <span style={{ font: '400 18px/1.2 ' + SANS, color: C.sub, marginLeft: 8 }}>{title}{view === 'month' ? ' · ' : ''}{view === 'month' ? <span lang="ar" dir="rtl">{monthAr(selDate)}</span> : null}</span></h2>}
+        </div>
+        <div data-calendar="move" style={{ display: 'flex', gap: 7, flex: narrow ? '1 1 100%' : '0 0 auto' }}>
+          {narrow ? null : <HeadBtn mark="before" label="Earlier" onClick={() => step(-1)}>←</HeadBtn>}<HeadBtn mark="today" wide={narrow} onClick={() => setSelDate(today)}>Today</HeadBtn>{narrow ? null : <HeadBtn mark="after" label="Later" onClick={() => step(1)}>→</HeadBtn>}
+          {narrow ? VIEWS.map(v => <HeadBtn key={v[0]} mark={'view-' + v[0]} wide on={view === v[0]} onClick={() => chooseView(v[0])}>{v[1]}</HeadBtn>) : null}
+        </div>
+        {narrow ? null : <div style={{ display: 'flex', gap: 7 }}>{VIEWS.map(v => <HeadBtn key={v[0]} mark={'view-' + v[0]} on={view === v[0]} onClick={() => chooseView(v[0])}>{v[1]}</HeadBtn>)}</div>}
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', flex: narrow ? '1 1 100%' : '0 0 auto' }}>
+          <HeadBtn mark="who-me" wide={narrow} on={calView === 'my' && !calViewUser} onClick={() => { setCalView('my'); setCalViewUser(null); }}>Me</HeadBtn>
+          <HeadBtn mark="who-team" wide={narrow} on={calView === 'team'} onClick={() => { setCalView('team'); setCalViewUser(null); }}>Everybody</HeadBtn>
+          {/* v55.36 — the super admin can look at the calendar of one person; "New" then puts that person on the entry */}
           {isSuperAdmin && Array.isArray(users) && users.length > 1 && (
-            <select
-              value={calViewUser || ''}
-              onChange={(e) => { const v = e.target.value || null; setCalViewUser(v); if (v) setCalView('my'); }}
-              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 max-w-[200px]"
-              title={lang === 'ar' ? 'عرض تقويم شخص آخر' : "View someone else's calendar"}
-            >
-              <option value="">{lang === 'ar' ? '👤 تقويمي' : '👤 My calendar'}</option>
-              {filterActiveUsers(users).filter(u => u.id !== myId).map(u => (
-                <option key={u.id} value={u.id}>👁️ {u.name}'s calendar</option>
-              ))}
+            <select value={calViewUser || ''} data-calendar="who-person" aria-label="Look at the calendar of one person" onChange={(e) => { const v = e.target.value || null; setCalViewUser(v); if (v) setCalView('my'); }}
+              style={{ flex: narrow ? '1 1 110px' : '0 0 auto', maxWidth: 190, minHeight: 42, borderRadius: 2, padding: '8px 10px', background: calViewUser ? C.gold : '#000000', color: calViewUser ? '#000000' : C.text, border: '1px solid ' + (calViewUser ? C.gold : C.sub), font: '700 13px ' + SANS }}>
+              <option value="">Person</option>
+              {filterActiveUsers(users).filter(u => u.id !== myId).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           )}
-          <button onClick={() => setView(view === 'month' ? 'day' : 'month')}
-            className="px-3 py-1.5 bg-slate-100 rounded-lg text-xs font-semibold">{view === 'month' ? 'Day View' : 'Month View'}</button>
-          <button onClick={() => {
-            setShowAdd(true); setAddWrong(''); addId.current = '';
-            // v55.36 — when looking at a teammate's calendar, pre-fill them as
-            // the primary attendee so the new event lands on their calendar
-            // instead of the current user's.
-            // v55.83-ALQ — otherwise I am on it myself: before, the person who made a meeting for others was not on it and heard nothing about it
-            const presetUsers = (calViewUser && calViewUser !== myId) ? [calViewUser] : [myId];
-            setF({eventDate: selDate || todayStr, recurringInterval: 1, clock: hereClock()});
-            setSelectedUsers(presetUsers);
-          }}
-            className="px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs font-semibold">+ Event / حدث</button>
+          <HeadBtn mark="open-search" wide={narrow} on={search !== null} onClick={() => setSearch(search === null ? '' : null)}>Search</HeadBtn>
         </div>
       </div>
 
-      {/* v55.36 — Banner when looking at a teammate's calendar.
-          Clearly indicates the focus user so you don't accidentally
-          make a calendar entry under the wrong assumption. */}
+      {/* v55.36 — whose calendar this is, so that nothing is made for the wrong person */}
       {calViewUser && calViewUser !== myId && (
-        <div className="bg-purple-50 border border-purple-300 rounded-lg p-2.5 mb-3 flex justify-between items-center">
-          <div className="text-xs text-purple-900">
-            <span className="font-extrabold">👁️ Viewing {getUserName(calViewUser)}'s calendar.</span>
-            <span className="ml-2 text-purple-700">New events you create here will be added to their calendar.</span>
-          </div>
-          <button onClick={() => setCalViewUser(null)}
-            className="text-xs px-2 py-1 rounded bg-white border border-purple-300 text-purple-700 font-semibold hover:bg-purple-100">
-            ← Back to my calendar
-          </button>
+        <div data-calendar="viewing" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, border: '1px solid ' + C.gold, background: C.goldDark, borderRadius: 2, padding: '9px 12px', marginBottom: 14 }}>
+          <span style={{ font: '700 14px/1.45 ' + SANS, color: C.text }}>This is {getUserName(calViewUser)}&apos;s calendar. A new entry you make here is for {getUserName(calViewUser)}.</span>
+          <MiniBtn mark="viewing-back" onClick={() => setCalViewUser(null)}>Back to mine</MiniBtn>
         </div>
       )}
 
@@ -590,386 +594,51 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         const mine = clocksToSay(events, myId, todayStr);
         if (!mine.length) return null;
         return (
-          <div data-meeting="clock-strip" className="bg-white border-2 border-slate-900 rounded-xl p-3 mb-3">
-            <div className="text-sm font-extrabold text-slate-900">{mine.length === 1 ? 'One of your entries does' : mine.length + ' of your entries do'} not say which clock the time is on</div>
+          <div data-meeting="clock-strip" style={{ border: '1px solid ' + C.gold, background: C.panel, borderRadius: 2, padding: 12, marginBottom: 14 }}>
+            <div style={{ font: '700 15px/1.45 ' + SANS, color: C.text }}>{mine.length === 1 ? 'One of your entries does' : mine.length + ' of your entries do'} not say which clock the time is on</div>
             {mine.map(e => (
-              <div key={e.id} className="mt-2">
-                <div className="text-xs font-semibold text-slate-900 mb-1">{e.title} · from {whenWords(e)}{e.series_id ? ' · repeats' : ''}</div>
-                <ClockAsk event={e} me={myId} role="" onSaid={saidClock} />
+              <div key={e.id} style={{ marginTop: 10 }}>
+                <div dir="auto" style={{ ...SMALL, color: C.text, marginBottom: 5 }}>{e.title} · from {whenWords(e)}{e.series_id ? ' · repeats' : ''}</div>
+                <ClockAsk event={e} me={myId} role="" dark onSaid={saidClock} />
               </div>
             ))}
           </div>
         );
       })()}
 
-      {/* Month Navigation */}
-      <div className="flex justify-between items-center bg-white rounded-xl p-3 mb-3">
-        <button onClick={prevMonth} className="px-3 py-1 rounded border border-slate-200 text-xs font-semibold">←</button>
-        <div className="text-center">
-          <div className="text-lg font-extrabold">{MONTHS_AR[month]} / {fmtET(curDate, 'monthlong', { tag: false })}</div>
-          <div className="text-xs text-slate-500">{year}</div>
-        </div>
-        <button onClick={nextMonth} className="px-3 py-1 rounded border border-slate-200 text-xs font-semibold">→</button>
-      </div>
+      {search !== null ? <SearchBox value={search} onChange={setSearch} onClose={() => setSearch(null)} /> : null}
+      {/* an entry from one line: on a computer always on top, on a phone behind the button at the bottom */}
+      {!narrow && search === null ? <CalendarNew key={calViewUser || 'me'} inline me={myId} users={activeUsers} customers={customers} around={around} ready={hours.ready} zone={zone} today={today} preset={presetUsers ? { people: presetUsers } : null} onClose={() => {}} onSaved={savedNew} /> : null}
 
-      {/* Add Event Form */}
-      {showAdd && (
-        <div className="bg-blue-50 rounded-xl p-4 mb-3 border border-blue-200">
-          <h3 className="text-sm font-bold text-blue-800 mb-3">New Event / حدث جديد</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="col-span-2"><label className="text-[10px] font-semibold">Title / العنوان</label>
-              <input value={f.title||''} onChange={e=>setF({...f,title:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
-            <div className="col-span-2">
-              <label className="text-[10px] font-semibold">Description / Agenda — الوصف والأجندة <span className="text-slate-400 font-normal">(optional, shown before the meeting)</span></label>
-              <textarea value={f.description||''} onChange={e=>setF({...f,description:e.target.value})}
-                placeholder="What's this meeting about? Talking points, goals, pre-read links..."
-                rows={3}
-                className="w-full px-3 py-2 rounded border text-sm" />
-            </div>
-            <div><label className="text-[10px] font-semibold">Date / التاريخ</label>
-              <input type="date" value={f.eventDate||''} onChange={e=>setF({...f,eventDate:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
-            <div><label className="text-[10px] font-semibold">Time / الوقت</label>
-              <input type="time" value={f.eventTime||''} onChange={e=>setF({...f,eventTime:e.target.value})} disabled={!!f.allDay} className={'w-full px-3 py-2 rounded border text-sm ' + (f.allDay ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : '')} title={f.allDay ? 'Time is disabled for all-day events' : ''} /></div>
-              <div className="col-span-2"><label className="text-[10px] font-semibold">This time is on which clock? / بتوقيت إيه</label>
-                <ClockPick value={f.clock} date={f.eventDate} time={f.eventTime} disabled={!!f.allDay} onChange={z => setF({ ...f, clock: z })} />
-                {!f.allDay && ringWords(f.eventType || 'task', f.eventTime) ? <div data-calendar="rings" className="text-xs text-slate-700 mt-1">{ringWords(f.eventType || 'task', f.eventTime)}</div> : null}</div>
-            {/* v55 Stage 1 — All-day toggle. When on, event has no clock time
-                and displays as "All day" everywhere (cards, month grid, edit). */}
-            <div className="col-span-2">
-              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
-                <input type="checkbox" checked={!!f.allDay}
-                  onChange={e => setF({ ...f, allDay: e.target.checked, eventTime: e.target.checked ? '' : f.eventTime })}
-                  className="w-4 h-4" />
-                <span>🌅 All-day event / حدث طوال اليوم</span>
-                <span className="text-[10px] text-slate-500 font-normal">(no specific time)</span>
-              </label>
-            </div>
-            {/* v55 Stage 1 — Location. Free-text, optional. Shows on every
-                view alongside the time. */}
-            <div className="col-span-2"><label className="text-[10px] font-semibold">📍 Location / المكان <span className="text-slate-400 font-normal">(optional)</span></label>
-              <input value={f.location||''} onChange={e=>setF({...f,location:e.target.value})}
-                placeholder="e.g. KTC office, Cairo Marriott, online..."
-                className="w-full px-3 py-2 rounded border text-sm" /></div>
-            {/* v55 Stage 1 — Join link. URL for video/audio meetings. Rendered
-                as a clickable link on event cards (e.stopPropagation so
-                clicking it doesn't trigger the edit modal). */}
-            <div className="col-span-2"><label className="text-[10px] font-semibold">🔗 Join Meeting Link / رابط الاجتماع <span className="text-slate-400 font-normal">(optional)</span></label>
-              <input value={f.joinLink||''} onChange={e=>setF({...f,joinLink:e.target.value})}
-                placeholder="https://zoom.us/j/... or any meeting URL"
-                className="w-full px-3 py-2 rounded border text-sm" /></div>
-            <div><label className="text-[10px] font-semibold">Type / النوع</label>
-              <select value={f.eventType||'task'} onChange={e=>setF({...f,eventType:e.target.value})} className="w-full px-3 py-2 rounded border text-sm">
-                {EVENT_TYPES.map(t=><option key={t.v} value={t.v}>{t.l}</option>)}</select></div>
-            <div><label className="text-[10px] font-semibold">Repeats / التكرار</label>
-              <select value={f.recurring||'none'} onChange={e=>setF({...f,recurring:e.target.value, recurringInterval: f.recurringInterval || 1})} className="w-full px-3 py-2 rounded border text-sm">
-                <option value="none">None / لا</option><option value="daily">Daily / يومي</option>
-                <option value="weekly">Weekly / أسبوعي</option><option value="biweekly">Biweekly / كل أسبوعين</option>
-                <option value="monthly">Monthly / شهري</option></select></div>
-            {f.recurring && f.recurring !== 'none' && (
-              <>
-                <div><label className="text-[10px] font-semibold">Every / كل</label>
-                  <div className="flex items-center gap-2">
-                    <input type="number" min="1" max="99" value={f.recurringInterval||1}
-                      onChange={e=>setF({...f,recurringInterval: Math.max(1, Math.min(99, parseInt(e.target.value,10)||1))})}
-                      className="w-20 px-3 py-2 rounded border text-sm" />
-                    <span className="text-xs text-slate-500">{recurrenceLabel(f.recurring, f.recurringInterval)}</span>
-                  </div>
-                </div>
-                <div><label className="text-[10px] font-semibold">Until / حتى</label>
-                  <input type="date" value={f.recurringEnd||''} onChange={e=>setF({...f,recurringEnd:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" />
-                  {!f.recurringEnd && <div className="text-xs text-slate-700 mt-1">Empty: it goes on until somebody stops it.</div>}</div>
-              </>
-            )}
-            <div className={(f.recurring && f.recurring !== 'none') ? 'col-span-2' : ''}>
-              <label className="text-[10px] font-semibold">Client / العميل</label>
-              <select value={f.customerId||''} onChange={e=>setF({...f,customerId:e.target.value})} className="w-full px-3 py-2 rounded border text-sm">
-                <option value="">None</option>
-                {customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-          </div>
-          {/* Multi-assign */}
-          <div className="mt-3">
-            <label className="text-[10px] font-semibold block mb-1">Assign To / تعيين إلى</label>
-            <div className="flex gap-2 flex-wrap items-center">
-              <button onClick={selectAllUsers}
-                className={'px-3 py-1.5 rounded-lg text-xs font-semibold border-2 transition ' + (selectedUsers.length === activeUsers.length ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-500')}>
-                All Team / كل الفريق
-              </button>
-              {activeUsers.map(u => (
-                <button key={u.id} onClick={() => toggleUser(u.id)}
-                  className={'px-3 py-1.5 rounded-lg text-xs font-semibold border-2 transition ' + (selectedUsers.includes(u.id) ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-500')}>
-                  {selectedUsers.includes(u.id) ? '✓ ' : ''}{u.name}
-                </button>
-              ))}
-            </div>
-            {selectedUsers.length === 0 && <div className="text-[10px] text-slate-500 mt-1">No selection = assigned to you</div>}
-            {selectedUsers.length > 1 && <div className="text-xs text-slate-700 mt-1">The first one ({getUserName(selectedUsers[0])}) can change it too. The others can say that they cannot come.</div>}
-          </div>
-          {addWrong && <div role="alert" className="mt-3 bg-red-700 text-white rounded px-3 py-2 text-sm font-bold">{addWrong}</div>}
-          <div className="flex gap-2 mt-3">
-            <button onClick={handleAddEvent}
-              disabled={saving}
-              className={'px-4 py-2 rounded-lg text-sm font-semibold text-white ' + (saving ? 'bg-slate-400 cursor-wait' : 'bg-emerald-500 hover:bg-emerald-600')}>
-              {saving ? 'Saving...' : 'Save / حفظ'}
-            </button>
-            <button onClick={()=>{setShowAdd(false);setSelectedUsers([]);}} className="px-4 py-2 border border-slate-200 rounded-lg text-sm">Cancel / إلغاء</button>
-          </div>
+      {found ? (
+        <div data-calendar="found">
+          <div style={{ ...SMALL, color: C.text, marginBottom: 6 }}>{found.length ? (found.length === 1 ? 'One entry' : found.length + ' entries') + (calView === 'my' ? ', in ' + (calViewUser ? getUserName(calViewUser) + "'s" : 'your') + ' calendar' : '') : 'Nothing was found' + (calView === 'my' ? ' here. Press Everybody to look in all calendars.' : '.')}</div>
+          <div style={{ borderTop: '1px solid ' + C.line }}>{found.slice(0, 100).map(e => <EventLine key={e.id} ev={e} {...common} clash={!!clash[e.id]} showDay />)}</div>
+          {found.length > 100 ? <div style={{ ...SMALL, marginTop: 10 }}>The first 100 are shown. Type more words.</div> : null}
         </div>
-      )}
-
-      {/* Month Grid */}
-      {view === 'month' && (
-        <div className="bg-white rounded-xl p-3">
-          <div className="grid grid-cols-7 gap-0">
-            {DAYS.map(d => <div key={d} className="text-center text-[10px] font-bold text-slate-500 py-1">{d}</div>)}
-            {Array.from({length: firstDay}, (_, i) => <div key={'e'+i} className="h-16"></div>)}
-            {Array.from({length: daysInMonth}, (_, i) => {
-              const day = i + 1;
-              const ds = year + '-' + String(month+1).padStart(2,'0') + '-' + String(day).padStart(2,'0');
-              const de = dayEvents(day);
-              const isToday = ds === todayStr;
-              const isSel = ds === selDate;
-              return (
-                <div key={day} onClick={() => setSelDate(ds === selDate ? null : ds)}
-                  className={'h-16 border border-slate-100 p-0.5 cursor-pointer hover:bg-blue-50 transition ' + (isToday ? 'bg-blue-50 border-blue-300' : '') + (isSel ? ' ring-2 ring-blue-500' : '')}>
-                  <div className={'text-[10px] font-semibold ' + (isToday ? 'text-blue-600' : 'text-slate-600')}>{day}</div>
-                  {de.slice(0, 3).map(ev => {
-                    if (ev._ticket) {
-                      return (
-                        <div key={ev.id}
-                          onClick={(e) => { e.stopPropagation(); if (onOpenTicket) onOpenTicket(ev._ticket_id); }}
-                          title={'🎫 ' + ev.title + ' (' + ev._ticket_priority + ' priority) — click to open'}
-                          className="text-[8px] truncate rounded px-0.5 mb-0.5 font-semibold cursor-pointer hover:underline"
-                          style={{ background: ev._ticket_color + '22', color: ev._ticket_color, border: '1px dashed ' + ev._ticket_color + '66' }}>
-                          🎫 {ev.title}
-                        </div>
-                      );
-                    }
-                    const tc = EVENT_TYPES.find(t=>t.v===ev.event_type)?.c || '#3b82f6';
-                    // v55.31 — visual indicator for cancelled events.
-                    // Used to render identical to scheduled events on the
-                    // grid, which made cancellations confusing.
-                    const isCancelled = isCalledOff(ev);
-                    const visualClasses = (ev.completed || isCancelled) ? 'line-through opacity-50' : '';
-                    return <div key={ev.id} className={'text-[8px] truncate rounded px-0.5 mb-0.5 ' + visualClasses} style={{background:tc+'20',color:tc}}>{isCancelled ? '❌ ' : isPostponed(ev) ? '⏳ ' : ''}{ev.all_day ? '🌅 ' : ''}{ev.series_id ? '🔄 ' : ''}{ev.location ? '📍 ' : ''}{ev.title}</div>;
-                  })}
-                  {de.length > 3 && <div className="text-[8px] text-slate-500">+{de.length - 3}</div>}
-                </div>
-              );
-            })}
+      ) : !loaded ? <div style={{ ...SMALL, padding: '26px 0' }}>Loading…</div>
+        : view === 'week' ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
+            <div style={{ flex: '1 1 700px', minWidth: 0 }}><WeekView days={days} date={selDate} {...common} onDay={goDay} onHour={(date, time) => openNew({ date, time, clock: zone })} /><div style={{ marginTop: 10 }}><Legend both={both} clash /></div></div>
+            <aside style={{ flex: '0 1 290px', minWidth: 0 }}>
+              {nextOne ? <Card title="Next" ar="اللي جاي" tone={C.gold} mark="next-card"><button type="button" onClick={() => openEditEvent(nextOne.ev)} style={{ display: 'block', background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}><span dir="auto" style={{ display: 'block', font: '700 17px/1.35 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{nextOne.ev.title}</span><span style={{ display: 'block', font: '400 15px/1.55 ' + SANS, color: C.body }}>{dayWords(onClock(nextOne.from, zone).date)}<br />{fromWords(nextOne.from, zone)}</span></button><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>{joinButton(nextOne.ev)}<MiniBtn mark="next-open" onClick={() => openEditEvent(nextOne.ev)}>Open it</MiniBtn></div></Card> : null}
+              {clashCard}{waitCard}{tools}
+            </aside>
           </div>
-        </div>
-      )}
-
-      {/* Day View */}
-      {view === 'day' && (
-        <div className="bg-white rounded-xl p-4">
-          <div className="flex justify-between items-center mb-3">
-            <button onClick={() => {setSelDate(addDays(selDate || todayStr, -1));}} className="px-2 py-1 border rounded text-xs">←</button>
-            <div className="text-sm font-bold">{dayWords(selDate || todayStr)}</div>
-            <button onClick={() => {setSelDate(addDays(selDate || todayStr, 1));}} className="px-2 py-1 border rounded text-xs">→</button>
-          </div>
-          {(visibleEvents.filter(e => e.event_date === (selDate || todayStr))).length > 0 ? (
-            visibleEvents.filter(e => e.event_date === (selDate || todayStr)).sort(byStart).map(ev => {
-              // Ticket pseudo-events render as a distinct clickable card that
-              // jumps straight to the ticket. No check-in/postpone/edit —
-              // those are handled in the Tickets tab.
-              if (ev._ticket) {
-                const assignedName = getUserName(ev.assigned_to);
-                return (
-                  <div key={ev.id}
-                    onClick={() => { if (onOpenTicket) onOpenTicket(ev._ticket_id); }}
-                    className="flex justify-between items-center p-3 rounded-lg mb-2 border-2 border-dashed cursor-pointer hover:bg-slate-50 transition"
-                    style={{ borderColor: ev._ticket_color, background: ev._ticket_color + '08' }}
-                    title="Click to open this ticket">
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold flex items-center gap-1.5">
-                        <span>🎫</span>
-                        <span className="truncate">{ev.title}</span>
-                      </div>
-                      <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
-                        <span style={{ color: ev._ticket_color }} className="font-bold uppercase">{ev._ticket_priority}</span>
-                        <span>· Due today</span>
-                        {calView === 'team' && assignedName && <span className="text-purple-600">→ {assignedName}</span>}
-                      </div>
-                    </div>
-                    <div className="ml-2 text-[10px] font-bold text-slate-500">Open →</div>
-                  </div>
-                );
-              }
-              const tc = EVENT_TYPES.find(t=>t.v===ev.event_type)?.c || '#3b82f6';
-              const assignedName = getUserName(ev.assigned_to);
-              // v55.31 — same cancelled-event treatment as month view
-              const isCancelled = isCalledOff(ev);
-              const dimmed = (ev.completed || isCancelled);
-              return (
-                <div key={ev.id} className={'flex justify-between items-center p-3 rounded-lg mb-2 border ' + (dimmed ? 'opacity-50' : '')} style={{borderColor:tc,background:tc+'10'}}>
-                  <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Open it">
-                    <div className={'text-sm font-bold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {/* v55.83-ALK — both clocks; "All day" when there is no time */}
-                      <TimeWords ev={ev} /> | {ev.event_type}
-                      {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
-                      {ev.recurring && ev.recurring !== 'none' && <span className="ml-1">🔄 {recurrenceLabel(ev.recurring, ev.recurrence_interval)}</span>}
-                      {ev.original_event_date && ev.original_event_date !== ev.event_date && <span className="ml-1 text-amber-900 font-bold" title={'Moved from ' + ev.original_event_date}>↪</span>}
-                    </div>
-                    {/* v55 Stage 1 — Location + join link line. Location is plain
-                        text, join link is a real <a> with stopPropagation so a
-                        tap on the link doesn't also open the edit modal. */}
-                    {(ev.location || ev.join_link) && (
-                      <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {ev.location && (
-                          <span className="inline-flex items-center gap-1" title="Location">
-                            <span>📍</span>
-                            <span className="font-medium truncate max-w-[260px]">{ev.location}</span>
-                          </span>
-                        )}
-                        {/^https?:\/\//i.test(ev.join_link || '') && (
-                          <a href={ev.join_link} target="_blank" rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline">
-                            <span>🔗</span>
-                            <span>Join meeting</span>
-                          </a>
-                        )}
-                      </div>
-                    )}
-                    {ev.description && (
-                      <div className="text-[11px] text-slate-600 mt-1 pl-0 whitespace-pre-wrap max-w-[520px] leading-snug" title="Agenda / pre-meeting notes">
-                        <span className="font-semibold text-slate-500">📋 </span>{ev.description}
-                      </div>
-                    )}
-                  </div>
-                  {!ev.completed && !isCancelled && <div className="flex gap-1">
-                    {isPostponed(ev) ? <>
-                      <span className="px-2 py-1 bg-amber-100 text-amber-900 rounded text-[10px] font-bold border border-amber-300">Postponed</span>
-                      <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
-                    </> : <>
-                      <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
-                      {mayChange(ev, myId, userProfile?.role) && <button onClick={() => openEditEvent(ev, 'postpone')} className="px-2 py-1 bg-amber-500 text-white rounded text-[10px]">⏳ Postpone</button>}
-                      <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
-                    </>}
-                  </div>}
-                  {ev.completed && <div className="text-right flex flex-col items-end gap-1">
-                    {needsCheckIn(ev) ? <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-600 text-white rounded text-[10px]">✓ Check In</button> :
-                      <span className="px-2 py-1 bg-emerald-100 text-emerald-700 rounded text-[10px] font-bold">✓ {ev.event_type==='meeting' && !eligibleMeeting(ev) ? 'Completed' : 'Attended'}</span>}
-                    {(ev.notes_count > 0 || ev.meeting_notes) && (
-                      <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }}
-                        className="text-[9px] text-slate-500 mt-0.5 max-w-[220px] flex items-center gap-1 hover:text-emerald-600 font-semibold"
-                        title={'View / add to ' + (ev.notes_count || 1) + ' note(s)'}>
-                        📝 {ev.notes_count || 1} note{ev.notes_count === 1 ? '' : 's'}
-                      </button>
-                    )}
-                    {/* S18.5 — button label clarifies this is ADD not EDIT.
-                        Max: after checking in, the old "Edit Notes" copy made
-                        him think he could only edit. The modal always supports
-                        adding a new note on top of the existing thread; the
-                        label should say so. */}
-                    <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }}
-                      className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-[9px] font-semibold">
-                      {(ev.notes_count > 0 || ev.meeting_notes) ? '➕ Add Note' : '📝 Add Notes'}
-                    </button>
-                  </div>}
-                </div>
-              );
-            })
-          ) : (
-            <div className="text-center text-slate-400 text-sm py-6">No events / لا توجد أحداث</div>
-          )}
-        </div>
-      )}
-
-      {/* Selected Date Events (Month View) */}
-      {view === 'month' && selDate && selectedDayEvents.length > 0 && (
-        <div className="bg-white rounded-xl p-4 mt-3">
-          <h3 className="text-sm font-bold mb-2">{dayWords(selDate)}</h3>
-          {selectedDayEvents.sort(byStart).map(ev => {
-            if (ev._ticket) {
-              const assignedName = getUserName(ev.assigned_to);
-              return (
-                <div key={ev.id}
-                  onClick={() => { if (onOpenTicket) onOpenTicket(ev._ticket_id); }}
-                  className="flex justify-between items-center p-2 rounded mb-1 border-2 border-dashed cursor-pointer hover:bg-slate-50"
-                  style={{ borderColor: ev._ticket_color, background: ev._ticket_color + '08' }}
-                  title="Click to open this ticket">
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold flex items-center gap-1"><span>🎫</span><span className="truncate">{ev.title}</span></div>
-                    <div className="text-[10px] text-slate-500">
-                      <span style={{ color: ev._ticket_color }} className="font-bold uppercase">{ev._ticket_priority}</span>
-                      {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
-                    </div>
-                  </div>
-                  <span className="text-[9px] font-bold text-slate-500">Open →</span>
-                </div>
-              );
-            }
-            const tc = EVENT_TYPES.find(t=>t.v===ev.event_type)?.c || '#3b82f6';
-            const assignedName = getUserName(ev.assigned_to);
-            // v55.31 — cancelled-event visual treatment
-            const isCancelled = isCalledOff(ev);
-            const dimmed = (ev.completed || isCancelled);
-            return (
-              <div key={ev.id} className={'flex justify-between items-center p-2 rounded mb-1 ' + (dimmed ? 'opacity-50' : '')} style={{background:tc+'10'}}>
-                <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Open it">
-                  <div className={'text-xs font-semibold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
-                  <div className="text-[10px] text-slate-500">
-                    <TimeWords ev={ev} /> | {ev.event_type}
-                    {calView === 'team' && assignedName && <span className="ml-1 text-purple-600">→ {assignedName}</span>}
-                    {ev.recurring && ev.recurring !== 'none' ? ' | 🔄 ' + recurrenceLabel(ev.recurring, ev.recurrence_interval) : ''}
-                  </div>
-                  {/* v55 Stage 1 — Location + join link line. Same pattern as
-                      day view: stopPropagation on the join link so tapping
-                      it doesn't also open the edit modal. */}
-                  {(ev.location || ev.join_link) && (
-                    <div className="text-[10px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      {ev.location && (
-                        <span className="inline-flex items-center gap-1 truncate max-w-[200px]" title={ev.location}>
-                          <span>📍</span><span className="truncate">{ev.location}</span>
-                        </span>
-                      )}
-                      {/^https?:\/\//i.test(ev.join_link || '') && (
-                        <a href={ev.join_link} target="_blank" rel="noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline">
-                          🔗 Join
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </div>
-                {!ev.completed && !ev.event_status && !isCancelled && <div className="flex gap-1">
-                  <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
-                  {mayChange(ev, myId, userProfile?.role) && <button onClick={() => openEditEvent(ev, 'postpone')} title="Postpone" className="px-2 py-0.5 bg-amber-500 text-white rounded text-[10px]">⏳</button>}
-                  <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
-                </div>}
-                {isPostponed(ev) && <div className="flex items-center gap-1">
-                  <span className="text-[9px] text-amber-900 font-extrabold">Postponed</span>
-                  {/* v54.4 — Always give access to the edit modal (where
-                      cancel/delete/decline live), regardless of completed
-                      or postponed state. Without this, there was no way
-                      to cancel a postponed meeting. */}
-                  <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
-                </div>}
-                {ev.completed && <div className="flex items-center gap-1">
-                  {needsCheckIn(ev) ? <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px]">✓ Check In</button> :
-                    <span className="text-[9px] text-emerald-600 font-bold">✓</span>}
-                  {/* S18.5 — open an empty composer so user can append
-                      a new note without accidentally editing old ones. */}
-                  <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }}
-                    title={(ev.notes_count > 0 || ev.meeting_notes) ? 'Add Note — ' + (ev.notes_count || 1) + ' already posted' : 'Add Notes / إضافة ملاحظات'}
-                    className="text-[10px] hover:bg-slate-200 rounded px-1 flex items-center gap-0.5">
-                    {(ev.notes_count > 0 || ev.meeting_notes) ? <span>📝<span className="text-[8px] font-bold text-emerald-600">{ev.notes_count || 1}</span></span> : '✏️'}
-                  </button>
-                  {/* v54.4 — Always provide access to the edit modal so
-                      user can cancel/delete even a completed event. */}
-                  <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="text-[10px] hover:bg-slate-200 rounded px-1">
-                    ⚙
-                  </button>
-                </div>}
+        ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash /></div></>
+          : view === 'list' ? <ListView days={days} date={selDate} many={many} {...common} onMore={() => setMany(many + 30)} />
+            : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'flex-start' }}>
+                <div style={{ flex: '1 1 460px', minWidth: 0 }}><DayStrip date={selDate} today={today} days={days} onDay={setSelDate} /><DayView list={days[selDate] || []} date={selDate} {...common} buttonsOf={buttonsOf} cardButtons={buttonsOf} /></div>
+                <aside style={{ flex: '1 1 260px', minWidth: 0, maxWidth: narrow ? 'none' : 420 }}>{clashCard}{waitCard}{tools}</aside>
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+      {/* two round buttons of the Hub stand at the bottom, 16 to 64 px from the edges: the green phone on the left, the blue + on the right. The bar ends before both */}
+      {narrow ? <div data-calendar="new-bar" style={{ position: 'sticky', bottom: 0, background: '#000000', padding: '10px 50px', zIndex: 5, display: 'flex' }}><Btn mark="open-new" gold flex="1 1 100%" onClick={() => openNew({})} ar="جديد">+ New</Btn></div> : null}
+
+      {adding ? <CalendarNew me={myId} users={activeUsers} customers={customers} around={around} ready={hours.ready} zone={zone} today={today} preset={adding} onClose={() => setAdding(null)} onSaved={savedNew} /> : null}
+      {asking ? <WhoIsFree around={around} users={activeUsers} me={myId} today={today} start={asking} now={now} ready={hours.ready} onClose={() => setAsking(null)} onTake={o => { setAsking(null); setAdding(o); }} /> : null}
+      {hoursOpen ? <HoursBox around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} zone={zone} events={events} now={now} onClose={() => setHoursOpen(false)} onSaved={words => { if (toast) toast.success(words); loadHours(); }} /> : null}
 
       {/* Meeting Notes Thread Modal — multi-note, multi-author, append-only,
           always open-able even after the meeting is done. Exportable. */}
@@ -1162,10 +831,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
       {/* v55.83-ALQ — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
       {editEvent && <CalendarEdit event={editEvent} start={editStart} me={myId} role={userProfile?.role} users={users} customers={customers} today={todayStr}
-        fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock}
+        fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock} around={around} take={editTake}
         onDone={words => { if (toast) toast.success(words); closeEditEvent(); loadEvents(); if (onRefresh) onRefresh(); }}
-        extra={<EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
-          call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} />}
+        extra={<><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
+          call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />{isCalledOff(editEvent) || isPostponed(editEvent) ? null : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>{notesButton(editEvent)}</div>}</>} />}
     </div>
   );
 }

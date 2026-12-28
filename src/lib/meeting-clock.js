@@ -28,7 +28,8 @@ function dateParts(d) {
 function two(n) { return (n < 10 ? '0' : '') + n; }
 
 var makers = {};
-function maker(zone) {
+function maker(said) {
+  var zone = said || CAIRO; // no clock said (an old entry) = Cairo, as everywhere: an empty clock given to the browser would stop the whole screen
   if (!makers[zone]) {
     makers[zone] = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', weekday: 'short' });
   }

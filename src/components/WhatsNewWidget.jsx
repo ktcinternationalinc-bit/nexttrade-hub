@@ -32,6 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALT', date: '2026-12-28', label: 'The new calendar: your week or your day, an entry from one line, and who is free', items: [
+    { type: 'new', text: 'The calendar has a new look. On a computer it opens on your week, on a phone on your day. There are also a month and a list of what comes. Every time stands on both clocks, your own first.' },
+    { type: 'new', text: 'Write one line, for example “call Dana tomorrow 3pm”, in English or Arabic. The calendar shows what it understood: the day, the time on both clocks, the people and the kind. What it did not understand, it asks. Nothing is saved before you press Save. You can also fill in a form.' },
+    { type: 'new', text: 'An entry can say how long it takes, or until when. The people on it are told when that changes. Older entries stay as they are.' },
+    { type: 'new', text: 'Before you save, it says who has something at that time already, and the first time everybody is free. It only warns you; you decide. Two entries at the same time are red, with the word CLASH.' },
+    { type: 'new', text: '“Who is free”: choose the people and a day, see the free hours on both clocks, and press one to take it.' },
+    { type: 'new', text: '“Hours and days off”: say from when to when you work. Nobody has to. A manager can set it for others, and they are told.' },
+    { type: 'new', text: 'Days off now stand in the calendar, and everybody sees them. You ask for them there; the request goes to your manager and the super admin. When they are set, you are told, and so is whoever made a meeting you are on in those days. They are the same days as in Attendance, so nobody loses points for them.' },
+    { superAdminOnly: true, text: 'Days off: Calendar → Hours and days off. Choose the days and the people and press Save. It is the vacation of “Weekly days off & vacation” in Attendance: what you set in one place stands in the other. The free day of the week is still set in Attendance only.' },
+    'Search finds an entry by its title, text, place, customer or person.',
+  ]},
   { version: 'v55.83-ALQ.2', date: '2026-12-28', label: 'An old copy of the Hub on your phone or computer now opens the newest one by itself', items: [
     { type: 'fix', text: 'After a repair, a phone could still bring back the old Hub from its memory, with the same red error box. Now the Hub sees that by itself and opens the repaired version. You do not have to press anything.' },
     { type: 'fix', text: 'لو الموبايل أو الكمبيوتر فتح نسخة قديمة من النظام، النظام دلوقتي بياخد باله لوحده ويفتح النسخة الجديدة. مش محتاج تدوس على حاجة.' },
