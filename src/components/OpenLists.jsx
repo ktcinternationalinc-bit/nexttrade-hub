@@ -10,7 +10,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { useSeen } from './chat-look';
-import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
+import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { createPortal } from 'react-dom';
 import { C, SANS, AR, LBL } from './alerts-ui';
 import { OPEN_HEAD, OPEN_AR, OPEN_NOTE, MESSAGES_LIST, openHead, openLinkOf } from '../lib/open-lists';

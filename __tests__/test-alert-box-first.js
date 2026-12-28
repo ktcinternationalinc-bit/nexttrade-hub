@@ -65,7 +65,7 @@ function al(id, extra) { return Object.assign({ id: id, subject: 'TASK:o9301:abc
   var two = [al(1, { opened_at: 'x' }), al(2), al(3), al(9, { url: '/?order=9302' })];
   check('two alerts about one order: the one not opened yet, then the newest', B.alertForLink(two, '/?order=9301', { tapped: true, nowMs: Date.now() }).id === 3 && B.alertForLink([al(1), al(7, { opened_at: 'x' })], '/?order=9301', { tapped: true, nowMs: Date.now() }).id === 1);
   T.busy = null; T.list = two.slice(1); T.later = {}; T.front = 3; B.testCameFrom(two[2]);
-  // v55.83-ALN: the other boxes are not put off any more, they wait until the person is finished there (test-open-stays-open.cjs)
+  // v55.83-ALP: the other boxes are not put off any more, they wait until the person is finished there (test-open-stays-open.cjs)
   check('Open it: the page knows why the person is there', B.whyHere('/?order=9301').point === 'invoice_docs' && B.whyHere('/?order=9301').title === 'Order 1002-9301 is late' && B.whyHere('/?order=9302') === null, [T.later, B.whyHere('/?order=9301')]);
   B.forgetMyAlerts();
   check('signed out: nothing of it stays', T.front === null && T.why === null && B.whyHere('/?order=9301') === null);

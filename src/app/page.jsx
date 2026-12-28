@@ -77,7 +77,7 @@ import { listLink, linkOf } from '../lib/ticket-reminders';
 import OpenListBox from '../components/OpenLists'; // v55.83-AKZ — the daily lists of work that is still open: own alerts, new bills, Egypt invoices with no transaction
 import { openLink, openLinkOf } from '../lib/open-lists';
 import { GetPhoneFeedLine, openGetPhone, openSetup } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
-import WaitStrip from '../components/WaitStrip'; // v55.83-ALN — how many alerts wait while the person is in one they opened
+import WaitStrip from '../components/WaitStrip'; // v55.83-ALP — how many alerts wait while the person is in one they opened
 import { nowOpen, somethingOpen } from '../lib/now-open';
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup, showAlertBox, hereBecause } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
@@ -572,7 +572,7 @@ function HubApp() {
     if (r0.shippingReview) return;
     setTimeout(function () { try { window.scrollTo(0, r0.y || 0); } catch (e1) {} }, 80);
   };
-  // v55.83-ALN (Max 28 Dec 2026: "You click on once to open but it just takes you to the next alert") — the record an alert, a list or a
+  // v55.83-ALP (Max 28 Dec 2026: "You click on once to open but it just takes you to the next alert") — the record an alert, a list or a
   // message took the person to. While they are in it no other box comes over it (lib/now-open.js). It is over when they press Back, close the
   // ticket or go Home. Left by the menu for another screen, the boxes stay away until half an hour after it was opened.
   // was = the record they were in when NEXT brought another one: finished with that, and back on its screen, they are in the first one again.
@@ -1512,7 +1512,7 @@ function HubApp() {
     const unacked = active.filter(a => !myAcks.has(a.id) && !(Number(annPutOff.current[myId + '|' + a.id]) > Date.now()));
     if (unacked.length > 0) {
       const hasUrgent = unacked.some(a => a.priority === 'urgent');
-      if (!hasUrgent && somethingOpen(Date.now())) return; // v55.83-ALN: its box waits until the person is finished with what they opened; so does its sound
+      if (!hasUrgent && somethingOpen(Date.now())) return; // v55.83-ALP: its box waits until the person is finished with what they opened; so does its sound
       playAlarmSound(hasUrgent);
     }
   }, [announcements, announcementAcks, userProfile]);
@@ -2359,7 +2359,7 @@ function HubApp() {
   // v55.83-ALK — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
   const [meetingOpen, setMeetingOpen] = useState('');
   const [calendarEvent, setCalendarEvent] = useState(null);
-  useEffect(() => { nowOpen('meeting', meetingOpen); }, [meetingOpen]); // v55.83-ALN: nothing covers it
+  useEffect(() => { nowOpen('meeting', meetingOpen); }, [meetingOpen]); // v55.83-ALP: nothing covers it
   const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); goInto('event ' + ev.id, 'calendar'); };
   const openRecordAlert = (kind, id, back) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
@@ -2373,7 +2373,7 @@ function HubApp() {
     if (!back && lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
-    goInto(k + ' ' + rid, k === 'tkt' ? 'tickets' : tasks ? 'mytasks' : 'accounting'); // v55.83-ALN
+    goInto(k + ' ' + rid, k === 'tkt' ? 'tickets' : tasks ? 'mytasks' : 'accounting'); // v55.83-ALP
     if (k === 'tkt') { setTab('tickets'); setOpenTicketId(rid); return; }
     if (tasks) { setTab('mytasks'); return; }
     const from = tab === 'accounting' ? 'dashboard' : tab;
@@ -2431,7 +2431,7 @@ function HubApp() {
     if (b && b.after) { setTicketBack(null); if (b.from && b.from !== 'tickets') { setTab(b.from); } }
   };
   useEffect(() => { if (tab !== 'tickets') { setTicketBack(null); setTicketShow(null); } }, [tab]); // left by the menu: no list comes back by itself
-  // v55.83-ALN: nothing covers a list the person opened
+  // v55.83-ALP: nothing covers a list the person opened
   const listOpen = ticketBox ? 'tickets ' + ticketBox.list : openListBox ? openListBox.list : '';
   useEffect(() => { nowOpen('list', listOpen); }, [listOpen, openListBox]);
   useEffect(() => { if (inRecord && inRecord.back && !inRecord.left && !listOpen && tab !== inRecord.tab) setInRecord(null); }, [inRecord, listOpen, tab]); // the first one is not on the screen any more
@@ -2457,7 +2457,7 @@ function HubApp() {
   const listChatLeft = (away) => {
     const was = listChat; setListChat(null);
     if (!was || away === true || Date.now() - was.n > 1800000) return; // away: they went on to an order or a bill
-    nowOpen('list', was.list); // v55.83-ALN: the list is on its way back: no other box in between
+    nowOpen('list', was.list); // v55.83-ALP: the list is on its way back: no other box in between
     openListCall({ action: 'list', list: was.list }).then(j => { if (j && j.ok && j.rows.length) setOpenListBox({ list: was.list, n: Date.now() }); else nowOpen('list', ''); }).catch(() => { nowOpen('list', ''); /* it comes again tomorrow morning */ });
   };
   const openFromList = (list, row, data) => {
@@ -3455,7 +3455,7 @@ function HubApp() {
   const navigate = (t, opts) => {
     setTabLoading(true);
     if (t !== 'accounting') { setAcctDeepLink(null); } // v55.83-IN — clear stale Bank Review deep-link on manual nav elsewhere
-    setInRecord(r => r && { ...r, left: true }); // v55.83-ALN
+    setInRecord(r => r && { ...r, left: true }); // v55.83-ALP
     setAcctReturn(null); // v55.83-SO — a manual move to another tab is a fresh start, no Back
     setFeedReturn(null); // v55.83-AAA — same for a jump from the work feed
     setShippingReview(null);
@@ -6069,7 +6069,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALN — newest build (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALP — newest build (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALJ — (one bill for several releases; on ALI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALI — (the morning reminder of messages that wait for an answer: one alert, one list with Open and Acknowledge; on ALH). The badge reads BUILD_HISTORY[0]. */}
@@ -6395,7 +6396,7 @@ function HubApp() {
             </div>
           </div>
         )}
-        {/* v55.83-ALN — in a record that an alert opened: how many others wait, with NEXT */}
+        {/* v55.83-ALP — in a record that an alert opened: how many others wait, with NEXT */}
         <WaitStrip place="page" />
       </div>
 

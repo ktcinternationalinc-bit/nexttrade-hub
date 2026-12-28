@@ -144,6 +144,14 @@ export function splitCents(total, weights) {
   return parts;
 }
 
+// The freight part and the trucking part of every share, when the bill's own lines hold both. In whole cents: the two parts of an order add up
+// to its share, and the parts of all orders add up to that part of the bill. (Codex, 28 Dec: rounding each one alone made 100.04 out of 100.02.)
+export function partsOfShares(shares, freightPart) {
+  const total = shares.reduce((sum, cents) => sum + cents, 0);
+  const freight = total ? splitCents(Math.round(total * freightPart), shares) : shares.map(() => 0);
+  return shares.map((cents, i) => ({ freight: freight[i], trucking: cents - freight[i] }));
+}
+
 // saved = the shares a person typed: { total_cents, shares: { KEY: cents } }. They count only for the bill they were typed for: the same
 // orders and the same total. If the bill changed since, the rule is used again and stale says so.
 function typedShares(orders, totalCents, saved) {

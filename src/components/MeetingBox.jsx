@@ -9,7 +9,7 @@ import { ClockAsk } from './MeetingClock';
 import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
 import { invited, isOff } from '../lib/meeting-soon';
 import { todayET } from '../lib/et-time';
-import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
+import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { hubFetch } from '../lib/hub-fetch';
 import { supabase, dbUpdate } from '../lib/supabase';
 import { cancelEventReminders } from '../lib/reminders';

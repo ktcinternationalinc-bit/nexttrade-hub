@@ -20,7 +20,7 @@ Module._load = function (name) {
 const lib = name => require(path.join(root, 'src/lib', name));
 const R = lib('bill-releases.js'); const E = lib('bill-shipment-evidence.js'); const D = lib('bill-dup-scan.js'); const W = lib('wire-audit.js');
 const WH = lib('warehouse-shipping.js'); const P = lib('profitability-assemble.js'); const PR = lib('profitability.js'); const CASH = lib('profitability-cash-source.js');
-const RP = lib('repeating-bills.js'); const DET = lib('bill-shipment-details.js'); const LOAD = lib('profitability-load-server.js'); const X = lib('bill-extra.js');
+const WPS = lib('wire-package-server.js'); const RP = lib('repeating-bills.js'); const DET = lib('bill-shipment-details.js'); const LOAD = lib('profitability-load-server.js'); const X = lib('bill-extra.js');
 const bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 // the screens ask the REAL bills route (section 12)
 const hubPath = require.resolve(path.join(root, 'src/lib/hub-fetch.js')); const hub = new Module(hubPath); hub.filename = hubPath; hub.loaded = true; const hubCalls = [];
@@ -213,6 +213,16 @@ const estimates = keys => R.estimatesTogether(R.ordersOnBill(keys, ORDERS()), 's
   check('9d the wire check says the two bills share a release, once', codes(onWire).filter(code => code === 'DUP_RELEASE_IN_WIRE').length === 1 && onWire.checks.some(one => one.code === 'DUP_RELEASE_IN_WIRE' && /1002-9002/i.test(one.text)), onWire.checks);
   const known = wire([pair[0]], { knownReleases: ['1002-9001', '1002-9002'] }); const half = wire([pair[0]], { knownReleases: ['1002-9001'] });
   check('9e the wire check looks every release up by itself', codes(known).indexOf('RELEASE_UNKNOWN') < 0 && half.checks.some(one => one.code === 'RELEASE_UNKNOWN' && /release 1002-9002 is not found/.test(one.text)), half.checks);
+  const crowd = Array.from({ length: 2300 }, (_, i) => bill(10000 + i, { release_number: '1002-' + (20000 + i) + ', 1002-' + (50000 + i) })).concat(bill(99999, { release_number: '1002-9003, 1002-9002' }));
+  seed(crowd, []);
+  const from = db.from.bind(db); const capped = fail => name => { // the real database never answers with more than 1,000 rows at once
+    const q = from(name); const then = q.then.bind(q);
+    q.then = (ok, no) => then(answer => { if (fail && name === 'vendor_bills' && fail(q)) return { data: null, error: { message: 'timeout' } }; return Array.isArray(answer.data) ? { ...answer, data: answer.data.slice(0, 1000) } : answer; }).then(ok, no); return q; };
+  db.from = capped();
+  const others = await WPS.billsOfReleases(db, 'id, release_number, record_status', ['1002-9002']);
+  check('9f with more than 1,000 bills for several releases the last one is still found', (others['1002-9002'] || []).some(one => one.id === id(99999)), Object.keys(others));
+  const noAnswer = []; for (const fails of [q => q.filters.some(f => f[0] === 'ilike'), q => q.filters.some(f => f[0] === 'in')]) { db.from = capped(fails); noAnswer.push(await WPS.billsOfReleases(db, 'id, release_number, record_status', ['1002-9002']).then(() => 'answered', error => error.message)); }
+  check('9g a read that fails is never "no other bill"', noAnswer.every(text => /Could not read vendor_bills: timeout/.test(text)), noAnswer);
 
   console.log('10. The profit reports count the bill once');
   const invoice = (n, more) => ({ id: 'i' + n, invoice_number: 'SAMPLE ' + n, accounting_customer_id: 'c1', invoice_date: '2026-10-03', record_status: 'active', currency: 'USD', release_number: '1002-' + n, ...more });
@@ -242,6 +252,32 @@ const estimates = keys => R.estimatesTogether(R.ordersOnBill(keys, ORDERS()), 's
   db.t.vendor_bill_events = [{ id: 'e1', bill_id: id(1), kind: 'release_shares', created_at: '2026-10-07T10:00:00Z', details: { total_cents: 637500, shares: { 10029001: 400000, 10029002: 237500 } } }];
   const loaded = await LOAD.loadProfitabilityInput(db, {}).catch(error => ({ error: error.stack }));
   check('10g the report reads the typed shares from the bill’s history', loaded.input && same(loaded.input.billShares.get(id(1)).shares, { 10029001: 400000, 10029002: 237500 }), loaded.error || (loaded.input && [...loaded.input.billShares]));
+  // Codex, 28 Dec 2026: 100.02 for two orders, half freight and half trucking, came out as 100.04
+  const mixed = (n, a, b) => [{ id: 'm' + n + '1', bill_id: id(n), line_no: 1, line_kind: 'charge', description: 'Ocean Freight', qty: 2, unit_price: a / 2, amount: a }, { id: 'm' + n + '2', bill_id: id(n), line_no: 2, line_kind: 'charge', description: 'Trucking', qty: 1, unit_price: b, amount: b }];
+  const partsIn = (answer, keys) => keys.map(n => { const one = answer.containers.find(row => row.key === '1002' + n).parts; return [Math.round(one.freight.bill * 100), Math.round(one.trucking.bill * 100)]; });
+  const halves = report([bill(1, { release_number: '1002-9001, 1002-9002', total_amount: 100.02 })], mixed(1, 50.01, 50.01)); const cells2 = partsIn(halves, [9001, 9002]);
+  check('10h freight and trucking on one bill for two orders: each order keeps its 50.01, each part its 50.01, together 100.02', same(cells2.map(sum), [5001, 5001]) && sum(cells2.map(one => one[0])) === 5001 && sum(cells2.map(one => one[1])) === 5001, cells2);
+  const said = halves.flags.find(one => one.kind === 'bill_split_by_its_lines');
+  check('10i the note about the split says the same two amounts', said && Math.round(said.freight * 100) === 5001 && Math.round(said.trucking * 100) === 5001, said);
+  const single = partsIn(report([bill(1, { release_number: '1002-9001', total_amount: 100.01 })], mixed(1, 50, 50)), [9001]);
+  check('10j the same for a bill for one order: 100.01 stays 100.01', sum(single[0]) === 10001, single);
+  let ways = 0; const wrong = []; let seedNo = 7; const next = most => { seedNo = (seedNo * 48271) % 2147483647; return seedNo % most; };
+  for (let i = 0; i < 20000; i++) { const shares = Array.from({ length: 1 + next(6) }, () => next(400000)); const part = next(10001) / 10000; const whole = sum(shares); const cells = R.partsOfShares(shares, part); ways++;
+    if (cells.some((one, k) => one.freight + one.trucking !== shares[k] || one.freight < 0 || one.trucking < 0 || !Number.isSafeInteger(one.freight)) || sum(cells.map(one => one.freight)) !== Math.round(whole * part)) wrong.push([shares, part, cells]); }
+  check('10k rows and columns add up to the cent, every time (' + ways + ' ways), and no part is ever below zero', wrong.length === 0, wrong[0]);
+  check('10l a bill of 0.00 has no parts', same(R.partsOfShares([0, 0], 0.5), [{ freight: 0, trucking: 0 }, { freight: 0, trucking: 0 }]), R.partsOfShares([0, 0], 0.5));
+  const costs = (sales, list, more) => CASH.buildNexttradeProductCosts(sales, { groups: [], groupNames: [], nameUnits: [], bills: list, billLines: lines2, warehouseRows: ORDERS(), ...more }, [], { billReviews: new Map(), nexttradeMappings: [] }).map(row => row.release_bills);
+  const spelled = costs([{ ...nt(9001), release_number: '10029001' }], [bill(1, { release_number: '1002-9001, 1002-9002' }), bill(2, { release_number: '1002 9001', total_amount: 40 })]);
+  check('10m NextTrade: "10029001", "1002 9001" and "1002-9001" are one release', same(spelled[0].map(one => one.amount_cents), [318750, 4000]), spelled);
+  const wide = costs([{ ...nt(9001), release_number: '1002-9001 & 1002-9002' }], [bill(1, { release_number: '1002-9001, 1002-9002' }), bill(2, { release_number: '1002-9002, 1002-9003', total_amount: 6200 })]);
+  check('10n NextTrade: a line for both orders shows the bill once, whole; a bill for one of them its share (3,200 to 3,300 of 6,200.00)', same(wide[0].map(one => [one.bill_id, one.amount_cents, one.shared_with || null]), [[id(1), 637500, null], [id(2), 305231, ['1002-9003']]]), wide);
+  const list2 = [bill(1, { release_number: '1002-9001, 1002-9002' }), bill(2, { release_number: '1002-9003', total_amount: 3300 })];
+  seed(list2, lines2); db.t.accounting_invoices = [9001, 9002, 9003].map(n => invoice(n)); db.from = (name => { const real = db.from.bind(db); return table => { const q = real(table); if (table === name) q.then = (ok, no) => Promise.resolve({ data: null, error: { message: 'timeout' } }).then(ok, no); return q; }; })('vendor_bill_events');
+  const unread = await LOAD.loadProfitabilityInput(db, {}).catch(error => ({ error: error.stack }));
+  check('10o the typed shares cannot be read: that is said, and the bills themselves are still there', unread.input && unread.input.billShares === null && unread.input.bills.length === 2 && /shares of the bills for several releases could not be read \(timeout\)/.test(unread.billsNote), unread.error || unread.billsNote);
+  const waits = report(list2, lines2, { billShares: null });
+  check('10p then the bill waits, with the reason; no usual share is shown for it, and the other bill counts', [9001, 9002].every(n => freight(waits, n) === null) && freight(waits, 9003) === 3300 && waits.unallocated.some(one => one.bill === 'TEST 1' && one.amount === 6375 && /could not be read/.test(one.why)), [waits.unallocated, freight(waits, 9001), freight(waits, 9003)]);
+  check('10q NextTrade: its share is unknown, never the whole bill', same(costs([nt(9001)], list2, { billShares: null })[0].map(one => [one.amount_cents, one.share_of_cents]), [[null, 637500]]));
 
   console.log('11. The box on the screen');
   const say = answers => { const sent = []; const api = body => { sent.push(body); const one = answers[body.action]; return Promise.resolve(typeof one === 'function' ? one(body) : one); }; api.sent = sent; return api; };

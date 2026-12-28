@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALN — while the person is in something they opened, the other boxes wait (lib/now-open.js). Here they are counted, so nobody forgets
+// v55.83-ALP — while the person is in something they opened, the other boxes wait (lib/now-open.js). Here they are counted, so nobody forgets
 // them: a strip with NEXT under the top bar of the Hub and in Messages, and one line inside a box that lies over the screen.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';

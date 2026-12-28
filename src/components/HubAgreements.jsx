@@ -9,7 +9,7 @@ import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, 
 import { mayAskChange } from '../lib/agreement-extras'; // v55.83-AKS
 import { Attached, AttachFields, ChangesAsked, AskChange } from './AgreementExtras';
 import { markParts } from '../lib/chat-find';
-import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
+import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 
 function low(v) { return String(v === undefined || v === null ? '' : v).toLowerCase(); }
@@ -345,7 +345,7 @@ export function AgreementPick({ rows, copy, me, nameOf, onPick, onBack, onNew })
 // agreement and person: an answer never belongs to other words than the ones on the screen.
 // v55.83-ALH: about (here and in AgreementEnded) = the subject of the conversation it belongs to, the one the phone alert shows. '' = nothing is said.
 function About({ about }) { return about ? <div data-hub-chats="agree-about" style={{ font: '700 15px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{about}</bdi></div> : null; }
-var typedWhy = {}; // v55.83-ALN: the reason somebody was typing, while the box waits (kept on this page only, per person)
+var typedWhy = {}; // v55.83-ALP: the reason somebody was typing, while the box waits (kept on this page only, per person)
 export function AgreementBox({ ask, about, waiting, me, nameOf, fmtWhen, call, onDone, onLater, onAskFirst, onInvoice, onAsked }) {
   // v55.83-AKS: the links that open its files are read once, when the box opens
   var hasFiles = !!(ask.attached && ask.attached.files && ask.attached.files.length); var [full, setFull] = useState(null); var [reading, setReading] = useState(hasFiles);

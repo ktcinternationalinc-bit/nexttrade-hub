@@ -9,7 +9,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { useSeen } from './chat-look'; // v55.83-AKQ
-import { WaitLine } from './WaitStrip'; // v55.83-ALN: how many wait behind it
+import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { createPortal } from 'react-dom';
 import { C, SANS, AR, LBL } from './alerts-ui';
 import { LIST_HEAD, MY_HEAD, listTitle, listArabic, lateWords, dueWords, addDays, linkOf } from '../lib/ticket-reminders';

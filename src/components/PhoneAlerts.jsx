@@ -25,7 +25,7 @@ import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what a
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
 import { useChats, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
-import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALN: what the person opened stays alone; the other boxes wait and are counted
+import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
 import { nowOpen } from '../lib/now-open';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
@@ -698,7 +698,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again, chats: chats }) : [];
   // v55.83-AKC: the alert that was tapped comes first, also when it was opened before
   var front = alertsBox.front && alertsBox.list ? alertsBox.list.filter(function (x) { return x && x.id === alertsBox.front; })[0] || null : null;
-  // v55.83-ALN: a meeting that starts soon is the next one, then the newest. While the person is in something they opened (held), only the alert
+  // v55.83-ALP: a meeting that starts soon is the next one, then the newest. While the person is in something they opened (held), only the alert
   // they ask for comes: the one that was tapped, or NEXT. The others are counted there and nothing about them changes.
   var held = useHeld('alert-box'); var waiting = due.filter(function (x) { return x !== front && !(alertsBox.asking && x.what === 'setup_both'); });
   var nextUp = waiting.filter(function (x) { return meetingWaits(x); })[0] || waiting[0] || null;
@@ -734,7 +734,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var open = function () {
     if (!armed) { return; }
     alertsBox.done[a.id] = true; frontGone(a.id);
-    if (a.url) { cameFrom(a); } // v55.83-AKC. ALN: the page says what is open now (nowOpen), so the other boxes wait
+    if (a.url) { cameFrom(a); } // v55.83-AKC. ALP: the page says what is open now (nowOpen), so the other boxes wait
     // v55.83-AIG: a reminder at sign-in was opened before; the box goes, and the alert keeps waiting on Home until it is finished
     if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }
     if (a.url && onOpenLink) { onOpenLink(a.url); }
@@ -1263,7 +1263,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     setGetBox(''); setHidden(false); setError('');
     if (deskGateState(facts) === 'none' && onOpen) { onOpen(); }
   };
-  // v55.83-ALN: the steps the person asked for: no other box over them until they are closed
+  // v55.83-ALP: the steps the person asked for: no other box over them until they are closed
   var [askedSteps, setAskedSteps] = useState(0);
   useEffect(function () { return onOpenSetup(function (place) { nowOpen('setup', 'steps'); setAskedSteps(function (k) { return k + 1; }); steps.current(place); }); }, []);
   useEffect(function () { if (!getBox && !open && desk === 'none') { nowOpen('setup', null); } }, [askedSteps, getBox, open, desk]);

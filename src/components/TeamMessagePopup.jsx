@@ -19,7 +19,8 @@ import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
 import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
 import { useChats, replyToTeamMessage } from './HubChats';
-import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALN: it waits while the person is in something they opened
+import { openTurn } from '../lib/now-open';
+import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALP: it waits while the person is in something they opened
 
 var C = { bg: '#000000', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97' };
@@ -121,11 +122,14 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   var list = all.filter(function (m) { return !!m && !(Number(later[m.id]) > nowMs); }); // a message put off waits; the others still show
   var nextLater = 0;
   all.forEach(function (m) { var until = m ? Number(later[m.id]) : 0; if (until > nowMs && (!nextLater || until < nextLater)) { nextLater = until; } });
-  // v55.83-ALN: the person opened something: it does not cover that. It is counted there, and NEXT brings it (asked).
-  var held = useHeld(); var [asked, setAsked] = useState(null);
-  var a = (held ? list.filter(function (m) { return m.id === asked; })[0] : list[0]) || null;
+  var [hiddenUntil, setHiddenUntil] = useState(0); var hidden = hiddenUntil > nowMs;
+  // v55.83-ALP: the person opened something: it does not cover that. It is counted there, and NEXT brings it (asked) once: put off or closed, or
+  // something else opened, it waits again and needs NEXT again. The one that was closed for now is not the next one until its time is up.
+  var held = useHeld(); var [asked, setAsked] = useState(null); var [closed, setClosed] = useState(null);
+  var a = (held ? list.filter(function (m) { return !!asked && m.id === asked.id && asked.turn === openTurn(); })[0] : list[0]) || null;
+  var waits = list.filter(function (m) { return m !== a && !(closed && m.id === closed.id && closed.until > nowMs); }); var first = waits[0] || null;
   var aId = a ? a.id : null;
-  useWaits('team', list.length - (a ? 1 : 0), list[0] ? (list[0].priority === 'urgent' ? 'URGENT message to the team: ' : 'Message to the team: ') + (list[0].title || '') : '', !!list[0] && list[0].priority === 'urgent', function () { setHiddenUntil(0); setAsked(list[0].id); });
+  useWaits('team', waits.length, first ? (first.priority === 'urgent' ? 'URGENT message to the team: ' : 'Message to the team: ') + (first.title || '') : '', !!first && first.priority === 'urgent', function () { setHiddenUntil(0); setAsked({ id: first.id, turn: openTurn() }); });
   var [replyText, setReplyText] = useState('');
   var working = useRef(false); // v55.83-AIH — one save at a time, also for two presses in the same instant (a reply must never go out twice)
   // the Reply box shows only when the Hub says conversations are switched on (a test may say so itself with canReply)
@@ -143,11 +147,9 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   var [armed, setArmed] = useState(false);
   var [busy, setBusy] = useState(false);
   var [error, setError] = useState('');
-  var [hiddenUntil, setHiddenUntil] = useState(0);
   var [mounted, setMounted] = useState(false);
   var [, setTick] = useState(0);
   var hostRef = useRef(null);
-  var hidden = hiddenUntil > Date.now();
   var showing = !!a && !hidden;
 
   useEffect(function () { setMounted(true); }, []);
@@ -165,9 +167,10 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     return function () { clearTimeout(t); };
   }, [aId, showing, mounted]);
 
-  // a new message on top starts with an empty reply box; one that had to wait (v55.83-ALN) has the words that were typed in it
+  // a new message on top starts with an empty reply box; one that had to wait (v55.83-ALP) has the words that were typed in it
   var typed = useRef({}); var write = function (words) { typed.current[aId] = words; setReplyText(words); };
   useEffect(function () { setReplyText(typed.current[aId] || ''); }, [aId]);
+  if (closed && closed.until > nowMs && (!nextLater || closed.until < nextLater)) { nextLater = closed.until; }
   // v55.83-AIH — a message put off with "Remind me later" comes back by itself when its time is up
   useEffect(function () {
     if (!nextLater) return undefined;
@@ -192,7 +195,7 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     catch (e) { setError(SAVE_FAILED); }
     finally { working.current = false; setBusy(false); }
   };
-  var closeForNow = function () { setHiddenUntil(Date.now() + CLOSE_FOR_NOW_MS); };
+  var closeForNow = function () { var until = Date.now() + CLOSE_FOR_NOW_MS; setAsked(null); setClosed({ id: aId, until: until }); setHiddenUntil(until); };
   // v55.83-AIH — Reply: the page sends it to the sender (a conversation) and saves the acknowledgement; a fault is shown here
   var reply = async function () {
     if (busy || !armed || working.current || !mayReply || !cleanLine(replyText)) return;
@@ -204,7 +207,7 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   };
   var remindLater = function () {
     if (busy || !armed || !a) return;
-    var id = a.id; var until = Date.now() + REMIND_LATER_MS;
+    var id = a.id; var until = Date.now() + REMIND_LATER_MS; setAsked(null);
     setLater(function (prev) { var n = Object.assign({}, prev); n[id] = until; return n; });
     if (onPutOff) { try { onPutOff(id, until); } catch (e) { /* the page's own business */ } } // the page keeps its alarm quiet as long
   };

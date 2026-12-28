@@ -66,7 +66,7 @@ var L = R('src/lib/wire-package-server.js');
 ok('4a: the AI prompt states the rule: same release AND same date, or same reference AND same date; other dates are normal', L.indexOf('a duplicate is the same vendor with the same release number AND the same bill date') > 0 && L.indexOf('the same release on a DIFFERENT date is a normal separate charge') > 0);
 ok('4b: the AI is given every other bill sharing a release / reference, with its date and how much was already paid', L.indexOf('other_bills_sharing_a_release_or_reference') > 0 && L.indexOf('already_paid: o.paid_total || 0') > 0 && L.indexOf('o.paid_total = opBy[o.bill_id] || 0') > 0);
 ok('4c: both AI calls pass that context', (R('src/app/api/accounting/wire-packages/route.js').match(/aiReviewPackage\([^)]*\.ctx\)/g) || []).length === 2);
-ok('4d: the after-the-fact bank view compares dates too', R('src/app/api/accounting/wires/route.js').indexOf("record_status, bill_date', rels, inChunks); // RK: + date") > 0);
+ok('4d: the after-the-fact bank view compares dates too', R('src/app/api/accounting/wires/route.js').indexOf("record_status, bill_date', rels); // RK: + date") > 0);
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) { process.exit(1); }

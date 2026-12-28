@@ -399,7 +399,7 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('nothing of the last person stays: signing out empties the "again" list too', /export function forgetMyAlerts\(\) \{[^\n]*alertsBox\.later = \{\}; alertsBox\.again = \{\};[^\n]*alertsBox\.front = null;[^\n]*alertsBox\.why = null;[^\n]*tellAlerts\(\); \}/.test(box));
   check('Open it on a reminder: the box goes and no second "opened" line is written; a new alert is still marked opened', box.indexOf('if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }') > 0);
   check('the box says it was opened before and what it still waits for', box.indexOf('{!seen && a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again"') > 0);
-  // v55.83-ALN: Open no longer puts the others off for 30 minutes. They wait, counted, until the person is out of the record (test-open-stays-open presses it for real).
+  // v55.83-ALP: Open no longer puts the others off for 30 minutes. They wait, counted, until the person is out of the record (test-open-stays-open presses it for real).
   check('Open it: no box over that record, and the reminders wait unchanged', box.indexOf('var a = !front && (held || tappedMessageWaits()) ? null : due[0] || null;') > 0 && box.indexOf("var held = useHeld('alert-box');") > 0 && box.indexOf('clearTheWay') < 0);
   check('What\'s New tells the team', news.indexOf('When you sign in: everything that still waits for you pops up') > 0 && news.indexOf('A page refresh does not repeat it.') > 0);
 

@@ -1,4 +1,4 @@
-// v55.83-ALN — what the person opened and is still in (Max 28 Dec 2026: "when user opens hub and receive several alerts. You click on once to
+// v55.83-ALP — what the person opened and is still in (Max 28 Dec 2026: "when user opens hub and receive several alerts. You click on once to
 // open but it just takes you to the next alert").
 // Open means: that one thing is on the screen, and nothing covers it until the person goes back, closes it or asks for the next one. Every box
 // that comes by itself (an alert, a daily list, a message, an agreement, a team message) asks here first. While something is open it waits, and
@@ -10,7 +10,7 @@ export var OPEN_QUIET_MS = 5 * 60 * 1000;  // after that the boxes come once not
 
 // on = what is open: 'record' (an order, a bill, a wire, a ticket …), 'messages', 'agreement', 'meeting', 'list', 'setup', and the box of an
 // alert or a message that was tapped ('alert-box', 'message-box'). waits = what waits, by kind.
-var box = { on: {}, touched: 0, waits: {}, listeners: [] };
+var box = { on: {}, touched: 0, waits: {}, listeners: [], turn: 0 };
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 export function onNowOpen(fn) { box.listeners.push(fn); return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); }; }
 
@@ -27,8 +27,10 @@ export function nowOpen(key, id, until) {
   var old = box.on[key]; var v = id ? String(id) : ''; var u = Number(until) || 0;
   if (!v) { if (old) { delete box.on[key]; tell(); } return; }
   if (old && old.id === v) { if (old.until !== u) { old.until = u; tell(); } return; }
-  box.on[key] = { id: v, at: Date.now(), until: u }; tell();
+  box.on[key] = { id: v, at: Date.now(), until: u }; box.turn += 1; tell();
 }
+// Goes up with every new thing that is opened: a box that was asked for over the last one was not asked for over this one.
+export function openTurn() { return box.turn; }
 // Is the person in something? except = the box that asks, when it is the one that was tapped.
 export function somethingOpen(nowMs, except) { return Object.keys(box.on).some(function (k) { return k !== except && holds(box.on[k], nowMs); }); }
 export function isOpenNow(key) { return holds(box.on[key], Date.now()); }

@@ -1,4 +1,4 @@
-// v55.83-ALN — a small Hub for the tests: the real boxes, mounted by the page's OWN lines, and opened through the page's OWN doors. The lines
+// v55.83-ALP — a small Hub for the tests: the real boxes, mounted by the page's OWN lines, and opened through the page's OWN doors. The lines
 // are cut out of src/app/page.jsx as they stand there (nothing is copied by hand), so a door that forgets to say what is open fails here.
 // Around them: four plain screens (Home, Tickets, Accounting, Sales) with the page's own ways back. pretendHub() answers like the Hub's
 // server, with invented people. Used by test-open-stays-open.cjs and by the browser pages of the same check.

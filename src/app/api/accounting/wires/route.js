@@ -72,7 +72,7 @@ async function gather(db, txIds) {
   });
   var sameRelease = {}; var sameNumber = {};
   if (rels.length) {
-    var rb = await billsOfReleases(db, 'id, vendor_name, bill_number, release_number, record_status, bill_date', rels, inChunks); // RK: + date
+    var rb = await billsOfReleases(db, 'id, vendor_name, bill_number, release_number, record_status, bill_date', rels); // RK: + date
     Object.keys(rb).forEach(function (k) { sameRelease[k] = rb[k].map(function (b) { return { bill_id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date || null }; }); });
   }
   if (nums.length) {

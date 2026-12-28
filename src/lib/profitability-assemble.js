@@ -12,7 +12,7 @@ import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRo
 import { basisOfTerms, invoiceEstimatesByRelease, minShippingCharge, isSurchargeOnlyLine } from './shipping-terms'; // v55.83-TG (+ UE surcharge rule)
 import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, supplierCostOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
 import { projectInboundOrderCosts } from './profitability-inbound-project';
-import { sharesOfBill, typedEstimates } from './bill-releases'; // one bill for several releases: the share of each order
+import { partsOfShares, sharesOfBill, typedEstimates } from './bill-releases'; // one bill for several releases: the share of each order
 
 // "1001-1567 / 1001-1570", "1002-88 & 1002-89", "1001-1, 1001-2" → the separate release numbers on one invoice or bill
 export function splitReleases(text) {
@@ -268,6 +268,8 @@ export function assembleProfitability(d) {
   var relKnown = {}; p1.cells.forEach(function (c) { if (c.release) { relKnown[c.release] = true; } });
 
   var outbound = {}; var brokerage = {}; var bonded = {}; var bondBill = {}; var bondBillInfo = {}; var bondedFrom = {}; var truckCount = {}; var actualBonded = [];
+  // what one bill of a release counts for its freight or its trucking: whole cents when its own lines hold both, else its share
+  function partAmount(b, name) { return b.part_amounts ? b.part_amounts[name] : b.share !== undefined ? b.share : b.amount; }
   function addShare(map, rel, amount, bill, field) {
     if (field) { var o = map[rel] || (map[rel] = { actual: null, estimate: null, bills: [] }); o.actual = r2((o.actual || 0) + amount); o.bills.push(bill); }
     else { map[rel] = r2((map[rel] || 0) + amount); }
@@ -337,6 +339,10 @@ export function assembleProfitability(d) {
     }
     // One bill for several releases: the shares the bill itself shows (the same rule, or what a person typed there), never by weight: an order
     // without pounds does not make the bill disappear, and the shares always add up to the bill.
+    if (rels.length > 1 && d.billShares === null) { // the typed shares could not be read: this bill waits, it is never shared by a guess
+      unallocated.push({ what: 'shares of the bill could not be read', bill: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount, release: rels.map(r => r.raw).join(', '), why: 'This bill is for several releases and the share of each one could not be read. Load the report again.' });
+      return;
+    }
     const shared = rels.length > 1 ? sharesOfBill(b, rels, linesOfBill[b.id] || [], { index: shippingIndex, typed: hubEstimates, saved: d.billShares }) : null;
     if (shared) { info.shared_between = rels.map(function (r) { return r.raw; }); info.share_rule = shared.words; }
     var sT = splitBillAcrossReleases({ amount: amount, releases: rels.map(function (r, i) { return { release: r.raw, share: shared ? shared.shares[i].cents / 100 : undefined }; }) }, relPounds);
@@ -344,10 +350,11 @@ export function assembleProfitability(d) {
     // v55.83-SCO — the bill's own lines decide its parts (a vendor that does both); a bill that shows both but cannot be told apart is
     // ONE combined amount for the release, flagged for a person to split
     var bp = billPartsFromLines(b, linesOfBill[b.id]);
-    if (bp && bp.split) { info.part_split = bp.split; if ((type === 'trucking' ? bp.split.trucking : bp.split.freight) < 0.9999) { flags.push({ kind: 'bill_split_by_its_lines', bill: b.bill_number, bill_id: b.id, vendor: b.vendor_name, bill_type: type, releases: rels.map(function (r) { return r.raw; }), amount: amount, freight: r2(amount * bp.split.freight), trucking: r2(amount * bp.split.trucking) }); } }
+    var relsOfBill = Object.keys(sT.shares); var partCents = bp && bp.split ? partsOfShares(relsOfBill.map(function (rel) { return Math.round(sT.shares[rel] * 100); }), bp.split.freight) : null;
+    if (bp && bp.split) { info.part_split = bp.split; if ((type === 'trucking' ? bp.split.trucking : bp.split.freight) < 0.9999) { flags.push({ kind: 'bill_split_by_its_lines', bill: b.bill_number, bill_id: b.id, vendor: b.vendor_name, bill_type: type, releases: rels.map(function (r) { return r.raw; }), amount: amount, freight: r2(partCents.reduce(function (s, one) { return s + one.freight; }, 0) / 100), trucking: r2(partCents.reduce(function (s, one) { return s + one.trucking; }, 0) / 100) }); } }
     if (bp && bp.unsplit) { info.unsplit = true; info.unsplit_why = bp.why; }
-    Object.keys(sT.shares).forEach(function (rel) {
-      addShare(outbound, rel, sT.shares[rel], Object.assign({ share: sT.shares[rel] }, info), true);
+    relsOfBill.forEach(function (rel, i) {
+      addShare(outbound, rel, sT.shares[rel], Object.assign({ share: sT.shares[rel], part_amounts: partCents ? { freight: partCents[i].freight / 100, trucking: partCents[i].trucking / 100 } : null }, info), true);
       if (type === 'trucking') { truckCount[rel] = (truckCount[rel] || 0) + 1; }
     });
   });
@@ -437,7 +444,7 @@ export function assembleProfitability(d) {
       // the combined amount below); any other bill counts under its bill type, as before
       var bl = (o.bills || []).filter(function (b) { return !b.unsplit && (b.part_split ? b.part_split[name] > 0.00001 : b.type === billType); });
       if (bl.length) {
-        var amtB = r2(bl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount) * (b.part_split ? b.part_split[name] : 1); }, 0));
+        var amtB = r2(bl.reduce(function (s0, b) { return s0 + partAmount(b, name); }, 0));
         if (customerDoes(rel, name)) { flags.push({ kind: 'bill_for_part_customer_does', release: relRaw[rel] || rel, part: name, amount: amtB, bills: bl.map(function (b) { return b.bill_number; }), why: 'the invoice says the customer does their own ' + name + ', but a bill for it is in the Hub — the bill is used; check which is right' }); }
         return { amount: amtB, kind: 'bill', from: 'bill ' + bl.map(function (b) { var s = b.bill_number || '(no number)'; if (b.part_split) { s += ' (its ' + name + ' lines)'; } if (b.share !== undefined && Math.abs(b.share - b.amount) > 0.005) { s += ' — this release’s share of ' + money(b.amount); } return s; }).join(', ') };
       }
@@ -759,8 +766,7 @@ export function assembleProfitability(d) {
         wRow = wRow.length === 1 ? wRow[0] : null;
         function partOf(name, billType) {
           var bl = (ob.bills || []).filter(function (b) { return !b.unsplit && (b.part_split ? b.part_split[name] > 0.00001 : b.type === billType); }); // v55.83-SCO — by its lines
-          var shareOfB = function (b) { return (b.share !== undefined ? b.share : b.amount) * (b.part_split ? b.part_split[name] : 1); };
-          var bill = bl.length ? r2(bl.reduce(function (s, b) { return s + shareOfB(b); }, 0)) : null;
+          var bill = bl.length ? r2(bl.reduce(function (s, b) { return s + partAmount(b, name); }, 0)) : null;
           var est = null; var from = null;
           var typed = typedPart[k] && typedPart[k][name] ? typedPart[k][name].amount : null; // v55.83-TL — typed in the Hub for this part
           // v55.83-YE (rev2) — the same order as the cost: the customer ships it himself (EXW, no shipping line) → $0; the invoice box
@@ -781,7 +787,7 @@ export function assembleProfitability(d) {
           }
           var wire = wRow && wRow[name + '_final'] !== null && wRow[name + '_final'] !== undefined ? r2(wRow[name + '_final']) : null;
           var diff = bill !== null && est !== null ? r2(bill - est) : null;
-          return { estimate: est, estimate_from: from, typed: typed, bill: bill, customer_does: customerDoes(k, name) || !!(relExw[k] && !relNotExw[k]), bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: r2(shareOfB(b)), by_lines: !!b.part_split, matched_containers: b.matched_containers, matched_invoice: b.matched_invoice }; }),
+          return { estimate: est, estimate_from: from, typed: typed, bill: bill, customer_does: customerDoes(k, name) || !!(relExw[k] && !relNotExw[k]), bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: r2(partAmount(b, name)), by_lines: !!b.part_split, matched_containers: b.matched_containers, matched_invoice: b.matched_invoice }; }),
             used: bill !== null ? bill : est, status: bill !== null ? 'final_billed' : (est !== null ? 'estimate' : 'missing'),
             difference: diff, differs: diff !== null && Math.abs(diff) > 1, warehouse_payment: wire, payment_differs_from_bill: wire !== null && bill !== null && Math.abs(wire - bill) > 1 };
         }

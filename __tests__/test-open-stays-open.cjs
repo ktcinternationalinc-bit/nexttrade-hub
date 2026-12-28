@@ -1,4 +1,4 @@
-// v55.83-ALN — Open means: that one thing is on the screen and nothing covers it until the person goes back or asks for the next one.
+// v55.83-ALP — Open means: that one thing is on the screen and nothing covers it until the person goes back or asks for the next one.
 // Max 28 Dec 2026: "when user opens hub and receive several alerts. You click on once to open but it just takes you to the next alert".
 // Several kinds wait at once: two conversations, an order alert, a ticket alert, a ticket list, a daily list, an agreement, a team message.
 // Run: node __tests__/test-open-stays-open.cjs
@@ -58,7 +58,7 @@ var next = async function (place) { await click(one('data-wait-strip', 'next'));
 var wrote = function () { return hub.calls.filter(function (c) { return ['ack', 'agree_answer', 'alert_opened', 'alert_sleep'].indexOf(c.action) >= 0 || (c.action === 'open' || (c.action === 'look' && c.read)); }).map(function (c) { return c.action + ' ' + (c.id || c.line); }); };
 var sign = async function (change) {
   if (s) { s.close(); } HC.forgetChats(); PA.forgetMyAlerts(); NO.forgetOpen(); NO.forgetWaits(); timers = []; on = {}; clock += 7200000; hub = small.pretendHub(Date.now); if (change) { change(hub); }
-  s = mini.mount(React.createElement(m.exports.default, { me: hub.ME, teamUsers: hub.users, team: hub.team, invoices: [{ id: 'inv1', order_number: '9001' }], dbInsert: function () { return Promise.resolve(); } }));
+  s = mini.mount(React.createElement(m.exports.default, { me: hub.ME, teamUsers: hub.users, team: hub.team, invoices: [{ id: 'inv1', order_number: '9001' }], dbInsert: function () { return hub.noSave ? Promise.reject(new Error('no connection')) : Promise.resolve(); } }));
   await later(2500); hub.calls.length = 0;
 };
 var noTeam = function (h) { h.team = []; };
@@ -144,6 +144,39 @@ var noTeam = function (h) { h.team = []; };
   check('NEXT brings the agreement over the order, alone', over() === 'agreement' && /asks you|agree/i.test(s.text(one('data-hub-chats', 'agree-box'))), over());
   await click(one('data-hub-chats', 'agree-later')); check('put off: back in the order', over() === '' && count('page') === 2, [over(), strip('page')]);
 
+  // Codex 28 Dec 2026: a team message that NEXT had brought came over the order again by itself, half an hour after "Remind me later"
+  var note = function (id, title, more) { return Object.assign({ id: id, title: title, body: 'Please read it.', priority: 'normal', posted_by: hub.DANA, target_user: null, active: true, created_at: hub.ago(0) }, more || {}); };
+  var withOrder = async function () { await sign(function (h) { noTeam(h); h.team = []; h.alerts = [h.alerts[0]]; h.asks = []; h.boxes = []; }); await click(one('data-phone-alerts', 'pop-open')); };
+  await withOrder(); hub.team.push(note('m3', 'New gate hours')); await later(35000);
+  check('a normal team message comes while the person is in the order: counted', over() === '' && count('page') === 1 && /New gate hours/.test(strip('page')), [over(), strip('page')]);
+  await next(); check('NEXT shows it', over() === 'team', over());
+  await click(one('data-team-popup', 'remind')); check('Remind me later: the order alone, and nothing waits for now', over() === '' && strip('page') === '', [over(), strip('page')]);
+  await later(31 * 60000); check('half an hour later, still working in the order: it is counted again and does not cover the order', over() === '' && count('page') === 1 && NO.isOpenNow('record'), [over(), strip('page')]);
+  await next(); check('it needs NEXT again', over() === 'team', over());
+  var tap = PA.showAlertBox('/?order=1899', true); await later(1500); await tap; await later(1500);
+  check('an alert is tapped on the phone meanwhile: that alert is in front, the team message waits', over() === 'alert' && NO.allWaiting().n === 1, [over(), NO.allWaiting()]);
+  await click(one('data-phone-alerts', 'pop-open')); check('opened: the order alone, and the team message needs NEXT again', over() === '' && count('page') === 1, [over(), strip('page')]);
+  await next(); await click(one('data-team-popup', 'ack')); await later(500); check('acknowledged: gone', over() === '' && strip('page') === '', [over(), strip('page')]);
+
+  await withOrder(); hub.team.push(note('m4', 'My own words', { posted_by: hub.ME }), note('m5', 'From Dana')); await later(35000);
+  check('my own team message and one of Dana wait', count('page') === 2, strip('page'));
+  await next(); check('NEXT: my own', over() === 'team' && /My own words/.test(s.text(one('data-team-popup', 'box'))), over());
+  hub.noSave = true; await click(one('data-team-popup', 'ack')); await later(500); hub.noSave = false;
+  await click(one('data-team-popup', 'later')); check('it could not be saved, Close for now: the order alone, and the other one is next', over() === '' && count('page') === 1 && /From Dana/.test(strip('page')), [over(), strip('page')]);
+  await next(); check('NEXT brings the other one, not my own again', /From Dana/.test(s.text(one('data-team-popup', 'box'))), over());
+  await click(one('data-team-popup', 'ack')); await later(6 * 60000); check('six minutes later my own waits again and covers nothing', over() === '' && count('page') === 1 && /My own words/.test(strip('page')), [over(), strip('page')]);
+
+  // every kind: asked for with NEXT, put off, and the person goes on working in the order
+  await sign(noTeam); await click(one('data-phone-alerts', 'pop-open')); hub.team.push(note('m6', 'New gate hours')); await later(35000);
+  var all = count('page'), seen = []; var where = screen();
+  for (var turn = 0; turn < 12 && count('page') > 0; turn++) { await next(); seen.push(over()); await click(s.button(/remind me (later|in 30 minutes)/i)); if (over() !== '' || screen() !== where) { seen.push('NOT ALONE: ' + over()); break; } }
+  check('NEXT and Remind me later for one after the other, until nothing waits: every box came by its own NEXT, alone', all === 7 && strip('page') === '' && seen.length === 8 && ['team', 'alert', 'ticket list (alert)', 'daily list (alert)', 'agreement', 'messages box'].every(function (k) { return seen.indexOf(k) >= 0; }) && !/NOT ALONE/.test(seen.join()), [all, seen, strip('page')]);
+  await later(32 * 60000); check('half an hour later all of them are counted again, and none covers the order', over() === '' && count('page') === all && screen() === where, [over(), strip('page')]);
+
+  var h2 = function () { return hub.boxes.length; };
+  await sign(function (h) { noTeam(h); h.alerts = [h.alerts[0]]; h.asks = []; h.boxes = h.boxes.filter(function (b) { return b.chat === h.C1; }); }); await click(one('data-phone-alerts', 'pop-open')); await next(); check('NEXT: the box of a conversation with two messages', over() === 'messages box' && h2() === 2, [over(), strip('page')]);
+  await click(one('data-hub-chats', 'box-ack')); await later(500); check('Acknowledge one: back in the order, and the other message of that conversation is counted', over() === '' && /orders/.test(screen()) && count('page') === 1 && h2() === 1, [over(), strip('page')]);
+
   console.log('\n6. Nobody is left without alerts');
   await sign(noTeam); await click(one('data-phone-alerts', 'pop-open')); await later(29 * 60000, true); check('left open and nobody there: 29 minutes nothing', over() === '', over());
   await later(3 * 60000, true); check('after half an hour with nothing pressed the boxes come, as before', over() !== '', over());
@@ -157,7 +190,7 @@ var noTeam = function (h) { h.team = []; };
   NO.nowOpen('record', 'b', clock + 1000); check('left by the menu: until its time', NO.somethingOpen(clock) && !NO.somethingOpen(clock + 1001));
   check('one and several', NO.moreWords(1) === '1 more waits for you' && NO.moreWords(4) === '4 more wait for you');
   var news = rd('src/components/WhatsNewWidget.jsx');
-  check('the build is named', news.indexOf("{ version: 'v55.83-ALN'") > 0);
+  check('the build is named', news.indexOf("{ version: 'v55.83-ALP'") > 0);
   check('the runner list has this test', rd('scripts/run-accounting-bank-regression.js').indexOf('test-open-stays-open.cjs') > 0);
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 }()).catch(function (e) { console.log('ERROR', e && e.stack || e); process.exit(1); });

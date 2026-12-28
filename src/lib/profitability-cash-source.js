@@ -55,7 +55,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   const ktcSources = ktcCostSourceKeys(options.ktcCells);
   // NT typed line costs (Claude, Max 4 Dec) — costs typed on NextTrade lines (none until its SQL is run = costing unchanged).
   const lineCostIndex = options.lineCosts ? indexNtLineCosts(options.lineCosts) : null;
-  const releaseBills = new Map();
+  const releaseBills = new Map(); // by the key of the release, so "1002-9001" and "10029001" are one: key → [{ bill, key, cents, all }]
   const shareRows = { index: indexWarehouseShippingReferences(list(input.warehouseRows)), typed: typedEstimates(input.partEstimates), saved: input.billShares };
   const linesByBill = new Map();
   list(input.billLines).forEach(line => { if (!linesByBill.has(line.bill_id)) linesByBill.set(line.bill_id, []); linesByBill.get(line.bill_id).push(line); });
@@ -64,14 +64,24 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     if (!rel || !['trucking', 'shipping', 'other_services'].includes(bill.bill_type) || bill.record_status === 'deleted' || bill.record_status === 'void') return;
     if (options.floor && bill.bill_date && bill.bill_date < options.floor) return;
     const releases = releasesOn(rel);
-    const shares = releases.length > 1 ? sharesOfBill(bill, releases, linesByBill.get(bill.id) || [], shareRows) : null;
+    const shares = releases.length > 1 && input.billShares !== null ? sharesOfBill(bill, releases, linesByBill.get(bill.id) || [], shareRows) : null;
     releases.forEach((release, i) => {
-      if (!releaseBills.has(release.raw)) releaseBills.set(release.raw, []);
-      releaseBills.get(release.raw).push({ bill_id: bill.id, vendor: bill.vendor_name || null, bill_number: bill.bill_number || null, date: bill.bill_date || null,
-        bill_type: bill.bill_type, amount_cents: shares ? shares.shares[i].cents : cents(bill.total_amount), review_status: bill.disputed ? 'disputed' : bill.validation_status || null,
-        ...(shares ? { share_of_cents: cents(bill.total_amount), shared_with: releases.filter(other => other !== release).map(other => other.raw) } : {}) });
+      if (!releaseBills.has(release.key)) releaseBills.set(release.key, []);
+      // several releases and the typed shares could not be read: the share is unknown (null), never the whole bill
+      releaseBills.get(release.key).push({ bill, key: release.key, all: releases, cents: shares ? shares.shares[i].cents : releases.length > 1 ? null : cents(bill.total_amount) });
     });
   });
+  // The bills on the release of an invoice line, one row for each bill. A line for several releases gets the shares of all of them together.
+  const billsOnRelease = text => {
+    const byBill = new Map();
+    for (const { key } of releasesOn(text)) for (const part of releaseBills.get(key) || []) byBill.set(part.bill.id, (byBill.get(part.bill.id) || []).concat(part));
+    return [...byBill.values()].map(parts => {
+      const { bill, all } = parts[0], others = all.filter(release => !parts.some(part => part.key === release.key));
+      return { bill_id: bill.id, vendor: bill.vendor_name || null, bill_number: bill.bill_number || null, date: bill.bill_date || null, bill_type: bill.bill_type,
+        amount_cents: parts.some(part => part.cents === null) ? null : parts.reduce((sum, part) => sum + part.cents, 0), review_status: bill.disputed ? 'disputed' : bill.validation_status || null,
+        ...(others.length ? { share_of_cents: cents(bill.total_amount), shared_with: others.map(release => release.raw) } : {}) };
+    });
+  };
   const typedLine = (record, invoice, line) => {
     const key = ntLineKey(line), unit = ntLineUnit(record.unit);
     const pick = lineCostIndex ? pickNtLineCost(lineCostIndex, { invoice_id: invoice.id, line_index: record.line_index, key, unit,
@@ -139,7 +149,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       if (lineKind === 'service') {
         // NT typed line costs (Max 4 Dec): freight / brokerage / rewinding cost typed on this line, else the last one typed
         // for the same service and unit; bills on the same release are shown beside it (they are not applied automatically).
-        record.release_bills = release ? releaseBills.get(release) || [] : [];
+        record.release_bills = billsOnRelease(release);
         const pick = typedLine(record, invoice, line);
         if (pick) {
           const qty = quantity > 0 ? quantity : 1;

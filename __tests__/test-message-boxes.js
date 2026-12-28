@@ -281,7 +281,7 @@ async function screen() {
   await later(1000); await press('box-later'); check('Remind me in 30 minutes puts only that box away', front() === 32 && same(behind(), [31]) && !calls.some(function (c) { return c.action === 'ack'; }));
   await later(29 * 60000); check('not back after 29 minutes', front() === 32 && behind().indexOf(33) < 0); await later(2 * 60000); check('back after 30', behind().indexOf(33) !== -1);
   await press('box-open');
-  // v55.83-ALN: until 28 Dec the box of the OTHER conversation lay over the one just opened ("it just takes you to the next alert")
+  // v55.83-ALP: until 28 Dec the box of the OTHER conversation lay over the one just opened ("it just takes you to the next alert")
   var strip = function () { var out = null; (function look(t) { if (Array.isArray(t)) { t.forEach(look); } else if (t && typeof t === 'object') { if (t.props['data-wait-strip'] === 'panel') { out = t; } look(t.props.children); } })(tree); return out; };
   check('Open and reply opens the real conversation, with its text box, and NO box lies over it: the other one waits, counted', !!one('thread') && !!one('text') && calls.some(function (c) { return c.action === 'open' && c.id === C1; }) && front() === null && behind().length === 0 && /^1 more waits for you/.test(words(strip())), words(strip()));
   await later(40000); check('it is read now, and still nothing covers it', front() === null && /^1 more/.test(words(strip())));

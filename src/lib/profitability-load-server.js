@@ -127,11 +127,13 @@ export async function loadProfitabilityInput(db, options) {
   try {
     bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, currency, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags, shipment_comparisons:price_check->shipment_comparisons').order('id'); });
     billLines = await fetchAll(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_kind, description, qty, unit, unit_price, amount, cost_amount, commission_amount'); });
-    // the shares people typed on a bill for several releases (kept as events of the bill, the newest counts); most reports have none to read
-    if (bills.some(function (b) { return releasesOn(b.release_number).length > 1 || (b.shipment_releases || []).length > 1; })) {
-      billShares = savedShares(await fetchAll(function () { return db.from('vendor_bill_events').select('id, bill_id, details, created_at').eq('kind', 'release_shares').order('id'); }));
-    }
   } catch (eB) { if (strict) { throw eB; } billsNote = 'The bills could not be read (' + ((eB && eB.message) || 'error') + ') — every cost shows as missing.'; }
+  // The shares people typed on a bill for several releases (kept as events of the bill, the newest counts); most reports have none to read.
+  // They could not be read → null: those bills wait and the report says so. The usual shares are never shown in their place.
+  if (bills.some(function (b) { return releasesOn(b.release_number).length > 1 || (b.shipment_releases || []).length > 1; })) {
+    try { billShares = savedShares(await fetchAll(function () { return db.from('vendor_bill_events').select('id, bill_id, details, created_at').eq('kind', 'release_shares').order('id'); })); }
+    catch (eSh) { if (strict) { throw eSh; } billShares = null; billsNote = billsNote || 'The shares of the bills for several releases could not be read (' + ((eSh && eSh.message) || 'error') + ') — those bills are not counted until they can be read. Load the report again.'; }
+  }
   // v55.83-TG — shipping costs synced from the Nextrade warehouse: always shown on Containers, used in the numbers only when the switch is on
   var whRows = []; var whOn = false; var whNote = null;
   try {
