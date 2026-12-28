@@ -2408,12 +2408,12 @@ function HubApp() {
   // v55.83-AKZ (Max 26 Dec 2026: "he still has to get it if it's still happening, if it's still open") — the daily lists of work that is
   // still open: OPEN shows that record alone, Back brings the list again. openListBox (declared above) = the list that is open.
   const openListSeen = useRef({}); // what was opened from a list since the Hub was opened
-  const openListCall = (b) => hubFetch('/api/open-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).then(j => { if (b.action === 'ack' && j && j.ok) loadMyChats(true); return j; }); // v55.83-ALF: acknowledged on the list, so the Messages tab counts again
+  const openListCall = (b) => hubFetch('/api/open-lists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).then(j => { if (b.action === 'ack' && j && j.ok) loadMyChats(true); return j; }); // v55.83-ALI: acknowledged on the list, so the Messages tab counts again
   const showOpenList = (list) => {
     alertOpenedHere(openLinkOf(list)); // the alert about it now counts as opened
     setSidebarOpen(false); setOpenListBox({ list, n: Date.now() });
   };
-  // v55.83-ALF (Max 27 Dec 2026: "any open message gets a reminder every morning") — a message opened from its list: when Messages is closed
+  // v55.83-ALI (Max 27 Dec 2026: "any open message gets a reminder every morning") — a message opened from its list: when Messages is closed
   // again within half an hour, the list comes back with what still waits; nothing left = nothing comes.
   const [listChat, setListChat] = useState(null); // { list, n } | null
   const listChatLeft = (away) => {

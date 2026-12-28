@@ -1,4 +1,4 @@
-// v55.83-ALF — the morning reminder about messages. Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
+// v55.83-ALI — the morning reminder about messages. Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
 // acknowledged or responded to."
 // One alert per person from 8 AM Eastern (until noon when the job was held up), every day but Sunday, for all messages that still wait for
 // that person together. It opens the list below, with Open and Acknowledge beside every line. What counts as an answer is the rule of the

@@ -105,7 +105,7 @@ export var WORK_LINK = /^\/\?work=today$/i; // a task alert without an order: <h
 export var TICKET_LISTS = { tickets_soon: 'soon', tickets_today: 'today', tickets_late: 'late', tickets_closed: 'closed' };
 export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&of=(team|' + UUID_TEXT + '))?$', 'i');
 // v55.83-AKZ — the daily lists of work that is still open (lib/open-lists.js): <hub>/?list=egypt | bills | own_<the owner's own alert>.
-// v55.83-ALF — and messages: the messages that wait for an answer of the person who opens it.
+// v55.83-ALI — and messages: the messages that wait for an answer of the person who opens it.
 // In the history: DAILY:<list>, and OWN:<alert>:list for an own alert, one entry, always the newest.
 export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills', messages_wait: 'messages' };
 export var OPEN_LINK = /^\/\?list=(egypt|bills|messages|own_[a-z0-9]{6,12})$/i;

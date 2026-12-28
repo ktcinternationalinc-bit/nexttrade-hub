@@ -1,4 +1,4 @@
-// v55.83-ALF — the morning reminder about messages. Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
+// v55.83-ALI — the morning reminder about messages. Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
 // acknowledged or responded to."
 // The real rules, the real 10-minute round, the real box and the real route with a pretend database and pretend phones. Invented people only.
 //   node __tests__/test-message-morning.cjs
@@ -139,6 +139,6 @@ const L='message-morning-server', BREAKS=[
   check('an order or a bill opened from the message: the list does not come over it',/away === true \|\|/.test(page) && /cameFor\.current = 0; onLeft\(true\);/.test(hc) && (hc.match(/goRecord\(on(Order|Bill), v\)/g)||[]).length===2);
   check('acknowledged on the list: the Messages tab counts again at once',/b\.action === 'ack' && j && j\.ok\) loadMyChats\(true\)/.test(page)); check('one person\'s messages are never kept for the next person',/if \(list !== MESSAGES_LIST\) \{ kept = /.test(ol));
   check('nothing says that others can or cannot read messages',!/private|only you can|admin can|owner can/i.test(draw({pop:true,data,count:1})));
-  const news=rd('src/components/WhatsNewWidget.jsx'), at=news.indexOf("{ version: 'v55.83-ALF'"); check("What's New says it, and the runner knows this test",at>0 && /every morning/i.test(news.slice(at,at+3000)) && rd('scripts/run-accounting-bank-regression.js').includes('test-message-morning.cjs'));
+  const news=rd('src/components/WhatsNewWidget.jsx'), at=news.indexOf("{ version: 'v55.83-ALI'"); check("What's New says it, and the runner knows this test",at>0 && /every morning/i.test(news.slice(at,at+3000)) && rd('scripts/run-accounting-bank-regression.js').includes('test-message-morning.cjs'));
   console.log('\n'+pass+' passed, '+fail+' failed'); process.exitCode=fail?1:0;
 })().catch(e=>{ console.error(e); process.exit(1); });

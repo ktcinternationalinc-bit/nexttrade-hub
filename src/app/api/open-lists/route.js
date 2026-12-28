@@ -2,7 +2,7 @@
 // for one of the owner's own alerts, Egypt invoices with no transaction attached, and the vendor bills of the day before that are not
 // validated. Every call needs the sign-in token; the person is the verified signed-in person, never an id from the screen.
 //   POST { action: 'list', list: 'egypt' | 'bills' | 'own_...' | 'messages' } -> { ok, list, today, title, under, rows }
-//   POST { action: 'ack', chat, lines } -> { ok }   v55.83-ALF: Acknowledge on a line of the list of messages
+//   POST { action: 'ack', chat, lines } -> { ok }   v55.83-ALI: Acknowledge on a line of the list of messages
 // Who may read a list: whoever can open the records on it (Egypt: the Egypt Treasury switch; bills: Accounting + Bills: Manage; orders: Accounting
 // + Orders: Monitor; messages: the signed-in person's own, nobody else's). Reading a list changes nothing.
 // SWC-safe: var + string concatenation only.

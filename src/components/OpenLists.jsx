@@ -4,7 +4,7 @@
 //   OpenListPop  the box that pops up over any screen while the alert waits (PhoneAlerts.jsx draws it in place of the plain box);
 //   OpenListBox  the same list opened again: from a tapped phone alert, from Home, and by itself after Back on a record.
 // OPEN goes to that record alone. Back brings the list again, with the ones already looked at marked.
-// v55.83-ALF — the list of messages that wait for an answer (Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
+// v55.83-ALI — the list of messages that wait for an answer (Max 27 Dec 2026: "any open message gets a reminder every morning, until it is
 // acknowledged or responded to") is one of them: Acknowledge stands beside OPEN, and a line that is answered leaves the list.
 // It never talks to the database itself: everything goes through /api/open-lists (the `call` the page gives it).
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
@@ -68,7 +68,7 @@ export function OpenListCard({ list, data, error, pop, count, when, ready, seen,
   var part = useSeen(); var d = data; var rows = d ? d.rows : []; var head = openHead(list);
   var more = Math.max(0, Number(count || 1) - 1); var s = seen || {}; var ok = ready !== false;
   var money = rows.some(function (r) { return !!r.amount; });
-  var letters = list === MESSAGES_LIST; // v55.83-ALF
+  var letters = list === MESSAGES_LIST; // v55.83-ALI
   var title = !d ? OPEN_HEAD[head] : rows.length ? d.title : letters ? 'Nothing waits for your answer any more' : 'Nothing is open here any more';
   var button = function (mark, label, ar, onPress, gold, basis) {
     return (
@@ -122,7 +122,7 @@ export function forgetOpenLists() { kept = { key: '', data: null }; }
 function useOpenList(call, list, n) {
   var [s, setS] = useState({ key: '', data: null, error: '' });
   var [turn, setTurn] = useState(0);
-  var [acking, setAcking] = useState(''); var [wrong, setWrong] = useState(''); var busy = useRef(false); // v55.83-ALF
+  var [acking, setAcking] = useState(''); var [wrong, setWrong] = useState(''); var busy = useRef(false); // v55.83-ALI
   var callRef = useRef(call); callRef.current = call;
   useEffect(function () {
     var here = true; setWrong('');

@@ -32,7 +32,7 @@ async function inParts(ids, make) {
 
 // Answers [{ chat, people, waits: { person: [{ id, at, from }] } }] for these conversations, or null when it is not known.
 // at = the time as a number; id = the number of the message. Messages before `since` are not looked at.
-// deals (v55.83-ALF) = { number of a message: the agreement it asks for }
+// deals (v55.83-ALI) = { number of a message: the agreement it asks for }
 export async function answersWaiting(db, chatIds, since) {
   if (!chatIds.length) { return []; }
   var from = new Date(since).toISOString();

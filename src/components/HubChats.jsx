@@ -133,7 +133,7 @@ function askNow(a) {
   if (!box.asks.some(function (x) { return x.id === a.id; })) { box.asks = [a].concat(box.asks); }
   delete box.askLater[a.id]; delete box.askDone[a.id]; box.off = null; box.askUp = null; box.askFront = a.id; tell();
 }
-// v55.83-ALF — OPEN beside an agreement on the morning list: its box comes to the front, with the answer buttons; when it does not wait for me
+// v55.83-ALI — OPEN beside an agreement on the morning list: its box comes to the front, with the answer buttons; when it does not wait for me
 // any more, its conversation opens.
 export function openAskHere(id, chat) {
   var v = String(id || '').toLowerCase();
@@ -578,7 +578,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
 //   call(body) → the answer of /api/chats · signedIn · myId · teamUsers = [{ id, name, active }] · fmtWhen(iso) → words
 //   onShown(id) = that conversation is on the screen now (the page marks the alert about it as opened)
 //   onOrder(id) = open that order (v55.83-AKM); onBill(id) = open that bill (v55.83-AKR); onInvoice(id) = open that invoice over everything (v55.83-AKS)
-// from, onLeft (v55.83-ALF): a message was opened from the morning list (from = a new number each time): when it is closed again, the list comes back;
+// from, onLeft (v55.83-ALI): a message was opened from the morning list (from = a new number each time): when it is closed again, the list comes back;
 // onLeft(true) = the person went on to an order or a bill from there: then nothing may stand over that record
 export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onShown, onOrder, onBill, onInvoice, onAll, from, onLeft }) {
   var s = useChats();
@@ -940,7 +940,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var t = setTimeout(function () { setAskTick(function (k) { return k + 1; }); }, Math.max(0, askAt - Date.now()) + 50);
     return function () { clearTimeout(t); };
   }, [askAt]);
-  var cameFor = useRef(0); // v55.83-ALF
+  var cameFor = useRef(0); // v55.83-ALI
   useEffect(function () {
     if (!from) { cameFor.current = 0; } else if (s.panel || ask || signed) { cameFor.current = from; } else if (cameFor.current === from) { cameFor.current = 0; onLeft(); }
   });

@@ -5,7 +5,7 @@
 //   own_...   everything that is still open for one of the owner's own alerts, every day but Sunday, until it is done
 //   egypt     Egypt invoices with no transaction attached, every day (Egypt works on Sundays); never on one list with US records
 //   bills     vendor bills entered the day before that are not validated yet; each bill is on it one morning only
-//   messages  v55.83-ALF: the messages that wait for an answer of the person who opens it, every day but Sunday (message-morning-server.js)
+//   messages  v55.83-ALI: the messages that wait for an answer of the person who opens it, every day but Sunday (message-morning-server.js)
 // One alert per list, person and day. The phone says how many and never a customer, a vendor or an amount: those are read in the Hub.
 // SWC-safe: var + string concatenation only.
 import { OPEN_LISTS, OPEN_LINK, isRecordId, personName } from './phone-alerts';
