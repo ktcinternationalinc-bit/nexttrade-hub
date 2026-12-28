@@ -38,13 +38,13 @@ export function ClockAsk({ event, me, role, dark, onSaid }) {
   };
   var repeats = !!event.series_id;
   return (
-    <div data-meeting="clock-ask" style={{ background: dark ? '#1a1400' : '#fff7d6', border: '1px solid ' + (dark ? '#d4a83a' : '#8a6100'), borderRadius: 2, padding: '10px 12px', color: dark ? '#ffffff' : '#111111' }}>
+    <div data-meeting="clock-ask" style={{ background: dark ? '#1a1400' : '#fff7d6', border: '1px solid ' + (dark ? '#f5b800' : '#8a6100'), borderRadius: 2, padding: '10px 12px', color: dark ? '#ffffff' : '#111111' }}>
       <div style={{ fontWeight: 700, fontSize: 14, lineHeight: 1.4 }}>Which clock is this time on? <span lang="ar" dir="rtl">الميعاد ده بتوقيت إيه؟</span></div>
       <div style={{ fontSize: 13, lineHeight: 1.45, marginTop: 3 }}>Nobody said it. Until you do, the Hub reads it as Cairo time.{repeats ? ' One answer counts for all days to come.' : ''}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 9 }}>
         {CLOCKS.map(function (c) {
           return <button key={c.zone} type="button" data-meeting="say-clock" data-clock={c.zone} disabled={!!busy} onClick={function () { say(c.zone); }}
-            style={{ flex: '1 1 180px', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: 0, cursor: 'pointer', fontWeight: 700, fontSize: 14, background: dark ? '#d4a83a' : '#111111', color: dark ? '#000000' : '#ffffff' }}>
+            style={{ flex: '1 1 180px', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: 0, cursor: 'pointer', fontWeight: 700, fontSize: 14, background: dark ? '#f5b800' : '#111111', color: dark ? '#000000' : '#ffffff' }}>
             {busy === c.zone ? 'Saving…' : 'This is ' + clockName(c.zone) + ' time'}</button>;
         })}
       </div>
