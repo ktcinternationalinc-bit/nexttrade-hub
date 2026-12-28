@@ -85,6 +85,16 @@ var noTeam = function (h) { h.team = []; };
   await sign(noTeam); await click(one('data-do', 'menu-customers')); await click(one('data-phone-alerts', 'pop-open')); check('the same from another screen than Home', over() === '' && /orders/.test(screen()), [over(), screen()]);
   await click(one('data-do', 'back')); await later(1000); check('Back to that screen: finished, the boxes come again', /alert/.test(over()) && screen() === 'customers', [over(), screen()]);
 
+  // Codex 28 Dec 2026: two alerts that say different things about the same order; Open on one marked both as opened
+  var twoOf = function (subject) { return function (h) { noTeam(h); h.asks = []; h.boxes = []; h.alerts = [h.alert(99, 'task_due_soon', 'TASK:o1899:a:rates', 'Rates for order 1899 are due', 'Today', '/?order=1899', 5), h.alert(9, 'task_due_soon', subject, 'Papers for order 1899 are due', 'Today', '/?order=1899', 15)]; }; };
+  await sign(twoOf('TASK:o1899:a:papers')); await click(one('data-phone-alerts', 'pop-open')); await later(3 * 60000);
+  check('two alerts about one order, one is opened: only that one is marked, also after the list was read again; the other waits', over() === '' && JSON.stringify(wrote()) === '["alert_opened 99"]' && count('page') === 1 && /Papers/.test(strip('page')), [over(), wrote(), strip('page')]);
+  await next(); check('NEXT shows the other one', over() === 'alert' && /Papers/.test(s.text(one('data-phone-alerts', 'pop-host'))), over());
+  await click(one('data-phone-alerts', 'pop-open')); await later(65000); check('opened too: now both are marked, each by its own Open', over() === '' && JSON.stringify(wrote()) === '["alert_opened 99","alert_opened 9"]' && strip('page') === '', [over(), wrote(), strip('page')]);
+  await sign(twoOf('TASK:o1899:a:rates')); await click(one('data-phone-alerts', 'pop-open')); await later(1000); check('the same thing that rang twice is one thing: opened once, nothing waits', wrote().length === 2 && strip('page') === '', [wrote(), strip('page')]);
+  await sign(twoOf('TASK:o1899:a:papers')); PA.alertOpenedHere('/?order=1899'); await later(1000); check('the order opened by another road (not from an alert): its alerts count as opened, as before', wrote().length === 2, wrote());
+  check('the line on Home says which alert was opened, too', /onOpen=\{function \(a\) \{[^\n]*cameFrom\(a\);[^\n]*onOpenLink\(a\.url\)/.test(rd('src/components/PhoneAlerts.jsx')) && rd('src/components/PhoneAlerts.jsx').indexOf('function cameFrom(a) { chose(a);') > 0);
+
   console.log('\n3. NEXT brings one, over the record, and leaves the person in the record');
   await sign(noTeam); await click(one('data-phone-alerts', 'pop-open')); await next();
   check('one box is there', over() === 'ticket list (alert)' || over() === 'alert', over()); var was = screen();

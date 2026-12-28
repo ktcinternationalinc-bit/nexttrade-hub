@@ -33,7 +33,7 @@ import { nowOpen } from '../lib/now-open';
 // on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
 // front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
 // the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
-var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {}, maySleep: false, slept: {}, asking: false, front: null, frontAt: 0, why: null }; // front, why (v55.83-AKC): the tapped alert, its box comes first; the alert that brought the person to a record // maySleep, slept (v55.83-AJK): the owner may put an alert to sleep; the ones put to sleep on this page, until the Hub's own answer says so too // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {}, maySleep: false, slept: {}, asking: false, front: null, frontAt: 0, why: null, chosen: null }; // front, why (v55.83-AKC): the tapped alert, its box comes first; the alert that brought the person to a record // maySleep, slept (v55.83-AJK): the owner may put an alert to sleep; the ones put to sleep on this page, until the Hub's own answer says so too // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
 function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 function settleOpened() {
   if (!alertsBox.list) { return; }
@@ -42,7 +42,7 @@ function settleOpened() {
   alertsBox.list.forEach(function (a) {
     if (!a || a.opened_at || !a.url || alertsBox.done[a.id]) { return; }
     // the alert was sent before the record was opened here (its time is on the Hub server's clock: skew brings it to this device's)
-    var hit = alertsBox.openedUrls.some(function (x) { return x.url === a.url && new Date(a.at).getTime() - alertsBox.skew <= x.at + 5000; });
+    var hit = alertsBox.openedUrls.some(function (x) { return x.url === a.url && new Date(a.at).getTime() - alertsBox.skew <= x.at + 5000 && (!x.only || x.only.id === a.id || x.only.subject === a.subject); });
     if (hit) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); }
   });
 }
@@ -83,10 +83,15 @@ export function markMyAlertOpened(id) {
 }
 // A record link was opened on this page, by whatever road (the address, the note on the device, the alerts program, the list):
 // the alert about that record counts as opened. The page calls this from the one place that opens such a link.
+// v55.83-ALP: when it was opened from its own box or its line on Home, only that alert counts (and the same thing that rang again). Another
+// alert about the same order says something else: it keeps waiting. By any other road the Hub cannot know which one was meant: as before.
+var CHOSEN_MS = 15000;
+function chose(a) { alertsBox.chosen = a.url ? { url: alertOpens(a.url), id: a.id, subject: a.subject, at: Date.now() } : null; }
 export function alertOpenedHere(url) {
   var u = alertOpens(url);
   if (!u) { return; }
-  alertsBox.openedUrls.push({ url: u, at: Date.now() });
+  var c = alertsBox.chosen; // v55.83-ALP
+  alertsBox.openedUrls.push({ url: u, at: Date.now(), only: c && c.url === u && Date.now() - c.at < CHOSEN_MS ? c : null });
   if (alertsBox.openedUrls.length > 10) { alertsBox.openedUrls.shift(); }
   settleOpened();
 }
@@ -136,7 +141,7 @@ export function showAlertBox(url, tapped) {
 function putInFront(id) { delete alertsBox.later[id]; alertsBox.front = id; alertsBox.frontAt = Date.now(); tellAlerts(); }
 function frontGone(id) { if (alertsBox.front === id) { alertsBox.front = null; } }
 // Why am I looking at this record? The words of the alert that brought the person here (kept on this page only, for half a day), or null.
-function cameFrom(a) { if (a.url) { alertsBox.why = { url: a.url, title: String(a.title || '').replace(/^KTC Hub · /, ''), body: a.body || '', point: alertPoint(a), at: Date.now() }; } }
+function cameFrom(a) { chose(a); if (a.url) { alertsBox.why = { url: a.url, title: String(a.title || '').replace(/^KTC Hub · /, ''), body: a.body || '', point: alertPoint(a), at: Date.now() }; } }
 // v55.83-AKM — the same for a person who came from another list of the Hub ("Out of the ordinary"): from = the name of that list.
 export function hereBecause(url, f) { var u = alertOpens(url); if (u) { alertsBox.why = { url: u, title: f.title || '', body: f.body || '', point: f.point || '', from: f.from || '', at: Date.now() }; } }
 export function whyHere(url) {
@@ -170,7 +175,7 @@ export function sleepMyAlert(id) {
   return Promise.resolve().then(function () { return c({ action: 'alert_sleep', id: id }); }).then(function (j) { return j && j.ok ? true : undo(); }).catch(undo);
 }
 // for the tests: start again with nothing known
-export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.maySleep = false; alertsBox.slept = {}; alertsBox.later = {}; alertsBox.again = {}; alertsBox.front = null; alertsBox.frontAt = 0; alertsBox.why = null; tellAlerts(); }
+export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.maySleep = false; alertsBox.slept = {}; alertsBox.later = {}; alertsBox.again = {}; alertsBox.front = null; alertsBox.frontAt = 0; alertsBox.why = null; alertsBox.chosen = null; tellAlerts(); }
 
 // v55.83-AIG (Max 20 Dec 2026: "when they log back on. It should pop up at login") — the reminder at sign-in. When the person signs
 // in or opens the Hub, and when they come back to it after a working day, what they opened earlier and did not finish pops up once
@@ -743,7 +748,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var sleep = alertsBox.maySleep && alertSleeps(a.what) && !a.done_at && !a.slept_at ? function () { if (armed) { frontGone(a.id); sleepMyAlert(a.id); } } : null; // v55.83-AJK: the owner only, a task alert only
   var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
   var list = openLists ? openLink(a.url) : ''; // v55.83-AKZ: with OPEN beside every record
-  var seen = function () { alertsBox.done[a.id] = true; frontGone(a.id); if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
+  var seen = function () { alertsBox.done[a.id] = true; frontGone(a.id); chose(a); if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
       {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
