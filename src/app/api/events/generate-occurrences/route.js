@@ -16,7 +16,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { generateOccurrences } from '../../../../lib/recurrence';
 import { computeReminderTimes } from '../../../../lib/recurrence';
-import { bothTimes, dayWords, cleanClock } from '../../../../lib/meeting-clock'; // v55.83-ALG: every time on both clocks
+import { bothTimes, dayWords, cleanClock } from '../../../../lib/meeting-clock'; // v55.83-ALI: every time on both clocks
 import { requireSignedIn, isCronCall, guardFail } from '../../../../lib/route-guards';
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the nightly timer (CRON_SECRET) or a signed-in person; POST = a signed-in person.
 
@@ -76,7 +76,7 @@ async function generateForSeries(seriesId) {
   // from the master. Previously these were dropped, so each new occurrence
   // showed up with no attendees, no agenda, no Zoom link, etc. — the recurring
   // event was effectively broken from the second instance onward.
-  // v55.83-ALG — the clock the time was typed on goes with it. Written only when it is known, so an old entry stays "not said".
+  // v55.83-ALI — the clock the time was typed on goes with it. Written only when it is known, so an old entry stays "not said".
   var clock = cleanClock(master.time_zone);
   var childRows = dates.map(function(d) {
     return Object.assign(clock ? { time_zone: clock } : {}, {

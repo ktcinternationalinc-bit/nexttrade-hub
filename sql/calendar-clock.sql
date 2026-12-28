@@ -1,4 +1,4 @@
--- v55.83-ALG — on which clock the time of a calendar entry was typed: New York or Cairo.
+-- On which clock the time of a calendar entry was typed: New York or Cairo.
 -- Max 27 Dec 2026: "the alert should also remind you if there's a meeting scheduled. Okay, you get an alert before 15 minutes before the
 -- meeting", and about the clock of the meetings: "both times".
 -- RUN ONCE, by Max's own yes, BEFORE this version goes live. It can be run twice: the second time changes nothing.

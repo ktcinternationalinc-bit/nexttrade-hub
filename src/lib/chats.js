@@ -424,7 +424,7 @@ export function fateNote(f, fmtWhen) {
   var tail = x.state === 'acked' ? 'not opened yet' : x.state === 'opened' ? (x.acked ? 'acknowledged' : 'no reply yet') : '';
   return when + (when && tail ? ' · ' : '') + tail;
 }
-// v55.83-ALG — everybody in ONE short line, for under my message: { parts: [{ text, tone }], tone, ar, more } or null when nobody else is in it.
+// v55.83-ALI — everybody in ONE short line, for under my message: { parts: [{ text, tone }], tone, ar, more } or null when nobody else is in it.
 // The first part says how many have not opened it (red: nobody did anything with it; amber: some did) or that all did (green). Opened and
 // replied are two things, so the second part says how many replied, or that nobody did yet. No alerts on is said here too: that person cannot
 // know. tone of the line = tone of the first part; a part without a tone is plain. more = the names tell more than this line does.

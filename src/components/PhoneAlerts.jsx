@@ -20,7 +20,7 @@ import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily tic
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
 import { openLink } from '../lib/open-lists';
-import { startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALG: the minutes to a meeting go on in the box
+import { startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALI: the minutes to a meeting go on in the box
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
@@ -149,7 +149,7 @@ export function whyHere(url) {
 }
 
 // v55.83-AIC.3 — "Remind me later" on the pop-up: the box closes, the alert keeps waiting on Home, and the box comes back later.
-// at (v55.83-ALG) = when, on the Hub's clock: a meeting that starts soon comes back when it starts, not half an hour later.
+// at (v55.83-ALI) = when, on the Hub's clock: a meeting that starts soon comes back when it starts, not half an hour later.
 export function remindMyAlertLater(id, at) {
   if (!id) { return; }
   alertsBox.later[id] = at ? at - alertsBox.skew : Date.now() + ALERT_REMIND_MS;
@@ -615,7 +615,7 @@ export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
 export var ALERT_POP_ARM_MS = 900;
 // onSleep (v55.83-AJK) = the owner's third button, only on an alert about work somebody else has to finish; null = no such button.
 // seen (v55.83-AKC) = the alert was tapped again after it was opened: the box says so, and its second button only closes it.
-// v55.83-ALG — an alert about a meeting: 'soon' until a minute before it starts, then 'on'; '' for every other alert
+// v55.83-ALI — an alert about a meeting: 'soon' until a minute before it starts, then 'on'; '' for every other alert
 function meetingWaits(a) { var at = a && a.what === 'meeting_soon' ? startOfAlert(a) : 0; return !at ? '' : Date.now() + alertsBox.skew < at - 60000 ? 'soon' : 'on'; }
 export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
   var part = useSeen();
@@ -628,7 +628,7 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
   try { when = fmtWhen ? fmtWhen(a.at) : ''; } catch (e) { when = ''; }
   var goes = !!a.url;
   var ready = !!armed;
-  var meets = meetingWaits(a); // v55.83-ALG: 'soon' | 'on' | ''
+  var meets = meetingWaits(a); // v55.83-ALI: 'soon' | 'on' | ''
   var second = seen || meets === 'on' ? ['Close', 'إغلاق'] : meets ? ['Remind me when it starts', 'فكّرني لما يبدأ'] : ['Remind me later', 'ذكّرني لاحقاً'];
   return (
     <div data-phone-alerts="pop-veil" style={Object.assign({ position: 'fixed', zIndex: 990, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, boxSizing: 'border-box', overflow: 'auto' }, part)}>

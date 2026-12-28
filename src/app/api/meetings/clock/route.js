@@ -1,4 +1,4 @@
-// v55.83-ALG — "This is New York time" / "This is Cairo time" on a calendar entry that does not say its clock. Only the person who made
+// v55.83-ALI — "This is New York time" / "This is Cairo time" on a calendar entry that does not say its clock. Only the person who made
 // it (or the owner) can say it. For a repeating meeting one answer covers all days to come, and its waiting reminder e-mails move with it:
 // public.calendar_clock_set (sql/calendar-clock.sql) does that in one go.
 import { requireSignedIn, guardFail } from '../../../../lib/route-guards';

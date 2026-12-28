@@ -12,7 +12,7 @@
 //   • A failed permission read refuses (fail closed). An outside accountant gets nothing from the assistant.
 import { loadUserPermissions, assertPermission } from './server-permissions.js';
 import { isAccountantRole } from './accountant-fence.js';
-import { bothTimes } from './meeting-clock.js'; // v55.83-ALG: a time is always said on both clocks
+import { bothTimes } from './meeting-clock.js'; // v55.83-ALI: a time is always said on both clocks
 
 export var NOT_DONE = 'Not done — ';
 

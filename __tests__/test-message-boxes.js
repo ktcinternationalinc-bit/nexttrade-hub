@@ -348,7 +348,7 @@ function drawing() {
   check('a message is text, never a page', draw(React.createElement(HC.MessageBoxesView, { front: B(9, DANA, '<b>hi</b>'), waiting: 1, nameOf: nameOf, armed: true })).indexOf('&lt;b&gt;hi') > 0);
   var mem = function (id, x) { return Object.assign({ person_id: id, read_line_id: 0, read_at: null, rang_line_id: 0, rang_ok: false, rang_at: null }, x || {}); };
   var P = { line: { id: 5 }, members: [mem(DANA), mem(SAM, { read_line_id: 9 }), mem(LEE), mem(KIM)], lines: [{ id: 7, kind: 'text', person_id: SAM, at: iso(T0) }], marks: [{ person_id: LEE, kind: 'acked', line: 5, at: iso(T0) }], me: DANA, nameOf: nameOf, fmtWhen: fmt };
-  // v55.83-ALG: one line, and the names once it is pressed (test-message-receipts.js looks closer)
+  // v55.83-ALI: one line, and the names once it is pressed (test-message-receipts.js looks closer)
   html = draw(React.createElement(HC.LineFates, P));
   check('under my message one line: 2 of 3 not opened, 1 replied, 1 acknowledged, and no names yet', html.replace(/<[^>]+>/g, '').indexOf('2 of 3 not opened · 1 replied · 1 acknowledged') >= 0 && html.indexOf('data-hub-chats="fate"') < 0, html.replace(/<[^>]+>/g, '|'));
   html = opened(function () { return draw(React.createElement(HC.LineFates, P)); });

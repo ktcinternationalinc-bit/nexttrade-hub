@@ -1,5 +1,5 @@
 'use client';
-// v55.83-ALG — one meeting alone, over whatever screen is open: what an alert "Meeting in 15 minutes" opens. The time on both clocks, who is
+// v55.83-ALI — one meeting alone, over whatever screen is open: what an alert "Meeting in 15 minutes" opens. The time on both clocks, who is
 // coming, what it is about, the link to join, and Check in where the Hub allows it (the same check-in as in the Calendar: /api/meeting-checkin).
 // Changing, calling off and declining stay in one place, the Calendar: "Open in the calendar" goes there, to this meeting.
 import React, { useEffect, useRef, useState } from 'react';

@@ -1,4 +1,4 @@
-// v55.83-ALG — once a minute (vercel.json): an alert 15 minutes before a meeting, to everybody invited (meeting-soon-server.js).
+// v55.83-ALI — once a minute (vercel.json): an alert 15 minutes before a meeting, to everybody invited (meeting-soon-server.js).
 // Only the timer may call it: a person's screen never rings anybody.
 import { isCronCall } from '../../../../lib/route-guards';
 import { createNoStoreClient } from '../../../../lib/no-store-db';

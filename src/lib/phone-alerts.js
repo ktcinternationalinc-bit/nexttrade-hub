@@ -110,7 +110,7 @@ export var OPEN_LINK = /^\/\?list=(egypt|bills|own_[a-z0-9]{6,12})$/i;
 // v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
-export var MEET_LINK = new RegExp('^/\\?meet=(' + UUID_TEXT + ')$', 'i'); // v55.83-ALG — <hub>/?meet=<calendar entry id> opens that meeting alone
+export var MEET_LINK = new RegExp('^/\\?meet=(' + UUID_TEXT + ')$', 'i'); // v55.83-ALI — <hub>/?meet=<calendar entry id> opens that meeting alone
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
 export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
@@ -478,7 +478,7 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'setup_both') { // v55.83-AKN — one entry, always the newest
     s = 'SETUP:both';
-  } else if (kind === 'meeting_soon' || kind === 'calendar_reminder') { // v55.83-ALG — MEET:<calendar entry>:<its start, in minutes>
+  } else if (kind === 'meeting_soon' || kind === 'calendar_reminder') { // v55.83-ALI — MEET:<calendar entry>:<its start, in minutes>
     s = p.id ? 'MEET:' + String(p.id) : '';
   } else if (kind === 'answer_late') { // v55.83-AKO — ANSW:<conversation>:<message>, and :team for the manager's one
     s = p.id ? 'ANSW:' + String(p.id) : '';
@@ -691,7 +691,7 @@ export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes
 //   answered — a message without an answer for 48 hours (v55.83-AKO): when it no longer waits for this person (answered, acknowledged, or the
 //            conversation is closed); the manager's one when the manager's people have answered. Opening it is not enough.
 //   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
-//            A meeting that starts soon (v55.83-ALG) also closes by itself: moved, called off, declined, or it started half an hour ago.
+//            A meeting that starts soon (v55.83-ALI) also closes by itself: moved, called off, declined, or it started half an hour ago.
 export function alertCloses(what) {
   var w = String(what || '');
   if (w === 'preload_ask') { return 'answer'; }
@@ -722,7 +722,7 @@ export function alertWaitWords(what) {
 //   facts.wires_asked = the wire ids that were looked for and read without a fault (one that is not among facts.wires is gone)
 //   facts.places = where alerts reach this person now: { phone, computer } (v55.83-AKN)
 //   facts.answered = the messages of those alerts that no longer wait: { '<conversation>:<message>': true } (v55.83-AKO)
-//   facts.meetings = the alerts about a meeting that are over by themselves: { 'MEET:<id>:<start>': 'the words' } (v55.83-ALG)
+//   facts.meetings = the alerts about a meeting that are over by themselves: { 'MEET:<id>:<start>': 'the words' } (v55.83-ALI)
 //   facts.chats = how far this person has read those conversations: [{ chat_id, read_line_id, read_at }] (v55.83-AIH)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
 // A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).

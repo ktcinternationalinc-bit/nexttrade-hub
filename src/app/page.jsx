@@ -10,7 +10,7 @@ import { egyptAccess, egyptLoadGate } from '../lib/egypt-access'; // Max 9 Dec �
 import { fmt, fE, COLORS, EXPENSE_CATS, getReconStatus, STATUS_STYLES, today, inRange, monthOf, getWarehouseCat, sanitize, stripBankMatchMetadata, resolveCatName, buildCatOptions, isKnownCat, aggregatePaymentSources, PAYMENT_SOURCE_META, parseAmount, isValidAmount } from '../lib/utils';
 import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/check-reconcile';
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
-import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALG: every time in the calendar on both clocks, New York and Cairo
+import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALI: every time in the calendar on both clocks, New York and Cairo
 import MeetingBox from '../components/MeetingBox';
 import { EventFrom } from '../components/ChatEvent';
 import * as XLSX from 'xlsx';
@@ -2341,7 +2341,7 @@ function HubApp() {
   const lastRecordOpened = useRef({ key: '', at: 0 }); // one tap can reach the page by two roads: it opens once
   const annSendBusy = useRef(false); // v55.83-AIG — Message the team: one send at a time (a double press must not send twice)
   // back (v55.83-AKZ) = the record was opened from a daily list of open work: Back goes to that list again
-  // v55.83-ALG — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
+  // v55.83-ALI — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
   const [meetingOpen, setMeetingOpen] = useState('');
   const [calendarEvent, setCalendarEvent] = useState(null);
   const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); };
@@ -2353,7 +2353,7 @@ function HubApp() {
     if (!billsToCheck && !order && !tasks && ((k !== 'tkt' && k !== 'wire' && k !== 'chat' && k !== 'meet') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid))) return;
     alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
     if (k === 'chat') { setSidebarOpen(false); openChatHere(rid); return; } // v55.83-AIH — a conversation opens in the Messages panel, over whatever screen shows (every time it is asked for)
-    if (k === 'meet') { setSidebarOpen(false); setMeetingOpen(rid); return; } // v55.83-ALG — that meeting alone, over whatever screen shows
+    if (k === 'meet') { setSidebarOpen(false); setMeetingOpen(rid); return; } // v55.83-ALI — that meeting alone, over whatever screen shows
     if (!back && lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
@@ -6030,7 +6030,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALG — newest build (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALF). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALI — newest build (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALF — KTC cash categories and payment matching on ALE. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALD — (the big Messages tab: the whole tab blinks while a message or an agreement waits; on ALC). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALC — (select several suggested statement fixes and confirm together, on ALB). The badge reads BUILD_HISTORY[0]. */}
@@ -6387,7 +6387,7 @@ function HubApp() {
       {/* v55.83-AKS (Max 26 Dec 2026: "I want you to be able to attach an invoice") — an invoice that goes with an agreement, over Messages and its box.
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
-      {/* v55.83-ALG (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
+      {/* v55.83-ALI (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
       {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
         extra={<EventFrom eventId={meetingOpen} me={userProfile.id} nameOf={(id) => (teamUsers.find(u => u.id === id) || {}).name} fmtWhen={(iso) => fmtET(iso, 'datetime')} onMessage={(c, l) => { setMeetingOpen(''); openChatHere(c, l); }}
           call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} /> : null}
