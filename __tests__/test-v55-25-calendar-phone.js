@@ -89,102 +89,31 @@ test('C7 CalendarTab unifies onReload and onRefresh into a single onRefresh vari
     'CalendarTab must alias onReload to onRefresh so all internal calls work');
 });
 
-test('C8 cancel/delete handlers actually call onRefresh (so calendar reloads after success)', function() {
-  // Find performCancel and performDelete functions
-  var perfCancelMatch = calendar.match(/const\s+performCancel\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]+?\n\s\s\};/);
-  assert(perfCancelMatch, 'performCancel function must exist');
-  assert(/onRefresh\(\)/.test(perfCancelMatch[0]),
-    'performCancel must call onRefresh() so calendar reloads after cancellation');
-
-  var perfDeleteMatch = calendar.match(/const\s+performDelete\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]+?\n\s\s\};/);
-  assert(perfDeleteMatch, 'performDelete function must exist');
-  assert(/onRefresh\(\)/.test(perfDeleteMatch[0]),
-    'performDelete must call onRefresh() so calendar reloads after deletion');
-});
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 15 checks.
 
 // ============================================================
 // C9-C12: Cancel button → state machine
 // ============================================================
 
-test('C9 Cancel button enters cancel stage on click', function() {
-  // Find the "Cancel this meeting" button and confirm its onClick eventually
-  // calls setActionStage('cancel').
-  var cancelBtn = calendar.match(/Cancel this meeting[\s\S]{0,300}/);
-  assert(cancelBtn, 'Cancel this meeting button must exist');
-  // Permission check happens FIRST then setActionStage
-  assert(/setActionStage\('cancel'\)/.test(calendar),
-    'Cancel button must trigger setActionStage(\'cancel\')');
-});
 
-test('C10 Cancel button shows toast when permission denied', function() {
-  // The pattern: if (!canCancel(...)) { toast.error(...); return; }
-  assert(/!canCancel\(editEvent\)[\s\S]{0,200}toast\.error/.test(calendar),
-    'Cancel button must call toast.error when canCancel returns false');
-});
 
-test('C11 performCancel is wired to a button (not orphaned)', function() {
-  assert(/onClick=\{performCancel\}/.test(calendar),
-    'performCancel must be referenced from a button onClick');
-});
 
-test('C12 Cancel confirm button shows busy state', function() {
-  // While the action is running, button should say "Cancelling..." not be silent
-  assert(/Cancelling\.\.\.|جاري الإلغاء/.test(calendar),
-    'Cancel button must show busy text while async operation runs');
-});
 
 // ============================================================
 // C13-C16: Delete button → state machine
 // ============================================================
 
-test('C13 Delete button enters delete stage on click', function() {
-  assert(/setActionStage\('delete'\)/.test(calendar),
-    'Delete button must trigger setActionStage(\'delete\')');
-});
 
-test('C14 Delete button shows toast when permission denied (non-super-admin)', function() {
-  assert(/!canDelete\(editEvent\)[\s\S]{0,200}toast\.error/.test(calendar),
-    'Delete button must call toast.error when user is not super-admin');
-});
 
-test('C15 Delete confirmation requires typing DELETE exactly', function() {
-  // The button must be disabled unless actionTyped === 'DELETE'
-  assert(/actionTyped\s*!==?\s*['"]DELETE['"]/.test(calendar),
-    'Delete confirm button must be disabled unless DELETE is typed exactly');
-});
 
-test('C16 performDelete is wired to a button (not orphaned)', function() {
-  assert(/onClick=\{performDelete\}/.test(calendar),
-    'performDelete must be referenced from a button onClick');
-});
 
 // ============================================================
 // C17-C20: Prominent overlay confirmation dialogs
 // ============================================================
 
-test('C17 Cancel confirmation renders as a top-level z-200 overlay', function() {
-  // The fix for "I click cancel and nothing happens" — the inline
-  // version was below the fold. The new overlay is impossible to miss.
-  assert(/actionStage === ['"]cancel['"][\s\S]{0,300}z-\[200\]/.test(calendar),
-    'Cancel confirmation must render as z-[200] overlay (above the modal)');
-});
 
-test('C18 Delete confirmation renders as a top-level z-200 overlay', function() {
-  assert(/actionStage === ['"]delete['"][\s\S]{0,300}z-\[200\]/.test(calendar),
-    'Delete confirmation must render as z-[200] overlay (above the modal)');
-});
 
-test('C19 Confirmation overlays render OUTSIDE the edit-modal IIFE', function() {
-  // Otherwise they'd be inside the modal that has its own scroll/clipping.
-  // The pattern we want: the IIFE closes }) (), then actionStage checks come.
-  var afterIife = calendar.indexOf('})()}', calendar.indexOf("editEvent && (() =>"));
-  assert(afterIife > -1, 'IIFE-style edit modal must exist and close properly');
-  var afterIifeContent = calendar.slice(afterIife);
-  assert(/actionStage === ['"]cancel['"]/.test(afterIifeContent),
-    'cancel overlay must render after the edit-modal IIFE closes');
-  assert(/actionStage === ['"]delete['"]/.test(afterIifeContent),
-    'delete overlay must render after the edit-modal IIFE closes');
-});
 
 test('C20 Old inline confirmation block is removed', function() {
   // Make sure I didn't leave both inline AND overlay versions which would
@@ -198,19 +127,7 @@ test('C20 Old inline confirmation block is removed', function() {
 // C21-C24: Permission gates show toasts (no silent failures)
 // ============================================================
 
-test('C21 canCancel function exists and gates by role', function() {
-  assert(/const\s+canCancel\s*=\s*\(ev\)\s*=>/.test(calendar),
-    'canCancel must be a function taking an event');
-  assert(/isSuperAdmin/.test(calendar),
-    'canCancel logic must reference isSuperAdmin');
-});
 
-test('C22 canDelete is super-admin only', function() {
-  var match = calendar.match(/const\s+canDelete\s*=\s*\([^)]*\)\s*=>\s*\{[^}]+\}/);
-  assert(match, 'canDelete must exist');
-  assert(/isSuperAdmin/.test(match[0]),
-    'canDelete must require super_admin');
-});
 
 test('C23 toast.error is called (not just logged) for permission denials', function() {
   // Count occurrences — at minimum cancel and delete denial paths
@@ -218,19 +135,6 @@ test('C23 toast.error is called (not just logged) for permission denials', funct
   assert(errCount >= 4, 'expected at least 4 toast.error calls, found ' + errCount);
 });
 
-test('C24 toast.success is called on successful cancel/delete', function() {
-  // v55.33 — toast messages are now built into an `okMsg` const right above
-  // the toast.success call (single + plural variants), so 'Meeting cancelled'
-  // and 'Meeting permanently deleted' may appear shortly BEFORE toast.success
-  // rather than as inline arguments. Check that both strings exist near a
-  // toast.success call (in either direction).
-  assert(/Meeting cancelled[\s\S]{0,200}toast\.success/.test(calendar)
-      || /toast\.success[\s\S]{0,200}Meeting cancelled/.test(calendar),
-    'Successful cancel must show success toast');
-  assert(/(?:permanently deleted|Meeting permanently)[\s\S]{0,200}toast\.success/.test(calendar)
-      || /toast\.success[\s\S]{0,200}(?:permanently deleted|Meeting permanently)/.test(calendar),
-    'Successful delete must show success toast');
-});
 
 // ============================================================
 // P1-P4: Twilio Voice SDK bundled (no CDN dependency)

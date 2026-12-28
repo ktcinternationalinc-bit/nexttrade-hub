@@ -100,9 +100,9 @@ test('VM Bug 5: transcribe-cron passes INTERNAL_SECRET on voicemail calls', func
 
 test('Cal Bug 1/2: cancelled events get strikethrough + ❌ in month view', function() {
   // Month view render path
-  assert(/isCancelled = ev\.status === 'cancelled'/.test(calTab),
+  assert(/isCancelled = isCalledOff\(ev\)/.test(calTab),
     'cancelled detection in render');
-  assert(/isCancelled \? '❌ ' : ''/.test(calTab),
+  assert(/isCancelled \? '❌ ' :/.test(calTab),
     '❌ prefix on cancelled events');
   // line-through opacity-50 should appear in the visualClasses logic
   assert(/(ev\.completed \|\| isCancelled)[\s\S]{0,80}line-through opacity-50/.test(calTab),
@@ -137,58 +137,11 @@ test('Cal Bug 15/16: meeting note edit/delete requires ownership or admin', func
 // CALENDAR FIXES — CORRECTNESS
 // ============================================================
 
-test('Cal Bug 3: saveEditEvent reschedules reminders for ALL attendees', function() {
-  // Old code only reminded editEvent.assigned_to — the primary owner.
-  // New code unions attendees[] with assigned_to and reschedules for all.
-  assert(/freshRecipients[\s\S]{0,300}fresh\.attendees\.slice\(\)/.test(calTab),
-    'single-edit path: walks attendees array');
-  assert(/sibRecipients[\s\S]{0,300}sib\.attendees\.slice\(\)/.test(calTab),
-    'series-edit path: walks attendees array per occurrence');
-});
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 4 checks.
 
-test('Cal Bug 6: series cancellation uses scope resolution + audit log', function() {
-  // v55.33 used a per-row dbUpdate loop (one audit row per event).
-  // v55.50 refactored to a single bulk .update().in('id', ids) for performance,
-  // with a single audit log entry capturing the bulk action. Both are
-  // acceptable — what matters is that scope is resolved and changes are tracked.
-  var cancelFn = calTab.match(/performCancel = async \(\) => \{[\s\S]+?\n  \};/);
-  assert(cancelFn, 'performCancel fn found');
-  assert(/resolveScopedIds\(cancelScope\)/.test(cancelFn[0]),
-    'series cancel uses resolveScopedIds(cancelScope)');
-  // Audit happens via dbUpdate per row OR bulk update + logActivity entry
-  assert(/dbUpdate\('calendar_events', id, cancelPatch/.test(cancelFn[0])
-      || /logActivity\(/.test(cancelFn[0]),
-    'cancellation is audited (per-row dbUpdate OR single bulk + logActivity)');
-});
 
-test('Cal Bug 7 (calendar): performDelete respects scope', function() {
-  // v55.33 — performDelete now uses resolveScopedIds(deleteScope) and a single
-  // bulk .delete().in('id', ids) call. The old branch on `editScope === 'series'`
-  // is gone — scope is now resolved up-front into an id list.
-  var deleteFn = calTab.match(/performDelete = async \(\) => \{[\s\S]+?\n  \};/);
-  assert(deleteFn, 'performDelete fn found');
-  assert(/resolveScopedIds\(deleteScope\)/.test(deleteFn[0]),
-    'performDelete uses resolveScopedIds(deleteScope)');
-  assert(/\.delete\(\)\.in\('id', ids\)/.test(deleteFn[0]),
-    'delete uses .in(id, ids) bulk pattern (handles single, following, and series)');
-});
 
-test('Cal Bug 8: actionBusy reset on success in performCancel + performDelete', function() {
-  // Old code only reset on the catch path. Quick-reopening another event
-  // saw frozen buttons. New code resets on success too.
-  // Find each function and verify it calls setActionBusy(false) before
-  // closeEditEvent in the success path.
-  var cancelFn = calTab.match(/performCancel = async \(\) => \{[\s\S]+?\n  \};/);
-  var deleteFn = calTab.match(/performDelete = async \(\) => \{[\s\S]+?\n  \};/);
-  assert(cancelFn, 'performCancel fn found');
-  assert(deleteFn, 'performDelete fn found');
-  // Each should have setActionBusy(false) appearing TWICE (once on success,
-  // once on catch). Old code had only one occurrence.
-  var cancelResets = (cancelFn[0].match(/setActionBusy\(false\)/g) || []).length;
-  var deleteResets = (deleteFn[0].match(/setActionBusy\(false\)/g) || []).length;
-  assert(cancelResets >= 2, 'performCancel resets actionBusy on both success and catch (got ' + cancelResets + ')');
-  assert(deleteResets >= 2, 'performDelete resets actionBusy on both success and catch (got ' + deleteResets + ')');
-});
 
 // ============================================================
 // CALENDAR FIXES — LOWER-PRIORITY (Bug 14)

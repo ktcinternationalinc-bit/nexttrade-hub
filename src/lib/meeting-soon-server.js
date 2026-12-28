@@ -1,13 +1,13 @@
 // v55.83-ALK — rings everybody invited 15 minutes before a meeting (meeting-soon.js says which, who and what). Once a minute, from
 // /api/meetings/soon. One small read of three days of the calendar; nothing more when no meeting is near.
 // Each person is rung ONCE per start: one line is added to hub_alert_marks first, and the database refuses the same line twice.
-// A reminder in the calendar (made from a message) rings the same way, at its own time.
+// v55.83-ALM: calls and visits too; a reminder 15 minutes before and at its own time.
 // It changes no meeting and never throws. SWC-safe: var + string concatenation only.
 import { pushKeys, ringPeople, devicesOf } from './phone-alerts-server';
 import { MARKS_TABLE, alertIsOn } from './alert-rules';
 import { readRule, OUTSIDE } from './alert-rules-server';
 import { isActiveUser } from './active-users';
-import { LEADS, soonKind, daysToLook, dueNow, invited, soonId, soonMark, soonPush } from './meeting-soon';
+import { LEADS, soonKind, daysToLook, dueNow, invited, ringOf, soonId, soonMark, soonPush } from './meeting-soon';
 
 export var SOON_COLS = 'id, title, event_date, event_time, time_zone, event_type, status, event_status, cancelled_at, completed, all_day, assigned_to, attendees, declined_by';
 async function ask(q) { try { var r = await q; return r && !r.error && Array.isArray(r.data) ? r.data : null; } catch (e) { return null; } }
@@ -40,7 +40,7 @@ export async function ringMeetingsSoon(db, env, nowMs) {
     var rang = await Promise.all(jobs.map(async function (j) {
       var dev = await devicesOf(db, [j.to]);
       if (!dev.ok) { return null; } // not known: the next minute tries again
-      var w = await db.from(MARKS_TABLE).insert({ mark: soonMark(j.ev, j.to), what: soonKind(j.ev), subject: 'MEET:' + soonId(j.ev), people: [j.to] });
+      var w = await db.from(MARKS_TABLE).insert({ mark: soonMark(j.ev, j.to, ringOf(j.ev, now)), what: soonKind(j.ev), subject: 'MEET:' + soonId(j.ev), people: [j.to] });
       if (!w || w.error) { return null; } // rung already
       await ringPeople(db, [j.to], soonPush(j.ev, j.names, now), env, { subs: dev.subs });
       return j;

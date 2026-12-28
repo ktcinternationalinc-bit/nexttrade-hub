@@ -56,7 +56,8 @@ export async function eventsOfChat(db, me, chatId) {
 }
 
 function safe(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-// The same that the Calendar does for a new entry: the notes, the e-mail to everybody else on it, and for a meeting the three reminder e-mails.
+// The same that the Calendar does for a new entry: the notes, an alert and an e-mail to everybody else on it (Max 28 Dec 2026: "even an invite to
+// a meeting should have message or an alert"; before v55.83-ALM only the e-mail), and for a meeting the three reminder e-mails.
 // (A reminder needs none: it rings at its own time, see meeting-soon-server.js.)
 async function after(db, me, id, row, nowMs) {
   var when = whenWords(row); var others = row.attendees.filter(function (p) { return p !== low(me); });
@@ -70,7 +71,7 @@ async function after(db, me, id, row, nowMs) {
     if (mails.length) { jobs.push(ask(db.from('scheduled_reminders').insert(mails))); }
   }
   // read only now: that file opens the e-mail connection as soon as it is read, and nothing else in Messages needs it
-  if (others.length) { jobs.push(import('./notify-server').then(function (n) { return n.notifyEventScheduledServer(others, row.title, when, me); })); }
+  if (others.length) { jobs.push(import('./calendar-change-server').then(function (n) { return n.tellInvited(db, me, Object.assign({ id: id, assigned_to: row.attendees[0], created_by: low(me) }, row), process.env, nowMs); })); }
   var t = null; var cap = new Promise(function (r) { t = setTimeout(r, WAIT_MS); });
   await Promise.race([Promise.all(jobs.map(function (j) { return Promise.resolve(j).catch(function () { return null; }); })), cap]);
   clearTimeout(t);

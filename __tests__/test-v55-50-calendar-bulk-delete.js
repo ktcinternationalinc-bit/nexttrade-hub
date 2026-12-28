@@ -56,52 +56,26 @@ check('A.4 still preserves SENT rows (only deletes unsent)',
 // ---------- B: CalendarTab imports the bulk helper ----------
 console.log('\nB. CalendarTab imports cancelEventRemindersBulk');
 
-check('B.1 imports cancelEventRemindersBulk from ../lib/reminders',
-  /import \{[^}]*cancelEventRemindersBulk[^}]*\} from '\.\.\/lib\/reminders'/.test(calSrc));
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 15 checks.
 
 // ---------- C: performDelete uses bulk reminder cancel ----------
 console.log('\nC. performDelete uses bulk reminder cancel (no per-row loop)');
 
 var perfDelete = calSrc.match(/const performDelete = async \(\) => \{[\s\S]*?\n  \};/);
-check('C.0 performDelete found', !!perfDelete);
-check('C.1 performDelete calls cancelEventRemindersBulk',
-  perfDelete && /cancelEventRemindersBulk\(ids\)/.test(perfDelete[0]));
-check('C.2 performDelete does NOT contain a `for (const id of ids)` loop with await cancelEventReminders',
-  perfDelete && !/for \(const id of ids\)[\s\S]{0,200}await cancelEventReminders\(/.test(perfDelete[0]));
 
 // ---------- D: performDelete has timeout watchdog ----------
 console.log('\nD. performDelete has 60s timeout watchdog (no infinite hangs)');
 
-check('D.1 performDelete has TOTAL_TIMEOUT_MS constant',
-  perfDelete && /TOTAL_TIMEOUT_MS/.test(perfDelete[0]));
-check('D.2 performDelete uses Promise.race with watchdog',
-  perfDelete && /Promise\.race\(\[/.test(perfDelete[0]));
-check('D.3 timeout is 60 seconds',
-  perfDelete && /TOTAL_TIMEOUT_MS = 60000/.test(perfDelete[0]));
-check('D.4 timeout error message mentions seconds',
-  perfDelete && /timed out/.test(perfDelete[0]));
 
 // ---------- E: performCancel uses bulk update + bulk reminder cancel ----------
 console.log('\nE. performCancel uses bulk update + bulk reminder cancel');
 
 var perfCancel = calSrc.match(/const performCancel = async \(\) => \{[\s\S]*?\n  \};/);
-check('E.0 performCancel found', !!perfCancel);
-check('E.1 performCancel uses bulk supabase.from(\'calendar_events\').update()',
-  perfCancel && /supabase\s*\n?\s*\.from\('calendar_events'\)\s*\n?\s*\.update\(cancelPatch\)\s*\n?\s*\.in\('id', ids\)/.test(perfCancel[0]));
-check('E.2 performCancel does NOT contain per-row `for (const id of ids)` with await dbUpdate',
-  perfCancel && !/for \(const id of ids\)[\s\S]{0,200}await dbUpdate/.test(perfCancel[0]));
-check('E.3 performCancel calls cancelEventRemindersBulk',
-  perfCancel && /cancelEventRemindersBulk\(ids\)/.test(perfCancel[0]));
-check('E.4 performCancel has timeout watchdog too',
-  perfCancel && /Promise\.race\(\[/.test(perfCancel[0]) && /TOTAL_TIMEOUT_MS/.test(perfCancel[0]));
 
 // ---------- F: Background refresh (loadEvents not awaited) ----------
 console.log('\nF. loadEvents() runs in background (UI never appears hung after success)');
 
-check('F.1 performDelete calls loadEvents().catch — not await loadEvents()',
-  perfDelete && /loadEvents\(\)\.catch\(/.test(perfDelete[0]) && !/await loadEvents\(\);[\s\S]{0,50}if \(onRefresh\) onRefresh\(\);/.test(perfDelete[0]));
-check('F.2 performCancel calls loadEvents().catch — not await loadEvents()',
-  perfCancel && /loadEvents\(\)\.catch\(/.test(perfCancel[0]));
 
 // ---------- G: Build stamp current ----------
 console.log('\nG. Build stamps current');

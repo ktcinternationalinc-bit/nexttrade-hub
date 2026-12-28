@@ -184,13 +184,15 @@ export var NADIA_TOOLS = [
 
   {
     name: 'create_reminder',
-    description: "Propose a personal reminder for the current user. Nothing is saved until the person presses Yes.",
+    description: "Propose a reminder in the calendar of the current user. With a time it rings 15 minutes before and at that time; without one it stands on Home that day. If a time was said but not whether it is New York or Cairo time, ask first. Nothing is saved until the person presses Yes.",
     danger: true,
     input_schema: {
       type: 'object',
       properties: {
         task: { type: 'string' },
         due_date: { type: 'string', description: 'ISO YYYY-MM-DD' },
+        due_time: { type: 'string', description: 'HH:MM, 24 hours; leave out when no time was said' },
+        time_zone: { type: 'string', enum: ['America/New_York', 'Africa/Cairo'], description: 'the clock of due_time' },
       },
       required: ['task', 'due_date'],
     },

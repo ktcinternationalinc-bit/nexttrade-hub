@@ -7,7 +7,7 @@ import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
 import { CHAT_MEMBERS, CHAT_TABLE, CHAT_LINK, isMember, shownSubject } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { answeredNow } from './answer-waiting'; // v55.83-AKO
-import { isCalendarAlert, startOfAlert, soonOver } from './meeting-soon'; // v55.83-ALK
+import { isCalendarAlert, startOfAlert, soonOver, earlyOver } from './meeting-soon'; // v55.83-ALK
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
@@ -103,6 +103,7 @@ export async function alertFacts(db, userId, list) {
         meets.forEach(function (a) {
           var over = soonOver((ev.data || []).filter(function (x) { return x.id === a.subject.substring(5, 41); })[0] || null, userId, startOfAlert(a), Date.now());
           if (over) { facts.meetings[a.subject] = over; }
+          var early = earlyOver(a, Date.now()); if (early) { facts.meetings[a.id] = early; } // v55.83-ALM
         });
       }
     } catch (eM) { /* not known */ }

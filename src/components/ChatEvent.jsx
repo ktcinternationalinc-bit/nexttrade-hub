@@ -103,7 +103,7 @@ export function EventForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
       <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
         <Wrong mark="event-wrong">{wrong}</Wrong>
         <div style={{ display: 'flex' }}><Btn mark="event-make" gold flex="1 1 auto" disabled={busy || !!miss} onClick={function () { onMake(f); }} ar={meeting ? 'احفظ الاجتماع' : 'احفظ التذكير'}>{busy ? 'Saving…' : meeting ? 'Create meeting' : 'Add reminder'}</Btn></div>
-        <div data-hub-chats="event-says" style={Object.assign({}, small, { textAlign: 'center', marginTop: 8 })}>{miss || (meeting ? 'Everybody on it gets an alert 15 minutes before.' : (f.people.length === 1 && f.people[0] === low(me) ? 'You get' : 'They get') + ' an alert at that time.')}</div>
+        <div data-hub-chats="event-says" style={Object.assign({}, small, { textAlign: 'center', marginTop: 8 })}>{miss || (meeting ? 'Everybody on it gets an alert 15 minutes before.' : (f.people.length === 1 && f.people[0] === low(me) ? 'You get' : 'They get') + ' an alert 15 minutes before, and again at that time.')}</div>
       </div>
     </div>
   );

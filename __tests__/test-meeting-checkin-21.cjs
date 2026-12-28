@@ -60,7 +60,8 @@ test('participants can check in when the shared event is complete',()=>{
   assert.ok(!check(ev,{[event]:[participant]}));
   for(const changes of [{event_date:'2026-12-16'},{event_status:'postponed'},{status:'cancelled'},{declined_by:[participant]},{checked_in_by:participant},{attendees:[]}])
     assert.ok(!check({...ev,...changes}));
-  assert.match(source,/if\(result.finished\)\s*\{\s*try \{ await cancelEventReminders\(eventId\)/);
+  // v55.83-ALM: the reminder e-mails see by themselves that it is done (test-calendar-repairs.cjs, 8); nothing is taken out of their list any more
+  assert.doesNotMatch(source,/cancelEventReminders/);
 });
 
 let PGlite;

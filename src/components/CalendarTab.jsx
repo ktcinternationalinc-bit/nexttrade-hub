@@ -1,13 +1,14 @@
 'use client';
-import { useState, useMemo, useEffect, useContext } from 'react';
+import { useState, useMemo, useEffect, useContext, useRef } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
-import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
-import { notifyEventScheduled } from '../lib/notify';
-import { newUUID, VALID_PATTERNS } from '../lib/recurrence';
-import { scheduleEventReminders, rescheduleEventReminders, cancelEventReminders, cancelEventRemindersBulk } from '../lib/reminders';
+import { supabase, dbInsert, logActivity } from '../lib/supabase';
+import { newUUID, addDays, VALID_PATTERNS } from '../lib/recurrence';
+import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALM: every change goes through one door on the server
+import { NOTE_OUT, canBeOn, ringWords, isHiddenDay, isCalledOff, isPostponed, mayChange } from '../lib/calendar-rules';
+import CalendarEdit from './CalendarEdit';
 import { ToastContext } from '../lib/toast-context';
 import { fmtET, todayET } from '../lib/et-time';
-import { bothTimes, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, maySayClock, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
+import { bothTimes, dayWords, whenWords, cleanClock, clockSaid, clocksToSay, hasTime, hereClock, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
 import { ClockPick, ClockAsk } from './MeetingClock';
 import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
@@ -84,45 +85,14 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [editingNoteDraft, setEditingNoteDraft] = useState('');
   const [newNoteKind, setNewNoteKind] = useState('note'); // 'note' | 'action_item' | 'decision'
-  // R1/R2: editing an existing event (basic: title, date, time). Null = not editing.
+  // the entry whose box is open (CalendarEdit.jsx), and where in it: '' or 'postpone'
   const [editEvent, setEditEvent] = useState(null);
-  const [editForm, setEditForm] = useState({});
-  const [editScope, setEditScope] = useState('single'); // 'single' | 'series'
-  // v55.22 — In-modal cancel/delete confirmation flow.
-  //
-  // Background: cancelMeeting and deleteMeeting used window.prompt() and
-  // window.confirm() for the reason/confirmation step. Modern Chromium
-  // SILENTLY SUPPRESSES those dialogs after the user dismisses them too
-  // many times in a session — they return null/false with no UI shown.
-  // Symptom: Max clicks "Cancel meeting" → nothing happens. He's been
-  // reporting this for multiple iterations and the cause was the browser,
-  // not our code.
-  //
-  // Fix: replace prompt+confirm with an in-app inline form that lives
-  // INSIDE the existing edit-event modal. State machine:
-  //   actionStage = 'idle'    — show normal Cancel / Delete buttons
-  //                'cancel'   — show "Cancel? type optional reason + Confirm"
-  //                'delete'   — show "Type DELETE to confirm hard-delete"
-  // The user always sees real UI; no browser dialog can be hidden.
-  const [actionStage, setActionStage] = useState('idle');
-  const [actionReason, setActionReason] = useState('');
-  const [actionTyped, setActionTyped] = useState(''); // for delete confirm
-  const [actionBusy, setActionBusy] = useState(false);
-  // v55.33 — Each lifecycle action (cancel / delete / restore) has its OWN
-  // scope picker. Previously editScope (used for Save) was awkwardly reused,
-  // and there was no way to cancel just one occurrence of a recurring meeting
-  // while keeping the rest. Each confirmation dialog now has its own picker
-  // (single / following / all-in-series) and shows a live "Will affect N
-  // meetings" preview. Reset to 'single' when the modal closes so the next
-  // event opens fresh.
-  const [cancelScope, setCancelScope] = useState('single');
-  const [deleteScope, setDeleteScope] = useState('single');
-  const [restoreScope, setRestoreScope] = useState('single');
+  const [editStart, setEditStart] = useState('');
   const myId = userProfile?.id;
   // v55.52 — Active users only, for assignee dropdowns / picker buttons.
   // `users` (full list) remains for name lookups so historical event
   // assignees still resolve to their name even if deactivated.
-  const activeUsers = filterActiveUsers(users); // v55.62 — handles active=NULL
+  const activeUsers = filterActiveUsers(users).filter(canBeOn); // v55.62 — handles active=NULL; v55.83-ALM: the outside accountant has no calendar
   // v54.6 — `lang` was referenced throughout this file (28+ times) but
   // never declared. ANY click that triggered a path using `lang === 'ar'`
   // crashed with "ReferenceError: lang is not defined". Reading it from
@@ -216,7 +186,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // separate useMemo so downstream filters (visibleEvents) see a single
   // unified array.
   var allEvents = useMemo(function() {
-    return (events || []).concat(ticketEvents);
+    return (events || []).filter(function (e) { return !isHiddenDay(e); }).concat(ticketEvents); // v55.83-ALM: a repeating entry that was called off is crossed out once, not on every day
   }, [events, ticketEvents]);
 
   // Filter events based on calView.
@@ -282,194 +252,33 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     setSelectedUsers(activeUsers.map(u => u.id));
   };
 
-  // S20.1 (Apr 23 2026) — Hardened save flow. Previously:
-  //   - Silent return on missing title/date
-  //   - Fire-and-forget occurrence generator (future dates might not
-  //     appear for a while, making it feel like the save didn't work)
-  //   - No "Saving..." state, no success confirmation
-  // Max reported creating a weekly Saturday meeting till end of year
-  // with 3 participants and nothing saved. This path addresses all of
-  // those failure modes at once.
+  // v55.83-ALM — a new entry is made on the server (calendar-change-server.js): the people on it are told, the days of a repeating one stand in
+  // the calendar at once. addId stays the same until it is saved, so pressed twice or sent again it is still one entry.
   const [saving, setSaving] = useState(false);
+  const [addWrong, setAddWrong] = useState('');
+  const addId = useRef('');
   const handleAddEvent = async () => {
-    // Visible validation — never silent-fail
-    if (!f.title || !f.title.trim()) {
-      alert('Please enter a title for the event.');
-      return;
-    }
-    if (!f.eventDate) {
-      alert('Please pick a date for the event.');
-      return;
-    }
-    // If the user asked for recurrence with no end date, we still let it save
-    // but warn — otherwise the series will repeat indefinitely.
-    if (f.recurring && f.recurring !== 'none' && !f.recurringEnd) {
-      if (!confirm('This event is set to repeat but has no end date — it will go on forever. Continue?')) {
-        return;
-      }
-    }
-    if (saving) return; // guard against double-click
-    setSaving(true);
-    try {
-      const assignees = selectedUsers.length > 0 ? selectedUsers : [myId];
-      const pattern = f.recurring || 'none';
-      const isRecurring = pattern !== 'none';
-      const rawInt = Number.isFinite(+f.recurringInterval) ? Math.floor(+f.recurringInterval) : 1;
-      const interval = Math.min(99, Math.max(1, rawInt || 1));
-
-      // v54.1 — ONE event, multiple attendees. Previous behavior created
-      // N separate rows (one per invitee), which meant the creator saw
-      // the meeting twice if they also invited themselves, and
-      // cancellation had to be repeated for each copy. Now: one row with
-      // attendees = [uid1, uid2, ...]. Everyone invited sees it.
-      //
-      // `assigned_to` stays as the first attendee (usually the creator)
-      // so legacy queries and the assignee-based reminder system keep
-      // working. `attendees` is authoritative for "who's on this meeting".
-      const attendees = Array.from(new Set(assignees)); // dedupe
-      const ownerUid = attendees[0];
-
-      const createdIds = [];
-      const seriesIdsToExpand = [];
-      const payload = {
-        title: f.title,
-        description: f.description || null,
-        event_date: f.eventDate,
-        // v55 Stage 1 — when all-day is on, event_time MUST be null. Both
-        // the form's time input is disabled and we belt-and-suspenders here
-        // so a stray value can't slip through.
-        event_time: f.allDay ? null : (f.eventTime || null),
-        // v55.83-ALK — on which clock that time is; only together with a time
-        ...(!f.allDay && f.eventTime ? { time_zone: cleanClock(f.clock) || hereClock() } : {}),
-        event_type: f.eventType || 'task',
-        // v55 Stage 1 — three new optional fields. Empty strings stored as null
-        // so the DB doesn't fill up with '' values that look meaningful.
-        location: (f.location && f.location.trim()) ? f.location.trim() : null,
-        join_link: (f.joinLink && f.joinLink.trim()) ? f.joinLink.trim() : null,
-        all_day: !!f.allDay,
-        assigned_to: ownerUid,                // primary owner (first attendee)
-        attendees: attendees,                 // ALL invited users
-        customer_id: f.customerId || null,
-        recurring: pattern,
-        recurring_end: f.recurringEnd || null,
-        recurrence_interval: isRecurring ? interval : null,
-        series_id: isRecurring ? newUUID() : null,
-        is_series_master: isRecurring,
-        // S22.6 (Apr 23 2026) — Explicitly set created_by. Without this,
-        // when Max assigned a weekly recurring event to someone else, his
-        // "My" view filter (assigned_to === myId || created_by === myId)
-        // matched neither field, so the event was invisible on his
-        // calendar even though it saved correctly.
-        created_by: myId,
-      };
-      const row = await dbInsert('calendar_events', payload, myId);
-      createdIds.push(row);
-
-      // Reminders go to ALL attendees (each gets their own reminder)
-      try {
-        await scheduleEventReminders(row, attendees, myId);
-      } catch (e) { console.log('[calendar] scheduleEventReminders failed: ' + e.message); }
-
-      if (isRecurring && row.series_id) {
-        seriesIdsToExpand.push(row.series_id);
-      }
-
-      // S20.1 — AWAIT the occurrence generator (previously fire-and-forget).
-      // This is what makes "save a weekly meeting till end of year" actually
-      // create all the Saturdays up front, so Max sees them immediately.
-      // If the generator hits an error we still consider the save successful
-      // (master events are already in the DB) but we tell the user.
-      let occurrencesGenerated = 0;
-      let generatorFailed = false;
-      for (const series_id of seriesIdsToExpand) {
-        try {
-          const r = await hubFetch('/api/events/generate-occurrences', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ series_id }),
-          });
-          if (r.ok) {
-            try {
-              const j = await r.json();
-              if (typeof j?.inserted === 'number') occurrencesGenerated += j.inserted;
-            } catch (_) {}
-          } else {
-            generatorFailed = true;
-          }
-        } catch (e) {
-          generatorFailed = true;
-          console.log('[calendar] generate-occurrences failed: ' + e.message);
-        }
-      }
-
-      await logActivity(myId, 'Created ' + (f.eventType || 'task') + ': ' + f.title + ' on ' + f.eventDate
-        + (isRecurring ? ' (' + recurrenceLabel(pattern, interval) + ')' : ''), 'calendar');
-      const otherAssignees = assignees.filter(uid => uid !== myId);
-      if (otherAssignees.length) notifyEventScheduled(otherAssignees, f.title, whenWords(row), myId);
-
-      // Reset form, hide modal
-      setShowAdd(false); setF({}); setSelectedUsers([]);
-
-      // Refresh list now that occurrences exist
-      await loadEvents();
-
-      // S22.6 (Apr 23 2026) — Navigate the calendar to the event's date
-      // so the user sees their freshly-saved event immediately. Without
-      // this, saving an event for "next Saturday" (which might be in the
-      // next month) left Max looking at the current month wondering where
-      // it went — even though it saved fine.
-      try {
-        var dateParts = String(f.eventDate).split('-');
-        if (dateParts.length === 3) {
-          var y = parseInt(dateParts[0], 10);
-          var m = parseInt(dateParts[1], 10) - 1;
-          var d = parseInt(dateParts[2], 10);
-          if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
-            setCurDate(new Date(y, m, 1));
-            setSelDate(f.eventDate);
-          }
-        }
-      } catch (_) { /* navigation is best-effort */ }
-
-      // User-visible success confirmation so Max knows it saved
-      const parts = [];
-      parts.push('✅ Saved "' + f.title + '": ' + whenWords(row));
-      if (assignees.length > 1) parts.push(' for ' + assignees.length + ' people');
-      if (isRecurring) {
-        parts.push(' — ' + recurrenceLabel(pattern, interval));
-        if (f.recurringEnd) parts.push(' until ' + f.recurringEnd);
-        if (occurrencesGenerated > 0) parts.push(' (' + occurrencesGenerated + ' occurrences created)');
-        if (generatorFailed) parts.push('\n\n⚠️ Occurrences couldn\'t be expanded right now — the scheduler will create them overnight.');
-      }
-      alert(parts.join(''));
-    } catch (err) {
-      alert('❌ Could not save: ' + (err && err.message ? err.message : err));
-    } finally {
-      setSaving(false);
-    }
+    if (saving) return;
+    if (!f.title || !f.title.trim()) { setAddWrong('Please write a title.'); return; }
+    if (!f.eventDate) { setAddWrong('Please choose a day.'); return; }
+    if (!f.allDay && !f.eventTime) { setAddWrong('Please choose a time, or tick All day.'); return; }
+    setSaving(true); setAddWrong('');
+    if (!addId.current) addId.current = newUUID();
+    const pattern = VALID_PATTERNS.indexOf(f.recurring) !== -1 ? f.recurring : 'none';
+    const r = await changeCalendar({ action: 'add', id: addId.current, title: f.title, date: f.eventDate, time: f.allDay ? '' : f.eventTime, clock: cleanClock(f.clock) || hereClock(),
+      type: f.eventType || 'task', about: f.description, place: f.location, link: f.joinLink, customer: f.customerId || null, people: selectedUsers.length ? selectedUsers : [myId],
+      repeat: pattern, every: f.recurringInterval || 1, until: f.recurringEnd || null });
+    setSaving(false);
+    if (!r.ok) { setAddWrong(r.error); return; }
+    addId.current = ''; setShowAdd(false); setF({}); setSelectedUsers([]);
+    const p = String(f.eventDate).split('-').map(Number);
+    setCurDate(new Date(p[0], p[1] - 1, 1)); setSelDate(f.eventDate);
+    if (toast) toast.success(savedWords('Saved: ' + whenWords(r.event), r));
+    loadEvents();
   };
 
-  const markEventStatus = async (ev, status) => {
-    try {
-      await dbUpdate('calendar_events', ev.id, { completed: status === 'attended', event_status: status }, myId);
-      var logText = (ev.event_type || 'Event') + ' "' + ev.title + '" — ' + status;
-      await logActivity(myId, logText, 'calendar');
-      // If attended/cancelled, no more reminders for this occurrence
-      if (status === 'attended' || status === 'cancelled') {
-        try { await cancelEventReminders(ev.id); } catch (e) { /* swallow */ }
-      }
-      loadEvents();
-    } catch (err) { alert('Error: ' + err.message); }
-  };
-
-  const completeEvent = async (ev) => {
-    try {
-      await dbUpdate('calendar_events', ev.id, { completed: true, event_status: 'attended' }, myId);
-      await logActivity(myId, 'Attended ' + (ev.event_type || 'event') + ': ' + ev.title, 'calendar');
-      try { await cancelEventReminders(ev.id); } catch (e) { /* swallow */ }
-      loadEvents();
-    } catch (err) { alert('Error / خطأ: ' + err.message); }
-  };
+  // v55.83-ALM — it is done (a call, a visit, a task; a meeting has its check-in): on the server, together with the follow-up of the customer
+  const doneEvent = async (id) => { const r = await changeCalendar({ id, action: 'done' }); if (!r.ok && !r.same) throw new Error(r.error); };
 
   // ============================================================
   // Meeting notes thread
@@ -530,9 +339,6 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     setCheckins(prev=>({...prev,[eventId]:[...new Set([...(prev[eventId]||[]),...result.participants])]}));
     if(action==='checkin') {
       setNotesEvent(prev=>prev?.id===eventId ? {...prev,completed:result.completed} : prev);
-      if(result.finished) {
-        try { await cancelEventReminders(eventId); } catch {}
-      }
       loadEvents();
     }
   };
@@ -554,25 +360,16 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       const checkingIn = meeting ? needsCheckIn(notesEvent) : !wasCompleted;
       if(meeting && checkingIn) await meetingRequest(notesEvent.id,'checkin');
       // Insert the new note row
-      const {error:noteError}=await supabase.from('meeting_notes').insert({
-        event_id: notesEvent.id,
-        author_id: myId,
-        note_text: text,
-        note_kind: newNoteKind || 'note',
-      });
-      if(noteError) throw Error((meeting && checkingIn ? 'Checked in. Note was not saved. ' : '')+noteError.message);
+      // v55.83-ALM — on the server: the people on it are told that there is a new note
+      const posted=await changeCalendar({ id: notesEvent.id, action: 'note', op: 'add', text: text, kind: newNoteKind || 'note' });
+      if(!posted.ok) throw Error((meeting && checkingIn ? 'Checked in. Note was not saved. ' : '')+posted.error);
+      if(posted.told && toast) toast.success(savedWords('The note is saved', posted));
       // First-time post also stamps attendance on the parent event —
       // BUT ONLY when the poster is the owner or creator. Side-attendees
       // posting their own notes shouldn't decide attendance for everyone.
       const isOwnerOrCreator = (notesEvent.assigned_to === myId) || (notesEvent.created_by === myId);
       if (!meeting && !wasCompleted && isOwnerOrCreator) {
-        await dbUpdate('calendar_events', notesEvent.id, {
-          completed: true,
-          event_status: 'attended',
-          checked_in_at: new Date().toISOString(),
-          checked_in_by: myId,
-        }, myId);
-        try { await cancelEventReminders(notesEvent.id); } catch (e) {}
+        await doneEvent(notesEvent.id);
       }
       // Archive this specific note to the daily log (so Daily Log stays a full timeline)
       await dbInsert('daily_log', {
@@ -622,7 +419,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       return;
     }
     try {
-      await supabase.from('meeting_notes').update({ note_text: text }).eq('id', editingNoteId);
+      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'edit', note: editingNoteId, text: text }); if (!r.ok) throw Error(r.error);
       setEditingNoteId(null); setEditingNoteDraft('');
       await loadNotesThread(notesEvent.id);
     } catch (err) { alert('Error: ' + err.message); }
@@ -634,11 +431,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       if (toast) toast.error(lang === 'ar' ? 'لا يمكنك حذف ملاحظة شخص آخر' : "You can only delete your own notes");
       return;
     }
-    if (!confirm('Delete this note? / حذف هذه الملاحظة؟')) return;
+    if (!confirm('Take this note out? The others will see that a note was taken out. / تشيل الملاحظة دي؟')) return;
     try {
-      await supabase.from('meeting_notes').delete().eq('id', noteId);
+      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'out', note: noteId }); if (!r.ok) throw Error(r.error); // v55.83-ALM — never deleted: its words stay in the log
       await loadNotesThread(notesEvent.id);
-      setNotesEvent(prev => prev ? { ...prev, notes_count: Math.max(0, (prev.notes_count || 1) - 1) } : prev);
       loadEvents();
     } catch (err) { alert('Error: ' + err.message); }
   };
@@ -647,11 +443,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (note.note_kind !== 'action_item') return;
     try {
       const newCompleted = !note.is_completed;
-      await supabase.from('meeting_notes').update({
-        is_completed: newCompleted,
-        completed_at: newCompleted ? new Date().toISOString() : null,
-        completed_by: newCompleted ? myId : null,
-      }).eq('id', note.id);
+      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'tick', note: note.id, done: newCompleted }); if (!r.ok) throw Error(r.error);
       await loadNotesThread(notesEvent.id);
     } catch (err) { alert('Error: ' + err.message); }
   };
@@ -705,43 +497,16 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     // No text → just check in without a note
     try {
       if (!notesEvent.completed) {
-        await dbUpdate('calendar_events', notesEvent.id, {
-          completed: true, event_status: 'attended',
-          checked_in_at: new Date().toISOString(), checked_in_by: myId,
-        }, myId);
-        await logActivity(myId, 'Checked in: ' + notesEvent.title, 'calendar');
-        try { await cancelEventReminders(notesEvent.id); } catch (e) {}
+        await doneEvent(notesEvent.id);
       }
       setNotesEvent(null); setMeetingNotes('');
       loadEvents();
     } catch (err) { alert('Error: ' + err.message); }
   };
 
-  // R1/R2 (prep): edit an event. Basic fields only (title/date/time). For a
-  // series master, user picks scope: 'single' = this row only, 'series' = apply
-  // to all occurrences in the same series. The "this and following" option is
-  // surfaced as disabled here — lands in Session 3 alongside R2.
-  const openEditEvent = (ev) => {
-    setEditEvent(ev);
-    setEditForm({
-      title: ev.title || '',
-      eventDate: ev.event_date || '',
-      eventTime: ev.event_time || '',
-      clock: hasTime(ev) ? cleanClock(ev.time_zone) : hereClock(), // v55.83-ALK: '' = nobody said it yet
-      // v55 Stage 1 — preload the three new fields so the modal shows
-      // current values and the diff in saveEditEvent works correctly.
-      location: ev.location || '',
-      joinLink: ev.join_link || '',
-      allDay: !!ev.all_day,
-      // v55.33 — three more fields exposed in the edit modal:
-      // description (agenda), event_type (task/meeting/call/visit),
-      // customer_id (link to a customer record).
-      description: ev.description || '',
-      eventType: ev.event_type || 'task',
-      customerId: ev.customer_id || '',
-    });
-    setEditScope('single');
-  };
+  // v55.83-ALM — the box of one entry; start = 'postpone' opens it where a new day is chosen
+  const openEditEvent = (ev, start) => { setEditStart(start || ''); setEditEvent(ev); };
+  const closeEditEvent = () => { setEditEvent(null); setEditStart(''); };
   // v55.83-ALK — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
   const saidClock = (zone, n) => {
     if (toast) toast.success((zone === 'Africa/Cairo' ? 'Saved: Cairo time' : 'Saved: New York time') + (n > 1 ? ', for all days to come' : ''));
@@ -757,627 +522,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     } else if (toast) toast.error('This entry is no longer in the calendar.');
     if (onEventOpened) onEventOpened();
   }, [openEvent, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
-  const closeEditEvent = () => {
-    setEditEvent(null);
-    setEditForm({});
-    setEditScope('single');
-    // v55.22 — reset in-modal cancel/delete flow state
-    setActionStage('idle');
-    setActionReason('');
-    setActionTyped('');
-    setActionBusy(false);
-    // v55.33 — reset per-action scope pickers so the next event opens fresh
-    setCancelScope('single');
-    setDeleteScope('single');
-    setRestoreScope('single');
-  };
-
-  // v54.3 — Permission helpers for meeting actions.
-  //
-  // canCancel: creator, super admin, or primary assignee can cancel
-  //   (soft-delete with audit trail). Cancelled meetings stay on the
-  //   calendar crossed out and can be restored.
-  //
-  // canDelete: only super admin, and only with typed "DELETE" confirm.
-  //   Hard-delete, gone forever.
-  //
-  // canDecline: any attendee who is NOT the creator AND has not already
-  //   declined. Creator shouldn't "decline their own meeting" — that's
-  //   a Cancel action instead.
   const isSuperAdmin = userProfile && userProfile.role === 'super_admin';
-
-  const canCancel = (ev) => {
-    if (!ev || !myId) return false;
-    if (isSuperAdmin) return true;
-    if (ev.created_by === myId) return true;
-    if (ev.assigned_to === myId) return true;
-    return false;
-  };
-
-  const canDelete = (ev) => {
-    // Hard delete is admin-only for audit safety
-    return !!isSuperAdmin;
-  };
-
-  const canDecline = (ev) => {
-    if (!ev || !myId) return false;
-    // Creator can't decline their own meeting — they cancel instead
-    if (ev.created_by === myId) return false;
-    // Must be an attendee
-    const inAttendees = Array.isArray(ev.attendees) && ev.attendees.indexOf(myId) !== -1;
-    if (!inAttendees) return false;
-    // Already declined?
-    const alreadyDeclined = Array.isArray(ev.declined_by) && ev.declined_by.indexOf(myId) !== -1;
-    if (alreadyDeclined) return false;
-    return true;
-  };
-
-  const hasDeclined = (ev) => {
-    if (!ev || !myId) return false;
-    return Array.isArray(ev.declined_by) && ev.declined_by.indexOf(myId) !== -1;
-  };
-
-  // v55.33 — Resolve which row IDs to operate on for a given scope.
-  // Used by cancel/delete/restore so they all speak the same vocabulary.
-  //   'single'    → just this row
-  //   'following' → this row and every later sibling in the series
-  //   'series'    → every row in the series
-  // Falls back to 'single' for non-recurring events (no series_id).
-  //
-  // v55.36 — added orphan-recurring fallback: if the event was created
-  // recurring but somehow has no series_id (legacy data, failed migration,
-  // creation race), match siblings by title + recurring + created_by so
-  // "All in series" still does the right thing.
-  const resolveScopedIds = async (scope) => {
-    if (!editEvent) return [];
-    if (scope === 'single') return [editEvent.id];
-
-    // v55.36 — orphan-recurring fallback path.
-    // If this event has no series_id but IS recurring, find sibling rows
-    // by the heuristic key (title + recurring + created_by). This catches
-    // legacy data where the link was never written.
-    if (!editEvent.series_id) {
-      if (!editEvent.recurring || editEvent.recurring === 'none') {
-        return [editEvent.id];
-      }
-      let q = supabase
-        .from('calendar_events')
-        .select('id, event_date')
-        .eq('title', editEvent.title)
-        .eq('recurring', editEvent.recurring)
-        .is('series_id', null);
-      if (editEvent.created_by) q = q.eq('created_by', editEvent.created_by);
-      if (scope === 'following') q = q.gte('event_date', editEvent.event_date);
-      const { data } = await q;
-      const ids = (data || []).map(function (r) { return r.id; });
-      // Always include the current row even if the heuristic missed it
-      if (ids.indexOf(editEvent.id) < 0) ids.push(editEvent.id);
-      return ids;
-    }
-
-    if (scope === 'series') {
-      const { data } = await supabase
-        .from('calendar_events')
-        .select('id')
-        .eq('series_id', editEvent.series_id);
-      return (data || []).map(function(r) { return r.id; });
-    }
-    if (scope === 'following') {
-      const { data } = await supabase
-        .from('calendar_events')
-        .select('id')
-        .eq('series_id', editEvent.series_id)
-        .gte('event_date', editEvent.event_date);
-      return (data || []).map(function(r) { return r.id; });
-    }
-    return [editEvent.id];
-  };
-
-  // v55.33 — Live-preview count of rows for the picker. Reads from
-  // already-loaded `events` so we don't fire a DB query on every click.
-  // v55.36 — handles orphan-recurring (no series_id) by matching on
-  // title + recurring + created_by, same heuristic as resolveScopedIds.
-  const scopedCount = (scope) => {
-    if (!editEvent || scope === 'single') return 1;
-    const isOrphanRecurring = !editEvent.series_id && editEvent.recurring && editEvent.recurring !== 'none';
-    const seriesMatch = editEvent.series_id
-      ? function(e) { return e.series_id === editEvent.series_id; }
-      : (isOrphanRecurring
-        ? function(e) {
-          return !e.series_id
-            && e.recurring === editEvent.recurring
-            && e.title === editEvent.title
-            && (!editEvent.created_by || e.created_by === editEvent.created_by);
-        }
-        : function(e) { return e.id === editEvent.id; });
-    if (scope === 'series') {
-      return events.filter(seriesMatch).length || 1;
-    }
-    if (scope === 'following') {
-      return events.filter(function(e) {
-        return seriesMatch(e) && e.event_date >= editEvent.event_date;
-      }).length || 1;
-    }
-    return 1;
-  };
-
-  // v55.22 — Cancel meeting workflow.
-  //
-  // Two-step UX: clicking the "Cancel meeting" button switches the modal
-  // to actionStage='cancel' (renders an inline reason input + Confirm
-  // button). Clicking Confirm calls performCancel(). This avoids
-  // window.prompt/confirm which Chromium silently suppresses after a
-  // few uses on the same page — that was the root cause of "I click
-  // cancel and nothing happens."
-  //
-  // Cancel = soft-delete with audit trail. status becomes 'cancelled',
-  // shows in calendar with strike-through styling, notes preserved,
-  // can be uncancelled later.
-  const performCancel = async () => {
-    if (!editEvent) return;
-    if (!canCancel(editEvent)) {
-      if (toast) toast.error(lang === 'ar' ? 'لا يمكنك إلغاء هذا الاجتماع' : 'You cannot cancel this meeting (only the creator, primary assignee, or admin can)');
-      return;
-    }
-    setActionBusy(true);
-    // v55.50 — Hard-cap total cancel time. Same fix pattern as performDelete.
-    const TOTAL_TIMEOUT_MS = 60000;
-    const watchdog = new Promise(function (_, reject) {
-      setTimeout(function () { reject(new Error('Cancel timed out after 60 seconds — try again on a better connection')); }, TOTAL_TIMEOUT_MS);
-    });
-    try {
-      await Promise.race([(async function () {
-        // v55.33 — resolve the actual rows to cancel from the scope picker.
-        const ids = await resolveScopedIds(cancelScope);
-        if (!ids || ids.length === 0) {
-          throw new Error(lang === 'ar' ? 'لا يوجد ما يمكن إلغاؤه' : 'Nothing to cancel');
-        }
-        const cancelPatch = {
-          status: 'cancelled',
-          cancelled_at: new Date().toISOString(),
-          cancelled_by: myId,
-          cancellation_reason: actionReason || null,
-        };
-        // v55.50 — Bulk UPDATE in ONE DB call instead of N sequential
-        // dbUpdate calls. For a 100+ event series the loop took minutes;
-        // now it's one round-trip. Audit log entry is a single line that
-        // captures the bulk action — same paper trail, vastly faster.
-        const updRes = await supabase
-          .from('calendar_events')
-          .update(cancelPatch)
-          .in('id', ids)
-          .select('id');
-        if (updRes.error) {
-          throw new Error(updRes.error.message || 'cancel update returned error');
-        }
-        const actuallyCancelledCount = (updRes.data && updRes.data.length) || 0;
-        // v55.50 — Bulk reminder cancel (one DB call). Was sequential.
-        try { await cancelEventRemindersBulk(ids); } catch (e) { /* non-fatal */ }
-        // Audit row — fire-and-forget so a slow audit table doesn't slow the cancel.
-        try {
-          logActivity(myId,
-            (ids.length > 1
-              ? 'Cancelled ' + ids.length + ' events in series: '
-              : 'Cancelled event: ') + editEvent.title,
-            'calendar').catch(function () { /* non-fatal */ });
-        } catch (_) { /* non-fatal */ }
-
-        if (toast) {
-          if (actuallyCancelledCount === 0) {
-            toast.error(lang === 'ar' ? 'لم يتم إلغاء أي اجتماع. تحقق من الصلاحيات.' : 'Nothing was cancelled. Check your permissions.');
-          } else {
-            const okMsg = actuallyCancelledCount > 1
-              ? (lang === 'ar' ? 'تم إلغاء ' + actuallyCancelledCount + ' اجتماعات' : 'Cancelled ' + actuallyCancelledCount + ' meetings')
-              : (lang === 'ar' ? 'تم إلغاء الاجتماع' : 'Meeting cancelled');
-            toast.success(okMsg);
-          }
-        }
-        // v55.31 — reset busy state on success too. Previously only the catch
-        // path cleared it, so quick-reopening another event saw frozen buttons
-        // until the next render cycle.
-        setActionBusy(false);
-        closeEditEvent();
-        // v55.50 — fire-and-forget loadEvents so a slow refresh doesn't make
-        // the UI appear hung after the success toast.
-        loadEvents().catch(function () {});
-        if (onRefresh) try { onRefresh(); } catch (_) {}
-      })(), watchdog]);
-    } catch (err) {
-      setActionBusy(false);
-      if (toast) toast.error((lang === 'ar' ? 'فشل الإلغاء: ' : 'Cancel failed: ') + (err && err.message));
-    }
-  };
-
-  // v55.22 — Hard DELETE. Super admin only. Gone forever, no recovery.
-  // In-modal version: clicking the Delete button switches modal to
-  // actionStage='delete' (renders DELETE-typing confirm). Same reason
-  // as cancelMeeting — window.prompt was getting silently suppressed.
-  const performDelete = async () => {
-    if (!editEvent) return;
-    if (!canDelete(editEvent)) {
-      if (toast) toast.error(lang === 'ar' ? 'الحذف الكامل متاح فقط للمشرف الأعلى' : 'Hard delete is super-admin only');
-      return;
-    }
-    if (actionTyped !== 'DELETE') {
-      if (toast) toast.error(lang === 'ar' ? 'اكتب DELETE تماماً للتأكيد' : 'Type DELETE exactly to confirm');
-      return;
-    }
-    setActionBusy(true);
-    // v55.50 — Hard-cap the total delete time. Without this, ANY single
-    // hung Supabase call (network glitch, RLS check looping, etc.) froze
-    // the modal forever — Max reported "delete is hanging for 10 minutes"
-    // on May 6 2026. 60-second hard ceiling means worst case is "Delete
-    // failed: timed out — please try again" instead of a frozen UI.
-    const TOTAL_TIMEOUT_MS = 60000;
-    const watchdog = new Promise(function (_, reject) {
-      setTimeout(function () { reject(new Error('Delete timed out after 60 seconds — try again on a better connection')); }, TOTAL_TIMEOUT_MS);
-    });
-    try {
-      await Promise.race([(async function () {
-        // v55.33 — resolve the rows to delete from the scope picker.
-        // 'single' = just this row; 'following' = this + all later;
-        // 'series' = every row in the series.
-        const ids = await resolveScopedIds(deleteScope);
-        if (!ids || ids.length === 0) {
-          throw new Error(lang === 'ar' ? 'لا يوجد ما يمكن حذفه' : 'Nothing to delete');
-        }
-        // Audit row first so we can still see what was wiped after the rows are gone.
-        // Don't await — fire-and-forget so a slow audit table doesn't slow the delete.
-        try {
-          logActivity(myId,
-            (ids.length > 1
-              ? 'HARD-DELETED ' + ids.length + ' events in series: '
-              : 'HARD-DELETED event: ') + editEvent.title +
-            (editEvent.series_id ? ' (series_id=' + editEvent.series_id + ')' : ' (id=' + editEvent.id + ')'),
-            'calendar').catch(function () { /* non-fatal */ });
-        } catch (_) { /* non-fatal */ }
-        // v55.50 — BULK cancel of reminders. Was a sequential await loop
-        // (one round-trip per event); for a 100+ occurrence series that's
-        // 100+ trips and could take minutes on slow connections. Now it's
-        // ONE DB call regardless of series size.
-        try { await cancelEventRemindersBulk(ids); } catch (e) { /* non-fatal */ }
-        // v55.36 — capture the error from the bulk delete instead of throwing
-        // the result away. Without this, RLS rejections or partial failures
-        // returned success and the user saw "✓ deleted 8" when only 1 actually
-        // got deleted. That was the "deletes only the current occurrence" bug.
-        const delRes = await supabase.from('calendar_events').delete().in('id', ids).select('id');
-        if (delRes.error) {
-          throw new Error(delRes.error.message || 'delete returned error');
-        }
-        const actuallyDeletedCount = (delRes.data && delRes.data.length) || 0;
-
-        // v55.36 — Independent verification: re-query the series and count
-        // anything left. If rows survived (e.g. due to RLS, race with cron,
-        // or the picker not catching all sibling rows), tell the user the
-        // truth instead of claiming success.
-        let survivors = 0;
-        if (editEvent.series_id && deleteScope === 'series') {
-          try {
-            const verifyRes = await supabase
-              .from('calendar_events')
-              .select('id', { count: 'exact', head: true })
-              .eq('series_id', editEvent.series_id);
-            survivors = verifyRes.count || 0;
-          } catch (e) { /* non-fatal — best-effort verification */ }
-        }
-
-        if (toast) {
-          if (survivors > 0) {
-            toast.error(
-              (lang === 'ar'
-                ? 'تم حذف ' + actuallyDeletedCount + ' فقط، ' + survivors + ' اجتماعات لا تزال موجودة في السلسلة. قد يكون السبب صلاحيات أو بيانات قديمة.'
-                : 'Deleted ' + actuallyDeletedCount + ' rows but ' + survivors + ' still remain in the series. Likely a permissions or legacy-data issue — try again or contact admin.')
-            );
-          } else if (actuallyDeletedCount === 0) {
-            toast.error(lang === 'ar' ? 'لم يتم حذف أي اجتماع. تحقق من الصلاحيات.' : 'Nothing was deleted. Check your permissions.');
-          } else {
-            const okMsg = actuallyDeletedCount > 1
-              ? (lang === 'ar' ? 'تم حذف ' + actuallyDeletedCount + ' اجتماعات نهائياً' : 'Permanently deleted ' + actuallyDeletedCount + ' meetings')
-              : (lang === 'ar' ? 'تم حذف الاجتماع نهائياً' : 'Meeting permanently deleted');
-            toast.success(okMsg);
-          }
-        }
-        // v55.31 — reset busy state on success too (matches performCancel)
-        setActionBusy(false);
-        closeEditEvent();
-        // v55.33 — refresh local calendar so the deleted rows disappear immediately
-        // v55.50 — fire-and-forget so a slow loadEvents doesn't make the UI
-        // appear hung after a successful delete. The user sees the success
-        // toast immediately; the calendar refreshes in the background.
-        loadEvents().catch(function () {});
-        if (onRefresh) try { onRefresh(); } catch (_) {}
-      })(), watchdog]);
-    } catch (err) {
-      setActionBusy(false);
-      if (toast) toast.error((lang === 'ar' ? 'فشل الحذف: ' : 'Delete failed: ') + (err && err.message));
-    }
-  };
-
-  // v55.33 — Decline an invitation. Renamed from declineInvite for
-  // consistency with performCancel/performDelete. The reason is now read
-  // from `actionReason` state (set by the in-modal decline stage), not
-  // from window.prompt. window.prompt was being silently suppressed by
-  // Chromium after a few uses on the same page, leaving the user with no
-  // dialog at all and no decline.
-  const performDecline = async () => {
-    if (!editEvent) return;
-    if (!canDecline(editEvent)) {
-      if (toast) toast.error(lang === 'ar' ? 'لا يمكنك رفض هذه الدعوة' : 'You cannot decline this invitation');
-      return;
-    }
-    setActionBusy(true);
-    const reason = (actionReason || '').trim();
-    try {
-      // Add myId to declined_by and (if reason provided) to decline_reasons.
-      // attendees[] is intentionally NOT touched — the decline shows on the
-      // user's calendar (crossed out) for history and so they can re-accept.
-      const newDeclinedBy = Array.isArray(editEvent.declined_by) ? editEvent.declined_by.slice() : [];
-      if (newDeclinedBy.indexOf(myId) === -1) newDeclinedBy.push(myId);
-      const newReasons = editEvent.decline_reasons || {};
-      if (reason) newReasons[myId] = reason;
-      const declinePatch = {
-        declined_by: newDeclinedBy,
-        decline_reasons: newReasons,
-      };
-      await dbUpdate('calendar_events', editEvent.id, declinePatch, myId);
-
-      // v55.83-ALK — only this person's reminders go. (It took away everybody's: one person declining left the others without e-mails.)
-      try { await cancelEventReminders(editEvent.id, myId); } catch (e) {}
-
-      // Email the creator
-      try {
-        const myName = (userProfile && userProfile.name) || 'Someone';
-        const creator = (users || []).find((u) => u.id === editEvent.created_by);
-        if (creator && creator.id) {
-          // /api/notify supports recipientIds targeting; it looks up the
-          // email from users table server-side.
-          await hubFetch('/api/notify', { // v55.83-ZM — signed-in sender
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              type: 'event_declined',
-              recipientIds: [creator.id],
-              subject: myName + ' declined: ' + editEvent.title,
-              body:
-                myName + ' declined your meeting "' + editEvent.title + '"' +
-                ' on ' + whenWords(editEvent) + '.' +
-                (reason ? '\n\nReason: ' + reason : '\n\n(No reason provided)'),
-              triggeredBy: myId,
-            }),
-          });
-        }
-      } catch (e) { /* email is best-effort; don't block the decline */ }
-
-      await logActivity(myId, 'Declined invitation: ' + editEvent.title, 'calendar');
-      if (toast) toast.success(lang === 'ar' ? 'تم رفض الدعوة — تم إعلام المنظم' : 'Invitation declined — organizer notified');
-      setActionBusy(false);
-      closeEditEvent();
-      // v55.33 — refresh so the now-declined event flips immediately
-      await loadEvents();
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      setActionBusy(false);
-      if (toast) toast.error((lang === 'ar' ? 'فشل الرفض: ' : 'Decline failed: ') + (err && err.message));
-    }
-  };
-
-  // v54.3 — Un-decline (accept again after declining). Removes self from
-  // declined_by. No email needed on the reverse action.
-  const undeclineInvite = async () => {
-    if (!editEvent || !hasDeclined(editEvent)) return;
-    try {
-      const newDeclinedBy = (editEvent.declined_by || []).filter((id) => id !== myId);
-      const newReasons = Object.assign({}, editEvent.decline_reasons || {});
-      delete newReasons[myId];
-      await dbUpdate('calendar_events', editEvent.id, {
-        declined_by: newDeclinedBy,
-        decline_reasons: newReasons,
-      }, myId);
-      await logActivity(myId, 'Accepted (undeclined) invitation: ' + editEvent.title, 'calendar');
-      if (toast) toast.success(lang === 'ar' ? 'تم قبول الدعوة' : 'Invitation accepted');
-      closeEditEvent();
-      // v55.33 — refresh so the now-accepted event re-appears
-      await loadEvents();
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      if (toast) toast.error((lang === 'ar' ? 'فشل القبول: ' : 'Accept failed: ') + (err && err.message));
-    }
-  };
-
-  // v54.1 — Uncancel (restore) a cancelled meeting.
-  // v55.33 — now scope-aware. The restore stage shows a picker so a user
-  // who cancelled a whole series can selectively restore only some
-  // occurrences.
-  const uncancelMeeting = async () => {
-    if (!editEvent) return;
-    setActionBusy(true);
-    try {
-      const ids = await resolveScopedIds(restoreScope);
-      const restorePatch = {
-        status: 'scheduled',
-        cancelled_at: null,
-        cancelled_by: null,
-        cancellation_reason: null,
-      };
-      for (const id of ids) {
-        try { await dbUpdate('calendar_events', id, restorePatch, myId); } catch (e) {}
-      }
-      await logActivity(myId,
-        (ids.length > 1
-          ? 'Restored ' + ids.length + ' events in series: '
-          : 'Restored event: ') + editEvent.title,
-        'calendar');
-      if (toast) {
-        const okMsg = ids.length > 1
-          ? (lang === 'ar' ? 'تم استعادة ' + ids.length + ' اجتماعات' : 'Restored ' + ids.length + ' meetings')
-          : (lang === 'ar' ? 'تم استعادة الاجتماع' : 'Meeting restored');
-        toast.success(okMsg);
-      }
-      setActionBusy(false);
-      closeEditEvent();
-      // v55.33 — refresh so the now-restored events show correctly
-      await loadEvents();
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      setActionBusy(false);
-      if (toast) toast.error((lang === 'ar' ? 'فشل الاستعادة: ' : 'Restore failed: ') + (err && err.message));
-    }
-  };
-
-  const saveEditEvent = async () => {
-    if (!editEvent) return;
-    const hasDateChange = editForm.eventDate && editForm.eventDate !== editEvent.event_date;
-    const hasTimeChange = (editForm.eventTime || null) !== (editEvent.event_time || null);
-    // v55.83-ALK — another clock moves the meeting just as another time does
-    const newClock = !editForm.allDay && editForm.eventTime ? cleanClock(editForm.clock) : '';
-    const hasClockChange = !!newClock && newClock !== cleanClock(editEvent.time_zone);
-    const hasTitleChange = (editForm.title || '') !== (editEvent.title || '');
-    // v55 Stage 1 — detect changes to the three new fields. Trim/normalize
-    // so trailing spaces don't trigger a phantom "edit".
-    const newLoc = (editForm.location || '').trim();
-    const oldLoc = (editEvent.location || '').trim();
-    const hasLocationChange = newLoc !== oldLoc;
-    const newLink = (editForm.joinLink || '').trim();
-    const oldLink = (editEvent.join_link || '').trim();
-    const hasJoinLinkChange = newLink !== oldLink;
-    const newAllDay = !!editForm.allDay;
-    const oldAllDay = !!editEvent.all_day;
-    const hasAllDayChange = newAllDay !== oldAllDay;
-    // v55.33 — three more editable fields exposed in the modal.
-    const newDesc = (editForm.description || '').trim();
-    const oldDesc = (editEvent.description || '').trim();
-    const hasDescChange = newDesc !== oldDesc;
-    const newType = editForm.eventType || editEvent.event_type || 'task';
-    const oldType = editEvent.event_type || 'task';
-    const hasTypeChange = newType !== oldType;
-    const newCust = editForm.customerId || null;
-    const oldCust = editEvent.customer_id || null;
-    const hasCustChange = newCust !== oldCust;
-
-    if (!hasDateChange && !hasTimeChange && !hasClockChange && !hasTitleChange
-        && !hasLocationChange && !hasJoinLinkChange && !hasAllDayChange
-        && !hasDescChange && !hasTypeChange && !hasCustChange) {
-      closeEditEvent();
-      return;
-    }
-
-    try {
-      // v55.33 — fieldUpdate carries every NON-DATE change. These propagate
-      // to ALL affected rows when scope is series/following. Date stays
-      // single-row to avoid merging every occurrence onto the same day.
-      const fieldUpdate = {};
-      if (hasTitleChange)    fieldUpdate.title       = editForm.title;
-      if (hasTimeChange)     fieldUpdate.event_time  = editForm.eventTime || null;
-      if (hasClockChange)    fieldUpdate.time_zone   = newClock;
-      if (hasLocationChange) fieldUpdate.location    = newLoc || null;
-      if (hasJoinLinkChange) fieldUpdate.join_link   = newLink || null;
-      if (hasAllDayChange) {
-        fieldUpdate.all_day = newAllDay;
-        // Switching ON all-day MUST clear the clock time, even if the user
-        // didn't touch the time input. Symmetrical to handleAddEvent's
-        // belt-and-suspenders rule.
-        if (newAllDay) fieldUpdate.event_time = null;
-      }
-      if (hasDescChange)     fieldUpdate.description = newDesc || null;
-      if (hasTypeChange)     fieldUpdate.event_type  = newType;
-      if (hasCustChange)     fieldUpdate.customer_id = newCust || null;
-
-      // singleUpdate adds the date change for single-row writes.
-      const singleUpdate = Object.assign({}, fieldUpdate);
-      if (hasDateChange) {
-        singleUpdate.event_date = editForm.eventDate;
-        // R2 prep: remember the original date if this is a single-occurrence move
-        if (editScope === 'single' && editEvent.series_id && !editEvent.is_series_master) {
-          singleUpdate.original_event_date = editEvent.event_date;
-        }
-      }
-
-      if ((editScope === 'series' || editScope === 'following') && editEvent.series_id) {
-        // v55.33 — resolve which siblings are affected. 'series' = all,
-        // 'following' = this row + every later one. Date change still
-        // applies only to the current row to avoid merging dates.
-        let q = supabase
-          .from('calendar_events')
-          .select('id, title, event_date, event_time, attendees, assigned_to')
-          .eq('series_id', editEvent.series_id);
-        if (editScope === 'following') q = q.gte('event_date', editEvent.event_date);
-        const sibRes = await q;
-        const sibList = sibRes.data || [];
-        const sibIds = sibList.map(function(s) { return s.id; });
-
-        // v55.33 — propagate ALL non-date changes to every affected sibling
-        // in one bulk update. Previously only title/event_time were
-        // propagated, so editing location, join link, all-day, description,
-        // event type, or customer at series scope silently did nothing.
-        if (sibIds.length > 0 && Object.keys(fieldUpdate).length > 0) {
-          await supabase.from('calendar_events').update(fieldUpdate).in('id', sibIds);
-        }
-        // Date change still goes only to the current row.
-        if (hasDateChange) {
-          const datePatch = { event_date: editForm.eventDate };
-          if (!editEvent.is_series_master) datePatch.original_event_date = editEvent.event_date;
-          await dbUpdate('calendar_events', editEvent.id, datePatch, myId);
-        }
-        const scopeLabel = editScope === 'following' ? 'series (this and following)' : 'series';
-        await logActivity(myId, 'Edited event ' + scopeLabel + ': ' + (editForm.title || editEvent.title), 'calendar');
-
-        // Reschedule reminders for every affected sibling on time change.
-        // For date change, only the current row's reminders need refresh.
-        if (hasTimeChange || hasClockChange) {
-          for (const sib of sibList) {
-            // Build the recipient list: union of assigned_to + attendees[].
-            var sibRecipients = [];
-            if (Array.isArray(sib.attendees) && sib.attendees.length) {
-              sibRecipients = sib.attendees.slice();
-            }
-            if (sib.assigned_to && sibRecipients.indexOf(sib.assigned_to) === -1) {
-              sibRecipients.push(sib.assigned_to);
-            }
-            if (!sibRecipients.length) continue;
-            const asIf = { ...sib, event_time: editForm.eventTime || null, time_zone: newClock || editEvent.time_zone };
-            try { await rescheduleEventReminders(asIf, sibRecipients, myId); }
-            catch (e) { /* per-row swallow */ }
-          }
-        } else if (hasDateChange) {
-          const fresh = { ...editEvent, ...singleUpdate };
-          // Same union: attendees + assigned_to
-          var freshRecipients = [];
-          if (Array.isArray(fresh.attendees) && fresh.attendees.length) {
-            freshRecipients = fresh.attendees.slice();
-          }
-          if (fresh.assigned_to && freshRecipients.indexOf(fresh.assigned_to) === -1) {
-            freshRecipients.push(fresh.assigned_to);
-          }
-          if (freshRecipients.length) {
-            try { await rescheduleEventReminders(fresh, freshRecipients, myId); }
-            catch (e) { console.log('[calendar] reschedule failed: ' + e.message); }
-          }
-        }
-      } else {
-        // Single row update
-        await dbUpdate('calendar_events', editEvent.id, singleUpdate, myId);
-        await logActivity(myId, 'Edited event: ' + (editForm.title || editEvent.title), 'calendar');
-
-        if (hasDateChange || hasTimeChange || hasClockChange) {
-          const fresh = { ...editEvent, ...singleUpdate };
-          var freshRecipients = [];
-          if (Array.isArray(fresh.attendees) && fresh.attendees.length) {
-            freshRecipients = fresh.attendees.slice();
-          }
-          if (fresh.assigned_to && freshRecipients.indexOf(fresh.assigned_to) === -1) {
-            freshRecipients.push(fresh.assigned_to);
-          }
-          if (freshRecipients.length) {
-            try { await rescheduleEventReminders(fresh, freshRecipients, myId); }
-            catch (e) { console.log('[calendar] reschedule failed: ' + e.message); }
-          }
-        }
-      }
-
-      closeEditEvent();
-      loadEvents();
-    } catch (err) { alert('Error: ' + err.message); }
-  };
 
   const getUserName = (id) => users?.find(u => u.id === id)?.name || '';
 
@@ -1411,11 +556,12 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
           <button onClick={() => setView(view === 'month' ? 'day' : 'month')}
             className="px-3 py-1.5 bg-slate-100 rounded-lg text-xs font-semibold">{view === 'month' ? 'Day View' : 'Month View'}</button>
           <button onClick={() => {
-            setShowAdd(true);
+            setShowAdd(true); setAddWrong(''); addId.current = '';
             // v55.36 — when looking at a teammate's calendar, pre-fill them as
             // the primary attendee so the new event lands on their calendar
             // instead of the current user's.
-            const presetUsers = (calViewUser && calViewUser !== myId) ? [calViewUser] : [];
+            // v55.83-ALM — otherwise I am on it myself: before, the person who made a meeting for others was not on it and heard nothing about it
+            const presetUsers = (calViewUser && calViewUser !== myId) ? [calViewUser] : [myId];
             setF({eventDate: selDate || todayStr, recurringInterval: 1, clock: hereClock()});
             setSelectedUsers(presetUsers);
           }}
@@ -1485,7 +631,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <div><label className="text-[10px] font-semibold">Time / الوقت</label>
               <input type="time" value={f.eventTime||''} onChange={e=>setF({...f,eventTime:e.target.value})} disabled={!!f.allDay} className={'w-full px-3 py-2 rounded border text-sm ' + (f.allDay ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : '')} title={f.allDay ? 'Time is disabled for all-day events' : ''} /></div>
               <div className="col-span-2"><label className="text-[10px] font-semibold">This time is on which clock? / بتوقيت إيه</label>
-                <ClockPick value={f.clock} date={f.eventDate} time={f.eventTime} disabled={!!f.allDay} onChange={z => setF({ ...f, clock: z })} /></div>
+                <ClockPick value={f.clock} date={f.eventDate} time={f.eventTime} disabled={!!f.allDay} onChange={z => setF({ ...f, clock: z })} />
+                {!f.allDay && ringWords(f.eventType || 'task', f.eventTime) ? <div data-calendar="rings" className="text-xs text-slate-700 mt-1">{ringWords(f.eventType || 'task', f.eventTime)}</div> : null}</div>
             {/* v55 Stage 1 — All-day toggle. When on, event has no clock time
                 and displays as "All day" everywhere (cards, month grid, edit). */}
             <div className="col-span-2">
@@ -1529,7 +676,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   </div>
                 </div>
                 <div><label className="text-[10px] font-semibold">Until / حتى</label>
-                  <input type="date" value={f.recurringEnd||''} onChange={e=>setF({...f,recurringEnd:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
+                  <input type="date" value={f.recurringEnd||''} onChange={e=>setF({...f,recurringEnd:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" />
+                  {!f.recurringEnd && <div className="text-xs text-slate-700 mt-1">Empty: it goes on until somebody stops it.</div>}</div>
               </>
             )}
             <div className={(f.recurring && f.recurring !== 'none') ? 'col-span-2' : ''}>
@@ -1554,7 +702,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               ))}
             </div>
             {selectedUsers.length === 0 && <div className="text-[10px] text-slate-500 mt-1">No selection = assigned to you</div>}
+            {selectedUsers.length > 1 && <div className="text-xs text-slate-700 mt-1">The first one ({getUserName(selectedUsers[0])}) can change it too. The others can say that they cannot come.</div>}
           </div>
+          {addWrong && <div role="alert" className="mt-3 bg-red-700 text-white rounded px-3 py-2 text-sm font-bold">{addWrong}</div>}
           <div className="flex gap-2 mt-3">
             <button onClick={handleAddEvent}
               disabled={saving}
@@ -1598,9 +748,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                     // v55.31 — visual indicator for cancelled events.
                     // Used to render identical to scheduled events on the
                     // grid, which made cancellations confusing.
-                    const isCancelled = ev.status === 'cancelled';
+                    const isCancelled = isCalledOff(ev);
                     const visualClasses = (ev.completed || isCancelled) ? 'line-through opacity-50' : '';
-                    return <div key={ev.id} className={'text-[8px] truncate rounded px-0.5 mb-0.5 ' + visualClasses} style={{background:tc+'20',color:tc}}>{isCancelled ? '❌ ' : ''}{ev.all_day ? '🌅 ' : ''}{ev.series_id ? '🔄 ' : ''}{ev.location ? '📍 ' : ''}{ev.title}</div>;
+                    return <div key={ev.id} className={'text-[8px] truncate rounded px-0.5 mb-0.5 ' + visualClasses} style={{background:tc+'20',color:tc}}>{isCancelled ? '❌ ' : isPostponed(ev) ? '⏳ ' : ''}{ev.all_day ? '🌅 ' : ''}{ev.series_id ? '🔄 ' : ''}{ev.location ? '📍 ' : ''}{ev.title}</div>;
                   })}
                   {de.length > 3 && <div className="text-[8px] text-slate-500">+{de.length - 3}</div>}
                 </div>
@@ -1614,9 +764,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {view === 'day' && (
         <div className="bg-white rounded-xl p-4">
           <div className="flex justify-between items-center mb-3">
-            <button onClick={() => {var d = new Date(selDate || todayStr); d.setDate(d.getDate()-1); setSelDate(fmtET(d, 'iso'));}} className="px-2 py-1 border rounded text-xs">←</button>
-            <div className="text-sm font-bold">{selDate || todayStr}</div>
-            <button onClick={() => {var d = new Date(selDate || todayStr); d.setDate(d.getDate()+1); setSelDate(fmtET(d, 'iso'));}} className="px-2 py-1 border rounded text-xs">→</button>
+            <button onClick={() => {setSelDate(addDays(selDate || todayStr, -1));}} className="px-2 py-1 border rounded text-xs">←</button>
+            <div className="text-sm font-bold">{dayWords(selDate || todayStr)}</div>
+            <button onClick={() => {setSelDate(addDays(selDate || todayStr, 1));}} className="px-2 py-1 border rounded text-xs">→</button>
           </div>
           {(visibleEvents.filter(e => e.event_date === (selDate || todayStr))).length > 0 ? (
             visibleEvents.filter(e => e.event_date === (selDate || todayStr)).sort(byStart).map(ev => {
@@ -1649,11 +799,11 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               const tc = EVENT_TYPES.find(t=>t.v===ev.event_type)?.c || '#3b82f6';
               const assignedName = getUserName(ev.assigned_to);
               // v55.31 — same cancelled-event treatment as month view
-              const isCancelled = ev.status === 'cancelled';
+              const isCancelled = isCalledOff(ev);
               const dimmed = (ev.completed || isCancelled);
               return (
                 <div key={ev.id} className={'flex justify-between items-center p-3 rounded-lg mb-2 border ' + (dimmed ? 'opacity-50' : '')} style={{borderColor:tc,background:tc+'10'}}>
-                  <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Click to edit / cancel / delete">
+                  <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Open it">
                     <div className={'text-sm font-bold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
                     <div className="text-[10px] text-slate-500">
                       {/* v55.83-ALK — both clocks; "All day" when there is no time */}
@@ -1673,7 +823,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                             <span className="font-medium truncate max-w-[260px]">{ev.location}</span>
                           </span>
                         )}
-                        {ev.join_link && (
+                        {/^https?:\/\//i.test(ev.join_link || '') && (
                           <a href={ev.join_link} target="_blank" rel="noreferrer"
                             onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline">
@@ -1689,13 +839,13 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                       </div>
                     )}
                   </div>
-                  {!ev.completed && <div className="flex gap-1">
-                    {ev.event_status === 'postponed' ? <>
+                  {!ev.completed && !isCancelled && <div className="flex gap-1">
+                    {isPostponed(ev) ? <>
                       <span className="px-2 py-1 bg-amber-100 text-amber-900 rounded text-[10px] font-bold border border-amber-300">Postponed</span>
-                      <button onClick={() => openEditEvent(ev)} title="Edit / Cancel / Delete" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
+                      <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                     </> : <>
                       <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
-                      <button onClick={() => markEventStatus(ev, 'postponed')} className="px-2 py-1 bg-amber-500 text-white rounded text-[10px]">⏳ Postpone</button>
+                      {mayChange(ev, myId, userProfile?.role) && <button onClick={() => openEditEvent(ev, 'postpone')} className="px-2 py-1 bg-amber-500 text-white rounded text-[10px]">⏳ Postpone</button>}
                       <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                     </>}
                   </div>}
@@ -1731,7 +881,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {/* Selected Date Events (Month View) */}
       {view === 'month' && selDate && selectedDayEvents.length > 0 && (
         <div className="bg-white rounded-xl p-4 mt-3">
-          <h3 className="text-sm font-bold mb-2">{selDate}</h3>
+          <h3 className="text-sm font-bold mb-2">{dayWords(selDate)}</h3>
           {selectedDayEvents.sort(byStart).map(ev => {
             if (ev._ticket) {
               const assignedName = getUserName(ev.assigned_to);
@@ -1755,11 +905,11 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             const tc = EVENT_TYPES.find(t=>t.v===ev.event_type)?.c || '#3b82f6';
             const assignedName = getUserName(ev.assigned_to);
             // v55.31 — cancelled-event visual treatment
-            const isCancelled = ev.status === 'cancelled';
+            const isCancelled = isCalledOff(ev);
             const dimmed = (ev.completed || isCancelled);
             return (
               <div key={ev.id} className={'flex justify-between items-center p-2 rounded mb-1 ' + (dimmed ? 'opacity-50' : '')} style={{background:tc+'10'}}>
-                <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Click to edit / cancel / delete">
+                <div onClick={() => openEditEvent(ev)} className="cursor-pointer flex-1 hover:bg-slate-100 rounded px-1 -mx-1" title="Open it">
                   <div className={'text-xs font-semibold ' + (dimmed ? 'line-through' : '')}>{isCancelled ? '❌ ' : ''}{ev.title}</div>
                   <div className="text-[10px] text-slate-500">
                     <TimeWords ev={ev} /> | {ev.event_type}
@@ -1776,7 +926,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                           <span>📍</span><span className="truncate">{ev.location}</span>
                         </span>
                       )}
-                      {ev.join_link && (
+                      {/^https?:\/\//i.test(ev.join_link || '') && (
                         <a href={ev.join_link} target="_blank" rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline">
@@ -1786,18 +936,18 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                     </div>
                   )}
                 </div>
-                {!ev.completed && !ev.event_status && <div className="flex gap-1">
+                {!ev.completed && !ev.event_status && !isCancelled && <div className="flex gap-1">
                   <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
-                  <button onClick={() => markEventStatus(ev, 'postponed')} className="px-2 py-0.5 bg-amber-500 text-white rounded text-[10px]">⏳</button>
+                  {mayChange(ev, myId, userProfile?.role) && <button onClick={() => openEditEvent(ev, 'postpone')} title="Postpone" className="px-2 py-0.5 bg-amber-500 text-white rounded text-[10px]">⏳</button>}
                   <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                 </div>}
-                {ev.event_status === 'postponed' && <div className="flex items-center gap-1">
+                {isPostponed(ev) && <div className="flex items-center gap-1">
                   <span className="text-[9px] text-amber-900 font-extrabold">Postponed</span>
                   {/* v54.4 — Always give access to the edit modal (where
                       cancel/delete/decline live), regardless of completed
                       or postponed state. Without this, there was no way
                       to cancel a postponed meeting. */}
-                  <button onClick={() => openEditEvent(ev)} title="Edit / Cancel / Delete" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
+                  <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                 </div>}
                 {ev.completed && <div className="flex items-center gap-1">
                   {needsCheckIn(ev) ? <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px]">✓ Check In</button> :
@@ -1811,7 +961,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   </button>
                   {/* v54.4 — Always provide access to the edit modal so
                       user can cancel/delete even a completed event. */}
-                  <button onClick={() => openEditEvent(ev)} title="Edit / Cancel / Delete" className="text-[10px] hover:bg-slate-200 rounded px-1">
+                  <button onClick={() => openEditEvent(ev)} title="Open it to change it or call it off" className="text-[10px] hover:bg-slate-200 rounded px-1">
                     ⚙
                   </button>
                 </div>}
@@ -1830,7 +980,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
           const u = (users || []).find(x => x.id === uid);
           return u ? u.name : (uid === myId ? 'Me' : '—');
         };
-        const canEditNote = (n) => n && !n._legacy && (n.author_id === myId || !!userProfile?.is_admin);
+        const canEditNote = (n) => n && !n._legacy && n.note_text !== NOTE_OUT && (n.author_id === myId || !!userProfile?.is_admin);
         // Bottom-right phone widget sits at bottom-6 right-6 on z-50. Our modal
         // is a full-screen overlay so that's fine — but the backdrop clicks and
         // any fixed inner content need to stay above it. z-[60] does the trick.
@@ -1957,7 +1107,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                         </div>
                       </div>
                     ) : (
-                      <div className="text-sm text-slate-800 whitespace-pre-wrap break-words">{n.note_text}</div>
+                      <div dir="auto" className={'text-sm whitespace-pre-wrap break-words ' + (n.note_text === NOTE_OUT ? 'italic text-slate-500' : 'text-slate-800')}>{n.note_text}</div>
                     )}
                   </div>
                 );
@@ -2010,528 +1160,12 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         );
       })()}
 
-      {/* Edit Event Modal — basic fields only (R1/R2 prep) */}
-      {editEvent && (() => {
-        const isSeriesItem = !!editEvent.series_id;
-        return (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto" onClick={closeEditEvent}>
-          {/* v54.4 — Modal is now SCROLLABLE.
-              Before: max-w-md with no height cap → on laptops/phones with
-              a recurring event, the full form + Cancel/Delete/Decline
-              buttons didn't fit and the bottom of the modal was cut off
-              by the viewport. User reported "no cancel button".
-              Fix: max-h-[90vh] + overflow-y-auto so the modal scrolls when
-              content overflows. */}
-          <div className="bg-white rounded-2xl p-5 w-full max-w-md max-h-[90vh] overflow-y-auto my-4" onClick={e => e.stopPropagation()}>
-            <h3 className="text-lg font-bold mb-1">✏️ Edit Event / تعديل الحدث</h3>
-            <div className="text-sm text-slate-500 mb-3">{editEvent.title} — <span className="font-semibold text-slate-800">{whenWords(editEvent)}</span></div>
-            {/* made of a message: back to that message, for the people of that conversation */}
-            <div className="mb-3"><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
-              call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2"><label className="text-[10px] font-semibold">Title / العنوان</label>
-                <input value={editForm.title||''} onChange={e=>setEditForm({...editForm,title:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
-              <div><label className="text-[10px] font-semibold">Date / التاريخ</label>
-                <input type="date" value={editForm.eventDate||''} onChange={e=>setEditForm({...editForm,eventDate:e.target.value})} className="w-full px-3 py-2 rounded border text-sm" /></div>
-              <div><label className="text-[10px] font-semibold">Time / الوقت</label>
-                <input type="time" value={editForm.eventTime||''} onChange={e=>setEditForm({...editForm,eventTime:e.target.value})} disabled={!!editForm.allDay} className={'w-full px-3 py-2 rounded border text-sm ' + (editForm.allDay ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : '')} title={editForm.allDay ? 'Time is disabled for all-day events' : ''} /></div>
-              {!hasTime(editEvent) || clockSaid(editEvent) ? (
-                <div className="col-span-2"><label className="text-[10px] font-semibold">This time is on which clock? / بتوقيت إيه</label>
-                  <ClockPick value={editForm.clock} date={editForm.eventDate} time={editForm.eventTime} disabled={!!editForm.allDay} onChange={z => setEditForm({ ...editForm, clock: z })} /></div>
-              ) : maySayClock(editEvent, myId, userProfile?.role) ? (
-                <div className="col-span-2"><ClockAsk event={editEvent} me={myId} role={userProfile?.role} onSaid={saidClock} /></div>
-              ) : (
-                <div className="col-span-2 text-xs font-semibold text-slate-700">Read as Cairo time: the person who made this entry has not said on which clock it is.</div>
-              )}
-              {/* v55 Stage 1 — All-day toggle. Mirrors Add form. When on,
-                  the time input above becomes disabled and event_time is
-                  cleared on save. */}
-              <div className="col-span-2">
-                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
-                  <input type="checkbox" checked={!!editForm.allDay}
-                    onChange={e => setEditForm({ ...editForm, allDay: e.target.checked, eventTime: e.target.checked ? '' : editForm.eventTime })}
-                    className="w-4 h-4" />
-                  <span>🌅 All-day event / حدث طوال اليوم</span>
-                </label>
-              </div>
-              {/* v55 Stage 1 — Location, optional. */}
-              <div className="col-span-2"><label className="text-[10px] font-semibold">📍 Location / المكان</label>
-                <input value={editForm.location||''} onChange={e=>setEditForm({...editForm,location:e.target.value})}
-                  placeholder="e.g. KTC office, Cairo Marriott, online..."
-                  className="w-full px-3 py-2 rounded border text-sm" /></div>
-              {/* v55 Stage 1 — Join link, optional. */}
-              <div className="col-span-2"><label className="text-[10px] font-semibold">🔗 Join Meeting Link</label>
-                <input value={editForm.joinLink||''} onChange={e=>setEditForm({...editForm,joinLink:e.target.value})}
-                  placeholder="https://zoom.us/j/... or any meeting URL"
-                  className="w-full px-3 py-2 rounded border text-sm" /></div>
-              {/* v55.33 — Description / agenda. Free-text notes about the meeting. */}
-              <div className="col-span-2"><label className="text-[10px] font-semibold">📝 Description / Agenda</label>
-                <textarea
-                  value={editForm.description||''}
-                  onChange={e=>setEditForm({...editForm,description:e.target.value})}
-                  placeholder="What's this meeting about? Add agenda items, links, or notes..."
-                  rows={3}
-                  className="w-full px-3 py-2 rounded border text-sm" /></div>
-              {/* v55.33 — Event type. Categorizes the entry on the calendar. */}
-              <div><label className="text-[10px] font-semibold">🏷️ Type</label>
-                <select
-                  value={editForm.eventType||'task'}
-                  onChange={e=>setEditForm({...editForm,eventType:e.target.value})}
-                  className="w-full px-3 py-2 rounded border text-sm">
-                  <option value="task">Task</option>
-                  <option value="meeting">Meeting</option>
-                  <option value="call">Call</option>
-                  <option value="visit">Visit</option>
-                  <option value="reminder">Reminder</option>
-                  <option value="deadline">Deadline</option>
-                </select></div>
-              {/* v55.33 — Customer link. Optional pointer to a customer record. */}
-              <div><label className="text-[10px] font-semibold">👤 Customer / العميل</label>
-                <select
-                  value={editForm.customerId||''}
-                  onChange={e=>setEditForm({...editForm,customerId:e.target.value})}
-                  className="w-full px-3 py-2 rounded border text-sm">
-                  <option value="">— None —</option>
-                  {(customers||[]).map(c=>(<option key={c.id} value={c.id}>{c.name}</option>))}
-                </select></div>
-            </div>
-            {isSeriesItem && (
-              <div className="mt-3 bg-slate-50 border-2 border-slate-300 rounded-lg p-3">
-                {/* v55.75 — Was amber-on-amber (unreadable per Max). Now high-
-                    contrast: slate-50 background, slate-900 label, slate-700
-                    note. Per Max May 8: "agenda pencil/edit area has yellow
-                    text on a yellow background. This is unreadable." */}
-                <label className="text-xs font-bold text-slate-900 block mb-2">Apply changes to / تطبيق التغييرات على</label>
-                <div className="flex flex-col gap-1.5">
-                  <label className="flex items-center gap-2 text-sm text-slate-800">
-                    <input type="radio" name="editScope" checked={editScope==='single'} onChange={()=>setEditScope('single')} />
-                    <span>This occurrence only / هذه المرة فقط ({scopedCount('single')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-slate-800">
-                    <input type="radio" name="editScope" checked={editScope==='following'} onChange={()=>setEditScope('following')} />
-                    <span>This and following / هذه وما بعدها ({scopedCount('following')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-slate-800">
-                    <input type="radio" name="editScope" checked={editScope==='series'} onChange={()=>setEditScope('series')} />
-                    <span>All in series / كل التكرارات ({scopedCount('series')})</span>
-                  </label>
-                </div>
-                {(editScope === 'series' || editScope === 'following') && (
-                  <div className="text-xs text-slate-700 mt-2 font-medium">Note: all changes except date apply to the affected occurrences. Date change applies only to this row to avoid merging occurrences to a single day.</div>
-                )}
-              </div>
-            )}
-            <div className="flex gap-2 mt-4">
-              <button onClick={saveEditEvent} className="flex-1 px-4 py-2.5 bg-emerald-500 text-white rounded-lg text-sm font-bold">💾 Save / حفظ</button>
-              <button onClick={closeEditEvent} className="px-4 py-2.5 border-2 border-slate-300 rounded-lg text-sm font-bold">Close / إغلاق</button>
-            </div>
-            {/* v54.1/v54.3 — Meeting lifecycle actions. Different buttons
-                appear depending on the user's relationship to the event:
-                - Creator, primary assignee, super admin → can Cancel (soft)
-                - Super admin only → can Delete (hard, permanent)
-                - Non-creator attendees → can Decline
-                - Already declined → can Accept (undecline)
-                - Already cancelled → can Restore */}
-            <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
-              {/* v54.5 — ALWAYS show these buttons. Previously they were
-                  hidden behind canCancel/canDecline/canDelete predicates,
-                  so a user who didn't pass the check saw NO button and
-                  reported "where's delete?". Now buttons always render;
-                  the click handler enforces permission and shows a clear
-                  toast. Easier to debug, easier to discover. */}
-              {editEvent.status === 'cancelled' ? (
-                <button
-                  onClick={() => setActionStage('restore')}
-                  className="w-full px-4 py-2 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg text-xs font-semibold hover:bg-emerald-100"
-                >
-                  ♻️ {lang === 'ar' ? 'استعادة الاجتماع الملغى' : 'Restore this cancelled meeting'}
-                </button>
-              ) : (
-                <>
-                  <button
-                    onClick={() => {
-                      // v55.25 — permission check happens BEFORE entering the
-                      // confirmation stage. With the toast context now properly
-                      // wired, users without permission get a clear toast
-                      // instead of silent failure.
-                      if (!canCancel(editEvent)) {
-                        if (toast) toast.error(lang === 'ar' ? 'لا يمكنك إلغاء هذا الاجتماع' : 'You cannot cancel this meeting (only the creator, primary assignee, or admin can)');
-                        return;
-                      }
-                      setActionStage('cancel');
-                    }}
-                    className="w-full px-4 py-2 bg-red-50 border-2 border-red-400 text-red-700 rounded-lg text-sm font-bold hover:bg-red-100 hover:border-red-500"
-                  >
-                    ❌ {lang === 'ar' ? 'إلغاء الاجتماع' : 'Cancel this meeting'}
-                  </button>
-                  {canDecline(editEvent) && (
-                    <button
-                      onClick={() => setActionStage('decline')}
-                      className="w-full px-4 py-2 bg-orange-50 border-2 border-orange-400 text-orange-700 rounded-lg text-sm font-bold hover:bg-orange-100"
-                      title={lang === 'ar' ? 'رفض الدعوة وإشعار المنظم بالبريد' : 'Decline and email the organizer'}
-                    >
-                      🚫 {lang === 'ar' ? 'رفض الدعوة' : 'Decline invitation'}
-                    </button>
-                  )}
-                  {hasDeclined(editEvent) && (
-                    <button
-                      onClick={undeclineInvite}
-                      className="w-full px-4 py-2 bg-emerald-50 border border-emerald-300 text-emerald-700 rounded-lg text-xs font-semibold hover:bg-emerald-100"
-                    >
-                      ✓ {lang === 'ar' ? 'قبول الدعوة (كنت قد رفضتها)' : 'Accept invitation (you had declined)'}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      if (!canDelete(editEvent)) {
-                        if (toast) toast.error(lang === 'ar' ? 'الحذف الكامل متاح فقط للمشرف الأعلى' : 'Hard delete is super-admin only');
-                        return;
-                      }
-                      setActionStage('delete');
-                    }}
-                    className="w-full px-4 py-2 bg-slate-900 border-2 border-slate-900 text-white rounded-lg text-sm font-bold hover:bg-black"
-                    title={lang === 'ar' ? 'حذف كامل (لا يمكن استعادته)' : 'Permanent delete — no recovery'}
-                  >
-                    🗑 {lang === 'ar' ? 'حذف كامل نهائي' : 'DELETE permanently'}
-                  </button>
-                </>
-              )}
-              {editEvent.status === 'cancelled' && editEvent.cancellation_reason && (
-                <div className="mt-2 text-[10px] text-slate-500 italic">
-                  {lang === 'ar' ? 'السبب: ' : 'Reason: '}{editEvent.cancellation_reason}
-                </div>
-              )}
-              {/* Show decline roster if any attendees declined */}
-              {Array.isArray(editEvent.declined_by) && editEvent.declined_by.length > 0 && (
-                <div className="mt-2 text-[10px] text-slate-600">
-                  <div className="font-semibold mb-1">{lang === 'ar' ? 'رفضوا الدعوة:' : 'Declined by:'}</div>
-                  {editEvent.declined_by.map((uid) => {
-                    const u = (users || []).find((x) => x.id === uid);
-                    const name = u ? u.name : uid;
-                    const reason = editEvent.decline_reasons && editEvent.decline_reasons[uid];
-                    return (
-                      <div key={uid} className="text-slate-500">
-                        • {name}{reason ? ' — ' + reason : ''}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-        );
-      })()}
-
-      {/* ============================================================
-          v55.25 — PROMINENT CONFIRMATION DIALOGS
-          ============================================================
-          These dialogs render OUTSIDE and ABOVE the edit modal at z-[200]
-          so they're impossible to miss. Previous version used inline
-          replacement at the bottom of the edit modal — but on smaller
-          screens that area was below the fold and looked like nothing
-          happened when the button was clicked.
-
-          - Click outside to dismiss = stays open (user must click Back
-            or Confirm — backdrop is decorative, not dismissive)
-          - Sticky bright color so it's visually obvious
-          - Action button is huge and unmistakable
-          - Disabled with reason while busy
-          ============================================================ */}
-      {actionStage === 'cancel' && editEvent && (
-        <div className="fixed inset-0 bg-black/70 z-[200] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border-4 border-red-500 max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="text-3xl">❌</div>
-              <div>
-                <div className="text-lg font-bold text-red-800">
-                  {lang === 'ar' ? 'تأكيد إلغاء الاجتماع' : 'Cancel This Meeting?'}
-                </div>
-                <div className="text-xs text-slate-600 mt-0.5">{editEvent.title}</div>
-              </div>
-            </div>
-
-            <div className="text-sm text-slate-700 bg-red-50 border border-red-200 rounded-lg p-3">
-              {lang === 'ar'
-                ? 'سيبقى الاجتماع في التقويم مع شطب، ويمكن استعادته لاحقاً.'
-                : 'The meeting will stay on the calendar (crossed out) and can be restored later if needed.'}
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-slate-700 block mb-1">
-                {lang === 'ar' ? 'سبب الإلغاء (اختياري)' : 'Reason (optional)'}
-              </label>
-              <input
-                type="text"
-                value={actionReason}
-                onChange={e => setActionReason(e.target.value)}
-                placeholder={lang === 'ar' ? 'مثال: تم تأجيله' : 'e.g. rescheduled, customer no-show'}
-                className="w-full px-3 py-2.5 rounded-lg border-2 border-slate-300 text-sm bg-white focus:border-red-400 outline-none"
-                autoFocus
-                disabled={actionBusy}
-              />
-            </div>
-
-            {/* v55.33 — Scope picker for recurring meetings. Lets the user
-                cancel just this occurrence, this and all later, or every
-                occurrence in the series. Live count next to each option. */}
-            {(editEvent.series_id || (editEvent.recurring && editEvent.recurring !== 'none')) && (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                <label className="text-xs font-semibold text-red-800 block mb-2">
-                  {lang === 'ar' ? 'تطبيق الإلغاء على' : 'Cancel which meetings?'}
-                </label>
-                <div className="flex flex-col gap-1.5">
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="cancelScope" checked={cancelScope==='single'} onChange={()=>setCancelScope('single')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه المرة فقط' : 'This occurrence only'} ({scopedCount('single')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="cancelScope" checked={cancelScope==='following'} onChange={()=>setCancelScope('following')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه وما بعدها' : 'This and following'} ({scopedCount('following')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="cancelScope" checked={cancelScope==='series'} onChange={()=>setCancelScope('series')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'كل التكرارات' : 'All in series'} ({scopedCount('series')})</span>
-                  </label>
-                </div>
-                <div className="text-[11px] text-red-700 mt-2 font-semibold">
-                  {lang === 'ar' ? 'سيتم إلغاء ' : 'Will cancel '}{scopedCount(cancelScope)}{lang === 'ar' ? ' اجتماع' : ' meetings'}
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => { setActionStage('idle'); setActionReason(''); }}
-                disabled={actionBusy}
-                className="px-4 py-3 border-2 border-slate-300 rounded-lg text-sm font-bold bg-white hover:bg-slate-50 disabled:opacity-50"
-              >
-                {lang === 'ar' ? 'تراجع' : 'Back'}
-              </button>
-              <button
-                onClick={performCancel}
-                disabled={actionBusy}
-                className="flex-1 px-4 py-3 bg-red-600 text-white rounded-lg text-sm font-bold hover:bg-red-700 disabled:opacity-50"
-              >
-                {actionBusy
-                  ? (lang === 'ar' ? 'جاري الإلغاء...' : 'Cancelling...')
-                  : (lang === 'ar' ? '✓ نعم، ألغِ الاجتماع' : '✓ Yes, Cancel This Meeting')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {actionStage === 'delete' && editEvent && (
-        <div className="fixed inset-0 bg-black/80 z-[200] flex items-center justify-center p-4">
-          <div className="bg-slate-900 text-white rounded-2xl shadow-2xl border-4 border-red-600 max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="text-3xl">🗑️</div>
-              <div>
-                <div className="text-lg font-bold text-red-300">
-                  {lang === 'ar' ? 'حذف نهائي — لا يمكن التراجع' : 'Permanent Delete — No Undo'}
-                </div>
-                <div className="text-xs text-slate-400 mt-0.5">{editEvent.title}</div>
-              </div>
-            </div>
-
-            <div className="text-sm bg-red-900/40 border border-red-600 rounded-lg p-3 text-red-100">
-              {lang === 'ar'
-                ? 'هذا الاجتماع سيختفي للأبد. لن يكون هناك سجل، ولا سبيل للاستعادة. إذا كنت غير متأكد، اضغط تراجع واستخدم "إلغاء" بدلاً من ذلك.'
-                : 'This meeting will be erased forever. There will be no record and no recovery. If you\'re not sure, click Back and use Cancel instead.'}
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-red-300 block mb-1">
-                {lang === 'ar' ? 'اكتب DELETE تماماً للتأكيد:' : 'Type DELETE exactly to confirm:'}
-              </label>
-              <input
-                type="text"
-                value={actionTyped}
-                onChange={e => setActionTyped(e.target.value)}
-                placeholder="DELETE"
-                className="w-full px-3 py-2.5 rounded-lg border-2 border-red-500 text-sm bg-slate-800 text-white font-mono tracking-widest text-center outline-none focus:border-red-400"
-                autoFocus
-                disabled={actionBusy}
-              />
-            </div>
-
-            {/* v55.33 — Scope picker for recurring meetings. Lets the user
-                delete just this occurrence, this and all later, or every
-                occurrence in the series. */}
-            {(editEvent.series_id || (editEvent.recurring && editEvent.recurring !== 'none')) && (
-              <div className="bg-red-900/40 border border-red-600 rounded-lg p-3">
-                <label className="text-xs font-semibold text-red-300 block mb-2">
-                  {lang === 'ar' ? 'تطبيق الحذف على' : 'Delete which meetings?'}
-                </label>
-                <div className="flex flex-col gap-1.5 text-red-100">
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="deleteScope" checked={deleteScope==='single'} onChange={()=>setDeleteScope('single')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه المرة فقط' : 'This occurrence only'} ({scopedCount('single')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="deleteScope" checked={deleteScope==='following'} onChange={()=>setDeleteScope('following')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه وما بعدها' : 'This and following'} ({scopedCount('following')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="deleteScope" checked={deleteScope==='series'} onChange={()=>setDeleteScope('series')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'كل التكرارات' : 'All in series'} ({scopedCount('series')})</span>
-                  </label>
-                </div>
-                <div className="text-[11px] text-red-200 mt-2 font-semibold">
-                  {lang === 'ar' ? 'سيتم حذف ' : 'Will permanently delete '}{scopedCount(deleteScope)}{lang === 'ar' ? ' اجتماع نهائياً' : ' meetings'}
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => { setActionStage('idle'); setActionTyped(''); }}
-                disabled={actionBusy}
-                className="px-4 py-3 border-2 border-slate-500 rounded-lg text-sm font-bold bg-slate-700 hover:bg-slate-600 text-white disabled:opacity-50"
-              >
-                {lang === 'ar' ? 'تراجع' : 'Back'}
-              </button>
-              <button
-                onClick={performDelete}
-                disabled={actionBusy || actionTyped !== 'DELETE'}
-                className="flex-1 px-4 py-3 bg-red-600 text-white rounded-lg text-sm font-bold hover:bg-red-700 disabled:opacity-30 disabled:cursor-not-allowed"
-              >
-                {actionBusy
-                  ? (lang === 'ar' ? 'جاري الحذف...' : 'Deleting...')
-                  : (lang === 'ar' ? '🗑 احذف نهائياً' : '🗑 Delete Forever')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* v55.33 — Decline stage dialog. Replaces the old window.prompt flow.
-          window.prompt was getting silently suppressed by Chromium after a
-          few uses, leaving the user with no dialog at all and no decline. */}
-      {actionStage === 'decline' && editEvent && (
-        <div className="fixed inset-0 bg-black/70 z-[200] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border-4 border-orange-500 max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="text-3xl">🚫</div>
-              <div>
-                <div className="text-lg font-bold text-orange-800">
-                  {lang === 'ar' ? 'رفض الدعوة' : 'Decline This Invitation?'}
-                </div>
-                <div className="text-xs text-slate-600 mt-0.5">{editEvent.title}</div>
-              </div>
-            </div>
-
-            <div className="text-sm text-slate-700 bg-orange-50 border border-orange-200 rounded-lg p-3">
-              {lang === 'ar'
-                ? 'سيبقى الاجتماع مجدولاً للآخرين، وسيتم إعلام المنظم بالبريد. يمكنك القبول مرة أخرى لاحقاً.'
-                : 'The meeting stays scheduled for everyone else and the organizer is notified by email. You can accept again later.'}
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-slate-700 block mb-1">
-                {lang === 'ar' ? 'سبب الرفض (اختياري — يُرسل للمنظم)' : 'Reason (optional — sent to the organizer)'}
-              </label>
-              <input
-                type="text"
-                value={actionReason}
-                onChange={e => setActionReason(e.target.value)}
-                placeholder={lang === 'ar' ? 'مثال: لدي اجتماع آخر' : 'e.g. conflict, sick, in transit...'}
-                className="w-full px-3 py-2.5 rounded-lg border-2 border-slate-300 text-sm bg-white focus:border-orange-400 outline-none"
-                autoFocus
-                disabled={actionBusy}
-              />
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => { setActionStage('idle'); setActionReason(''); }}
-                disabled={actionBusy}
-                className="px-4 py-3 border-2 border-slate-300 rounded-lg text-sm font-bold bg-white hover:bg-slate-50 disabled:opacity-50"
-              >
-                {lang === 'ar' ? 'تراجع' : 'Back'}
-              </button>
-              <button
-                onClick={performDecline}
-                disabled={actionBusy}
-                className="flex-1 px-4 py-3 bg-orange-600 text-white rounded-lg text-sm font-bold hover:bg-orange-700 disabled:opacity-50"
-              >
-                {actionBusy
-                  ? (lang === 'ar' ? 'جاري الرفض...' : 'Declining...')
-                  : (lang === 'ar' ? '🚫 رفض وإعلام المنظم' : '🚫 Decline and notify organizer')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* v55.33 — Restore stage dialog. Replaces the direct uncancelMeeting call.
-          For recurring meetings, lets the user pick which occurrences to restore. */}
-      {actionStage === 'restore' && editEvent && (
-        <div className="fixed inset-0 bg-black/70 z-[200] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border-4 border-emerald-500 max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="text-3xl">♻️</div>
-              <div>
-                <div className="text-lg font-bold text-emerald-800">
-                  {lang === 'ar' ? 'استعادة الاجتماع' : 'Restore This Meeting?'}
-                </div>
-                <div className="text-xs text-slate-600 mt-0.5">{editEvent.title}</div>
-              </div>
-            </div>
-
-            <div className="text-sm text-slate-700 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-              {lang === 'ar'
-                ? 'سيُعاد تنشيط الاجتماع ويظهر بشكل طبيعي مرة أخرى.'
-                : 'The meeting becomes active again and shows normally on the calendar.'}
-            </div>
-
-            {(editEvent.series_id || (editEvent.recurring && editEvent.recurring !== 'none')) && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-                <label className="text-xs font-semibold text-emerald-800 block mb-2">
-                  {lang === 'ar' ? 'تطبيق الاستعادة على' : 'Restore which meetings?'}
-                </label>
-                <div className="flex flex-col gap-1.5">
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="restoreScope" checked={restoreScope==='single'} onChange={()=>setRestoreScope('single')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه المرة فقط' : 'This occurrence only'} ({scopedCount('single')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="restoreScope" checked={restoreScope==='following'} onChange={()=>setRestoreScope('following')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'هذه وما بعدها' : 'This and following'} ({scopedCount('following')})</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs">
-                    <input type="radio" name="restoreScope" checked={restoreScope==='series'} onChange={()=>setRestoreScope('series')} disabled={actionBusy} />
-                    <span>{lang === 'ar' ? 'كل التكرارات' : 'All in series'} ({scopedCount('series')})</span>
-                  </label>
-                </div>
-                <div className="text-[11px] text-emerald-700 mt-2 font-semibold">
-                  {lang === 'ar' ? 'سيتم استعادة ' : 'Will restore '}{scopedCount(restoreScope)}{lang === 'ar' ? ' اجتماع' : ' meetings'}
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => { setActionStage('idle'); }}
-                disabled={actionBusy}
-                className="px-4 py-3 border-2 border-slate-300 rounded-lg text-sm font-bold bg-white hover:bg-slate-50 disabled:opacity-50"
-              >
-                {lang === 'ar' ? 'تراجع' : 'Back'}
-              </button>
-              <button
-                onClick={uncancelMeeting}
-                disabled={actionBusy}
-                className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {actionBusy
-                  ? (lang === 'ar' ? 'جاري الاستعادة...' : 'Restoring...')
-                  : (lang === 'ar' ? '♻️ استعادة' : '♻️ Restore')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* v55.83-ALM — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
+      {editEvent && <CalendarEdit event={editEvent} start={editStart} me={myId} role={userProfile?.role} users={users} customers={customers} today={todayStr}
+        fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock}
+        onDone={words => { if (toast) toast.success(words); closeEditEvent(); loadEvents(); if (onRefresh) onRefresh(); }}
+        extra={<EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
+          call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} />}
     </div>
   );
 }

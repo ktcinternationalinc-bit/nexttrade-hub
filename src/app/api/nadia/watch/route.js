@@ -44,7 +44,7 @@ async function loadUserBusinessContext(userId) {
     supabase.from('tickets').select('id, ticket_number, title, status, priority, due_date, assigned_to, created_at, updated_at').neq('status', 'Closed').limit(500),
     supabase.from('invoices').select('id, customer_name, customer_name_en, customer_id, invoice_date, total_collected, outstanding, order_number, invoice_number').limit(2000),
     supabase.from('checks').select('id, check_number, amount, status, due_date').eq('status', 'pending').limit(200),
-    supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').eq('event_date', today).limit(50),
+    supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').is('cancelled_at', null).eq('event_date', today).limit(50),
     supabase.from('follow_ups').select('id, task, due_date, completed, customer_id, assigned_to').eq('completed', false).limit(200),
     supabase.from('customers').select('id, name, name_en').limit(500),
   ]);

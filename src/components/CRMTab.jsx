@@ -2,9 +2,12 @@
 import { useState, useMemo, useRef } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
-import { notifyClientAssigned, notifyFollowUp, notifyCRMStatus } from '../lib/notify';
+import { notifyClientAssigned, notifyCRMStatus } from '../lib/notify';
 import { fmtET, todayET } from '../lib/et-time';
 import { hereClock } from '../lib/meeting-clock'; // v55.83-ALK
+import { ClockPick } from './MeetingClock';
+import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALM
+import { newUUID } from '../lib/recurrence';
 import EmailComposer from './EmailComposer';
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';
@@ -302,40 +305,35 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
     } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
   };
 
+  // v55.83-ALM — a follow-up and its entry in the calendar are one thing now: made together on the server under the same number, with both people
+  // on ONE entry (before, there were two entries and nobody was told of a change). Moved in the calendar, it moves here; done in one, done in both.
+  // Without a time it is for the whole day (before, 9:00 was written by itself).
+  const [fuBusy, setFuBusy] = useState(false);
+  const [fuWrong, setFuWrong] = useState('');
+  const fuId = useRef('');
+  const openFollowUp = () => { fuId.current = ''; setFuWrong(''); setShowFollowUp(true); setF({ clock: hereClock(), fuType: 'call' }); };
   const handleAddFollowUp = async () => {
-    if (!f.task || !f.dueDate || !sel) return;
-    try {
-      const assignTo = f.assignTo || myId;
-      await dbInsert('follow_ups', {
-        customer_id: sel.id, task: f.task, due_date: f.dueDate,
-        due_time: f.dueTime || '09:00', assigned_to: assignTo,
-      }, myId);
-      // Create calendar event for assignee
-      await dbInsert('calendar_events', {
-        title: 'Follow-up: ' + f.task + ' (' + sel.name + ')',
-        event_date: f.dueDate, event_time: f.dueTime || '09:00', time_zone: hereClock(),
-        event_type: 'call', customer_id: sel.id, assigned_to: assignTo,
-      }, myId);
-      // Also create on creator's calendar if different from assignee
-      if (assignTo && assignTo !== myId) {
-        await dbInsert('calendar_events', {
-          title: '[Assigned] Follow-up: ' + f.task + ' (' + sel.name + ') → ' + (users?.find(u => u.id === assignTo)?.name || ''),
-          event_date: f.dueDate, event_time: f.dueTime || '09:00', time_zone: hereClock(),
-          event_type: 'call', customer_id: sel.id, assigned_to: myId,
-        }, myId);
-      }
-      await logActivity(myId, 'Created follow-up for ' + sel.name + ': ' + f.task, 'crm');
-      if (assignTo && assignTo !== myId) notifyFollowUp([assignTo], sel.name, f.task, myId);
-      setShowFollowUp(false); setF({}); loadClientData(sel);
-    } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
+    if (!sel || fuBusy) return;
+    if (!f.task || !f.task.trim()) { setFuWrong('Please write what there is to do.'); return; }
+    if (!f.dueDate) { setFuWrong('Please choose a day.'); return; }
+    setFuBusy(true); setFuWrong('');
+    if (!fuId.current) fuId.current = newUUID();
+    const assignTo = f.assignTo || myId; const client = sel;
+    const r = await changeCalendar({ action: 'add', id: fuId.current, task: f.task, title: ('Follow-up: ' + f.task.trim()).substring(0, 150) + ' (' + String(client.name || '').substring(0, 40) + ')', date: f.dueDate, time: f.dueTime || '', clock: f.clock || hereClock(),
+      type: f.fuType || 'call', customer: client.id, people: assignTo === myId ? [myId] : [assignTo, myId] });
+    setFuBusy(false);
+    if (!r.ok) { setFuWrong(r.error); return; }
+    fuId.current = '';
+    logActivity(myId, 'Created follow-up for ' + client.name + ': ' + f.task, 'crm');
+    setShowFollowUp(false); setF({}); loadClientData(client);
+    if (toast) toast.success(savedWords('It is on the customer and in the calendar', r));
   };
 
   const completeFollowUp = async (id) => {
-    try {
-      await dbUpdate('follow_ups', id, { completed: true, completed_at: new Date().toISOString() }, myId);
-      await logActivity(myId, 'Completed follow-up for ' + sel.name, 'crm');
-      loadClientData(sel);
-    } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
+    const r = await changeCalendar({ id, action: 'done' });
+    if (!r.ok && !r.same) { if (toast) toast.error(r.error); else alert(r.error); return; }
+    logActivity(myId, 'Completed follow-up for ' + sel.name, 'crm');
+    loadClientData(sel);
   };
 
   const changeStage = async (client, newStage) => {
@@ -719,7 +717,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       )}
       <div className="flex gap-2 mb-3 flex-wrap">
         <button onClick={()=>{setShowNote(true);setF({});}} className="px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs font-semibold">+ Note / ملاحظة</button>
-        <button onClick={()=>{setShowFollowUp(true);setF({});}} className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-semibold">+ Follow-up / متابعة</button>
+        <button onClick={openFollowUp} className="px-3 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-semibold">+ Follow-up / متابعة</button>
         {canSeeContact(sel) ? (<>
         <button onClick={() => openWhatsApp(sel.phone)} className="px-3 py-1.5 bg-green-500 text-white rounded-lg text-xs font-semibold">💬 WhatsApp</button>
         <button onClick={() => { if(sel.phone) { logContact('phone', 'Phone call'); window.open('tel:'+sel.phone); } else alert('No phone'); }}
@@ -749,14 +747,19 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
           <div className="grid grid-cols-2 gap-2 mb-2">
             <input value={f.task||''} onChange={e=>setF({...f,task:e.target.value})} placeholder="Task / المهمة" className="col-span-2 px-3 py-2 rounded border text-sm" />
             <input type="date" value={f.dueDate||''} onChange={e=>setF({...f,dueDate:e.target.value})} className="px-3 py-2 rounded border text-sm" />
-            <input type="time" value={f.dueTime||'09:00'} onChange={e=>setF({...f,dueTime:e.target.value})} className="px-3 py-2 rounded border text-sm" />
+            <input type="time" value={f.dueTime||''} onChange={e=>setF({...f,dueTime:e.target.value})} aria-label="Time, empty = the whole day" className="px-3 py-2 rounded border text-sm" />
+            <div className="col-span-2">{f.dueTime ? <ClockPick value={f.clock} date={f.dueDate} time={f.dueTime} onChange={z=>setF({...f,clock:z})} /> : <div className="text-xs text-slate-800">No time: it is for the whole day.</div>}</div>
+            <select value={f.fuType||'call'} onChange={e=>setF({...f,fuType:e.target.value})} aria-label="What it is" className="col-span-2 px-3 py-2 rounded border text-sm">
+              <option value="call">Call / مكالمة</option><option value="visit">Visit / زيارة</option><option value="meeting">Meeting / اجتماع</option>
+            </select>
             <select value={f.assignTo||''} onChange={e=>setF({...f,assignTo:e.target.value})} className="col-span-2 px-3 py-2 rounded border text-sm">
               <option value="">Assign to me / تعيين لي</option>
               {activeUsers.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>
+          {fuWrong && <div role="alert" className="mb-2 bg-red-700 text-white rounded px-3 py-2 text-sm font-bold">{fuWrong}</div>}
           <div className="flex gap-2">
-            <button onClick={handleAddFollowUp} className="px-3 py-1.5 bg-amber-500 text-white rounded text-xs font-semibold">Save + Add to Calendar / حفظ</button>
+            <button onClick={handleAddFollowUp} disabled={fuBusy} className="px-3 py-1.5 bg-amber-500 text-white rounded text-xs font-semibold">{fuBusy ? 'Saving…' : 'Save + Add to Calendar / حفظ'}</button>
             <button onClick={()=>setShowFollowUp(false)} className="px-3 py-1.5 border border-slate-200 rounded text-xs">Cancel</button>
           </div>
         </div>

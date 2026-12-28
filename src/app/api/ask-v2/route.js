@@ -218,7 +218,7 @@ async function toolCreateTicket(input, ctx) {
 
 async function toolCreateReminder(input, ctx) {
   if (!input.task || !input.due_date) return { error: 'task + due_date required' };
-  return proposeChange({ type: 'create_personal_reminder', task: input.task, due_date: input.due_date }, ctx);
+  return proposeChange({ type: 'create_personal_reminder', task: input.task, due_date: input.due_date, due_time: input.due_time || '', time_zone: input.time_zone || '' }, ctx);
 }
 
 async function toolFlagInvoice(input, ctx) {

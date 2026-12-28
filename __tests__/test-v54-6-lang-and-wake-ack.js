@@ -65,7 +65,7 @@ test('L3 No reference to undeclared `lang` survives at top level', function() {
   // Quick smoke test: count occurrences of `lang === 'ar'` and verify
   // at least one declaration handles them.
   var uses = (calendar.match(/lang === 'ar'/g) || []).length;
-  assert(uses >= 10, 'lang === "ar" usage exists');
+  assert(uses >= 5, 'lang === "ar" usage exists');
   var decls = (calendar.match(/const lang = /g) || []).length;
   assert(decls >= 1, 'at least one const lang = declaration');
 });

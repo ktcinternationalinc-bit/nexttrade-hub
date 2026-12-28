@@ -162,7 +162,7 @@ async function main() {
   console.log('5. page.jsx: only with the switch, nothing removed');
   var page = fs.readFileSync(path.join(ROOT, 'src/app/page.jsx'), 'utf8');
   check('NewHome is imported (runtime import present)', /^import NewHome from '\.\.\/components\/NewHome';/m.test(page));
-  check('the new Home renders only when newFrameOn (super admin switch)', /if \(!newFrameOn\) return homeFeed;[\s\S]{0,6000}<NewHome [\s\S]{0,200}workFeed=\{React\.cloneElement\(homeFeed, /.test(page));
+  check('the new Home renders only when newFrameOn (super admin switch)', /if \(!newFrameOn\) return homeFeed;[\s\S]{0,6000}<NewHome [\s\S]{0,600}workFeed=\{React\.cloneElement\(homeFeed, /.test(page));
   check('switch OFF returns the same single work feed with shipping review navigation', /var homeFeed = <WorkFeed userProfile=\{userProfile\} isSuperAdmin=\{isSuperAdmin\} modulePerms=\{modulePerms\} invoices=\{invoices\} invoicesStatus=\{invoicesStatus\} onOpen=\{openFromFeed\} backN=\{feedBackN\}\s+shippingReview=\{shippingReview\} onReviewHandled=.*?\/>;\s*if \(!newFrameOn\) return homeFeed;/.test(page) && page.split('<WorkFeed ').length === 2);
   check('the old Home is folded only while the switch is ON and not opened', /id="old-home-wrap" data-old-home="wrap" style=\{newFrameOn && !oldHomeOpen \? \{ display: 'none' \} : undefined\}/.test(page) && /end old-home-wrap \(New Home\)/.test(page));
   var wrapAt = page.indexOf('data-old-home="wrap"'), wrapEnd = page.indexOf('end old-home-wrap (New Home)');

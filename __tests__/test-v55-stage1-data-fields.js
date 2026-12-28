@@ -277,79 +277,17 @@ ok('4c: Add form has all-day checkbox bound to f.allDay',
   /checked=\{!!f\.allDay\}/.test(cal)
 );
 
-// 4d-f. handleAddEvent payload includes the three fields
-ok('4d: handleAddEvent payload writes location',
-  /location:\s*\(f\.location && f\.location\.trim\(\)\) \? f\.location\.trim\(\) : null/.test(cal)
+// v55.83-ALM — a new entry and every change go through one door on the server (calendar-change-server.js; what it does with the place, the link
+// and "all day" is proved in test-calendar-repairs.cjs). Here only: the screen sends them.
+var edit = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CalendarEdit.jsx'), 'utf8');
+ok('4d-g: the form sends the place, the link, and no time when it is for the whole day',
+  /place: f\.location, link: f\.joinLink/.test(cal) && /time: f\.allDay \? '' : f\.eventTime/.test(cal)
 );
-
-ok('4e: handleAddEvent payload writes join_link',
-  /join_link:\s*\(f\.joinLink && f\.joinLink\.trim\(\)\) \? f\.joinLink\.trim\(\) : null/.test(cal)
+ok('4h-m: the box shows the three fields as they are, and they can be changed',
+  /location: ev\.location \|\| ''/.test(edit) && /join_link: ev\.join_link \|\| ''/.test(edit) && /all_day: !!ev\.all_day/.test(edit) && /field\('location'\)/.test(edit) && /field\('join_link'\)/.test(edit) && /f-all_day/.test(edit)
 );
-
-ok('4f: handleAddEvent payload writes all_day',
-  /all_day:\s*!!f\.allDay/.test(cal)
-);
-
-ok('4g: handleAddEvent payload nulls event_time when all-day',
-  /event_time:\s*f\.allDay \? null/.test(cal)
-);
-
-// 4h-j. openEditEvent preloads the three fields
-ok('4h: openEditEvent preloads location into editForm',
-  /location:\s*ev\.location \|\| ''/.test(cal)
-);
-
-ok('4i: openEditEvent preloads joinLink from ev.join_link',
-  /joinLink:\s*ev\.join_link \|\| ''/.test(cal)
-);
-
-ok('4j: openEditEvent preloads allDay from ev.all_day',
-  /allDay:\s*!!ev\.all_day/.test(cal)
-);
-
-// 4k-m. Edit modal has the three new inputs
-ok('4k: Edit modal has location input bound to editForm.location',
-  /value=\{editForm\.location\|\|''\}/.test(cal)
-);
-
-ok('4l: Edit modal has joinLink input bound to editForm.joinLink',
-  /value=\{editForm\.joinLink\|\|''\}/.test(cal)
-);
-
-ok('4m: Edit modal has all-day checkbox bound to editForm.allDay',
-  /checked=\{!!editForm\.allDay\}/.test(cal)
-);
-
-// 4n-p. saveEditEvent detects and persists the three fields
-ok('4n: saveEditEvent detects hasLocationChange',
-  /hasLocationChange/.test(cal)
-);
-
-ok('4o: saveEditEvent detects hasJoinLinkChange',
-  /hasJoinLinkChange/.test(cal)
-);
-
-ok('4p: saveEditEvent detects hasAllDayChange',
-  /hasAllDayChange/.test(cal)
-);
-
-ok('4q: saveEditEvent persists location field',
-  // v55.83-A.5 — variable renamed update → fieldUpdate (for clarity that
-  // there's also a parallel singleUpdate). Same business behavior.
-  /update\.location\s*=\s*newLoc \|\| null/.test(cal) ||
-  /fieldUpdate\.location\s*=\s*newLoc \|\| null/.test(cal)
-);
-
-ok('4r: saveEditEvent persists join_link field',
-  // v55.83-A.5 — see 4q note re: fieldUpdate rename
-  /update\.join_link\s*=\s*newLink \|\| null/.test(cal) ||
-  /fieldUpdate\.join_link\s*=\s*newLink \|\| null/.test(cal)
-);
-
-ok('4s: saveEditEvent forces event_time=null when toggling all_day ON',
-  // v55.83-A.5 — see 4q note re: fieldUpdate rename
-  /if \(newAllDay\) update\.event_time = null/.test(cal) ||
-  /if \(newAllDay\) fieldUpdate\.event_time = null/.test(cal)
+ok('4n-s: only what was changed is sent, and "all day" empties the time',
+  /changedOnly\(was, f\)/.test(edit) && /event_time: on \? '' : o\.event_time/.test(edit)
 );
 
 // 4t-w. Display: all-day badge, location pin, join link
@@ -389,13 +327,10 @@ ok('5c: Time input still wired (now with all-day disable)',
     && /disabled=\{!!f\.allDay\}/.test(cal)
 );
 
-ok('5d: handleAddEvent still writes assigned_to + attendees',
-  /assigned_to:\s*ownerUid/.test(cal) && /attendees:\s*attendees/.test(cal)
+ok('5d-e: the people go with a new entry, and title, day and time can be changed',
+  /people: selectedUsers\.length \? selectedUsers : \[myId\]/.test(cal) && /field\('title'\)/.test(edit) && /field\('event_date'\)/.test(edit) && /field\('event_time'/.test(edit)
 );
 
-ok('5e: saveEditEvent still detects title/date/time changes',
-  /hasTitleChange/.test(cal) && /hasDateChange/.test(cal) && /hasTimeChange/.test(cal)
-);
 
 // ---------- Summary ----------
 

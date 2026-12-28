@@ -21,7 +21,7 @@ var touch = function () { (on.pointerdown || []).slice().forEach(function (f) { 
 var hub; var realLoad = Module._load;
 Module._load = function (n) {
   if (n === 'react-dom') { return { createPortal: function (x) { return x; } }; }
-  if (/lib\/hub-fetch$/.test(n)) { return { hubFetch: function (url, init) { var a = hub.answer(url, JSON.parse(init.body)); return Promise.resolve({ ok: true, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(a))); } }); } }; }
+  if (/\/hub-fetch$/.test(n)) { return { hubFetch: function (url, init) { var a = hub.answer(url, JSON.parse(init.body)); return Promise.resolve({ ok: true, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(a))); } }); } }; }
   if (/lib\/supabase$/.test(n)) { var q = { select: function () { return q; }, eq: function () { return q; }, maybeSingle: function () { return Promise.resolve({ data: hub.event }); } }; return { supabase: { from: function () { return q; } }, dbUpdate: function () { return Promise.resolve(); } }; }
   if (/lib\/reminders$/.test(n)) { return { cancelEventReminders: function () { return Promise.resolve(); } }; }
   return realLoad.apply(this, arguments);

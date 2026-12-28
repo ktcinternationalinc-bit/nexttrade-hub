@@ -20,7 +20,7 @@ import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily tic
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
 import { openLink } from '../lib/open-lists';
-import { startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALK: the minutes to a meeting go on in the box
+import { isEarlyReminder, startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALK: the minutes to a meeting go on in the box
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
@@ -618,7 +618,7 @@ export var ALERT_POP_ARM_MS = 900;
 // onSleep (v55.83-AJK) = the owner's third button, only on an alert about work somebody else has to finish; null = no such button.
 // seen (v55.83-AKC) = the alert was tapped again after it was opened: the box says so, and its second button only closes it.
 // v55.83-ALK — an alert about a meeting: 'soon' until a minute before it starts, then 'on'; '' for every other alert
-function meetingWaits(a) { var at = a && a.what === 'meeting_soon' ? startOfAlert(a) : 0; return !at ? '' : Date.now() + alertsBox.skew < at - 60000 ? 'soon' : 'on'; }
+function meetingWaits(a) { var at = a && (a.what === 'meeting_soon' || isEarlyReminder(a)) ? startOfAlert(a) : 0; return !at ? '' : Date.now() + alertsBox.skew < at - 60000 ? 'soon' : 'on'; }
 export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
   var part = useSeen();
   var a = alert;

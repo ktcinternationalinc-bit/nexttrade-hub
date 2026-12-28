@@ -105,6 +105,7 @@ export var CHANGE_ACTIONS = {
 };
 export function isChangeAction(type) { return Object.prototype.hasOwnProperty.call(CHANGE_ACTIONS, String(type || '')); }
 
+function clockWords(a) { return a.due_time ? ' at ' + String(a.due_time).substring(0, 5) + (a.time_zone === 'America/New_York' ? ' New York time' : a.time_zone === 'Africa/Cairo' ? ' Cairo time' : '') : ''; } // v55.83-ALM
 function reminderTargets(a) {
   var t = a && (a.target_users || a.assigned_to);
   if (!t) { return ['all']; }
@@ -198,8 +199,8 @@ export function describeAssistantAction(a, users) {
   if (t === 'update_event') { return 'Change the event “' + s(a.title_match || a.event_id || '') + '”' + (a.new_event_date ? ' → ' + s(a.new_event_date) : '') + (a.new_event_time ? ' at ' + (a.time_zone && bothTimes({ event_date: a.new_event_date || a.event_date, event_time: a.new_event_time, time_zone: a.time_zone }) || s(a.new_event_time)) : '') + (a.new_title ? ', new title “' + s(a.new_title) + '”' : ''); }
   if (t === 'delete_event') { return 'Cancel the event “' + s(a.title_match || a.event_id || '') + '”' + (a.event_date ? ' on ' + s(a.event_date) : ''); }
   if (t === 'add_meeting_notes') { return 'Add notes to the meeting “' + s(a.event_title || a.event_id || '') + '”'; }
-  if (t === 'create_reminder') { return 'Reminder for ' + reminderTargets(a).map(function (x) { return nameOf(users, x); }).join(', ') + ': “' + s(a.task || a.title) + '”' + (a.due_date ? ' on ' + s(a.due_date) : ''); }
-  if (t === 'create_personal_reminder') { return 'Personal reminder: “' + s(a.task) + '”' + (a.due_date ? ' on ' + s(a.due_date) : ''); }
+  if (t === 'create_reminder') { return 'Reminder for ' + reminderTargets(a).map(function (x) { return nameOf(users, x); }).join(', ') + ': “' + s(a.task || a.title) + '”' + (a.due_date ? ' on ' + s(a.due_date) : '') + clockWords(a); }
+  if (t === 'create_personal_reminder') { return 'Reminder in your calendar: “' + s(a.task) + '”' + (a.due_date ? ' on ' + s(a.due_date) : '') + clockWords(a); }
   if (t === 'send_team_message') { return 'Message to ' + nameOf(users, a.target_user_id) + ': “' + s(a.message || a.content) + '”' + (a.urgent ? ' (urgent)' : ''); }
   if (t === 'create_rate') { return 'Log rate ' + s(a.vendor_name) + ' ' + s(a.origin) + ' → ' + s(a.destination) + ' ' + s(a.currency || 'USD') + ' ' + s(a.rate_amount); }
   if (t === 'flag_invoice') { return 'Flag invoice ' + s(a.order_number || a.invoice_id) + ' as ' + (a.flag === 'priority' ? 'priority' : 'at risk'); }

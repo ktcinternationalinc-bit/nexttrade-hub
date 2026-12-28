@@ -10,7 +10,7 @@ import { egyptAccess, egyptLoadGate } from '../lib/egypt-access'; // Max 9 Dec �
 import { fmt, fE, COLORS, EXPENSE_CATS, getReconStatus, STATUS_STYLES, today, inRange, monthOf, getWarehouseCat, sanitize, stripBankMatchMetadata, resolveCatName, buildCatOptions, isKnownCat, aggregatePaymentSources, PAYMENT_SOURCE_META, parseAmount, isValidAmount } from '../lib/utils';
 import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/check-reconcile';
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
-import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALK: every time in the calendar on both clocks, New York and Cairo
+import { bothTimes, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time in the calendar on both clocks, New York and Cairo
 import MeetingBox from '../components/MeetingBox';
 import { EventFrom } from '../components/ChatEvent';
 import * as XLSX from 'xlsx';
@@ -49,6 +49,8 @@ import PersonalDashboard from '../components/PersonalDashboard';
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
 import DashboardToolbarTotals from '../components/DashboardToolbarTotals';
+import HomeCalendar from '../components/HomeCalendar'; // v55.83-ALM
+import { isOn } from '../lib/calendar-rules';
 import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
 import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import TicketsMergedTab from '../components/TicketsMergedTab'; // Consolidation #6 (11 Dec 2026): super admin try-out
@@ -2148,7 +2150,7 @@ function HubApp() {
       // Load calendar events for dashboard
       together.push((async () => { try {
         const todayStr = todayET();
-        const { data: evts } = await supabase.from('calendar_events').select('*').gte('event_date', todayStr).order('event_date').order('event_time').limit(30);
+        const { data: evts } = await supabase.from('calendar_events').select('*').eq('event_date', todayStr); // v55.83-ALM: today is all it is used for (the first 30 of the whole team left most people out)
         setDashEvents(evts || []);
       } catch(e) { setDashEvents([]); } })());
       // Load follow-ups for dashboard
@@ -6069,7 +6071,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALP — newest build (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALM — newest build (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALJ — (one bill for several releases; on ALI). The badge reads BUILD_HISTORY[0]. */}
@@ -10907,6 +10910,8 @@ function HubApp() {
               if (fxRate && fxRate.rate) nhAlso.push({ label: 'USD / EGP ' + Number(fxRate.rate).toFixed(2), onClick: null });
               return (
                 <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
+                  calendar={<HomeCalendar me={nhMe} role={userProfile?.role} users={teamUsers} posts={reminders} n={meetingOpen} onOpen={setMeetingOpen}
+                    onCalendar={visibleTabs.some(function (i) { return i.id === 'calendar'; }) ? function () { openDashboardModule('calendar'); } : null} />}
                   workFeed={React.cloneElement(homeFeed, { onCounts: setNhFeedCounts })}
                   ticketsLoading={!ticketsReady} myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
                   onOpenTickets={function () { openDashboardModule('tickets'); }}
@@ -11052,7 +11057,7 @@ function HubApp() {
               invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
               canViewFullDashboard={seeEgyptDash}
               onOpenCompanySales={visibleTabs.some(item => item.id === 'sales') ? opts => openDashboardModule('sales', opts) : undefined}
-              renderSection="rest" />
+              renderSection="rest" onOpenEvent={setMeetingOpen} />
 
             {/* v55.83-A.6.27.9 — What's New is COLLAPSED by default now.
                 Was auto-prominent at the top, which was repetitive on every
@@ -11568,7 +11573,7 @@ function HubApp() {
               const myTicketsCount = dashTickets.filter(t => t.assigned_to === myId && t.status !== 'Closed').length;
               const assignedByMe = dashTickets.filter(t => t.created_by === myId && t.assigned_to !== myId && t.status !== 'Closed').length;
               const teamTicketsCount = dashTickets.filter(t => t.status !== 'Closed' && t.assigned_to !== myId && t.created_by !== myId).length;
-              const todayEvents = dashEvents.filter(e => e.event_date === todayStr && (e.assigned_to === myId || e.created_by === myId || !e.assigned_to));
+              const todayEvents = dashEvents.filter(e => e.event_date === todayStr && isOn(e, myId)).sort((a, b) => (startOf(a) || 0) - (startOf(b) || 0));
               // Check due reminders (today + tomorrow) — for treasury-access users
               const hasTreasuryAccess = seeEgypt; // Max 9 Dec — Egypt check reminders: super admin or the Egyptian Treasury switch only (an admin role alone no longer shows them)
               const tomorrowStr = new Date(Date.now() + 86400000).toISOString().substring(0, 10);
@@ -11584,7 +11589,7 @@ function HubApp() {
                       <div style={{ fontSize: 11, fontWeight: 800, color: '#34d399', marginBottom: 8, letterSpacing: '0.05em' }}>📅 TODAY'S SCHEDULE</div>
                       <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4, flexWrap: 'wrap' }}>
                         {todayEvents.slice(0, 6).map(ev => (
-                          <div key={ev.id} onClick={() => setTab('calendar')}
+                          <div key={ev.id} onClick={() => setMeetingOpen(ev.id)}
                             style={{ flexShrink: 0, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.15)', borderRadius: 8, padding: '8px 12px', cursor: 'pointer', minWidth: 180 }}>
                             <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', fontFamily: 'monospace' }}>{bothTimes(ev) || 'All day'}</div>
                             <div style={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0', marginTop: 2 }}>{ev.title}</div>

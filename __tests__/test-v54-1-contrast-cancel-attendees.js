@@ -61,120 +61,21 @@ test('PB4 Due date + "+N others" also have contrast-adjusted colors on starred',
 
 // ===== CALENDAR — CANCEL MEETING =====
 
-test('CM1 performCancel handler exists', function() {
-  // v55.25 — cancelMeeting renamed to performCancel as part of the
-  // state-machine refactor (button → setActionStage('cancel') → overlay → performCancel).
-  assert(/const performCancel = async \(\) => \{/.test(calendar),
-    'performCancel function');
-});
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 12 checks.
 
-test('CM2 performCancel writes status + cancelled_at + cancelled_by + reason', function() {
-  var m = calendar.match(/const performCancel = async[\s\S]*?\n  \};/);
-  assert(m, 'handler body');
-  assert(/status: 'cancelled'/.test(m[0]), 'sets cancelled status');
-  assert(/cancelled_at: new Date\(\)\.toISOString\(\)/.test(m[0]), 'timestamp');
-  assert(/cancelled_by: myId/.test(m[0]), 'user id');
-  assert(/cancellation_reason/.test(m[0]), 'reason field');
-});
 
-test('CM3 performCancel reads reason from inline overlay input (not window.prompt)', function() {
-  // v55.25 — window.prompt was getting silently suppressed by some browsers.
-  // The reason is now collected by an inline <input> in the z-200 overlay,
-  // and stored in `actionReason` state. The overlay also has its own confirm
-  // button, so the legacy in-handler `confirm()` is gone too.
-  var m = calendar.match(/const performCancel = async[\s\S]*?\n  \};/);
-  assert(m, 'body');
-  assert(/cancellation_reason: actionReason/.test(m[0]),
-    'handler uses actionReason state (not local prompt)');
-  // Overlay has the input wired to setActionReason:
-  assert(/value=\{actionReason\}[\s\S]{0,100}onChange=\{e => setActionReason/.test(calendar),
-    'overlay has input wired to setActionReason');
-  // No window.prompt fallback should remain in performCancel:
-  assert(!/window\.prompt\(/.test(m[0]),
-    'no leftover window.prompt in performCancel');
-});
 
-test('CM4 performCancel honors scope (single vs series)', function() {
-  // v55.33 used a per-row loop; v55.50 refactored to a single bulk
-  // .update().in('id', ids) call for performance. Either is acceptable
-  // — what matters is that the resolved scope drives the operation.
-  var m = calendar.match(/const performCancel = async[\s\S]*?\n  \};/);
-  assert(m, 'body');
-  assert(/resolveScopedIds\(cancelScope\)/.test(m[0]),
-    'uses resolveScopedIds with cancelScope');
-  assert(/for \(const id of ids\)/.test(m[0]) || /\.update\([\s\S]+?\)\s*\.in\(['"]id['"],\s*ids\)/.test(m[0]),
-    'either loops resolved ids OR uses bulk .update().in()');
-});
 
-test('CM5 uncancelMeeting (restore) exists and clears all cancellation fields', function() {
-  var m = calendar.match(/const uncancelMeeting = async[\s\S]*?\n  \};/);
-  assert(m, 'uncancelMeeting function');
-  assert(/status: 'scheduled'/.test(m[0]), 'resets to scheduled');
-  assert(/cancelled_at: null/.test(m[0]), 'clears cancel timestamp');
-  assert(/cancelled_by: null/.test(m[0]), 'clears cancel user');
-  assert(/cancellation_reason: null/.test(m[0]), 'clears reason');
-});
 
-test('CM6 Edit modal shows Cancel button when event is scheduled', function() {
-  // v55.25 — button click transitions to actionStage='cancel'; overlay's
-  // confirm button calls performCancel. Both wirings must be present.
-  assert(/setActionStage\('cancel'\)/.test(calendar),
-    'cancel button transitions to actionStage cancel');
-  assert(/onClick=\{performCancel\}/.test(calendar),
-    'overlay confirm button wires performCancel');
-  assert(/Cancel this meeting/.test(calendar),
-    'user-facing label');
-});
 
-test('CM7 Edit modal shows Restore button when event is cancelled', function() {
-  // v55.33 — Restore button now opens a confirmation stage (with scope picker
-  // for recurring meetings) instead of calling uncancelMeeting directly.
-  assert(/editEvent\.status === 'cancelled' \?/.test(calendar),
-    'conditional on status');
-  assert(/setActionStage\('restore'\)/.test(calendar),
-    'restore button transitions to actionStage restore');
-  assert(/Restore this cancelled meeting/.test(calendar),
-    'restore label');
-});
 
-test('CM8 Modal shows cancellation reason when present', function() {
-  assert(/editEvent\.cancellation_reason && \(/.test(calendar),
-    'conditional render of reason');
-  assert(/\{editEvent\.cancellation_reason\}/.test(calendar),
-    'actually outputs the reason');
-});
 
 // ===== CALENDAR — MULTI-ATTENDEE =====
 
-test('MA1 Event creation builds ONE row with attendees array (not N rows)', function() {
-  // Bug was: `for (const uid of assignees)` → N inserts
-  // Fix: single `const payload = {...}` + `dbInsert` outside any loop
-  assert(/const attendees = Array\.from\(new Set\(assignees\)\)/.test(calendar),
-    'dedupes and collects all attendees');
-  // The old loop `for (const uid of assignees) { ... dbInsert ... }` must be gone
-  var createBlock = calendar.match(/\/\/ v54\.1 — ONE event, multiple attendees[\s\S]*?if \(isRecurring && row\.series_id\)/);
-  assert(createBlock, 'v54.1 create block present');
-  assert(!/for \(const uid of assignees\) \{[\s\S]{0,100}payload = \{/.test(createBlock[0]),
-    'no more per-invitee loop creating rows');
-});
 
-test('MA2 Payload includes attendees array', function() {
-  assert(/attendees: attendees,[\s\S]{0,50}\/\/ ALL invited users/.test(calendar),
-    'attendees field written to payload');
-});
 
-test('MA3 assigned_to becomes the first attendee (owner), not reassigned per-user', function() {
-  assert(/const ownerUid = attendees\[0\]/.test(calendar),
-    'owner = first attendee');
-  assert(/assigned_to: ownerUid/.test(calendar),
-    'assigned_to uses owner');
-});
 
-test('MA4 Reminders scheduled for ALL attendees at once (not per-user loop)', function() {
-  // scheduleEventReminders gets the full attendees array
-  assert(/scheduleEventReminders\(row, attendees, myId\)/.test(calendar),
-    'reminders go to everyone in one call');
-});
 
 test('MA5 visibleEvents (My calendar) includes events where user is in attendees', function() {
   // v55.36 — `myId` reference renamed to `focusUserId` to support admin

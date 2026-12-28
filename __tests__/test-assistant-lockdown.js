@@ -53,8 +53,8 @@ function seed() {
       { id: 't4', ticket_number: 'TKT-0004', title: 'Helper ticket', status: 'New', created_by: OTHER, assigned_to: OTHER, additional_assignees: JSON.stringify([STAFF]), created_at: '2026-12-01T10:00:00Z' },
     ],
     calendar_events: [
-      { id: 'e1', title: 'Other person call', event_date: '2026-12-10', event_time: '10:00', assigned_to: OTHER, created_by: OTHER },
-      { id: 'e2', title: 'Staff call', event_date: '2026-12-10', event_time: '11:00', assigned_to: STAFF, created_by: STAFF },
+      { id: 'e1000000-0000-4000-8000-000000000001', title: 'Other person call', event_date: '2026-12-10', event_time: '10:00', assigned_to: OTHER, created_by: OTHER },
+      { id: 'e1000000-0000-4000-8000-000000000002', title: 'Staff call', event_date: '2026-12-10', event_time: '11:00', assigned_to: STAFF, created_by: STAFF },
     ],
     invoices: [{ id: 'i1', order_number: 'ORD-77', customer_name: 'Made Up Buyer', invoice_date: '2026-11-01', total_amount: 987654, total_collected: 0, outstanding: 987654 }],
     login_events: [
@@ -102,7 +102,7 @@ function run(q) {
     return { data: q.single ? list[0] : list, error: null };
   }
   var hit = rows.filter(function (r) { return q.f.every(function (f) { return matches(r, f); }); });
-  if (q.op === 'update') { hit.forEach(function (r) { Object.assign(r, q.payload); }); return { data: null, error: null }; }
+  if (q.op === 'update') { hit.forEach(function (r) { Object.assign(r, q.payload); }); return { data: hit, error: null }; }
   if (q.op === 'delete') { store[q.t] = rows.filter(function (r) { return hit.indexOf(r) < 0; }); return { data: null, error: null }; }
   if (q.t === 'login_events') {
     if (failLogin) return { data: null, error: { message: 'login log offline' } };
@@ -234,7 +234,10 @@ async function main() {
   var yes2 = await ask(POSTER, { action: { type: 'create_reminder', task: 'Call bank', target_users: 'all', due_date: '2026-12-09' } });
   check('with "Post Reminders" → written', yes2.status === 200 && writes('team_reminders').length === 1, yes2);
   var yes2b = await ask(STAFF, { action: { type: 'create_reminder', task: 'Call bank', target_users: OTHER, due_date: '2026-12-09' } });
-  check('reminder for one named teammate, no switch → written (everyone can send to everyone)', yes2b.status === 200 && writes('team_reminders').length === 2, yes2b);
+  var remOf = function (t) { return (store.calendar_events || []).filter(function (e) { return e.event_type === 'reminder' && e.title === t; })[0] || {}; };
+  check('reminder for one named teammate, no switch → in their calendar (v55.83-ALM; everyone can send to everyone)', yes2b.status === 200 && writes('team_reminders').length === 1 && remOf('Call bank').assigned_to === OTHER && remOf('Call bank').created_by === STAFF && remOf('Call bank').all_day === true && /does not ring/.test(yes2b.body.answer), yes2b);
+  var yes2c = await ask(STAFF, { action: { type: 'create_personal_reminder', task: 'Send the price list', due_date: '2099-12-29', due_time: '15:00', time_zone: 'America/New_York' } });
+  check('"remind me" → really saved (it never was: the columns do not exist), on its clock, and it says when it rings', yes2c.status === 200 && remOf('Send the price list').assigned_to === STAFF && remOf('Send the price list').event_time === '15:00:00' && remOf('Send the price list').time_zone === 'America/New_York' && /3:00 PM New York · 10:00 PM Cairo. It rings 15 minutes before, and again at its time/.test(yes2c.body.answer) && writes('reminders').length === 0, yes2c);
   seed();
   var no3 = await ask(STAFF, { action: { type: 'update_ticket', ticket_number: 'TKT-0001', status: 'Closed' } });
   check('editing someone else\'s ticket → 403, ticket unchanged', no3.status === 403 && store.tickets[0].status === 'New' && writes('tickets').length === 0, no3);
@@ -243,10 +246,10 @@ async function main() {
   var no4 = await ask(STAFF, { action: { type: 'update_ticket', ticket_number: 'TKT-0003', status: 'Closed' } });
   check('someone else\'s PRIVATE ticket → "not found" (its existence is not shown), unchanged', no4.status === 404 && /not found/i.test(no4.body.answer) && store.tickets[2].status === 'New', no4);
   seed();
-  var no5 = await ask(STAFF, { action: { type: 'delete_event', event_id: 'e1' } });
-  check('cancelling someone else\'s event → 403, event still there', no5.status === 403 && store.calendar_events.some(function (e) { return e.id === 'e1'; }), no5);
-  var yes5 = await ask(STAFF, { action: { type: 'delete_event', event_id: 'e2' } });
-  check('own event → cancelled, and the audit keeps what it was', yes5.status === 200 && !store.calendar_events.some(function (e) { return e.id === 'e2'; }) && audits('assistant_action').some(function (a) { return a.details && a.details.details && a.details.details.cancelled && a.details.details.cancelled.title === 'Staff call'; }), audits());
+  var no5 = await ask(STAFF, { action: { type: 'delete_event', event_id: 'e1000000-0000-4000-8000-000000000001' } });
+  check('cancelling someone else\'s event → 403, event still there', no5.status === 403 && store.calendar_events.some(function (e) { return e.id === 'e1000000-0000-4000-8000-000000000001'; }), no5);
+  var yes5 = await ask(STAFF, { action: { type: 'delete_event', event_id: 'e1000000-0000-4000-8000-000000000002' } });
+  check('own event → called off (v55.83-ALM: marked, never deleted), and the audit keeps what it was', yes5.status === 200 && store.calendar_events.some(function (e) { return e.id === 'e1000000-0000-4000-8000-000000000002' && e.status === 'cancelled' && !!e.cancelled_at && e.cancelled_by === STAFF; }) && audits('assistant_action').some(function (a) { return a.details && a.details.details && a.details.details.cancelled && a.details.details.cancelled.title === 'Staff call'; }), audits());
   seed();
   var clash = await ask(STAFF, { action: { type: 'create_event', title: 'Clash', event_date: '2026-12-10', event_time: '11:00' } });
   check('time clash → nothing booked, a new Yes "book anyway" offered', clash.body.action_result === 'conflict' && writes('calendar_events').length === 0 && clash.body.pending_actions && clash.body.pending_actions[0].action.force === true, clash);

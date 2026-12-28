@@ -7,6 +7,7 @@
 // Calendar date strings everywhere are 'YYYY-MM-DD'.
 // Times are 'HH:mm' or 'HH:mm:ss'.
 // ============================================================
+import { wantedReminder } from './meeting-soon';
 import { CAIRO, cleanClock, momentOf } from './meeting-clock'; // v55.83-ALK: real time zones, summer time included
 
 // ------------------------------------------------------------
@@ -90,7 +91,10 @@ export function nextOccurrence(currentDateStr, pattern, interval) {
 // Returns string[] — dates in ascending order.
 //
 // The "master" object here is the calendar_events row: shape matters.
-//   { event_date, recurring, recurrence_interval, recurring_end }
+//   { event_date, original_event_date, recurring, recurrence_interval, recurring_end }
+// v55.83-ALM — the days are counted from the FIRST day of the entry (its place in the rhythm), never from the last day that happens to be
+// there: a last day that was moved to a Wednesday no longer moves every later Monday, and "the 31st" is the 31st again after February.
+// (A master without a day of its own is counted from fromDateStr, as before.)
 export function generateOccurrences(master, fromDateStr, untilDateStr, maxN) {
   if (!master) return [];
   const pattern = master.recurring;
@@ -98,23 +102,25 @@ export function generateOccurrences(master, fromDateStr, untilDateStr, maxN) {
   const interval = Number.isFinite(+master.recurrence_interval) && +master.recurrence_interval >= 1
     ? Math.floor(+master.recurrence_interval)
     : 1;
-
-  // The walk starts from `fromDateStr` and produces `next, next+1, next+2, ...`
-  // We only include dates > fromDateStr (strict) and <= min(untilDateStr, recurring_end).
   const seriesEnd = master.recurring_end || null;
   const hardCeiling = seriesEnd && seriesEnd < untilDateStr ? seriesEnd : untilDateStr;
   const cap = Number.isFinite(+maxN) && +maxN > 0 ? Math.floor(+maxN) : 366;
+  const own = master.original_event_date || master.event_date;
+  const first = parseDateStr(own) ? own : fromDateStr;
 
   const out = [];
-  let cursor = fromDateStr;
-  for (let i = 0; i < cap; i++) {
-    const nxt = nextOccurrence(cursor, pattern, interval);
+  for (let k = 1; k <= 20000 && out.length < cap; k++) {
+    const nxt = nthOccurrence(first, pattern, interval, k);
     if (!nxt) break;
     if (cmpDate(nxt, hardCeiling) > 0) break;
-    out.push(nxt);
-    cursor = nxt;
+    if (cmpDate(nxt, fromDateStr) > 0) out.push(nxt);
   }
   return out;
+}
+// the k-th day after the first one (k = 0 is the first day itself)
+export function nthOccurrence(firstDateStr, pattern, interval, k) {
+  if (k === 0) return parseDateStr(firstDateStr) ? firstDateStr : null;
+  return nextOccurrence(firstDateStr, pattern, (Number.isFinite(+interval) && +interval >= 1 ? Math.floor(+interval) : 1) * k);
 }
 
 // ------------------------------------------------------------
@@ -136,6 +142,12 @@ export function cairoToUTC(dateStr, timeStr) {
   return Number.isFinite(utcMs) ? new Date(utcMs).toISOString() : null;
 }
 
+function clockToUTC(dateStr, timeStr, zone) {
+  if (!cleanClock(zone) || zone === CAIRO) return cairoToUTC(dateStr, timeStr);
+  const ms = momentOf(dateStr, timeStr, zone);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 // ------------------------------------------------------------
 // Reminder time computation
 // ------------------------------------------------------------
@@ -143,8 +155,9 @@ export function cairoToUTC(dateStr, timeStr) {
 // time, `30min_before` is omitted (no precise moment to anchor to).
 //
 // Convention:
-//   day_before    = (event_date - 1 day) at 18:00 Cairo  (evening "tomorrow..." ping)
-//   day_of        =  event_date          at 08:00 Cairo  (morning "today..." ping)
+//   day_before    = (event_date - 1 day) at 18:00 on the clock of the entry (evening "tomorrow..." ping)
+//   day_of        =  event_date          at 08:00 on the clock of the entry (morning "today..." ping)
+//   (v55.83-ALM: it was always the clock of Cairo, so the morning e-mail about a New York meeting left at 1 AM New York)
 //   30min_before  =  event_datetime - 30 minutes          (if event_time exists)
 // zone (v55.83-ALK) = the clock the event's time was typed on (calendar_events.time_zone); empty = Cairo, as before.
 export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
@@ -156,14 +169,14 @@ export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
   if (dayBeforeDate) {
     result.push({
       remind_type: 'day_before',
-      scheduled_for: cairoToUTC(dayBeforeDate, '18:00'),
+      scheduled_for: clockToUTC(dayBeforeDate, '18:00', zone),
     });
   }
 
   // day_of at 08:00 Cairo
   result.push({
     remind_type: 'day_of',
-    scheduled_for: cairoToUTC(eventDateStr, '08:00'),
+    scheduled_for: clockToUTC(eventDateStr, '08:00', zone),
   });
 
   // 30min_before — only if event has a time
@@ -179,6 +192,12 @@ export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
   }
 
   return result;
+}
+
+// v55.83-ALM — the reminder e-mails an entry really gets (wantedReminder: one that repeats gets one a day, not three)
+export function reminderTimesOf(ev) {
+  if (!ev) return [];
+  return computeReminderTimes(ev.event_date, ev.all_day ? null : ev.event_time, ev.time_zone).filter(t => wantedReminder(ev, t.remind_type));
 }
 
 // ------------------------------------------------------------

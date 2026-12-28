@@ -24,6 +24,8 @@ import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canC
 import { loadUserPermissions } from '../../../lib/server-permissions';
 import { audit } from '../../../lib/audit-server';
 import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
+import { addEntry, changeEntry, todayOf } from '../../../lib/calendar-change-server'; // v55.83-ALM: the assistant changes the calendar through the same door as the screen
+import { isCalledOff, isMine, peopleOf, repeats } from '../../../lib/calendar-rules';
 import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
 
 var supabase = createClient(
@@ -242,7 +244,9 @@ async function findTicket(a) {
   else if (a.title) q = await supabase.from('tickets').select('*').ilike('title', '%' + a.title + '%').limit(1).maybeSingle();
   return (q && q.data) || null;
 }
-async function findEvent(a) {
+// v55.83-ALM — named by its title, a repeating entry has many days: the next one to come is meant, my own before somebody else's, never one that
+// is called off (before, the very first day of all was taken, often months ago). Nothing to come: the last one that was.
+async function findEvent(a, userId) {
   var ev = null;
   if (a.event_id) {
     var byId = await supabase.from('calendar_events').select('*').eq('id', a.event_id).maybeSingle();
@@ -250,10 +254,11 @@ async function findEvent(a) {
   }
   var match = a.title_match || a.event_title;
   if (!ev && match) {
-    var q = supabase.from('calendar_events').select('*').ilike('title', '%' + match + '%');
-    if (a.event_date) q = q.eq('event_date', a.event_date);
-    var r = await q.order('event_date', { ascending: true }).limit(1);
-    ev = r && r.data && r.data[0];
+    var today = todayOf(Date.now());
+    var like = function () { return supabase.from('calendar_events').select('*').ilike('title', '%' + match + '%'); };
+    var pick = function (r) { var rows = ((r && r.data) || []).filter(function (e) { return !isCalledOff(e); }); return rows.filter(function (e) { return isMine(e, userId); })[0] || rows[0] || null; };
+    if (a.event_date) { ev = pick(await like().eq('event_date', a.event_date).limit(50)); }
+    else { ev = pick(await like().gte('event_date', today).order('event_date', { ascending: true }).limit(50)) || pick(await like().lt('event_date', today).order('event_date', { ascending: false }).limit(50)); }
   }
   return ev || null;
 }
@@ -308,62 +313,70 @@ async function executeChange(a, userId, ctx, people) {
     if (!a.title || !a.event_date) return { ok: false, status: 400, answer: '⚠️ An event needs a title and a date.' };
     var evFor = a.assigned_to || userId;
     if (a.event_time && !a.force) {
-      var cf = await supabase.from('calendar_events').select('id, title').eq('event_date', a.event_date).eq('assigned_to', evFor).eq('event_time', a.event_time).limit(1);
+      var cf = await supabase.from('calendar_events').select('id, title').eq('event_date', a.event_date).eq('assigned_to', evFor).eq('event_time', a.event_time).is('cancelled_at', null).limit(1);
       if (cf && cf.data && cf.data.length > 0) {
         return { ok: false, result: 'conflict', answer: '⚠️ Time conflict: ' + (cf.data[0].title || 'another event') + ' is already at ' + a.event_time + ' on ' + a.event_date + '. Nothing was booked. Press Yes below to book both anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
       }
     }
     // v55.83-ALK — with the clock the person meant (none said: the Hub asks that person in the Calendar). The words went into a column that
     // does not exist ("notes"), so the assistant could not add an entry at all: they are the description.
-    var ceRow = { title: a.title, event_date: a.event_date, event_time: a.event_time || null, event_type: a.event_type || 'meeting', description: a.notes || a.description || null, assigned_to: evFor, attendees: [evFor], created_by: userId };
-    if (a.event_time && cleanClock(a.time_zone)) ceRow.time_zone = a.time_zone;
-    var ce = await supabase.from('calendar_events').insert(ceRow);
-    if (ce && ce.error) throw ce.error;
-    if (evFor !== userId) notifyEventScheduledServer([evFor], a.title, whenWords(ceRow), userId).catch(function () {});
+    // v55.83-ALM — made like every other entry: both people on it, the reminders waiting, the other one told at once
+    var ce = await addEntry(supabase, { id: userId, role: ctx.role }, { title: a.title, date: a.event_date, time: a.event_time || '', clock: cleanClock(a.time_zone), type: a.event_type || 'meeting', about: a.notes || a.description || '', people: evFor === userId ? [userId] : [evFor, userId], from: 'assistant' }, process.env, Date.now());
+    if (!ce.ok) return { ok: false, status: 400, answer: '⚠️ ' + ce.error };
+    var ceRow = ce.event;
     return { ok: true, answer: '✅ Event added' + (evFor !== userId && personName(people, evFor) ? ' for ' + personName(people, evFor) : '') + ': ' + a.title + ' on ' + a.event_date + (a.event_time ? ' at ' + (bothTimes(ceRow) || a.event_time) : '') + (a.force ? ' (the other event at that time is kept)' : '') };
   }
   if (type === 'update_event' || type === 'delete_event' || type === 'add_meeting_notes') {
-    var ev = await findEvent(a);
+    var ev = await findEvent(a, userId);
     if (!ev) return { ok: false, status: 404, answer: '⚠️ No matching calendar event found. Nothing was changed.' };
     var eGate = canChangeEvent(ctx, ev, userId);
     if (!eGate.ok) return { ok: false, refused: true, status: 403, answer: '⛔ ' + NOT_DONE + eGate.error };
     if (type === 'delete_event') {
-      var dRes = await supabase.from('calendar_events').delete().eq('id', ev.id);
-      if (dRes && dRes.error) throw dRes.error;
-      return { ok: true, answer: '🗑 Cancelled event: ' + ev.title + ' on ' + ev.event_date + (ev.event_time ? ' at ' + (bothTimes(ev) || ev.event_time) : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
+      // v55.83-ALM — called off, never deleted: it stays crossed out in the calendar, the people on it are told, and it can be put back there
+      var dRes = await changeEntry(supabase, { id: userId, role: ctx.role }, { id: ev.id, action: 'cancel', reason: a.reason || '' }, process.env, Date.now());
+      if (!dRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + dRes.error };
+      return { ok: true, answer: '✅ Called off: ' + ev.title + ' on ' + whenWords(ev) + (repeats(ev) ? '. Only this day; the other days stay. To stop all of them, open it in the Calendar.' : '.') + (dRes.told ? ' ' + (dRes.told === 1 ? '1 person was' : dRes.told + ' people were') + ' told.' : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
     }
     if (type === 'add_meeting_notes') {
       if (!a.notes) return { ok: false, status: 400, answer: '⚠️ No notes were given.' };
-      var stamp = new Date().toISOString().substring(0, 16).replace('T', ' ');
-      var oldNotes = ev.meeting_notes || ev.notes || '';
-      var newNotes = (a.append !== false && oldNotes ? oldNotes + '\n\n' : '') + '[' + stamp + ' — ' + myName + ']\n' + a.notes;
-      var nRes = await supabase.from('calendar_events').update({ meeting_notes: newNotes, updated_at: new Date().toISOString() }).eq('id', ev.id);
-      if (nRes.error && String(nRes.error.message || '').toLowerCase().indexOf('meeting_notes') >= 0) { await supabase.from('calendar_events').update({ notes: newNotes }).eq('id', ev.id); }
+      // v55.83-ALM — into the notes of the meeting, where everybody on it reads them (before: into an old field that no screen shows)
+      var nRes = await changeEntry(supabase, { id: userId, role: ctx.role }, { id: ev.id, action: 'note', op: 'add', text: String(a.notes).substring(0, 8000) }, process.env, Date.now());
+      if (!nRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + nRes.error };
       await dailyLog(userId, 'Meeting notes added for "' + (ev.title || 'event') + '" (' + ev.event_date + '): ' + String(a.notes).substring(0, 200), 'meeting');
-      return { ok: true, answer: '✅ Notes added to "' + (ev.title || 'event') + '" on ' + ev.event_date + '.' };
+      return { ok: true, answer: '✅ Notes added to "' + (ev.title || 'event') + '" on ' + ev.event_date + '.' + (nRes.told ? ' ' + (nRes.told === 1 ? '1 person was' : nRes.told + ' people were') + ' told.' : '') };
     }
     var nDate = a.new_event_date || ev.event_date;
     var nTime = a.new_event_time !== undefined ? a.new_event_time : ev.event_time;
     var nWho = a.new_assigned_to || ev.assigned_to;
     if (nTime && !a.force && (nDate !== ev.event_date || nTime !== ev.event_time || nWho !== ev.assigned_to)) {
-      var uc = await supabase.from('calendar_events').select('id, title').eq('event_date', nDate).eq('assigned_to', nWho).eq('event_time', nTime).neq('id', ev.id).limit(1);
+      var uc = await supabase.from('calendar_events').select('id, title').eq('event_date', nDate).eq('assigned_to', nWho).eq('event_time', nTime).is('cancelled_at', null).neq('id', ev.id).limit(1);
       if (uc && uc.data && uc.data.length > 0) {
         return { ok: false, result: 'conflict', answer: '⚠️ Cannot move — ' + (uc.data[0].title || 'another event') + ' is already at ' + nTime + ' on ' + nDate + '. Nothing was moved. Press Yes below to move it anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
       }
     }
-    var patch = { updated_at: new Date().toISOString() };
+    // v55.83-ALM — the same door as the screen: the people on it are told, the reminders move with it, and it is written down
+    var patch = {};
     if (a.new_title) patch.title = a.new_title;
     if (a.new_event_date) patch.event_date = a.new_event_date;
-    if (a.new_event_time !== undefined) patch.event_time = a.new_event_time || null;
+    if (a.new_event_time !== undefined) { patch.event_time = a.new_event_time || null; patch.all_day = !a.new_event_time; }
     if (cleanClock(a.time_zone) && nTime) patch.time_zone = a.time_zone; // v55.83-ALK
     if (a.new_event_type) patch.event_type = a.new_event_type;
-    if (a.new_assigned_to) patch.assigned_to = a.new_assigned_to;
-    var pRes = await supabase.from('calendar_events').update(patch).eq('id', ev.id);
-    if (pRes && pRes.error) throw pRes.error;
-    return { ok: true, answer: '✅ Event changed: ' + (patch.title || ev.title) + ' → ' + (patch.event_date || ev.event_date) + (bothTimes(Object.assign({}, ev, patch)) ? ' at ' + bothTimes(Object.assign({}, ev, patch)) : '') };
+    if (a.new_assigned_to) { patch.people = [a.new_assigned_to].concat(peopleOf(ev).filter(function (p) { return p !== ev.assigned_to && p !== a.new_assigned_to; })); patch.main = a.new_assigned_to; }
+    var pRes = await changeEntry(supabase, { id: userId, role: ctx.role }, { id: ev.id, action: 'save', scope: 'one', change: patch }, process.env, Date.now());
+    if (!pRes.ok) return { ok: false, status: 400, answer: '⚠️ ' + pRes.error };
+    return { ok: true, answer: '✅ Changed: ' + pRes.event.title + ' → ' + whenWords(pRes.event) + (repeats(ev) ? '. Only this day; the other days stay as they were.' : '') + (pRes.told ? ' ' + (pRes.told === 1 ? '1 person was' : pRes.told + ' people were') + ' told.' : '') };
+  }
+  // v55.83-ALM — a reminder for one or more people is an entry in the calendar
+  async function reminderEntry(b, who) {
+    var time = b.due_time || b.event_time || ''; var re = await addEntry(supabase, { id: userId, role: ctx.role }, { title: b.task || b.title, date: b.due_date, time: time, clock: cleanClock(b.time_zone), type: 'reminder', people: who, from: 'assistant' }, process.env, Date.now());
+    if (!re.ok) return { ok: false, status: 400, answer: '⚠️ ' + re.error };
+    var names = who.filter(function (x) { return x !== userId; }).map(function (x) { return personName(people, x); }).filter(Boolean).join(', ');
+    return { ok: true, answer: '✅ Reminder in the calendar' + (names ? ' of ' + names : '') + ': ' + re.event.title + ' · ' + whenWords(re.event) + (time ? '. It rings 15 minutes before, and again at its time.' : '. It has no time, so it stands on Home that day and does not ring.') };
   }
   if (type === 'create_reminder') {
     var rTarget = a.target_users || a.assigned_to || 'all';
+    // v55.83-ALM — for named people it goes into their calendar: it stands on their Home that day and rings (15 minutes before, and at its time)
+    if (a.due_date && rTarget !== 'all' && (!Array.isArray(rTarget) || rTarget.indexOf('all') === -1)) { return reminderEntry(a, [].concat(rTarget)); }
     var rr = await supabase.from('team_reminders').insert({ title: a.task || a.title, message: a.task || a.title, reminder_date: a.due_date, priority: a.priority || 'normal', target_users: rTarget, created_by: userId });
     if (rr && rr.error) throw rr.error;
     if (rTarget !== 'all' && rTarget !== userId) notifyReminderServer([rTarget], a.task || a.title, a.due_date, userId).catch(function () {});
@@ -372,9 +385,7 @@ async function executeChange(a, userId, ctx, people) {
   }
   if (type === 'create_personal_reminder') {
     if (!a.task || !a.due_date) return { ok: false, status: 400, answer: '⚠️ A reminder needs what and when.' };
-    var pr = await supabase.from('reminders').insert({ user_id: userId, task: a.task, due_date: a.due_date, completed: false, source: 'nadia_v2' });
-    if (pr && pr.error) throw pr.error;
-    return { ok: true, answer: '✅ Personal reminder set: ' + a.task + ' (' + a.due_date + ')' };
+    return reminderEntry(a, [userId]); // v55.83-ALM — it was written into columns that do not exist (task, source), so nothing was ever saved
   }
   if (type === 'send_team_message') {
     var msg = a.message || a.content || '';
@@ -754,6 +765,7 @@ export async function POST(request) {
           var cEvEnd = new Date(Date.now() + 14 * 86400000).toISOString().substring(0, 10);
           var ceRes = await supabase.from('calendar_events')
             .select('title, event_date, event_time, time_zone, all_day, event_type, assigned_to')
+            .is('cancelled_at', null)
             .gte('event_date', cEvStart)
             .lte('event_date', cEvEnd)
             .order('event_date', { ascending: true })
@@ -815,7 +827,7 @@ export async function POST(request) {
         actionSyntaxBlock += '{"type":"<action_type>", ...fields}\n';
         actionSyntaxBlock += '---ACTION_END---\n\n';
         actionSyntaxBlock += 'Supported actions:\n';
-        actionSyntaxBlock += '  * create_reminder: {"type":"create_reminder","task":"<what>","due_date":"YYYY-MM-DD","priority":"normal|high","target_users":"<user_uuid>"}\n';
+        actionSyntaxBlock += '  * create_reminder: {"type":"create_reminder","task":"<what>","due_date":"YYYY-MM-DD","due_time":"HH:MM","time_zone":"America/New_York|Africa/Cairo","priority":"normal|high","target_users":"<user_uuid>"}  (with a time it rings 15 minutes before and at that time)\n';
         actionSyntaxBlock += '  * send_team_message: {"type":"send_team_message","target_user_id":"<user_uuid>","message":"<text>","urgent":false}\n';
         actionSyntaxBlock += '  * create_ticket: {"type":"create_ticket","title":"<title>","description":"<detail>","priority":"low|medium|high","assigned_to":"<user_uuid>","due_date":"YYYY-MM-DD"}\n';
         actionSyntaxBlock += '    └ priority MUST be exactly one of: low, medium, high (lowercase). Do NOT use "urgent", "critical", "normal", or capitalized variants — they will be normalized but always emit one of the three exact values.\n';
@@ -999,7 +1011,7 @@ export async function POST(request) {
             supabase.from('tickets').select('id, ticket_number, title, status, priority, due_date, assigned_to, created_by, additional_assignees, is_private, private_to, is_confidential').neq('status', 'Closed').limit(500),
             supabase.from('invoices').select('id, customer_name, customer_name_en, customer_id, invoice_date, total_collected, outstanding, order_number, invoice_number').limit(2000),
             supabase.from('checks').select('id, check_number, amount, status, due_date').eq('status', 'pending').limit(200),
-            supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').eq('event_date', new Date().toISOString().substring(0, 10)).limit(50),
+            supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').is('cancelled_at', null).eq('event_date', new Date().toISOString().substring(0, 10)).limit(50),
             supabase.from('follow_ups').select('id, task, due_date, completed, customer_id, assigned_to').eq('completed', false).limit(200),
             supabase.from('customers').select('id, name, name_en').limit(500),
           ]);
@@ -1279,7 +1291,7 @@ export async function POST(request) {
       safe(supabase.from('debts').select('debtor_name, total_debt').limit(100)),
       safe(supabase.from('shipping_rates').select('origin, destination, vendor_name, shipping_line, rate_type, rate_amount, currency, transit_days, expiry_date, container_type').order('effective_date', { ascending: false }).limit(200)),
       safe(supabase.from('follow_ups').select('task, due_date, completed, customer_id, assigned_to').order('due_date', { ascending: true }).limit(100)),
-      safe(supabase.from('calendar_events').select('title, event_date, event_time, time_zone, all_day, event_type').order('event_date', { ascending: true }).limit(50)),
+      safe(supabase.from('calendar_events').select('title, event_date, event_time, time_zone, all_day, event_type').is('cancelled_at', null).gte('event_date', todayOf(Date.now())).order('event_date', { ascending: true }).limit(50)), // v55.83-ALM: what is to come (it was the fifty oldest of all)
       safe(supabase.from('inventory').select('product_id, reference_number, description, product_type, roll_count, net_weight, stock_status').limit(200)),
       safe(supabase.from('daily_log').select('entry_text, log_date, auto_generated').order('created_at', { ascending: false }).limit(30)),
       safe(supabase.from('vendor_contacts').select('*').eq('is_active', true).order('company_name')),
@@ -1449,7 +1461,7 @@ export async function POST(request) {
     context += '- Only use create_ticket when the user explicitly asks to create a NEW/DIFFERENT ticket about a clearly different topic.\n';
     context += '- create_event: {type:"create_event", title, event_date, event_time, time_zone ("America/New_York" or "Africa/Cairo"), event_type, assigned_to}\n';
     context += '  assigned_to (optional, uuid from TEAM list) — when scheduling FOR another team member.\n';
-    context += '- create_reminder: {type:"create_reminder", task, due_date, due_time, priority, target_users}\n';
+    context += '- create_reminder: {type:"create_reminder", task, due_date, due_time, time_zone ("America/New_York" or "Africa/Cairo", needed with a time), priority, target_users}\n';
     context += '  target_users: "all" (everyone), or a uuid from TEAM list (specific person).\n';
     context += '  EXAMPLE — "remind Omar to call his customers tomorrow" → target_users:"<Omar uuid>", task:"Call your customers", due_date:"<tomorrow>"\n';
     context += '- send_team_message: {type:"send_team_message", target_user_id, message, urgent}\n';

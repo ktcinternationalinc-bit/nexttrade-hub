@@ -420,6 +420,8 @@ export default function NewHome(props) {
       <AskHubBox userId={up.id} isSuperAdmin={isSuper} lang={props.lang} cardTickets={props.cardTickets} cardInvoices={props.cardInvoices}
         onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} />
 
+      {props.calendar || null}
+
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 22, alignItems: 'flex-start' }}>
         <div id="new-home-feed" style={{ flex: '999 1 520px', minWidth: 0, scrollMarginTop: 12 }}>{props.workFeed}</div>
 

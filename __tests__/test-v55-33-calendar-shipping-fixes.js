@@ -34,170 +34,38 @@ console.log('──────────────────────�
 // CALENDAR — SCOPE STATE + HELPERS
 // ============================================================
 
-test('Cal: cancelScope state defined with default single', function() {
-  assert(/const \[cancelScope, setCancelScope\] = useState\('single'\)/.test(calTab),
-    'cancelScope state present');
-});
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 19 checks.
 
-test('Cal: deleteScope state defined with default single', function() {
-  assert(/const \[deleteScope, setDeleteScope\] = useState\('single'\)/.test(calTab),
-    'deleteScope state present');
-});
 
-test('Cal: restoreScope state defined with default single', function() {
-  assert(/const \[restoreScope, setRestoreScope\] = useState\('single'\)/.test(calTab),
-    'restoreScope state present');
-});
 
-test('Cal: resolveScopedIds helper exists and handles single/series/following', function() {
-  assert(/const resolveScopedIds = async \(scope\) =>/.test(calTab),
-    'resolveScopedIds defined');
-  var fn = calTab.match(/const resolveScopedIds = async[\s\S]*?\n  \};/);
-  assert(fn, 'fn body extracted');
-  assert(/scope === 'single'/.test(fn[0]), 'handles single');
-  assert(/scope === 'series'/.test(fn[0]), 'handles series');
-  assert(/scope === 'following'/.test(fn[0]), 'handles following');
-  assert(/\.gte\('event_date', editEvent\.event_date\)/.test(fn[0]),
-    'following uses gte event_date');
-});
 
-test('Cal: scopedCount helper provides live preview from local state', function() {
-  assert(/const scopedCount = \(scope\) =>/.test(calTab),
-    'scopedCount defined');
-  var fn = calTab.match(/const scopedCount = \(scope\)[\s\S]*?\n  \};/);
-  assert(fn, 'fn body extracted');
-  assert(/events\.filter/.test(fn[0]),
-    'reads from local events state for instant preview (no DB query per click)');
-});
 
 // ============================================================
 // CALENDAR — LIFECYCLE FUNCTIONS USE SCOPE HELPERS
 // ============================================================
 
-test('Cal: performCancel uses resolveScopedIds(cancelScope)', function() {
-  var fn = calTab.match(/const performCancel = async[\s\S]*?\n  \};/);
-  assert(fn, 'performCancel found');
-  assert(/resolveScopedIds\(cancelScope\)/.test(fn[0]),
-    'cancel uses cancelScope');
-  assert(/for \(const id of ids\)/.test(fn[0]) || /\.update\([\s\S]+?\)[\s\S]*?\.in\('id',\s*ids\)/.test(fn[0]),
-    'either loops resolved ids OR uses bulk .update().in()');
-  assert(/await loadEvents\(\)/.test(fn[0]) || /loadEvents\(\)/.test(fn[0]),
-    'refreshes local calendar after cancel');
-});
 
-test('Cal: performDelete uses .delete().in(id, ids)', function() {
-  var fn = calTab.match(/const performDelete = async[\s\S]*?\n  \};/);
-  assert(fn, 'performDelete found');
-  assert(/resolveScopedIds\(deleteScope\)/.test(fn[0]),
-    'delete uses deleteScope');
-  assert(/\.delete\(\)[\s\S]*?\.in\('id', ids\)/.test(fn[0]),
-    'bulk delete via .in(id, ids)');
-  assert(/loadEvents\(\)/.test(fn[0]),
-    'refreshes after delete');
-});
 
-test('Cal: performDecline exists and reads reason from actionReason (no window.prompt)', function() {
-  var fn = calTab.match(/const performDecline = async[\s\S]*?\n  \};/);
-  assert(fn, 'performDecline found (renamed from declineInvite)');
-  assert(/actionReason/.test(fn[0]),
-    'reads reason from actionReason state');
-  assert(!/window\.prompt\(/.test(fn[0]),
-    'no window.prompt (was getting silently suppressed by browsers)');
-  assert(/declinePatch\s*=\s*\{/.test(fn[0]),
-    'patch stored as declinePatch const');
-});
 
-test('Cal: uncancelMeeting uses resolveScopedIds(restoreScope)', function() {
-  var fn = calTab.match(/const uncancelMeeting = async[\s\S]*?\n  \};/);
-  assert(fn, 'uncancelMeeting found');
-  assert(/resolveScopedIds\(restoreScope\)/.test(fn[0]),
-    'restore is now scope-aware');
-  assert(/await loadEvents\(\)/.test(fn[0]),
-    'refreshes after restore');
-});
 
 // ============================================================
 // CALENDAR — UI WIRING
 // ============================================================
 
-test('Cal UI: Decline button opens setActionStage("decline")', function() {
-  // v55.33 — was direct declineInvite call; now opens an in-modal stage
-  // so the reason input renders inline (window.prompt was unreliable).
-  assert(/setActionStage\('decline'\)/.test(calTab),
-    'decline button transitions to actionStage decline');
-});
 
-test('Cal UI: Restore button opens setActionStage("restore")', function() {
-  // v55.33 — was direct uncancelMeeting; now opens stage with scope picker.
-  assert(/setActionStage\('restore'\)/.test(calTab),
-    'restore button transitions to actionStage restore');
-});
 
-test('Cal UI: Cancel dialog has scope picker with "Will cancel N meetings" preview', function() {
-  assert(/Will cancel/.test(calTab),
-    'cancel dialog shows live count');
-  assert(/scopedCount\(cancelScope\)/.test(calTab),
-    'preview reads from scopedCount(cancelScope)');
-});
 
-test('Cal UI: Delete dialog has scope picker with "Will permanently delete N meetings" preview', function() {
-  assert(/Will permanently delete/.test(calTab),
-    'delete dialog shows live count');
-  assert(/scopedCount\(deleteScope\)/.test(calTab),
-    'preview reads from scopedCount(deleteScope)');
-});
 
-test('Cal UI: edit modal has description, event_type, and customer_id fields', function() {
-  assert(/editForm\.description/.test(calTab),
-    'description field present');
-  assert(/editForm\.eventType/.test(calTab),
-    'event_type field present');
-  assert(/editForm\.customerId/.test(calTab),
-    'customer_id field present');
-});
 
-test('Cal: saveEditEvent supports following scope and bulk-propagates fieldUpdate', function() {
-  var fn = calTab.match(/const saveEditEvent = async[\s\S]*?\n  \};/);
-  assert(fn, 'saveEditEvent found');
-  assert(/editScope === 'following'/.test(fn[0]),
-    'handles "this and following" scope');
-  assert(/\.update\(fieldUpdate\)\.in\('id', sibIds\)/.test(fn[0]),
-    'bulk-propagates ALL non-date fields to siblings (was only title/time before)');
-});
 
 // ============================================================
 // GENERATE-OCCURRENCES — INHERIT FIELDS + ATTENDEE REMINDERS
 // ============================================================
 
-test('GenOcc: childRows inherit attendees from master', function() {
-  assert(/attendees: master\.attendees \|\| \[\]/.test(genOcc),
-    'attendees carried forward to each occurrence');
-});
 
-test('GenOcc: childRows inherit description, location, join_link, all_day from master', function() {
-  assert(/description: master\.description \|\| null/.test(genOcc),
-    'description inherited');
-  assert(/location: master\.location \|\| null/.test(genOcc),
-    'location inherited');
-  assert(/join_link: master\.join_link \|\| null/.test(genOcc),
-    'join_link inherited');
-  assert(/all_day: !!master\.all_day/.test(genOcc),
-    'all_day inherited');
-});
 
-test('GenOcc: select after upsert includes attendees', function() {
-  assert(/\.select\('id, event_date, assigned_to, attendees'\)/.test(genOcc),
-    'attendees fetched back so the reminder loop can see them');
-});
 
-test('GenOcc: reminder loop builds recipients union (master.attendees + occ.assigned_to)', function() {
-  assert(/recipients = master\.attendees\.slice\(\)/.test(genOcc),
-    'starts with master.attendees');
-  assert(/recipients\.indexOf\(occ\.assigned_to\) === -1/.test(genOcc),
-    'avoids double-adding assigned_to if already in attendees');
-  assert(/for \(var ri = 0; ri < recipients\.length; ri\+\+\)/.test(genOcc),
-    'creates reminders for every recipient (was only assigned_to before — side-attendees got no reminders past the first occurrence)');
-});
 
 // ============================================================
 // SHIPPING RATES — CURRENCY-AWARE

@@ -125,65 +125,12 @@ test('V6 onresult clears silence timer when full command commits via engine', fu
 
 // ===== CALENDAR: always-visible Cancel + Delete buttons =====
 
-test('C1 Cancel button is rendered UNCONDITIONALLY (no canCancel gate)', function() {
-  // v55.25 — button always visible; click handler does the canCancel() check
-  // (with toast on denial) before transitioning to actionStage='cancel'.
-  // The z-200 overlay then appears with a reason input + confirm button that
-  // calls performCancel().
-  assert(!/\{canCancel\(editEvent\) && \(\s*<button[^>]*setActionStage\('cancel'\)/.test(calendar),
-    'cancel button is no longer gated by canCancel at render');
-  assert(/setActionStage\('cancel'\)/.test(calendar),
-    'cancel button transitions to actionStage cancel');
-  assert(/onClick=\{performCancel\}/.test(calendar),
-    'overlay confirm wires performCancel');
-});
+// v55.83-ALM — the checks that stood here looked for the words of the old edit, cancel, delete and decline code of the Calendar. That code is gone:
+// everything goes through one door on the server now, and __tests__/test-calendar-repairs.cjs proves what it DOES. Taken out here: 8 checks.
 
-test('C2 Delete button is rendered UNCONDITIONALLY (no canDelete gate)', function() {
-  // Same pattern as C1.
-  assert(!/\{canDelete\(editEvent\) && \(\s*<button[^>]*setActionStage\('delete'\)/.test(calendar),
-    'delete button is no longer gated by canDelete at render');
-  assert(/setActionStage\('delete'\)/.test(calendar),
-    'delete button transitions to actionStage delete');
-  assert(/onClick=\{performDelete\}/.test(calendar),
-    'overlay confirm wires performDelete');
-});
 
-test('C3 Permission checks remain INSIDE the click handlers (defense in depth)', function() {
-  // v55.25 — defense in depth happens in TWO places:
-  //   1. The inline button onClick wrapper (checks canCancel/canDelete BEFORE
-  //      entering the confirmation stage, so the user gets the error toast
-  //      without having to type DELETE first).
-  //   2. The performCancel/performDelete handlers (check again, in case the
-  //      stage was somehow entered without going through the wrapper).
-  var cancelBody = calendar.match(/const performCancel = async[\s\S]*?\n  \};/);
-  assert(cancelBody, 'performCancel');
-  assert(/if \(!canCancel\(editEvent\)\)/.test(cancelBody[0]),
-    'performCancel still checks canCancel internally');
-  assert(/toast\.error/.test(cancelBody[0]),
-    'shows clear error if user lacks permission');
 
-  var deleteBody = calendar.match(/const performDelete = async[\s\S]*?\n  \};/);
-  assert(deleteBody, 'performDelete');
-  assert(/if \(!canDelete\(editEvent\)\)/.test(deleteBody[0]),
-    'performDelete still checks canDelete internally');
 
-  // The button-side check is also present (so the user sees the toast
-  // immediately on click, not only after typing DELETE):
-  assert(/if \(!canCancel\(editEvent\)\)[\s\S]{0,300}setActionStage\('cancel'\)/.test(calendar),
-    'cancel button-side canCancel check before stage transition');
-  assert(/if \(!canDelete\(editEvent\)\)[\s\S]{0,300}setActionStage\('delete'\)/.test(calendar),
-    'delete button-side canDelete check before stage transition');
-});
-
-test('C4 Cancel button uses bold red styling (impossible to miss)', function() {
-  assert(/border-2 border-red-400[\s\S]{0,200}Cancel this meeting/.test(calendar),
-    'thick red border + larger text');
-});
-
-test('C5 Delete button uses bold black styling (impossible to miss)', function() {
-  assert(/border-2 border-slate-900[\s\S]{0,400}DELETE permanently/.test(calendar),
-    'thick black border + larger text');
-});
 
 // ===== CALENDAR: clickable event opens edit modal =====
 
@@ -194,24 +141,10 @@ test('CL1 Day-detail event title is clickable to open edit modal', function() {
   assert(m, 'event body clickable in day-detail view');
 });
 
-test('CL2 Postponed events have an Edit button (was hidden before)', function() {
-  // Previously: event_status === 'postponed' → only "Postponed" badge,
-  // no edit access. Now: badge + ✏️ button for Edit / Cancel / Delete.
-  assert(/Postponed[\s\S]{0,500}Edit \/ Cancel \/ Delete/.test(calendar),
-    'postponed events expose Edit access');
-});
 
-test('CL3 Completed events expose a settings/edit button (was hidden before)', function() {
-  assert(/title="Edit \/ Cancel \/ Delete"[\s\S]{0,100}⚙/.test(calendar),
-    'completed events have ⚙ Edit / Cancel / Delete button');
-});
 
 // ===== MODAL SCROLLABILITY (preserved from v54.4) =====
 
-test('M1 Edit modal is scrollable when content overflows viewport', function() {
-  assert(/max-h-\[90vh\] overflow-y-auto/.test(calendar),
-    'modal has max-height + overflow-y-auto so buttons at bottom are reachable');
-});
 
 console.log('');
 console.log('──────────────────────────────────────────────────');

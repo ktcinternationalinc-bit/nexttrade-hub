@@ -6,7 +6,8 @@ import { CLOCKS, cleanClock, clockName, clockSaid, hasTime, maySayClock, otherTi
 import { hubFetch } from '../lib/hub-fetch';
 
 // value = '' while nobody said it (an old entry): then nothing is chosen, and the other time is worked out as Cairo time
-export function ClockPick({ value, onChange, date, time, disabled }) {
+// dark = in one of the black boxes (CalendarEdit.jsx)
+export function ClockPick({ value, onChange, date, time, disabled, dark }) {
   var z = cleanClock(value); var other = time && !disabled ? otherTime(date, time, z || 'Africa/Cairo') : '';
   return (
     <div data-meeting="clock-pick" className="mt-1.5">
@@ -14,11 +15,12 @@ export function ClockPick({ value, onChange, date, time, disabled }) {
         {CLOCKS.map(function (c) {
           var on = z === c.zone;
           return <button key={c.zone} type="button" data-meeting="clock" data-clock={c.zone} aria-pressed={on} disabled={!!disabled} onClick={function () { onChange(c.zone); }}
+            style={dark ? { flex: '1 1 150px', minHeight: 42, borderRadius: 2, padding: '8px 10px', fontSize: 14, background: on ? '#f5b800' : '#000000', color: on ? '#000000' : '#ffffff', border: '1px solid ' + (on ? '#f5b800' : '#c9d2dc') } : undefined}
             className={'px-3 py-2 rounded border-2 text-xs font-bold ' + (disabled ? 'border-slate-200 bg-slate-100 text-slate-400' : on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-800')}>
             {c.name} time <span lang="ar" dir="rtl">{c.ar}</span></button>;
         })}
       </div>
-      {other ? <div data-meeting="other-time" className="mt-1 text-xs font-bold text-slate-800">= {other}{z ? '' : ', if this is Cairo time'}</div> : null}
+      {other ? <div data-meeting="other-time" className="mt-1 text-xs font-bold text-slate-800" style={dark ? { color: '#e8edf2', fontSize: 14, marginTop: 7 } : undefined}>= {other}{z ? '' : ', if this is Cairo time'}</div> : null}
     </div>
   );
 }

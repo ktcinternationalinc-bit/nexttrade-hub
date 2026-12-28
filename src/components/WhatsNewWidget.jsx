@@ -32,6 +32,20 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALM', date: '2026-12-28', label: 'The calendar: moving, calling off and postponing work for all days, everybody is told, and your day is on Home', items: [
+    { type: 'new', text: 'Home now shows “My calendar”: what is yours today, in the order of the real time, on both clocks. Meetings, calls, visits, tasks and reminders. One press opens that entry alone.' },
+    { type: 'new', text: 'A reminder now rings 15 minutes before, and again at its own time, unless you pressed “It is done”. Calls and visits ring 15 minutes before too, like meetings.' },
+    { type: 'new', text: 'Every change in the calendar is told at once to the people on that entry, on the phone, on the computer and by e-mail: an invitation, another day or hour, postponed, called off or back on, the place, the link, the title, who is on it, a new note, and “It is done”. Whoever made the change is not told. A meeting made from a message rings for the people invited too; before, they only got an e-mail.' },
+    { type: 'new', text: '“I cannot come”: say why if you like. The person who made the meeting is told. You can change your mind.' },
+    { type: 'new', text: 'Press an entry and one box opens with everything in it: change it, postpone it, call it off, or see who changed what and when.' },
+    'Something that repeats: choose “Only this day” or “This one and all that come after it”. All days really change now, and new days follow the change.',
+    'Nothing is deleted from the calendar any more. Called off means it stays there, crossed out, and it can be put back. A note that is taken out shows as taken out.',
+    'Postpone asks for the new day and time and moves it there. If there is no new day yet, it says so.',
+    'Who can change an entry: the person who made it, the first person on it, and the managers. Everybody else on it can read it and say that they cannot come.',
+    'A follow-up for a customer is now one entry in the calendar, not two. When it is done in one place, it is done in the other. It no longer gets 9 AM by itself: without a time it is for the whole day.',
+    'The assistant: “remind me tomorrow at 3” was never saved. Now it is in your calendar and rings. When you ask it to cancel a meeting, the meeting is called off and the people are told; it is not deleted.',
+    'Fixed: the arrows in the day view stayed on the same day or jumped; Home showed entries of other people and entries that were called off; reminder e-mails went out for the old time after a meeting was moved.',
+  ]},
   { version: 'v55.83-ALP', date: '2026-12-28', label: 'Open shows that one thing, and no other alert covers it', items: [
     { type: 'fix', text: 'When several alerts waited and you pressed Open on one, the next alert came over it at once. Now Open shows that one thing alone: the message, the order, the bill, the ticket, the list, the agreement or the meeting. Nothing covers it until you go back or close it.' },
     { type: 'new', text: 'The others wait and are counted. A strip on top says for example “4 more wait for you” and names the next one. Press NEXT to see it. When you have answered it, you are back where you were.' },

@@ -2,7 +2,8 @@
 import { useState, useEffect } from 'react';
 import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
 import { fmtET, todayET } from '../lib/et-time';
-import { bothTimes } from '../lib/meeting-clock'; // v55.83-ALK
+import { bothTimes, startOf } from '../lib/meeting-clock'; // v55.83-ALK
+import { isOn } from '../lib/calendar-rules'; // v55.83-ALM
 import AssistantsBar from './AssistantsBar';
 import { SafeSection } from './ErrorBoundary';
 
@@ -17,7 +18,7 @@ const PIPELINE_STAGES = [
   { v: 'lost', l: 'Lost', c: '#ef4444', icon: '❌' },
 ];
 
-export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperAdmin, invoices, customers, navigate, fE, users, chatSurface, renderSection, canViewFullDashboard, onOpenCompanySales }) {
+export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperAdmin, invoices, customers, navigate, fE, users, chatSurface, renderSection, canViewFullDashboard, onOpenCompanySales, onOpenEvent }) {
   // v55.83-A.6.27.11 (Max May 15 2026) — renderSection prop:
   //   undefined / 'both' → render everything (legacy behavior)
   //   'ai'              → render ONLY the AI hero + bug retest card
@@ -65,7 +66,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
       } catch (err) { console.warn('[dashboard] tickets load failed:', err && err.message); }
       // calendar_events
       try {
-        const r = await supabase.from('calendar_events').select('*').gte('event_date', todayStr).order('event_date').order('event_time').limit(30);
+        const r = await supabase.from('calendar_events').select('*').eq('event_date', todayStr);
         if (!cancelled) setEvents(r.data || []);
       } catch (err) { console.warn('[dashboard] events load failed:', err && err.message); }
       // follow_ups
@@ -138,9 +139,8 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
   // never leak into my "team activity" view.
   const teamTickets = (tickets || []).filter(t => t.status !== 'Closed' && !isMineByAssign(t) && t.created_by !== myId && canSee(t));
   const needsAck = myTickets.filter(t => t.status === 'New');
-  const myEvents = (events || []).filter(e => e.assigned_to === myId || e.created_by === myId);
-  const todayEvents = myEvents.filter(e => e.event_date === todayStr);
-  const upcomingEvents = myEvents.filter(e => e.event_date > todayStr).slice(0, 5);
+  // v55.83-ALM — mine (also when I am only invited), not called off, not what I said no to, by the real time
+  const todayEvents = (events || []).filter(e => e.event_date === todayStr && isOn(e, myId)).sort((a, b) => (startOf(a) || 0) - (startOf(b) || 0));
   const myFollowUps = (followUps || []).filter(fu => fu.assigned_to === myId || fu.created_by === myId);
   const overdueFollowUps = myFollowUps.filter(fu => fu.due_date && fu.due_date < todayStr);
   const overdueTickets = [...myTickets, ...ticketsICreated].filter(t => t.due_date && t.due_date < todayStr);
@@ -314,7 +314,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
               <span className="text-[10px] font-bold text-blue-600">Open →</span>
             </div>);
           }
-          return (<div key={ev.id} className="flex justify-between items-center py-2 border-b border-slate-50">
+          return (<div key={ev.id} onClick={function () { if (onOpenEvent) onOpenEvent(ev.id); }} className="flex justify-between items-center py-2 border-b border-slate-50 cursor-pointer hover:bg-slate-50 rounded">
             <div className="flex-1 min-w-0">
               <div className="text-xs font-semibold truncate">{ev.title}</div>
               <div className="text-xs text-slate-600">{bothTimes(ev)||'All day'} • {ev.event_type||'Event'}</div>

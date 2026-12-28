@@ -1,0 +1,166 @@
+// v55.83-ALM — the rules of the calendar in one place (Max 28 Dec 2026: "Examine calendar. Look for gaps ..."; "All").
+// Who may change an entry, who is on it, which days of a repeating entry a change takes, when it is over, and what the people on it are told.
+// Used by the screen, by Home, by the assistant and by the server (calendar-change-server.js). Pure: no browser, no database.
+// SWC-safe: var + string concatenation only.
+import { dayWords, whenWords, startOf } from './meeting-clock';
+import { isActiveUser } from './active-users';
+
+export var KINDS = ['meeting', 'visit', 'call', 'task', 'reminder', 'deadline'];
+export var KIND_WORD = { meeting: 'Meeting', visit: 'Visit', call: 'Call', task: 'Task', reminder: 'Reminder', deadline: 'Deadline' };
+export var KIND_AR = { meeting: 'اجتماع', visit: 'زيارة', call: 'مكالمة', task: 'مهمة', reminder: 'تذكير', deadline: 'ميعاد نهائي' };
+export var REPEATS = ['daily', 'weekly', 'biweekly', 'monthly'];
+export var TITLE_MAX = 200; export var TEXT_MAX = 4000; export var PLACE_MAX = 500; export var PEOPLE_MAX = 40;
+
+function list(v) { return Array.isArray(v) ? v.filter(Boolean) : []; }
+function low(v) { return String(v || '').toLowerCase(); }
+
+// everybody on it: the people invited and the person it is given to, each once (also those who said no)
+export function peopleOf(ev) {
+  var out = []; list(ev && ev.attendees).concat([ev && ev.assigned_to]).forEach(function (p) { if (p && out.indexOf(p) === -1) { out.push(p); } });
+  return out;
+}
+// what the Hub will do with the time, said under the form
+export function ringWords(type, time) {
+  return !time ? '' : type === 'meeting' || type === 'call' || type === 'visit' ? 'Everybody on it gets an alert 15 minutes before.' : type === 'reminder' ? 'It rings 15 minutes before, and again at its time.' : '';
+}
+// who can be put on an entry: whoever works here now; the outside accountant has no calendar
+export function canBeOn(u) { return isActiveUser(u) && u.role !== 'accountant'; }
+export function saidNo(ev, me) { return list(ev && ev.declined_by).indexOf(me) !== -1; }
+// on my calendar: I am invited, it is given to me, or I made it; not what I said no to
+export function isMine(ev, me) { return !!ev && !!me && !saidNo(ev, me) && (ev.created_by === me || peopleOf(ev).indexOf(me) !== -1); }
+
+var OFF = ['cancelled', 'canceled'];
+export function isCalledOff(ev) { return !!ev && (!!ev.cancelled_at || OFF.indexOf(low(ev.status)) !== -1 || OFF.indexOf(low(ev.event_status)) !== -1); }
+export function isPostponed(ev) { return !!ev && !isCalledOff(ev) && low(ev.event_status) === 'postponed'; } // it has no new date yet
+// what Home and the lists show as "to come": mine, not called off, not waiting for a new date
+export function isOn(ev, me) { return isMine(ev, me) && !isCalledOff(ev) && !isPostponed(ev); }
+
+// Who may change, move or call off an entry: the person who made it, the person it is given to, a manager and the owner.
+// Everybody else on it says Yes or No, checks in and writes notes.
+export function mayChange(ev, me, role) {
+  if (!ev || !me) { return false; }
+  return role === 'super_admin' || role === 'admin' || role === 'owner' || ev.created_by === me || ev.assigned_to === me;
+}
+export function mayAnswer(ev, me) { return !!ev && !!me && ev.created_by !== me && peopleOf(ev).indexOf(me) !== -1; }
+
+// ---- repeating entries ----
+export function repeats(ev) { return !!ev && !!ev.series_id && REPEATS.indexOf(ev.recurring) !== -1; }
+// the day an entry has in its rhythm: a day that was moved alone keeps its own place there
+export function rhythmDay(ev) { return (ev && (ev.original_event_date || ev.event_date)) || ''; }
+// Called off together with the day somebody pressed on, or taken away by a new rhythm: such a day is not shown crossed out one by one.
+export var WITH_SERIES = '[series] ';
+export var REPLACED = '[replaced]';
+export function isHiddenDay(ev) { var r = String((ev && ev.cancellation_reason) || ''); return isCalledOff(ev) && (r.indexOf('[series]') === 0 || r.indexOf(REPLACED) === 0); }
+export function reasonWords(ev) { return String((ev && ev.cancellation_reason) || '').replace(/^\[(series|replaced)\] ?/, ''); }
+// The days a change takes: only this one, or this one and all that come after it. Days that are over keep what they were.
+export function daysOf(rows, ev, scope, today) {
+  if (scope !== 'following' || !ev.series_id) { return [ev]; }
+  return (rows || []).filter(function (r) { return r.event_date >= ev.event_date && r.event_date >= today; })
+    .sort(function (a, b) { return a.event_date < b.event_date ? -1 : a.event_date > b.event_date ? 1 : 0; });
+}
+// A repeating entry that was called off makes no new days. "This one and all after it" leaves its mark on the last day; before v55.83-ALM
+// there was no mark: then it is over when everything still to come is called off. One single day called off does not end it.
+export function seriesIsOver(rows, today) {
+  var list = (rows || []).slice().sort(function (a, b) { return rhythmDay(a) < rhythmDay(b) ? 1 : -1; });
+  if (!list.length) { return true; }
+  if (!isCalledOff(list[0])) { return false; }
+  if (String(list[0].cancellation_reason || '').indexOf('[series]') === 0 || list.every(isCalledOff)) { return true; }
+  var coming = list.filter(function (r) { return r.event_date >= today; });
+  return coming.length > 1 && coming.every(isCalledOff);
+}
+export function repeatWords(ev) {
+  if (!ev || REPEATS.indexOf(ev.recurring) === -1) { return ''; }
+  var n = Number(ev.recurrence_interval) >= 1 ? Math.floor(Number(ev.recurrence_interval)) : 1;
+  var w = { daily: ['Every day', 'days'], weekly: ['Every week', 'weeks'], biweekly: ['Every 2 weeks', 'weeks'], monthly: ['Every month', 'months'] }[ev.recurring];
+  var s = n === 1 ? w[0] : 'Every ' + (ev.recurring === 'biweekly' ? n * 2 : n) + ' ' + w[1];
+  return s + (ev.recurring_end ? ' until ' + dayWords(ev.recurring_end) : '');
+}
+
+// ---- what changed ----
+export function moved(before, after) {
+  var a = startOf(before); var b = startOf(after);
+  return before.event_date !== after.event_date || (isFinite(a) ? a : 0) !== (isFinite(b) ? b : 0);
+}
+export function whoCameAndWent(before, after) {
+  var a = peopleOf(before); var b = peopleOf(after);
+  return { added: b.filter(function (p) { return a.indexOf(p) === -1; }), removed: a.filter(function (p) { return b.indexOf(p) === -1; }) };
+}
+
+// What else changed, beside the day, the time and the people: [[short name, for a locked phone], [the line read in the Hub]]. o = before, n = the change.
+export function changeParts(o, n) {
+  var p = []; var ch = function (k) { return n[k] !== undefined && (n[k] || null) !== (o[k] || null); };
+  if (ch('all_day') && !moved(o, Object.assign({}, o, n))) { p.push(['the time', n.all_day ? 'It is for the whole day' : 'It has a time now']); }
+  if (ch('title')) { p.push(['the title', 'New title: ' + n.title]); }
+  if (ch('recurring')) { p.push(['how it repeats', REPEATS.indexOf(n.recurring) === -1 ? 'It does not repeat any more' : 'It repeats: ' + repeatWords(Object.assign({}, o, n)).toLowerCase()]); }
+  else if (ch('recurring_end')) { p.push(['how it repeats', n.recurring_end ? 'It repeats until ' + dayWords(n.recurring_end) : 'It repeats without an end']); }
+  else if (ch('recurrence_interval')) { p.push(['how it repeats', 'It repeats: ' + repeatWords(Object.assign({}, o, n)).toLowerCase()]); }
+  if (ch('location')) { p.push(['the place', n.location ? 'Place: ' + n.location : 'No place']); }
+  if (ch('join_link')) { p.push(['the link', n.join_link ? 'New link' : 'No link']); }
+  if (ch('description')) { p.push(['what it is about', 'Changed what it is about']); }
+  if (ch('event_type')) { p.push(['the kind', 'It is a ' + low(KIND_WORD[n.event_type] || n.event_type)]); }
+  if (ch('customer_id')) { p.push(['the customer', 'Changed the customer']); }
+  if (ch('assigned_to')) { p.push(['who has it', 'Somebody else has it now']); }
+  return p;
+}
+
+// a note that was taken out: these words stand in its place, its own words are kept in the log
+export var NOTE_OUT = 'This note was taken out.';
+
+// ---- what people are told ----
+// Max 28 Dec 2026: "Any calendar update that affects any attendees must come with message and or alert".
+// what = moved | changed | off | on | added | removed | postponed | done | note | no | yes. Answers { title, body, inside, subject, html }.
+// title and body = what a locked phone may show: the title of a MEETING (Max 28 Dec 2026: "Meeting title can appear on alerts on phone"),
+// the day and the time. A visit or a call often has a customer in its title, so the phone says only "Visit". The reason somebody typed and the
+// title of a visit are read in the Hub (inside).
+var SAYS = {
+  moved: ['moved', 'اتغير ميعاد'], off: ['called off', 'اتلغى'], on: ['is on again', 'رجع تاني'], added: ['you are invited', 'انت معزوم على'], removed: ['you are no longer on it', 'مبقتش معاهم في'],
+  changed: ['changed', 'فيه تغيير في'], done: ['is done', 'خلصت'], note: ['new note', 'ملحوظة جديدة في'], postponed: ['postponed, no new date yet', 'اتأجل ومفيش ميعاد جديد لسه'], no: ['cannot come', 'مش هيقدر ييجي'], yes: ['is coming after all', 'هييجي']
+};
+function safe(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+export function tellWords(what, d) {
+  var ev = d.after || d.before; var kind = KIND_WORD[ev.event_type] || 'Entry'; var says = what === 'note' && d.note ? [d.note.words, 'ملحوظة في'] : SAYS[what]; var parts = what === 'moved' || what === 'changed' ? d.parts || [] : []; var title = String(ev.title || kind).trim();
+  var shown = ev.event_type === 'meeting' ? ': ' + title.substring(0, 80) : '';
+  var by = String(d.by || 'Someone'); var all = d.all ? '\nThis counts for this day and all days after it.' : '';
+  var mine = ['task', 'reminder', 'deadline'].indexOf(ev.event_type) !== -1; // nobody is invited to a task: it is for that person
+  var lines = [];
+  if (what === 'moved') { lines.push('Before: ' + whenWords(d.before)); lines.push('Now: ' + whenWords(d.after)); }
+  else if (what === 'no' || what === 'yes') { lines.push(whenWords(ev)); }
+  else { lines.push((what === 'off' || what === 'postponed' ? 'It was on ' : '') + whenWords(ev)); }
+  var head = what === 'no' || what === 'yes' ? by + ' ' + says[0] + (shown || ': ' + kind.toLowerCase()) : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : kind + shown + ' · ' + says[0]) : what === 'removed' || what === 'note' ? kind + shown + ' · ' + says[0] : kind + ' ' + says[0] + shown;
+  var ar = what === 'no' || what === 'yes' ? '' : '\n' + (what === 'added' && mine ? 'عندك' : says[1]) + ' ' + (KIND_AR[ev.event_type] || '') + (what === 'added' && mine ? ' جديد' + (ev.event_type === 'task' ? 'ة' : '') : '') + '.';
+  var short = parts.length ? '\n' + (what === 'moved' ? 'Also changed: ' : 'Changed: ') + parts.map(function (x) { return x[0]; }).join(', ') + '.' : ''; // a locked phone: what changed, never the typed words
+  var more = parts.map(function (x) { return x[1].substring(0, 140); }).concat(what === 'note' && d.note ? [String(d.note.text || '').substring(0, 160)] : []);
+  var full = (shown ? '' : title + '\n') + lines.join('\n') + (what === 'no' || what === 'yes' ? '' : '\nBy ' + by + '.') + all + (d.reason ? '\nWhy: ' + String(d.reason).substring(0, 160) : '')
+    + (more.length ? '\n' + more.join('\n') : '');
+  return {
+    title: 'KTC Hub · ' + head, body: lines.join('\n') + short + all + ar, inside: full + ar,
+    subject: (what === 'no' || what === 'yes' ? by + ' ' + says[0] : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : 'You are invited') : what === 'removed' ? 'You are no longer on it' : what === 'note' ? kind + ', ' + says[0] : kind + ' ' + says[0]) + ': ' + title,
+    html: '<p><strong>' + safe(title) + '</strong></p><p>' + lines.map(safe).join('<br>') + '</p>' + (all ? '<p>' + safe(all.trim()) + '</p>' : '')
+      + (parts.length || (what === 'note' && d.note) ? '<p>' + (what === 'note' ? [d.note.text] : parts.map(function (x) { return x[1]; })).map(safe).join('<br>') + '</p>' : '')
+      + (what === 'no' || what === 'yes' ? '' : '<p>By ' + safe(by) + '.</p>') + (d.reason ? '<p>Why: ' + safe(d.reason) + '</p>' : '')
+  };
+}
+// one line of the history of an entry, for the box: "Moved from Wed, Jan 13 · 10:00 AM ... to ..."
+export function historyLine(h, nameOf) {
+  var o = (h && h.old_values) || {}; var n = (h && h.new_values) || {}; var all = n.scope === 'following' ? ' (this day and all after it)' : '';
+  var w = String(n.what || (h && h.action) || '');
+  if (w === 'create') { return 'Made it' + (n.from_message ? ' from a message' : ''); }
+  if (w === 'cancel') { return 'Called it off' + all + (n.reason ? ': ' + n.reason : ''); }
+  if (w === 'restore') { return 'Put it back' + all; }
+  if (w === 'postpone') { return 'Postponed it, no new date yet'; }
+  if (w === 'done') { return 'Marked it done'; }
+  if (w === 'clock') { return 'Said which clock it is: ' + (n.time_zone === 'America/New_York' ? 'New York' : 'Cairo') + ' time' + all; }
+  if (w === 'note') { return String(n.words || 'note').replace(/^./, function (c) { return c.toUpperCase(); }); }
+  if (w === 'answer') { return n.yes ? 'Is coming after all' : 'Said no' + (n.reason ? ': ' + n.reason : ''); }
+  var parts = [];
+  if (n.event_date !== undefined || n.event_time !== undefined || n.time_zone !== undefined || n.all_day !== undefined) {
+    var b = Object.assign({}, o); var a = Object.assign({}, o, n);
+    if (b.event_date && moved(b, a)) { parts.push('Moved it from ' + whenWords(b) + ' to ' + whenWords(a)); }
+  }
+  var names = function (ids) { return (ids || []).map(function (p) { return (nameOf && nameOf(p)) || 'somebody'; }).join(', '); };
+  if (n.added && n.added.length) { parts.push('Added ' + names(n.added)); }
+  if (n.removed && n.removed.length) { parts.push('Took off ' + names(n.removed)); }
+  changeParts(o, n).forEach(function (x) { if (!(x[0] === 'who has it' && ((n.added && n.added.length) || (n.removed && n.removed.length)))) { parts.push(x[1]); } });
+  if (n.completed === true) { parts.push('Marked it done'); }
+  return (parts.join('. ') || 'Changed it') + (parts.length ? all : '');
+}

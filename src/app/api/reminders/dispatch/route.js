@@ -76,7 +76,7 @@ async function dispatchOne(row, event) {
 
   var subj = row.subject_snapshot || 'Reminder';
   var body = row.body_snapshot || '<p>Reminder</p>';
-  var now = event ? eventMail(event, row.target_user_id, row.remind_type, Date.now()) : null;
+  var now = event ? eventMail(event, row.target_user_id, row.remind_type, Date.now(), row.scheduled_for) : null;
   if (now && now.skip) {
     await supabase.from('scheduled_reminders').update({ send_result: { sent: false, reason: now.skip } }).eq('id', row.id);
     return { id: row.id, skipped: true, reason: now.skip };
@@ -107,7 +107,7 @@ async function runDispatch(limit) {
 
   var dueRes = await supabase
     .from('scheduled_reminders')
-    .select('id, target_user_id, target_kind, target_id, remind_type, subject_snapshot, body_snapshot, created_by')
+    .select('id, target_user_id, target_kind, target_id, remind_type, scheduled_for, subject_snapshot, body_snapshot, created_by')
     .is('sent_at', null)
     .lte('scheduled_for', nowIso)
     .order('scheduled_for', { ascending: true })
