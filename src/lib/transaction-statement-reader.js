@@ -1,6 +1,7 @@
 // Transaction import only. Keep the reconciliation reader and its suggestions
 // separate from the checks required to add rows to the bank register.
 import { statementLines } from './pdf-statement';
+import { readCitiBusiness } from './citi-business-statement';
 import { readUsStatementText } from './us-bank-statement-pdf';
 import { bankOfStatement, isoDate, parseMoney, readStatement } from './statement-reader';
 import { pncStatementSummary } from './pnc-statement-summary';
@@ -10,6 +11,14 @@ const text = line => line.items.map(item => item.s).join(' ').replace(/\s+/g, ' 
 
 // v55.83-AIV — the statement also says which bank printed it, so the importer can find its account by itself.
 export function readTransactionStatement(pages) {
+  const citi = readCitiBusiness(statementLines(pages), isoDate);
+  if (citi) {
+    const a = citi.accounts[0];
+    if (!a?.checked) return fail(citi.warnings[0]);
+    return { bankName:'Citi', accountMask:a.lastFour, pages:pages.length, checkedBalances:1,
+      periodFrom:a.periodFrom,periodTo:a.periodTo,openingMinor:a.opening,closingMinor:a.closing,
+      rows:a.lines.map(l=>({date:l.date,name:l.text,direction:l.amount>0?'in':'out',amount_abs:Math.abs(l.amount)/100})) };
+  }
   const read = readOne(pages);
   return read.error ? read : { ...read, bankName: read.pncChecking ? 'PNC Bank' : bankOfStatement(pages) };
 }

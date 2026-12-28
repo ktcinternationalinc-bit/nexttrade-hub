@@ -40,12 +40,17 @@ export const BUILD_HISTORY = [
     { type: 'new', text: 'One message has one ticket. A ticket can go to somebody who is not in the conversation: they get the ticket, not the conversation. Closing a ticket does not count as an answer to a message, and it does not end a problem: that still ends with “It is solved”.' },
     { type: 'new', text: 'A meeting: the title, the words and everybody in the conversation stand there already. Choose the day and the time, and take people off or add them. A reminder is only for you, unless you add somebody, and it rings at its own time.' },
     { type: 'new', text: 'The message then shows the meeting or your reminder with its day and time. When it is moved or called off in the calendar, the message shows that too. From the calendar, “Open the message” leads back, for the people in that conversation.' },
+    { type: 'new', text: 'Who read your message is now one short line under it, for example “2 of 3 read”. Press it to see each person and the time, press again to close it.' },
     'Fifteen minutes before a meeting in the calendar, everybody who is invited gets an alert on the phone, on the computer and as a box in the Hub. It names the meeting and the time. Whoever declined, or is checked in already, gets none. A meeting that was moved rings before its new time, and one that was called off does not ring.',
     'Open it shows that meeting alone: who is invited, what it is about, the link to join, and Check in.',
     'Every time in the calendar now shows on both clocks, for example 9:15 AM New York · 4:15 PM Cairo. When you add something, choose New York time or Cairo time; the other one shows beside it at once.',
     'Older entries do not say which clock they were typed on. They are read as Cairo time, as before. If one of yours is New York time, the calendar asks you on top: one press, and for a repeating meeting that counts for all days to come.',
     'Fixed: the reminder e-mails came one hour late while Egypt is on summer time; when one person declined a meeting, everybody else lost their reminder e-mails too; the calendar stopped after its first thousand entries; and the assistant could not add anything to the calendar.'
   ]},
+  { version: 'v55.83-ALG', date: '2026-12-27', label: 'Citi Costco Business statements show charges, payments and credits', items: [
+    'Transactions and Reconciliation read both Citi statement layouts. Each section must match the printed totals before the reader accepts the statement.',
+    'When an older Citi statement is filed under the newer card, the owner can review previously recorded amounts and dates alongside the PDF. This check leaves the books unchanged.'
+  ] },
   { version: 'v55.83-ALF', date: '2026-12-27', label: 'KTC cash reports follow bank categories and distinguish equal payments', items: [
     'In Income & expenses, open a category and choose Change on an eligible KTC bank line. This updates the same record you see in Transactions. Linked payments and split allocations stay with their source.',
     'For same-day payments of the same amount, the Hub checks the full description before filling a blank historical category. It also recognizes IRS tax payments categorized by rule.',

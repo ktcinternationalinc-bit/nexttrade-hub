@@ -1149,6 +1149,29 @@ async function compareLinesAction(who, body, target) {
     if (pick.fail) { return pick.fail; }
     if (pick.error) { return fail('KTC’s Wave record could not be read. Nothing was compared.', 503); }
     out.wave_why = pick.why;
+    // Early Costco statements saved under KTC's newer card have an older
+    // printed number. Supply evidence separately, never rename a card or
+    // promote the history to a feed, a posting target or a clearance.
+    if (co === 'ktc' && acc.account_key === 'card:1055:citi' && acc.kind === 'card' &&
+        s.period_from >= '2024-12-17' && s.period_to <= '2026-04-15' &&
+        !pick.names.length && pick.why !== 'ambiguous') {
+      var older = pick.rows.filter(function (r) {
+        return r.account_type === WAVE_CARD_TYPE && /^Costco Anywhere Visa®? Business Card by Citi \(0030\)$/i.test(r.account_name);
+      });
+      if (older.length === 1) {
+        // An apparent gap here could be a second copy of a booked charge.
+        out.can_add_line = false;
+        out.add_block = 'card_history';
+        if (target) { target.id = null; }
+        if (who.superAdmin && who.privateAll && !who.floor) {
+          var history = await waveLines(who.db, lo, hi);
+          if (history.error || !history.complete) return fail('Could not check Citi history. Retry before adding transactions.', 503);
+          out.citi_history = history.rows.filter(function (r) {
+            return r.account_type === WAVE_CARD_TYPE && r.account_name === older[0].account_name && inDays(r.posted_date, {from:lo,to:hi});
+          }).map(function (r) { return waveLineOf(r, maskDigits); });
+        }
+      }
+    }
     out.own_accounts = pick.own.map(function (n) { return maskDigits(n); });
     if (pick.names.length) {
       var type = pick.type;
