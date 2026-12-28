@@ -218,6 +218,7 @@ async function screen() {
   var hook = function (make) { var i = cur.i++; if (!cur.h[i]) { cur.h[i] = make(); } return cur.h[i]; };
   var R = { Fragment: 'fragment', createElement: function (t, p) { return { type: t, props: Object.assign({}, p || {}, { children: [].slice.call(arguments, 2) }) }; },
     useState: function (v) { var x = hook(function () { return { v: typeof v === 'function' ? v() : v }; }); return [x.v, function (n) { var w = typeof n === 'function' ? n(x.v) : n; if (!Object.is(w, x.v)) { x.v = w; dirty = true; } }]; },
+    createContext: function (v) { return { v: v }; }, useContext: function (c) { return c.v; }, // v55.83-ALV: the language of the calendar
     useRef: function (v) { return hook(function () { return { current: v }; }); },
     useEffect: function (fn, deps) { var x = hook(function () { return {}; }); if (!x.deps || !deps || deps.some(function (y, i) { return !Object.is(y, x.deps[i]); })) { x.deps = deps || []; effects.push(function () { if (x.off) { x.off(); } x.off = fn(); }); } } };
   R.default = R; R.__esModule = true;

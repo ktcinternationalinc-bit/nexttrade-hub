@@ -16,7 +16,8 @@
 import { reminderTimesOf, addDays, newUUID } from './recurrence';
 import { bothTimes, dayWords, cleanClock, startOf, onClock, whenWords, momentOf, NEW_YORK } from './meeting-clock';
 import { invited, isOff } from './meeting-soon';
-import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords, hasLength, cleanLength, notThere, hasAnswers, saidYes, otherTimeOf, answersOf, NOT_HELD, ASKED_KINDS } from './calendar-rules';
+import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords, hasLength, cleanLength, notThere, hasAnswers, saidYes, otherTimeOf, answersOf, NOT_HELD, ASKED_KINDS, hasPhoneName } from './calendar-rules';
+import { inviteFile, uidOf } from './calendar-ics'; // v55.83-ALV: the calendar file in the e-mail
 import { planFollowing, missingDays, saidNoToAll, saidYesToAll, askedAgain, planLine } from './calendar-series';
 import { isActiveUser } from './active-users';
 import { OUTSIDE, readRule } from './alert-rules-server';
@@ -133,7 +134,8 @@ export async function fillSeries(db, seriesId, nowMs, gaps) {
 }
 
 // ---- telling the people ----
-// list = [{ to: [ids], mail, say: function (by) → { id, title, body, inside, url, tag, urgent, subject, html } }]. Each person: an alert in the Hub
+// list = [{ to: [ids], mail, say: function (by) → { id, title, body, inside, url, tag, urgent, subject, html }, files }]. Each person: an alert in the Hub
+// (files: function (person) → the calendar file for that person's e-mail, or null; words = the line about it; quiet = only an e-mail)
 // and on the phone, and an e-mail. Never the one who made the change. title and body stand on a locked phone, inside is only read in the Hub.
 export async function tellPeople(db, me, list, env) {
   var ids = []; list.forEach(function (x) { x.to = x.to.filter(function (p, i, a) { return p && p !== me && a.indexOf(p) === i; }); x.to.forEach(function (p) { if (ids.indexOf(p) === -1) { ids.push(p); } }); });
@@ -147,19 +149,70 @@ export async function tellPeople(db, me, list, env) {
     var to = x.to.filter(function (p) { return fine[p]; }); if (!to.length) { return; }
     to.forEach(function (p) { told[p] = true; });
     var w = x.say(name || 'Someone');
-    if (bell) { jobs.push(bell.ringPeople(db, to, { kind: CHANGE_ALERT, id: w.id, title: w.title, body: w.body, inside: w.inside, tag: w.tag, urgent: !!w.urgent, url: w.url }, env, { actorId: me })); }
-    jobs.push(post.notifyServer(x.mail || 'event_scheduled', to, w.subject, w.html, me));
+    if (bell && !x.quiet) { jobs.push(bell.ringPeople(db, to, { kind: CHANGE_ALERT, id: w.id, title: w.title, body: w.body, inside: w.inside, tag: w.tag, urgent: !!w.urgent, url: w.url }, env, { actorId: me })); }
+    var has = x.files ? to.filter(function (p) { return !!x.files(p, { email: 'x' }, ''); }) : []; var plain = to.filter(function (p) { return has.indexOf(p) === -1; });
+    if (plain.length && !x.quiet) { jobs.push(post.notifyServer(x.mail || 'event_scheduled', plain, w.subject, w.html, me)); }
+    if (has.length) { jobs.push(post.notifyServer(x.mail || 'event_scheduled', has, w.subject, w.html + (x.words || ''), me, function (u) { return [x.files(low(u.id), u, post.fromAddress ? post.fromAddress() : '')]; })); }
   });
   var t = null; var cap = new Promise(function (r) { t = setTimeout(r, WAIT_MS); });
   await Promise.race([Promise.all(jobs.map(function (j) { return Promise.resolve(j).catch(function () { return null; }); })), cap]);
   clearTimeout(t);
   return Object.keys(told).length;
 }
+// ---- the calendar file of an e-mail (calendar-ics.js) ----
+// For an invitation, a move, a change and a calling off: it lands in the phone's own calendar and moves there too. Only for whoever is on the entry.
+var PUTS = ['added', 'moved', 'changed', 'on']; var TAKES = ['off', 'removed', 'postponed'];
+var IN_WORDS = '<p>The file in this e-mail puts it into the calendar of your phone. Say yes or no in the Hub: an answer from the mail program does not reach anybody.</p>';
+var OUT_WORDS = '<p>The file in this e-mail takes it out of the calendar of your phone.</p>';
+function fileOf(rows, ev, one, off, now, was) {
+  return function (p, u, from) {
+    var f = inviteFile(rows, ev, p, { one: one, was: was, off: off, now: now, who: { mail: (u && u.email) || '', name: (u && u.name) || '' }, from: from });
+    return f ? { name: f.method === 'CANCEL' ? 'cancel.ics' : 'invite.ics', type: 'text/calendar; charset=utf-8; method=' + f.method, text: f.text } : null;
+  };
+}
+// ALL days of a repeating entry as the phones know it. When only the people or the text changed from a day on, the Hub has two entries and the
+// phone still has one: both carry the same name (phone_uid of their first day). → { name, rows } or null when it could not be read
+async function inPhones(db, name, days) {
+  var m = await ask(db.from('calendar_events').select('*').eq('is_series_master', true).or('id.eq.' + name + ',phone_uid.eq.' + name).limit(50)); if (m.error) { return null; }
+  var known = days && days.length ? low(days[0].series_id) : ''; var ids = {}; (m.data || []).forEach(function (r) { if (r.series_id && low(r.phone_uid || r.id) === name && low(r.series_id) !== known) { ids[low(r.series_id)] = true; } });
+  var more = await Promise.all(Object.keys(ids).map(function (id) { return theDays(db, { series_id: id }); })); if (more.some(function (x) { return !x; })) { return null; }
+  return { name: name, parts: (days ? [days] : []).concat(more) };
+}
+async function entryInPhones(db, ev, now) {
+  if (!repeats(ev) || !ev.series_id) { return { name: low(ev.phone_uid || ev.id), rows: [ev] }; }
+  var days = await theDays(db, ev); if (!days || !days.length) { return null; } var g = await inPhones(db, low(uidOf(days, ev)), days); return g && { name: g.name, own: days, rows: joined(g.parts, days, now) };
+}
+function joined(parts, own, now) { var today = todayOf(now); return parts.filter(function (p) { return p === own || p.some(function (r) { return r.event_date >= today && !isCalledOff(r); }); }).reduce(function (all, p) { return all.concat(p); }, []); }
+// Which file goes with what is told; and when a changed entry got a name of its own and days of the old one are still to come, a second e-mail that
+// ends the old one in the phone (one file holds one entry). Before sql/calendar-links.sql was run there are no files, and every e-mail is as before.
+// list = as in tell → the same with files, and what else is to be sent.
+async function withFiles(db, list, now) {
+  var want = list.filter(function (x) { return PUTS.indexOf(x.what) !== -1 || TAKES.indexOf(x.what) !== -1; }); if (!want.length) { return list; }
+  var b = want[0].d.before; var id = (want[0].d.after || b).id;
+  var r = await ask(db.from('calendar_events').select('*').eq('id', id).limit(1)); var a = !r.error && (r.data || [])[0]; if (!a || !hasPhoneName(a)) { return list; }
+  var g = await entryInPhones(db, a, now); if (!g) { return list; } // the days could not be read: the e-mail goes without a file
+  var was = want[0].d.phone || g.name; var two = was !== g.name; var old = null; if (two) { var o = await inPhones(db, was, null); if (!o) { return list; } old = joined(o.parts, null, now); }
+  var out = list.map(function (x) {
+    if (want.indexOf(x) === -1) { return x; } var off = TAKES.indexOf(x.what) !== -1; var one = repeats(a) && x.d.one === true;
+    if (off && two) { return Object.assign({}, x, old.length ? { files: fileOf(old, old[0], false, false, now), words: OUT_WORDS } : {}); }
+    return Object.assign({}, x, { files: fileOf(g.rows, x.what === 'removed' && !repeats(a) ? Object.assign({}, a, { event_date: b.event_date, event_time: b.event_time, time_zone: b.time_zone, all_day: b.all_day }) : a, one, off, now, one ? b : null), words: off ? OUT_WORDS : IN_WORDS });
+  });
+  if (two && old.length) {
+    var to = []; want.forEach(function (x) { if (x.what === 'moved' || x.what === 'changed') { to = to.concat(x.to); } });
+    var quiet = function (who, rows, words) { if (who.length) { out.push({ to: who, quiet: true, files: fileOf(rows, rows[0], false, false, now), words: '', say: function () { var t = String(b.title || 'Entry').trim(); return { subject: 'For the calendar of your phone: ' + t, html: '<p><strong>' + safe(t) + '</strong></p><p>' + words + ' There is nothing else to do.</p>' }; } }); } };
+    quiet(to, old, 'The file in this e-mail takes the old days out of the calendar of your phone. The days before the change stay as they were.');
+    var stay = []; want.forEach(function (x) { if (TAKES.indexOf(x.what) !== -1) { stay = stay.concat(x.to.filter(function (p) { return g.rows.some(function (d) { return d.event_date >= todayOf(now) && !isCalledOff(d) && onIt(d).indexOf(p) !== -1; }); })); } });
+    quiet(stay, g.rows, 'The file in this e-mail puts the days that you are still on into the calendar of your phone.');
+  }
+  return out;
+}
 // the same for a change of an entry: list = [{ to: [ids], what, d }]
-function tell(db, me, list, env, nowMs) {
-  return tellPeople(db, me, list.map(function (x) {
+async function tell(db, me, list, env, nowMs) {
+  var all = list; try { all = await withFiles(db, list, nowMs); } catch (e) { all = list; } // the people are told either way
+  return tellPeople(db, me, all.map(function (x) {
+    if (x.say) { return x; }
     var ev = x.d.after || x.d.before; var at = startOf(ev); var soon = ['note', 'done', 'not_held', 'comes', 'all'].indexOf(x.what) === -1 && isFinite(at) && at > nowMs && at - nowMs < 86400000;
-    return { to: x.to, mail: x.what === 'no' || x.what === 'time' ? 'event_declined' : 'event_scheduled', say: function (by) { var w = tellWords(x.what, Object.assign({}, x.d, { by: by })); return { id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: soon, url: '/?meet=' + low(ev.id), subject: w.subject, html: w.html }; } };
+    return { to: x.to, files: x.files, words: x.words, mail: x.what === 'no' || x.what === 'time' ? 'event_declined' : 'event_scheduled', say: function (by) { var w = tellWords(x.what, Object.assign({}, x.d, { by: by })); return { id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: soon, url: '/?meet=' + low(ev.id), subject: w.subject, html: w.html }; } };
   }), env);
 }
 // an entry that was made somewhere else (from a message, chat-events-server.js): the same invitation as from the Calendar
@@ -204,6 +257,29 @@ function takenAlready(e) { return String((e && e.code) || '') === '23505'; }
 // the follow-up on the customer's page and its entry in the calendar are one thing: they have the same id (CRMTab.jsx)
 async function followUpToo(db, ev) { return ask(db.from('follow_ups').update({ due_date: ev.event_date, due_time: ev.event_time || null, assigned_to: ev.assigned_to || null }).eq('id', ev.id)); }
 
+// v55.83-ALV — "this one and all after it" also touches whoever is only on one of the later days: they are told by their own first day of these.
+// was = the days as they were, now = the lines that were written, ev = the chosen day (its own people are told already), known = who that is
+function laterPeople(was, lines, ev, known, today, words) {
+  var by = {}; lines.forEach(function (l) { by[low(l.id)] = l; }); var had = {}; var out = [];
+  was.filter(function (r) { return r.id !== ev.id && r.event_date > ev.event_date && r.event_date >= today && by[low(r.id)]; }).sort(function (a, b) { return a.event_date < b.event_date ? -1 : 1; }).forEach(function (r) {
+    var n = Object.assign({}, r, by[low(r.id)]); var what = words(r, n); if (!what) { return; }
+    var to = onIt(what === 'on' ? n : r).filter(function (p) { return known.indexOf(p) === -1 && !had[p]; }); if (!to.length) { return; }
+    var off = to.filter(function (p) { return what !== 'off' && onIt(n).indexOf(p) === -1; }); var stay = to.filter(function (p) { return off.indexOf(p) === -1; });
+    if (off.length) { out.push({ to: off, what: 'removed', d: { before: r, after: n, all: true } }); } if (stay.length && what !== 'people') { out.push({ to: stay, what: what, d: { before: r, after: n, all: true } }); }
+    to.forEach(function (p) { if (what !== 'people' || off.indexOf(p) !== -1) { had[p] = true; } });
+  });
+  return out;
+}
+
+// The name of a changed repeating entry in the phones: it keeps the one it has when only the people or the text changed, or when no other day of that
+// name is still to come. Else it gets a new one, and the other days keep the old one. → { was, name } or null (no such column yet, or not read)
+var RHYTHM = ['event_date', 'event_time', 'time_zone', 'all_day', 'recurring', 'recurrence_interval', 'title', 'length_min'];
+async function phoneName(db, rows, ev, patch, today) {
+  if (!hasPhoneName(ev)) { return null; } var g = await inPhones(db, low(uidOf(rows, ev)), rows); if (!g) { return null; }
+  var others = g.parts.some(function (p) { return p.some(function (r) { return r.event_date >= today && !isCalledOff(r) && !(low(r.series_id) === low(ev.series_id) && r.event_date >= ev.event_date); }); });
+  return { was: g.name, name: others && RHYTHM.some(function (k) { return Object.prototype.hasOwnProperty.call(patch, k); }) ? newUUID() : g.name };
+}
+
 export async function changeEntry(db, who, b, env, nowMs) {
   var me = low(who && who.id); var now = Number(nowMs) || Date.now(); var today = todayOf(now); var iso = new Date(now).toISOString();
   var id = low(b && b.id); var action = String((b && b.action) || ''); var following = b && b.scope === 'following';
@@ -243,13 +319,13 @@ export async function changeEntry(db, who, b, env, nowMs) {
     }
   }
   if (patch.customer_id) { var c = await ask(db.from('customers').select('id').eq('id', patch.customer_id).limit(1)); if (c.error) { return no('read'); } if (!(c.data || []).length) { return no('customer'); } }
-  var days = 1; var series = ev.series_id || null; var changedRows = []; var cameBack = []; var extra = {};
+  var days = 1; var starts = false; var phone = null; var series = ev.series_id || null; var changedRows = []; var cameBack = []; var extra = {};
 
   if (repeats(ev) && rhythm.length && !following) { return no('repeat'); }
   if (following && patch.recurring === 'none') { patch = Object.assign({}, patch, { recurring_end: after.event_date }); delete patch.recurring; } // "does not repeat any more" = this is the last day
   if (following) {
     var rows = await theDays(db, ev); if (!rows) { return no('read'); }
-    var plan = planFollowing(rows, ev, patch, { today: today, now: iso, me: me, newId: newUUID() }); if (!plan.ok) { return no(plan.why); }
+    phone = await phoneName(db, rows, ev, patch, today); var plan = planFollowing(rows, ev, patch, { today: today, now: iso, me: me, newId: newUUID(), phone: phone ? phone.name : undefined }); if (!plan.ok) { return no(plan.why); }
     var w = await writeLines(db, plan.lines); if (w.error) { return no(takenAlready(w.error) ? 'taken' : 'write'); }
     after = plan.pivot; days = plan.days; series = plan.series; extra.gone = plan.gone; changedRows = plan.lines.filter(function (l) { return l.series_id === series && l.event_date >= after.event_date; });
     var wasOff = {}; rows.forEach(function (r) { if (isCalledOff(r)) { wasOff[r.id] = true; } }); cameBack = changedRows.filter(function (l) { return wasOff[l.id] && !isCalledOff(l); });
@@ -259,7 +335,7 @@ export async function changeEntry(db, who, b, env, nowMs) {
     if (move) { Object.assign(patch, askedAgain(ev)); } // moved: everybody is asked again
     else if (patch.attendees && Array.isArray(ev.accepted_by)) { patch.accepted_by = ev.accepted_by.filter(function (p) { return peopleOf(after).indexOf(p) !== -1; }); } // who is taken off and comes back later is asked again
     if ((ev.event_status === 'postponed' && (move || action === 'postpone')) || (ev.event_status === NOT_HELD && move)) { patch.event_status = null; }
-    var starts = !repeats(ev) && patch.recurring && patch.recurring !== 'none';
+    starts = !repeats(ev) && patch.recurring && patch.recurring !== 'none';
     if (starts) { if (after.recurring_end && after.recurring_end < after.event_date) { return no('end'); } series = newUUID(); Object.assign(patch, { series_id: series, is_series_master: true, original_event_date: null, recurrence_interval: after.recurrence_interval || 1 }); }
     if (!Object.keys(patch).length) { return Object.assign(no('nothing'), { same: true }); }
     var one = await ask(db.from('calendar_events').update(Object.assign({ updated_at: iso }, patch)).eq('id', ev.id).select('id'));
@@ -268,7 +344,7 @@ export async function changeEntry(db, who, b, env, nowMs) {
     if (starts) { var g = await fillSeries(db, series, now, true); days += g.inserted; }
     if (move) { await followUpToo(db, after); }
   }
-  var people = whoCameAndWent(ev, after); var by = { before: ev, after: after, all: following && days > 1, reason: action === 'postpone' ? reason : '', parts: changeParts(ev, clean.patch) }; var list = [];
+  var people = whoCameAndWent(ev, after); var by = { before: ev, after: after, all: following && days > 1, one: !following && !starts, phone: phone ? phone.was : '', reason: action === 'postpone' ? reason : '', parts: changeParts(ev, clean.patch) }; var list = [];
   if (by.parts.length && (people.added.length || people.removed.length)) { by.parts = by.parts.filter(function (x) { return x[0] !== 'who has it'; }); }
   { // every change, whatever it is
     var still = onIt(after).filter(function (p) { return people.added.indexOf(p) === -1; });
@@ -276,6 +352,9 @@ export async function changeEntry(db, who, b, env, nowMs) {
     else if (by.parts.length) { list.push({ to: still, what: 'changed', d: by }); }
     if (people.added.length) { list.push({ to: people.added, what: 'added', d: by }); }
     if (people.removed.length) { list.push({ to: people.removed, what: 'removed', d: by }); }
+  }
+  if (following) { // and who is only on one of the later days
+    var parted = by.parts; laterPeople(rows, plan.lines, ev, onIt(ev).concat(people.added, onIt(after)), today, function (r, n) { return isCalledOff(r) ? '' : isCalledOff(n) ? 'off' : moved(r, n) ? 'moved' : parted.length ? 'changed' : 'people'; }).forEach(function (x) { Object.assign(x.d, { phone: by.phone, parts: x.what === 'changed' || x.what === 'moved' ? parted : [], reason: by.reason }); list.push(x); });
   }
   var note = Object.assign({}, clean.patch, { what: action === 'postpone' ? 'save' : action, scope: following ? 'following' : 'one', days: days, series: series }, people.added.length ? { added: people.added } : {}, people.removed.length ? { removed: people.removed } : {}, reason ? { reason: reason } : {});
   var done = await Promise.all([move || people.added.length || patch.all_day !== undefined ? queueMails(db, changedRows, me, now, move ? null : people.added) : null, cameBack.length && !move ? queueMails(db, cameBack, me, now) : null, tell(db, me, list, env, now),
@@ -300,7 +379,8 @@ async function callOff(db, me, ev, reason, following, env, now, iso) {
     w = await ask(db.from('calendar_events').update(Object.assign({ cancellation_reason: reason || null }, off)).eq('id', ev.id).select('id'));
     if (w.error) { return no('write'); } if (!(w.data || []).length) { return no('gone'); }
   }
-  var list = [{ to: onIt(ev), what: 'off', d: { before: ev, after: ev, all: following && days > 1, reason: reason } }];
+  var list = [{ to: onIt(ev), what: 'off', d: { before: ev, after: ev, all: following && days > 1, one: !following, reason: reason } }];
+  if (following) { list = list.concat(laterPeople(all, later.map(function (r) { return Object.assign({ id: r.id }, off); }), ev, onIt(ev), todayOf(now), function (r) { return isCalledOff(r) ? '' : 'off'; }).map(function (x) { x.d.after = x.d.before; x.d.reason = reason; return x; })); }
   var done = await Promise.all([tell(db, me, list, env, now), writeDown(db, me, ev, Object.assign({ what: 'cancel', scope: following ? 'following' : 'one', days: days, series: ev.series_id || null }, reason ? { reason: reason } : {}),
     'Called off ' + (ev.event_type || 'entry') + ': ' + ev.title + ' on ' + whenWords(ev) + (following ? ' and all after it' : ''), now)]);
   return { ok: true, id: ev.id, event: Object.assign({}, ev, off, { cancellation_reason: reason || null }), days: days, told: done[0] || 0 };
@@ -324,7 +404,8 @@ async function putBack(db, me, ev, following, env, now, today) {
     var o = await ask(db.from('calendar_events').update(Object.assign({}, back, { event_status: event_status || null })).eq('id', ev.id).select('id')); if (o.error) { return no('write'); } if (!(o.data || []).length) { return no('gone'); }
   }
   var after = Object.assign({}, ev, back, { event_status: event_status || null });
-  var done = await Promise.all([tell(db, me, [{ to: onIt(ev), what: 'on', d: { before: ev, after: after, all: rows.length > 1 } }], env, now), queueMails(db, rows.map(function (r) { return Object.assign({}, r, back, { event_status: null }); }), me, now),
+  var list = [{ to: onIt(ev), what: 'on', d: { before: ev, after: after, all: rows.length > 1, one: !following } }]; if (following) { list = list.concat(laterPeople(mine, mine.map(function (r) { return Object.assign({ id: r.id }, back); }), ev, onIt(ev), today, function () { return 'on'; })); }
+  var done = await Promise.all([tell(db, me, list, env, now), queueMails(db, rows.map(function (r) { return Object.assign({}, r, back, { event_status: null }); }), me, now),
     writeDown(db, me, ev, { what: 'restore', scope: following ? 'following' : 'one', days: rows.length, series: ev.series_id || null }, 'Put back ' + (ev.event_type || 'entry') + ': ' + ev.title + ' on ' + whenWords(ev), now)]);
   return { ok: true, id: ev.id, event: after, days: rows.length, told: done[0] || 0 };
 }
@@ -333,7 +414,7 @@ async function putBack(db, me, ev, following, env, now, today) {
 async function postpone(db, me, ev, reason, env, now) {
   if (ev.event_status === 'postponed') { return no('nothing'); }
   var w = await ask(db.from('calendar_events').update({ event_status: 'postponed', updated_at: new Date(now).toISOString() }).eq('id', ev.id).select('id')); if (w.error) { return no('write'); } if (!(w.data || []).length) { return no('gone'); }
-  var done = await Promise.all([tell(db, me, [{ to: onIt(ev), what: 'postponed', d: { before: ev, after: ev, reason: reason } }], env, now), writeDown(db, me, ev, Object.assign({ what: 'postpone', scope: 'one' }, reason ? { reason: reason } : {}), 'Postponed ' + (ev.event_type || 'entry') + ': ' + ev.title + ', no new date yet', now)]);
+  var done = await Promise.all([tell(db, me, [{ to: onIt(ev), what: 'postponed', d: { before: ev, after: ev, one: true, reason: reason } }], env, now), writeDown(db, me, ev, Object.assign({ what: 'postpone', scope: 'one' }, reason ? { reason: reason } : {}), 'Postponed ' + (ev.event_type || 'entry') + ': ' + ev.title + ', no new date yet', now)]);
   return { ok: true, id: ev.id, event: Object.assign({}, ev, { event_status: 'postponed' }), days: 1, told: done[0] || 0 };
 }
 

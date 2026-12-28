@@ -10,13 +10,14 @@ import { mondayOf } from '../lib/calendar-time';
 import { addDays } from '../lib/recurrence';
 import { KIND_WORD } from '../lib/calendar-rules';
 import { dayWords, whenWords } from '../lib/meeting-clock';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 export var MANAGERS = ['admin', 'owner', 'super_admin'];
 var WHEN = { before: ['Planned before', TONE.green], same: ['Same day', TONE.amber], later: ['Entered later', TONE.red] };
 export default function CalendarWork({ events, today, nameOf, customerOf, onOpen, onClose }) {
-  var [day, setDay] = useState(mondayOf(today)); var [who, setWho] = useState(''); var list = useMemo(function () { return customerWork(events, day); }, [events, day]); var last = mondayOf(today);
+  var say = useSay(); var [day, setDay] = useState(mondayOf(today)); var [who, setWho] = useState(''); var list = useMemo(function () { return customerWork(events, day); }, [events, day]); var last = mondayOf(today);
   var head = { font: '700 12.5px/1.3 ' + SANS, color: C.sub, textAlign: 'right', padding: '6px 4px', verticalAlign: 'bottom' }; var cell = { font: '700 16px/1.3 ' + SANS, color: C.text, textAlign: 'right', padding: '10px 4px', borderTop: '1px solid ' + C.line };
-  return (
+  return say(
     <Sheet mark="work" title="Customer meetings and visits" ar="اجتماعات وزيارات العملاء" onClose={onClose}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
         <MiniBtn mark="work-before" onClick={function () { setDay(addDays(day, -7)); setWho(''); }}>← Before</MiniBtn>

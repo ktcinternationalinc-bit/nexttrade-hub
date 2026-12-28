@@ -3,7 +3,9 @@
 // and every entry stands on the day it falls on for the person who looks (11 PM in New York is already tomorrow in Cairo).
 import React, { useEffect, useMemo, useRef } from 'react';
 import { C, SANS, LBL, Label, MiniBtn } from './chat-look';
-import { Card, EventLine, SMALL, TEXT, colorOf, inWords, whoWords, KIND_COLOR } from './CalendarBits';
+import { Card, EventLine, SMALL, TEXT, colorOf, inWords, outlineOf, whoWords, KIND_COLOR } from './CalendarBits';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
+import { SIDE } from '../lib/calendar-mine';
 import { Block, TONE } from './chat-look';
 import { KIND_WORD, isCalledOff, isPostponed } from '../lib/calendar-rules';
 import { MIN, bothOffices, busyMinutes, dayHere, fromWords, lengthOf, sideBySide } from '../lib/calendar-time';
@@ -24,14 +26,14 @@ export function byDay(events, zone) { var out = {}; events.forEach(function (e) 
 
 function offWords(off, date, nameOf, me) { var seen = {}; return (off || []).filter(function (o) { return o.first_day <= date && o.last_day >= date && !seen[o.person_id] && (seen[o.person_id] = true); }).map(function (o) { return { id: o.id, name: o.person_id === me ? 'you' : nameOf(o.person_id) }; }); }
 export function OffLine({ off, date, nameOf, me }) {
-  var l = offWords(off, date, nameOf, me); if (!l.length) { return null; }
-  return <div data-calendar="day-off" style={{ background: C.mute, color: '#000000', font: '700 13px/1.4 ' + SANS, padding: '6px 9px', borderRadius: 2, marginBottom: 10 }}>Day off: {l.map(function (x) { return x.name; }).join(', ')}</div>;
+  var say = useSay(); var l = offWords(off, date, nameOf, me); if (!l.length) { return null; }
+  return say(<div data-calendar="day-off" style={{ background: C.mute, color: '#000000', font: '700 13px/1.4 ' + SANS, padding: '6px 9px', borderRadius: 2, marginBottom: 10 }}>Day off: {l.map(function (x) { return x.name; }).join(', ')}</div>);
 }
 
 // ---- the week ----
 var HOUR = 52; var MOST = 3; // side by side; what is more stands behind "+2" at the top of the day
 export function WeekView({ days, date, zone, today, now, me, nameOf, clash, around, onOpen, onDay, onHour }) {
-  var week = weekOf(date); var other = zone === CAIRO ? NEW_YORK : CAIRO;
+  var week = weekOf(date); var other = zone === CAIRO ? NEW_YORK : CAIRO; var say = useSay();
   var got = useMemo(function () {
     var from = zone === CAIRO ? 9 : 7; var to = zone === CAIRO ? 22 : 18; // longer when something is earlier or later that week
     var cols = week.map(function (d) {
@@ -45,7 +47,7 @@ export function WeekView({ days, date, zone, today, now, me, nameOf, clash, arou
   var hours = []; for (var h = got.from; h < got.to; h++) { hours.push(h); } var high = hours.length * HOUR; var grid = { display: 'grid', gridTemplateColumns: '104px repeat(7, minmax(0, 1fr))' }; var line = '1px solid ' + C.line;
   var top = function (ms) { var w = onClock(ms, zone); return ((Number(w.time.slice(0, 2)) * 60 + Number(w.time.slice(3))) / 60 - got.from) * HOUR; };
   var clock = function (z, h) { return clockTime(onClock(momentOf(week[3], ('0' + h).slice(-2) + ':00', zone), z).time).replace(':00', ''); }; var one = { font: '400 13px/1 ' + SANS, flex: '1 1 0', textAlign: 'center' };
-  return (
+  return say(
     <div data-calendar="week" style={{ border: line, borderRadius: 2, background: '#000000', overflowX: 'auto' }}><div style={{ minWidth: 760 }}>
       <div style={Object.assign({}, grid, { borderBottom: line })}>
         <div style={{ display: 'flex', alignItems: 'center', font: '700 12px ' + SANS, color: C.text }}><span style={{ flex: '1 1 0', textAlign: 'center' }}>{zone === CAIRO ? 'CAIRO' : 'NY'}</span><span style={{ flex: '1 1 0', textAlign: 'center' }}>{zone === CAIRO ? 'NY' : 'CAIRO'}</span></div>
@@ -60,7 +62,7 @@ export function WeekView({ days, date, zone, today, now, me, nameOf, clash, arou
         {got.cols.map(function (c) {
           return <div key={c.d} style={{ borderLeft: line, padding: 5, minWidth: 0, minHeight: 40 }}>
             {offWords(around.off, c.d, nameOf, me).map(function (x) { return <div key={x.id} data-calendar="day-off" style={{ background: C.mute, color: '#000000', font: '700 12.5px/1.35 ' + SANS, padding: '4px 6px', borderRadius: 2, marginBottom: 4, overflowWrap: 'anywhere' }}>Day off: {x.name}</div>; })}
-            {c.whole.map(function (e) { return <button key={e.id} type="button" dir="auto" title="Open it" data-calendar="whole" onClick={function () { onOpen(e); }} style={{ display: 'block', width: '100%', textAlign: 'left', background: '#000000', color: C.text, border: '1px ' + (e._ticket ? 'dashed ' + e._ticket_color : 'solid ' + (isCalledOff(e) ? C.line2 : C.sub)), font: '700 12.5px/1.35 ' + SANS, padding: '4px 6px', borderRadius: 2, marginBottom: 4, cursor: 'pointer', overflowWrap: 'anywhere', textDecoration: isCalledOff(e) ? 'line-through' : 'none' }}>{e._ticket ? 'Ticket: ' : ''}{e.title}</button>; })}
+            {c.whole.map(function (e) { return <button key={e.id} type="button" dir="auto" title={e._order ? 'Open the order' : 'Open it'} data-calendar="whole" data-order={e._order ? e._side : undefined} onClick={function () { onOpen(e); }} style={{ display: 'block', width: '100%', textAlign: 'left', background: '#000000', color: C.text, border: '1px ' + (outlineOf(e) || 'solid ' + (isCalledOff(e) ? C.line2 : C.sub)), font: '700 12.5px/1.35 ' + SANS, padding: '4px 6px', borderRadius: 2, marginBottom: 4, cursor: 'pointer', overflowWrap: 'anywhere', textDecoration: isCalledOff(e) ? 'line-through' : 'none' }}>{e._ticket ? say.text('Ticket: ') : ''}{e.title}</button>; })}
           </div>;
         })}
       </div>
@@ -89,7 +91,8 @@ export function WeekView({ days, date, zone, today, now, me, nameOf, clash, arou
 
 // ---- the day (what the phone opens on) ----
 export function DayStrip({ date, today, days, onDay }) {
-  return (
+  var say = useSay();
+  return say(
     <div data-calendar="strip" style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 5, marginBottom: 14 }}>
       {weekOf(date).map(function (d) {
         var on = d === date; var n = (days[d] || []).filter(function (e) { return !isCalledOff(e); }).length;
@@ -102,9 +105,9 @@ export function DayStrip({ date, today, days, onDay }) {
 }
 // the next one of today, big; then the rest
 export function DayView({ list, date, today, now, zone, me, nameOf, customerOf, clash, around, onOpen, buttonsOf, cardButtons }) {
-  var next = date !== today ? null : list.filter(function (e) { return !e._ticket && hasTime(e) && !isCalledOff(e) && !isPostponed(e) && !e.completed && (startOf(e) > now || inWords(e, now) === 'Now'); })[0] || null;
+  var say = useSay(); var next = date !== today ? null : list.filter(function (e) { return !e._ticket && !e._order && hasTime(e) && !isCalledOff(e) && !isPostponed(e) && !e.completed && (startOf(e) > now || inWords(e, now) === 'Now'); })[0] || null;
   var rest = list.filter(function (e) { return e !== next; }); var soon = next ? inWords(next, now) : ''; var customer = next && next.customer_id ? customerOf(next.customer_id) : '';
-  return (
+  return say(
     <div data-calendar="day">
       <OffLine off={around.off} date={date} nameOf={nameOf} me={me} />
       {next ? (
@@ -113,7 +116,7 @@ export function DayView({ list, date, today, now, zone, me, nameOf, customerOf, 
             <span style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}><Block color={colorOf(next)}>{KIND_WORD[next.event_type] || 'Entry'}</Block>{soon ? <Block color={TONE.amber}>{soon}</Block> : <Block color={C.sub}>Next</Block>}{clash[next.id] ? <Block color={TONE.red}>Clash</Block> : null}</span>
             <span dir="auto" style={{ display: 'block', font: '700 21px/1.3 ' + SANS, marginTop: 10, overflowWrap: 'anywhere' }}>{next.title}</span>
             <span style={{ display: 'block', font: '700 16px/1.45 ' + SANS, color: C.gold, marginTop: 2 }}>{fromWords(startOf(next), zone)}</span>
-            <span dir="auto" style={Object.assign({ display: 'block', marginTop: 3 }, SMALL)}>{[whoWords(next, me, nameOf), customer && String(next.title).indexOf(customer) === -1 ? customer : '', next.location || ''].filter(Boolean).join(' · ')}</span></button>
+            <span dir="auto" style={Object.assign({ display: 'block', marginTop: 3 }, SMALL)}>{say.rtl}{[say.text(whoWords(next, me, nameOf)), customer && String(next.title).indexOf(customer) === -1 ? customer : '', next.location || ''].filter(Boolean).join(' · ')}</span></button>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>{cardButtons(next)}</div>
         </div>
       ) : null}
@@ -126,9 +129,10 @@ export function DayView({ list, date, today, now, zone, me, nameOf, customerOf, 
 
 // ---- the month ----
 export function MonthView({ days, date, today, zone, narrow, clash, onDay, onOpen }) {
+  var say = useSay();
   var first = date.slice(0, 7) + '-01'; var cells = []; var d = weekOf(first)[0]; do { cells.push(d); d = addDays(d, 1); } while (d.slice(0, 7) <= date.slice(0, 7) && d.slice(0, 7) >= first.slice(0, 7) || cells.length % 7);
   var line = '1px solid ' + C.line;
-  return (
+  return say(
     <div data-calendar="month" style={{ border: line, borderRadius: 2, background: '#000000' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', borderBottom: line }}>{DAY3.map(function (x) { return <div key={x} style={Object.assign({}, LBL, { color: C.sub, textAlign: 'center', padding: '9px 0', letterSpacing: narrow ? '.04em' : '.14em' })}>{x}</div>; })}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}>
@@ -139,11 +143,11 @@ export function MonthView({ days, date, today, zone, narrow, clash, onDay, onOpe
             <div key={c} data-calendar="month-day" style={{ borderTop: i > 6 ? line : 0, borderLeft: i % 7 ? line : 0, minWidth: 0, minHeight: narrow ? 62 : 104, position: 'relative' }}>
               <button type="button" aria-label={'Open ' + dayWords(c) + ', ' + show.length + (show.length === 1 ? ' entry' : ' entries')} onClick={function () { onDay(c); }} style={{ display: 'block', width: '100%', minHeight: narrow ? 62 : 30, background: 'transparent', border: 0, padding: 5, textAlign: narrow ? 'center' : 'left', cursor: 'pointer' }}>
                 {number}
-                {narrow && show.length ? <span style={{ display: 'block', marginTop: 4 }}><span style={{ display: 'flex', justifyContent: 'center', gap: 2 }}>{show.slice(0, 4).map(function (e) { return <span key={e.id} style={{ width: 7, height: 7, background: e._ticket ? 'transparent' : red && clash[e.id] ? C.red : colorOf(e), border: e._ticket ? '1px solid ' + C.sub : 0, boxSizing: 'border-box' }} />; })}</span><span style={{ display: 'block', font: '700 12px/1.5 ' + SANS, color: C.sub }}>{show.length}</span></span> : null}</button>
+                {narrow && show.length ? <span style={{ display: 'block', marginTop: 4 }}><span style={{ display: 'flex', justifyContent: 'center', gap: 2 }}>{show.slice(0, 4).map(function (e) { return <span key={e.id} style={{ width: 7, height: 7, background: outlineOf(e) ? 'transparent' : red && clash[e.id] ? C.red : colorOf(e), border: e._order ? '1px solid ' + e._color : e._ticket ? '1px solid ' + C.sub : 0, boxSizing: 'border-box' }} />; })}</span><span style={{ display: 'block', font: '700 12px/1.5 ' + SANS, color: C.sub }}>{show.length}</span></span> : null}</button>
               {narrow ? null : <div style={{ padding: '0 5px 5px' }}>
                 {list.slice(0, 3).map(function (e) {
                   var off = isCalledOff(e); var t = hasTime(e) && isFinite(startOf(e)) ? clockTime(onClock(startOf(e), zone).time).replace(':00', '').replace(' ', '') + ' ' : '';
-                  return <button key={e.id} type="button" title={e.title + ' · ' + whenWords(e)} data-calendar="month-entry" onClick={function () { onOpen(e); }} style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 3, padding: '3px 5px', borderRadius: 2, cursor: 'pointer', font: '700 12px/1.3 ' + SANS, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', background: off || e._ticket || isPostponed(e) ? '#000000' : clash[e.id] ? C.red : colorOf(e), color: off ? C.sub : e._ticket || isPostponed(e) ? C.text : '#000000', border: off ? '1px solid ' + C.line2 : e._ticket ? '1px dashed ' + e._ticket_color : isPostponed(e) ? '1px dashed ' + C.amber : '1px solid transparent', textDecoration: off ? 'line-through' : 'none' }}>{e.completed ? '✓ ' : ''}{t}{e.title}</button>;
+                  return <button key={e.id} type="button" title={e.title + ' · ' + whenWords(e)} data-calendar="month-entry" onClick={function () { onOpen(e); }} style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 3, padding: '3px 5px', borderRadius: 2, cursor: 'pointer', font: '700 12px/1.3 ' + SANS, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', background: off || outlineOf(e) || isPostponed(e) ? '#000000' : clash[e.id] ? C.red : colorOf(e), color: off ? C.sub : outlineOf(e) || isPostponed(e) ? C.text : '#000000', border: off ? '1px solid ' + C.line2 : outlineOf(e) ? '1px ' + outlineOf(e) : isPostponed(e) ? '1px dashed ' + C.amber : '1px solid transparent', textDecoration: off ? 'line-through' : 'none' }}>{e.completed ? '✓ ' : ''}{t}{say.typed(e.title)}</button>;
                 })}
                 {list.length > 3 ? <button type="button" onClick={function () { onDay(c); }} style={{ background: 'transparent', border: 0, padding: '2px 0', color: C.gold, font: '700 12px ' + SANS, cursor: 'pointer' }}>+{list.length - 3} more</button> : null}</div>}
             </div>
@@ -156,8 +160,8 @@ export function MonthView({ days, date, today, zone, narrow, clash, onDay, onOpe
 
 // ---- what comes ----
 export function ListView({ days, date, many, today, now, zone, me, nameOf, customerOf, clash, around, onOpen, onMore }) {
-  var show = Object.keys(days).filter(function (d) { return d >= date && d < addDays(date, many); }).sort(); var last = Object.keys(days).sort().pop() || '';
-  return (
+  var show = Object.keys(days).filter(function (d) { return d >= date && d < addDays(date, many); }).sort(); var last = Object.keys(days).sort().pop() || ''; var say = useSay();
+  return say(
     <div data-calendar="list">
       {!show.length ? <div data-calendar="empty" style={Object.assign({}, TEXT, { padding: '20px 0' })}>Nothing from {dayWords(date)} to {dayWords(addDays(date, many - 1))}.</div> : null}
       {show.map(function (d) {
@@ -172,13 +176,15 @@ export function ListView({ days, date, many, today, now, zone, me, nameOf, custo
 
 // ---- search ----
 export function SearchBox({ value, onChange, onClose }) {
-  var box = useRef(null); useEffect(function () { try { box.current.focus(); } catch (e) { /* it can be pressed */ } }, []);
-  return <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}><input ref={box} dir="auto" type="search" data-calendar="search" value={value} aria-label="Search the calendar" placeholder="Title, text, place, customer or person · دوّر" onChange={function (e) { onChange(e.target.value); }} style={{ flex: '1 1 0', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '2px solid ' + C.gold, borderRadius: 2, padding: '10px 12px', font: '400 16px/1.45 ' + SANS }} /><MiniBtn mark="search-close" onClick={onClose}>Close ✕</MiniBtn></div>;
+  var say = useSay(); var box = useRef(null); useEffect(function () { try { box.current.focus(); } catch (e) { /* it can be pressed */ } }, []);
+  return say(<div style={{ display: 'flex', gap: 8, marginBottom: 14 }}><input ref={box} dir="auto" type="search" data-calendar="search" value={value} aria-label="Search the calendar" placeholder="Title, text, place, customer or person · دوّر" onChange={function (e) { onChange(e.target.value); }} style={{ flex: '1 1 0', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '2px solid ' + C.gold, borderRadius: 2, padding: '10px 12px', font: '400 16px/1.45 ' + SANS }} /><MiniBtn mark="search-close" onClick={onClose}>Close ✕</MiniBtn></div>);
 }
-export function Legend({ both, clash }) {
-  return <div data-calendar="legend" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', font: '400 13px/1.3 ' + SANS, color: C.sub }}>
+export function Legend({ both, clash, orders }) {
+  var say = useSay();
+  return say(<div data-calendar="legend" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', font: '400 13px/1.3 ' + SANS, color: C.sub }}>
     {Object.keys(KIND_COLOR).map(function (k) { return <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 12, background: KIND_COLOR[k] }} />{KIND_WORD[k]}</span>; })}
     {clash ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 12, background: C.red }} />clash</span> : null}
-    {both ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 20, height: 12, background: '#1d1602', border: '1px solid ' + C.gold }} />both offices at work</span> : null}</div>;
+    {both ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 20, height: 12, background: '#1d1602', border: '1px solid ' + C.gold }} />both offices at work</span> : null}
+    {(orders || []).map(function (s) { return <span key={s} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 12, boxSizing: 'border-box', border: '2px solid ' + SIDE[s].color }} />{SIDE[s].long}</span>; })}</div>);
 }
 export { Card };

@@ -11,9 +11,10 @@ import { clockName, clockTime, dayWords, momentOf, onClock } from '../lib/meetin
 import { saveHours } from '../lib/calendar-change';
 import { askForDays, whoDecides, whoWords } from '../lib/days-off-ask';
 import { addDays } from '../lib/recurrence';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 export function Sheet({ mark, title, ar, onClose, children }) {
-  var seen = useSeen(); var [mounted, setMounted] = useState(false);
+  var seen = useSeen(); var say = useSay(); var [mounted, setMounted] = useState(false);
   useEffect(function () { setMounted(true); var esc = function (e) { if (e.key === 'Escape') { onClose(); } }; window.addEventListener('keydown', esc); return function () { window.removeEventListener('keydown', esc); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   var box = (
     <div onClick={function (e) { if (e.target === e.currentTarget) { onClose(); } }} style={Object.assign({ position: 'fixed', zIndex: 970, background: 'rgba(0,0,0,0.78)', display: 'flex', padding: 12, boxSizing: 'border-box', overflow: 'auto' }, seen)}>
@@ -23,15 +24,15 @@ export function Sheet({ mark, title, ar, onClose, children }) {
       </div>
     </div>
   );
-  return mounted && typeof document !== 'undefined' && document.body ? createPortal(box, document.body) : null;
+  return mounted && typeof document !== 'undefined' && document.body ? createPortal(say(box), document.body) : null;
 }
 
 // onTake({ date, time, clock, people, length }) = somebody pressed a free time: it becomes a new entry
 export function WhoIsFree({ around, users, me, today, start, now, ready, onTake, onClose }) {
-  var [who, setWho] = useState((start && start.people) || [me]); var [date, setDate] = useState((start && start.date) || today); var [long, setLong] = useState(60); var zone = around.zone;
+  var [who, setWho] = useState((start && start.people) || [me]); var [date, setDate] = useState((start && start.date) || today); var [long, setLong] = useState(60); var zone = around.zone; var say = useSay();
   var nameOf = function (p) { var u = (users || []).filter(function (x) { return x.id === p; })[0]; return p === me ? 'You' : u ? u.name : 'Somebody'; };
   var a = momentOf(date, '00:00', zone); var b = momentOf(addDays(date, 1), '00:00', zone);
-  return (
+  return say(
     <Sheet mark="who-is-free" title="Who is free" ar="مين فاضي" onClose={onClose}>
       <Label ar="مين" note="press the names">People</Label><PeoplePick users={users} value={who} me={me} all onChange={setWho} mark="free-person" />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 14 }}>
@@ -47,7 +48,7 @@ export function WhoIsFree({ around, users, me, today, start, now, ready, onTake,
             {who.map(function (p) {
               var list = busyWith(around.list, p, a, b, null); var h = hoursFor(around.hours, p); var off = offOn(around.off, p, date) ? 'Day off' : markedFree(around.free, p, date) === date ? 'The free day of that week' : '';
               return <div key={p} data-calendar="has" style={{ borderTop: '1px solid ' + C.line, padding: '9px 0' }}><div style={{ font: '700 15px/1.4 ' + SANS, color: C.text }}>{nameOf(p)}{h ? <span style={{ font: '400 13.5px ' + SANS, color: C.sub }}> · works {hoursWords(h)}</span> : null}</div>
-                {off ? <div style={SMALL}>{off}</div> : null}{list.map(function (x) { return <div key={x.ev.id} dir="auto" style={SMALL}>{(x.sure ? rangeWords(x.from, x.to, zone) : clockTime(onClock(x.from, zone).time) + ', no end was given') + ' ' + clockName(zone)}: {x.ev.title}</div>; })}{!off && !list.length ? <div style={SMALL}>Nothing in the calendar</div> : null}</div>;
+                {off ? <div style={SMALL}>{off}</div> : null}{list.map(function (x) { return <div key={x.ev.id} dir="auto" style={SMALL}>{say.rtl}{say.text((x.sure ? rangeWords(x.from, x.to, zone) : clockTime(onClock(x.from, zone).time)) + ' ' + clockName(zone) + (x.sure ? '' : ', no end was given'))}: {x.ev.title}</div>; })}{!off && !list.length ? <div style={SMALL}>Nothing in the calendar</div> : null}</div>;
             })}</div>
         </div>
       )}
@@ -58,7 +59,7 @@ export function WhoIsFree({ around, users, me, today, start, now, ready, onTake,
 // around.hours / off / free = what was read; events = all of the calendar; onSaved(words) = something changed: read it again.
 // Days off are the marks of Attendance: a super admin sets them, everybody else asks for them (days-off-ask.js), and everybody sees them.
 export function HoursBox({ around, users, me, role, today, zone, now, events, onSaved, onClose }) {
-  var manager = role === 'admin' || role === 'super_admin' || role === 'owner'; var top = role === 'super_admin'; var [person, setPerson] = useState(me); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [asked, setAsked] = useState('');
+  var say = useSay(); var manager = role === 'admin' || role === 'super_admin' || role === 'owner'; var top = role === 'super_admin'; var [person, setPerson] = useState(me); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [asked, setAsked] = useState('');
   var old = hoursFor(around.hours, person); var formOf = function (h) { return h ? { from: String(h.from_time).substring(0, 5), to: String(h.to_time).substring(0, 5), clock: h.time_zone } : { from: '', to: '', clock: zone }; };
   var [f, setF] = useState(function () { return formOf(old); }); useEffect(function () { setF(formOf(hoursFor(around.hours, person))); setWrong(''); }, [person, around.hours]); // eslint-disable-line react-hooks/exhaustive-deps
   var none = { from: '', to: '', people: [me] }; var [off, setOff] = useState(none); var ask = !top && whoDecides(users, me); var last = off.to || off.from;
@@ -76,7 +77,7 @@ export function HoursBox({ around, users, me, role, today, zone, now, events, on
   // what they are on in these days: a day off takes nobody off a meeting by itself
   var on = useMemo(function () { return off.from ? entriesOnDays(events, top ? off.people : [me], off.from, last, around, now) : []; }, [events, off, around, top, me, Math.floor(now / 60000)]); // eslint-disable-line react-hooks/exhaustive-deps
   var self = !top || (off.people.length === 1 && off.people[0] === me); var gap = { marginTop: 14 };
-  return (
+  return say(
     <Sheet mark="hours" title="Hours and days off" ar="مواعيد الشغل والأجازات" onClose={onClose}>
       <Wrong mark="hours-wrong">{wrong}</Wrong>
       <div style={SMALL}>Nobody has to fill this in. Without hours nobody is shown as off.</div>
@@ -90,7 +91,7 @@ export function HoursBox({ around, users, me, role, today, zone, now, events, on
         {old ? <Btn mark="hours-clear" flex="1 1 150px" disabled={busy} onClick={function () { send({ action: 'hours', person: person, clear: true }, 'The working hours are taken out.'); }} ar="شيلها">Take them out</Btn> : null}</div>
 
       <div style={{ marginTop: 24, borderTop: '1px solid ' + C.line, paddingTop: 16 }}><Label ar="الأجازات">Days off</Label>
-        {!list.length ? <div style={SMALL}>No days off to come.</div> : list.map(function (o) { return <div key={o.id} data-calendar="off-line" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottom: '1px solid ' + C.line, padding: '8px 0' }}><span dir="auto" style={Object.assign({}, TEXT, { flex: '1 1 0', minWidth: 0 })}><b style={{ color: C.text }}>{o.person_id === me ? 'You' : nameOf(o.person_id)}</b><br />{daysWords(o.first_day, o.last_day)}</span>{top ? <MiniBtn mark="off-back" disabled={busy} onClick={function () { send({ action: 'back', person: o.person_id, from: o.first_day < today ? today : o.first_day, to: o.last_day }, o.first_day < today ? 'These are workdays again, from today on.' : 'These are workdays again.'); }}>Take back</MiniBtn> : null}</div>; })}
+        {!list.length ? <div style={SMALL}>No days off to come.</div> : list.map(function (o) { return <div key={o.id} data-calendar="off-line" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottom: '1px solid ' + C.line, padding: '8px 0' }}><span dir="auto" style={Object.assign({}, TEXT, { flex: '1 1 0', minWidth: 0 })}><b style={{ color: C.text }}>{o.person_id === me ? say.text('You') : nameOf(o.person_id)}</b><br />{say.text(daysWords(o.first_day, o.last_day))}</span>{top ? <MiniBtn mark="off-back" disabled={busy} onClick={function () { send({ action: 'back', person: o.person_id, from: o.first_day < today ? today : o.first_day, to: o.last_day }, o.first_day < today ? 'These are workdays again, from today on.' : 'These are workdays again.'); }}>Take back</MiniBtn> : null}</div>; })}
         <div style={Object.assign({ display: 'flex', gap: 8, flexWrap: 'wrap' }, gap)}>
           <label style={{ flex: '1 1 150px' }}><Label ar="من">First day</Label><input type="date" data-calendar="off-from" min={top ? undefined : today} value={off.from} disabled={busy} onChange={function (e) { days({ from: e.target.value, to: off.to && off.to < e.target.value ? '' : off.to }); }} style={FIELD} /></label>
           <label style={{ flex: '1 1 150px' }}><Label ar="لحد" note="empty: one day">Last day</Label><input type="date" min={off.from} data-calendar="off-to" value={off.to} disabled={busy} onChange={function (e) { days({ to: e.target.value }); }} style={FIELD} /></label></div>

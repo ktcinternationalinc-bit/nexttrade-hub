@@ -13,6 +13,7 @@ import { bothRanges, busyMinutes, fromWords, lengthWords, standing, MIN } from '
 import { dayWords, momentOf, onClock, whenWords } from '../lib/meeting-clock';
 import { changeCalendar, savedWords } from '../lib/calendar-change';
 import { newUUID } from '../lib/recurrence';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 export var REPEAT_WORD = { none: 'Does not repeat', daily: 'Every day', weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month' };
 var UNIT = { daily: 'days', weekly: 'weeks', biweekly: 'times 2 weeks', monthly: 'months' };
@@ -26,6 +27,7 @@ export function entryOf(id, x, zone) {
 
 // preset = { date, time, clock, people, length }: an hour that was pressed in the week, or a free time. inline = the line on top of the week.
 export default function CalendarNew({ me, users, customers, around, ready, zone, today, preset, first, inline, onClose, onSaved }) {
+  var say = useSay();
   var [line, setLine] = useState(''); var [over, setOver] = useState(preset || {}); var [open, setOpen] = useState({}); var [form, setForm] = useState(!!first); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [now, setNow] = useState(function () { return Date.now(); }); var [mounted, setMounted] = useState(false);
   var id = useRef(''); var box = useRef(null); var field = useRef(null); var seen = useSeen();
   useEffect(function () {
@@ -58,7 +60,7 @@ export default function CalendarNew({ me, users, customers, around, ready, zone,
   var questions = x.asks.map(function (a) {
     return (
       <div key={a.k} data-calendar="ask" data-ask={a.k} style={{ border: '1px solid ' + C.amber, background: '#1a1200', borderRadius: 2, padding: 12, marginTop: 10 }}>
-        <div dir="auto" style={{ font: '700 15px/1.45 ' + SANS, color: C.text }}>{a.words} <span dir="rtl" lang="ar" style={{ fontWeight: 600 }}>{a.ar}</span></div>
+        <div dir="auto" style={{ font: '700 15px/1.45 ' + SANS, color: C.text }}>{say.on && a.ar ? a.ar : <React.Fragment>{a.words} <span dir="rtl" lang="ar" style={{ fontWeight: 600 }}>{a.ar}</span></React.Fragment>}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: a.options.length || /^(date|past|time|title|stranger)$/.test(a.k) ? 9 : 0 }}>
           {a.options.map(function (o) { return <HeadBtn key={o.label} mark="answer" onClick={function () { answer(a, o); }}>{o.label}</HeadBtn>; })}
           {a.k === 'date' || a.k === 'past' ? <input type="date" aria-label="Another day" min={today} value={x.date || ''} onChange={function (e) { set({ date: e.target.value }); }} style={Object.assign({}, FIELD, { flex: '1 1 150px', width: 'auto' })} /> : null}
@@ -73,11 +75,11 @@ export default function CalendarNew({ me, users, customers, around, ready, zone,
   var card = (
     <div data-calendar="understood" style={{ border: '1px solid ' + C.line, background: C.panel, borderRadius: 2, padding: 14, marginTop: inline ? 0 : 14 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>{x.type ? <Block color={KIND_COLOR[x.type]}>{KIND_WORD[x.type]}</Block> : null}{x.allDay ? <Block color={C.sub}>Whole day</Block> : null}</div>
-      <div dir="auto" data-calendar="read-title" style={{ font: '700 20px/1.35 ' + SANS, color: x.title ? C.text : C.sub, marginTop: 8, overflowWrap: 'anywhere' }}>{x.title || 'No title yet'}</div>
+      <div dir="auto" data-calendar="read-title" style={{ font: '700 20px/1.35 ' + SANS, color: x.title ? C.text : C.sub, marginTop: 8, overflowWrap: 'anywhere' }}>{x.title || say.text('No title yet')}</div>
       <div data-calendar="read-when" style={{ font: '700 16px/1.5 ' + SANS, color: C.gold, marginTop: 3 }}>{x.date ? dayWords(x.date) : 'No day yet'}{isFinite(from) ? ' · ' + (x.length ? bothRanges(from, from + x.length * MIN, x.clock, x.date) : fromWords(from, x.clock, x.date)) : x.allDay ? '' : ' · no time yet'}</div>
       <div style={Object.assign({}, TEXT, { marginTop: 3 })}>{[x.length ? lengthWords(x.length) : '', REPEAT_WORD[x.repeat || 'none'].replace(/^./, function (c) { return c.toLowerCase(); }) + (x.until ? ' until ' + dayWords(x.until) : '')].filter(Boolean).join(' · ')}</div>
-      <div dir="auto" data-calendar="read-who" style={Object.assign({}, TEXT, { color: C.text, fontWeight: 700 })}>{x.people.map(function (p) { return p === me ? 'You' : nameOf(p); }).join(', ')}</div>
-      {x.customer ? <div dir="auto" data-calendar="read-customer" style={TEXT}>Customer: {customerOf(x.customer)}</div> : null}{x.place ? <div dir="auto" style={TEXT}>Where: {x.place}</div> : null}{x.link ? <div style={Object.assign({}, SMALL, { color: C.gold })}>{x.link}</div> : null}
+      <div dir="auto" data-calendar="read-who" style={Object.assign({}, TEXT, { color: C.text, fontWeight: 700 })}>{x.people.map(function (p) { return p === me ? say.text('You') : nameOf(p); }).join(say.on ? '، ' : ', ')}</div>
+      {x.customer ? <div dir="auto" data-calendar="read-customer" style={TEXT}>{say.text('Customer: ')}{customerOf(x.customer)}</div> : null}{x.place ? <div dir="auto" style={TEXT}>{say.text('Where: ')}{x.place}</div> : null}{x.link ? <div style={Object.assign({}, SMALL, { color: C.gold })}>{x.link}</div> : null}
       {read.notes.map(function (n) { return <div key={n} style={{ marginTop: 8 }}><Block color={TONE.amber} wrap>{n}</Block></div>; })}
     </div>
   );
@@ -105,7 +107,7 @@ export default function CalendarNew({ me, users, customers, around, ready, zone,
   var hint = <div style={Object.assign({}, SMALL, { marginTop: 8 })}>Write it in English or Arabic, for example “call Dana tomorrow 3pm” or <span dir="rtl" lang="ar">«مكالمة بكرة الساعة 3 العصر»</span>.</div>;
 
   if (inline) {
-    return (
+    return say(
       <div data-calendar="new-line" style={{ border: '2px solid ' + C.gold, borderRadius: 2, background: '#000000', marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', flexWrap: 'wrap' }}>
           <span style={Object.assign({}, LBL, { color: C.gold, fontSize: 12 })}>New</span>
@@ -139,5 +141,5 @@ export default function CalendarNew({ me, users, customers, around, ready, zone,
       </div>
     </div>
   );
-  return mounted && typeof document !== 'undefined' && document.body ? createPortal(sheet, document.body) : null;
+  return mounted && typeof document !== 'undefined' && document.body ? createPortal(say(sheet), document.body) : null;
 }

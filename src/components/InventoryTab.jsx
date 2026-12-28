@@ -75,8 +75,10 @@ var SUBTAB_GROUPS = [
   { key: 'admin',     label: 'Administration',          icon: '⚙️' },
 ];
 
-export default function InventoryTab({ userProfile, modulePerms, toast, isSuperAdmin }) {
-  var [subtab, setSubtab] = useState('overview');
+// openShipment = { number, n }: a day of a shipment was pressed in the calendar (v55.83-ALV). That shipment alone, in Inbound Shipments
+export default function InventoryTab({ userProfile, modulePerms, toast, isSuperAdmin, openShipment, onBack }) {
+  var [subtab, setSubtab] = useState(openShipment ? 'receivestock' : 'overview');
+  useEffect(function () { if (openShipment) { setSubtab('receivestock'); } }, [openShipment && openShipment.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v55.83-A.6.27.44 — load SKUs + warehouses once at this level so Layers + P&L
   // subtabs don't each refetch.
@@ -206,6 +208,7 @@ export default function InventoryTab({ userProfile, modulePerms, toast, isSuperA
 
   return (
     <div className="space-y-4">
+      {openShipment && onBack && subtab !== 'receivestock' ? <button type="button" data-calendar="back-to-calendar" onClick={onBack} className="px-4 py-2 text-[13px] font-extrabold" style={{ background: '#000000', color: '#ffffff', border: '1px solid #f5b800', borderRadius: 2, minHeight: 44 }}>← Back to the calendar</button> : null}
       {/* Header strip — v55.83-A.6.27.72 HOTFIX 29 — Per Max May 28 2026 screenshot:
           the old `bg-gradient-to-r from-indigo-50 via-blue-50 to-cyan-50` rendered as
           BRIGHT pastel because gradients bypass the dark-theme bg-X-50 overrides in
@@ -434,7 +437,7 @@ export default function InventoryTab({ userProfile, modulePerms, toast, isSuperA
       )}
       {/* v55.83-A.6.27.29 — Phase 1 Build 4.0: Inbound Shipments */}
       {subtab === 'receivestock' && (
-        <InventoryReceiving userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} toast={toast} />
+        <InventoryReceiving userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} toast={toast} key={openShipment ? 'one-' + openShipment.n : 'all'} openNumber={openShipment ? openShipment.number : ''} onBack={openShipment ? onBack : null} />
       )}
       {/* v55.83-A.6.27.30 — Phase 1 Build 4.5: Bulk Import Legacy Stock */}
       {subtab === 'importstock' && (

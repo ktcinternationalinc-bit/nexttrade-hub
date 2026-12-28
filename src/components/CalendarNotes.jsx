@@ -12,6 +12,7 @@ import { dayFrom, firstFor } from '../lib/chat-tickets';
 import { KIND_WORD, NOTE_OUT, canBeOn, peopleOf } from '../lib/calendar-rules';
 import { whenWords } from '../lib/meeting-clock';
 import { nowOpen } from '../lib/now-open';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 export var NOTE_KINDS = [['note', 'Note', 'ملاحظة'], ['action_item', 'Action', 'مطلوب'], ['decision', 'Decision', 'قرار']];
 var SMALL = { font: '400 13.5px/1.45 ' + SANS, color: C.sub, overflowWrap: 'anywhere' }; var TEXT = { font: '400 15px/1.5 ' + SANS, color: C.body, overflowWrap: 'anywhere' }; var ROW = { display: 'flex', gap: 8, flexWrap: 'wrap' };
@@ -19,6 +20,7 @@ var SMALL = { font: '400 13.5px/1.45 ' + SANS, color: C.sub, overflowWrap: 'anyw
 // check = { can, visit, minutes, setMinutes (today only), until, onLeave, came: [names], first } · draft = { text, setText, kind, setKind }
 // onPost() → { note } when it is saved. canChange(n) = my own note, or a manager.
 export default function CalendarNotes({ ev, me, users, notes, loading, busy, check, draft, canChange, fmtWhen, onPost, onCheckIn, onEdit, onOut, onTick, onExport, onOpenTicket, onSaid, onClose }) {
+  var say = useSay();
   var seen = useSeen(); var [mounted, setMounted] = useState(false); var box = useRef(null); var [edit, setEdit] = useState(null); var [wrong, setWrong] = useState(''); var [making, setMaking] = useState(''); var tk = useNoteTickets(ev.id);
   var on = peopleOf(ev); var fresh = function () { return { who: firstFor(on.concat(on.indexOf(me) === -1 ? [me] : []), me), due: dayFrom(new Date(), 7) }; };
   var [job, setJob] = useState(function () { return Object.assign(fresh(), { who: '' }); }); var [each, setEach] = useState({}); var close = useRef(onClose); close.current = onClose;
@@ -91,5 +93,5 @@ export default function CalendarNotes({ ev, me, users, notes, loading, busy, che
       </div>
     </div>
   );
-  return mounted && typeof document !== 'undefined' && document.body ? createPortal(card, document.body) : null;
+  return mounted && typeof document !== 'undefined' && document.body ? createPortal(say(card), document.body) : null;
 }

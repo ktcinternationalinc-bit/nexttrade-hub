@@ -119,6 +119,9 @@ export default function InventoryReceiving(props) {
 
   // Filters
   var [search, setSearch] = useState('');
+  var [only, setOnly] = useState(props.openNumber || ''); // v55.83-ALV — opened from the calendar: this shipment alone, until "Show all shipments"
+  // it stands under the menu of the Inventory: once the shipments are read the screen goes to it
+  useEffect(function () { if (loading || !props.openNumber) { return; } try { document.querySelector('[data-inventory="only"]').scrollIntoView({ block: 'start' }); } catch (e) { /* it stays where it is */ } }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
   var [filterWarehouse, setFilterWarehouse] = useState('all');
   var [filterStatus, setFilterStatus] = useState('all');
   var [filterFrom, setFilterFrom] = useState('');
@@ -1908,6 +1911,14 @@ export default function InventoryReceiving(props) {
         </div>
       </div>
 
+      {(only || props.onBack) && (
+        <div data-inventory="only" className="flex flex-wrap items-center gap-3 mb-3 px-3 py-2" style={{ background: '#000000', border: '1px solid #f5b800', borderRadius: 2, color: '#ffffff', scrollMarginTop: 110 }}>
+          {props.onBack ? <button type="button" data-calendar="back-to-calendar" onClick={props.onBack} className="px-3 py-2 text-sm font-extrabold" style={{ background: '#000000', color: '#ffffff', border: '1px solid #f5b800', borderRadius: 2, minHeight: 40 }}>← Back to the calendar</button> : null}
+          {only ? <span className="text-sm font-bold">Only shipment {only} is shown.</span> : null}
+          {only ? <button type="button" onClick={function () { setOnly(''); }} className="px-3 py-2 text-sm font-extrabold" style={{ background: '#f5b800', color: '#000000', borderRadius: 2, minHeight: 40 }}>Show all shipments</button> : null}
+        </div>
+      )}
+
       {/* Top bar */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <input
@@ -1996,7 +2007,7 @@ export default function InventoryReceiving(props) {
               : 'No receipts yet — click "+ New Receipt" to record one'}
           </div>
         ) : (
-          grouped.filter(function (g) { return showMerged || (!isMergedSource(g) && !isUnmergedTarget(g)); }).map(function (g) {
+          grouped.filter(function (g) { return !only || g.receipt_number === only; }).filter(function (g) { return showMerged || (!isMergedSource(g) && !isUnmergedTarget(g)); }).map(function (g) {
             var wh = warehouseById(g.warehouse_id);
             var isCancelled = g.status === 'cancelled';
             var isFinalized = g.status === 'finalized';
@@ -2165,7 +2176,7 @@ export default function InventoryReceiving(props) {
       </div>
 
       <div className="text-[10px] text-slate-500 mt-2 italic">
-        {grouped.length} receipt{grouped.length === 1 ? '' : 's'} shown. Cancelled receipts stay in the database but don't count toward stock-on-hand.
+        {only ? 1 : grouped.length} receipt{only || grouped.length === 1 ? '' : 's'} shown. Cancelled receipts stay in the database but don't count toward stock-on-hand.
       </div>
 
       {/* New receipt modal */}

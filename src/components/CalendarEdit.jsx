@@ -10,6 +10,7 @@ import { ClockPick, ClockAsk } from './MeetingClock';
 import MeetingAnswer, { NotHeld, ResultAsk, WhichDays, WhoSaid } from './MeetingAnswer';
 import { needsResult } from '../lib/calendar-results'; // v55.83-ALU: who said what, and did it take place
 import { WaitLine } from './WaitStrip'; // how many alerts wait behind it
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 import { AreTheyFree, LengthPick } from './CalendarBits'; // v55.83-ALT: how long it takes, and who has something at that time
 import { ASKED_KINDS, hasAnswers, wasAsked, canBeOn, ringWords, KINDS, KIND_WORD, KIND_AR, REPEATS, peopleOf, saidNo, mayChange, isCalledOff, isPostponed, repeats, repeatWords, reasonWords, historyLine } from '../lib/calendar-rules';
 import { changeCalendar, calendarHistory, savedWords } from '../lib/calendar-change';
@@ -30,6 +31,7 @@ export function changedOnly(was, is) { var out = {}; Object.keys(is).forEach(fun
 // start = '' | 'postpone' | 'cancel'. onDone(words, result) = it was saved. extra = something to show under the title (the way back to a message)
 // onAnswered(words, result) = an answer was saved: the box stays open with the new state
 export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onAnswered, onSaid, extra, around, take }) {
+  var say = useSay();
   var ev = event; var was = useMemo(function () { return formOf(ev); }, [ev]); var given = function () { return take ? Object.assign({}, was, { event_date: take.date, event_time: take.time, time_zone: take.clock, all_day: false }) : was; };
   var [f, setF] = useState(given); var [scope, setScope] = useState('one'); var [stage, setStage] = useState(start || ''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
   var [list, setList] = useState(undefined); var [mounted, setMounted] = useState(false); var box = useRef(null); var seen = useSeen(); var id = useRef(ev.id); id.current = ev.id;
@@ -80,7 +82,7 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
   if (off) {
     body = (
       <div>
-        <div style={text}>{ev.cancelled_by ? 'By ' + (ev.cancelled_by === me ? 'you' : nameOf(ev.cancelled_by)) : ''}{ev.cancelled_at && fmtWhen ? ', ' + fmtWhen(ev.cancelled_at) : ''}{reasonWords(ev) ? <div dir="auto" style={{ marginTop: 4 }}>Why: {reasonWords(ev)}</div> : null}</div>
+        <div style={text}>{ev.cancelled_by ? 'By ' + (ev.cancelled_by === me ? 'you' : nameOf(ev.cancelled_by)) : ''}{ev.cancelled_at && fmtWhen ? ', ' + fmtWhen(ev.cancelled_at) : ''}{reasonWords(ev) ? <div dir="auto" style={{ marginTop: 4 }}>{say.text('Why: ')}{reasonWords(ev)}</div> : null}</div>
         {may ? <React.Fragment>{which}<div style={gap}><Btn mark="edit-restore" gold disabled={busy} onClick={function () { send({ action: 'restore', scope: days }, 'It is on again'); }} ar="رجّعه">{busy ? 'Saving…' : 'Put it back'}</Btn></div>{willTell ? <div style={Object.assign({}, small, { marginTop: 8 })}>{willTell}</div> : null}</React.Fragment> : null}
       </div>
     );
@@ -178,11 +180,11 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
             {list === undefined ? <MiniBtn mark="edit-history" onClick={function () { var e = ev.id; setList(null); calendarHistory(e).then(function (l) { if (id.current === e) { setList(l || false); } }); }}>Who changed what · مين غيّر إيه</MiniBtn>
               : <div data-calendar="history"><Label ar="مين غيّر إيه">Who changed what</Label>
                 {list === null ? <div style={small}>Loading…</div> : list === false ? <div style={small}>This could not be read. Please try again later.</div> : !list.length ? <div style={small}>Nothing was changed since it was made{ev.created_by ? ' by ' + (ev.created_by === me ? 'you' : nameOf(ev.created_by)) : ''}.</div>
-                  : list.map(function (h) { return <div key={h.id} dir="auto" style={Object.assign({}, text, { fontSize: 14, padding: '6px 0', borderBottom: '1px solid ' + C.line })}><b style={{ color: C.text }}>{h.changed_by === me ? 'You' : nameOf(h.changed_by)}</b><span style={{ color: C.sub }}>{fmtWhen ? ' · ' + fmtWhen(h.created_at) : ''}</span><br />{historyLine(h, nameOf)}</div>; })}</div>}
+                  : list.map(function (h) { return <div key={h.id} dir="auto" style={Object.assign({}, text, { fontSize: 14, padding: '6px 0', borderBottom: '1px solid ' + C.line })}><b style={{ color: C.text }}>{h.changed_by === me ? say.text('You') : nameOf(h.changed_by)}</b><span style={{ color: C.sub }}>{fmtWhen ? say.text(' · ' + fmtWhen(h.created_at)) : ''}</span><br />{say.text(historyLine(h, nameOf))}</div>; })}</div>}
           </div>
         </div>
       </div>
     </div>
   );
-  return mounted && typeof document !== 'undefined' && document.body ? createPortal(card, document.body) : null;
+  return mounted && typeof document !== 'undefined' && document.body ? createPortal(say(card), document.body) : null;
 }

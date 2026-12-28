@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALV', date: '2026-12-28', label: 'The calendar on your phone, in Arabic, and with the days of the orders', items: [
+    { type: 'new', text: 'The calendar speaks Arabic, from right to left: Calendar → عربي at the top. The numbers stay 1, 2, 3 and both clocks are named. The Hub remembers it for you. What a person typed stays as it was typed.' },
+    { type: 'new', text: 'The e-mail about an invitation now carries a calendar file: open it on your phone and it stands in the calendar of your phone. When the entry is moved or called off, the next e-mail moves it or takes it out there too. Say yes or no in the Hub: an answer from the mail program does not reach anybody.' },
+    { type: 'new', text: 'Your own entries in the calendar of your phone: Calendar → Orders, phone, language → Make my link. There you can only look at them. Whoever has the link can read the titles and the times of your entries, so do not send it to anybody. You can switch it off, or make a new one, at any time.' },
+    { type: 'new', text: 'The days of orders in your calendar: Calendar → Orders, phone, language. There is one switch for the US orders and one for the Egypt shipments. Both are off until you switch them on, and you only see a switch for what you can open in the Hub. Press a day and that order opens alone. They ring nobody.' },
+    'When “this one and all after it” is changed or called off, a person who is only on one of the later days is told too.',
+  ]},
   { version: 'v55.83-ALU', date: '2026-12-28', label: 'Meetings with a result: who comes, did it take place, and what was decided', items: [
     { type: 'new', text: 'When you are invited you press Yes, No or Other time: in the alert itself, on Home, or in the entry. For something that repeats, Yes is for this one and all that come after it, and you can say No for one day only. If you do not answer, you are reminded once, a day before.' },
     { type: 'new', text: 'Other time: choose the day and time that is good for you, on your own clock, and write a few words if you like. Whoever made the meeting gets an alert with “Move it to this time” and “Keep it”. One press, and everybody on it is told.' },

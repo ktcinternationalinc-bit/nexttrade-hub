@@ -6,7 +6,7 @@
 // statement, so either everything is changed or nothing.
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
 import { nthOccurrence, addDays } from './recurrence';
-import { REPEATS, REPLACED, NOT_HELD, rhythmDay, isCalledOff, hasLength, hasAnswers, saidYes } from './calendar-rules';
+import { REPEATS, REPLACED, NOT_HELD, rhythmDay, isCalledOff, hasLength, hasAnswers, hasPhoneName, saidYes } from './calendar-rules';
 
 export var HORIZON_DAYS = 180; // this far ahead the days of a repeating entry stand in the calendar (the nightly job adds the next ones)
 var MOST = 20000;
@@ -26,12 +26,13 @@ export var PLAN_COLS = ['id', 'title', 'event_date', 'event_time', 'time_zone', 
 // v55.83-ALT — how long it takes goes along only where the calendar has that column (sql/calendar-screen.sql): before the script was run no line names it.
 export function planLine(row) { var o = {}; PLAN_COLS.forEach(function (c) { o[c] = row[c] === undefined ? null : row[c]; }); if (o.all_day === null) { o.all_day = false; } if (hasLength(row)) { o.length_min = row.length_min || null; }
   if (hasAnswers(row)) { o.accepted_by = Array.isArray(row.accepted_by) ? row.accepted_by : null; o.other_times = row.other_times || null; o.not_held_reason = row.not_held_reason || null; } // step 3, the same way (sql/calendar-results.sql)
+  if (hasPhoneName(row)) { o.phone_uid = row.phone_uid || null; } // step 4 (sql/calendar-links.sql)
   return o; }
 
 // An entry with a new time: nobody has said yes or no to it yet, and nobody has said that it did not take place.
 export function askedAgain(ev) { return Object.assign({ declined_by: [], decline_reasons: {} }, hasAnswers(ev) ? { accepted_by: [], other_times: {}, not_held_reason: null } : {}); }
 
-// rows = all days of the entry; ev = the chosen day; patch = the changed columns; ctx = { today, now (ISO), me, newId }.
+// rows = all days of the entry; ev = the chosen day; patch = the changed columns; ctx = { today, now (ISO), me, newId, phone (the name it has in the phones) }.
 // Answers { ok, why } or { ok: true, lines (what is written), pivot (the chosen day as it will be), series, days (how many days it takes), gone (days taken away) }.
 export function planFollowing(rows, ev, patch, ctx) {
   var all = (rows || []).slice().sort(function (a, b) { return a.event_date < b.event_date ? -1 : a.event_date > b.event_date ? 1 : 0; });
@@ -58,7 +59,8 @@ export function planFollowing(rows, ev, patch, ctx) {
   var reset = timeMoves ? askedAgain(ev) : {}; // moved: everybody is asked again
   var taken = {}; var lines = []; var gone = 0; var days = 1;
   var pivot = Object.assign({}, ev, fields, reset, { event_date: now.event_date, series_id: series, is_series_master: series === ctx.newId || !before.length ? true : !!ev.is_series_master,
-    original_event_date: moves || newRhythm ? null : ev.original_event_date || null, recurring_end: end });
+    original_event_date: moves || newRhythm ? null : ev.original_event_date || null, recurring_end: end }, {});
+  if (hasPhoneName(ev) && ctx.phone && pivot.is_series_master) { pivot.phone_uid = ctx.phone === pivot.id ? null : ctx.phone; }
   if (moves && (ev.event_status === 'postponed' || ev.event_status === NOT_HELD)) { pivot.event_status = null; }
   taken[pivot.event_date] = true;
   mine.forEach(function (r) {

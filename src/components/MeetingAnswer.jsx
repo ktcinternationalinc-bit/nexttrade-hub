@@ -11,9 +11,11 @@ import { isOver } from '../lib/calendar-results';
 import { changeCalendar, savedWords, wantTime, wantsTime } from '../lib/calendar-change';
 import { hereClock, whenWords } from '../lib/meeting-clock';
 import { supabase } from '../lib/supabase';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 // Only this day · This one and all that come after it
 export function WhichDays({ value, onChange, disabled, only }) {
+  var say = useSay();
   var one = function (v, words, ar) {
     var on = value === v;
     return (
@@ -22,12 +24,12 @@ export function WhichDays({ value, onChange, disabled, only }) {
         {words}<span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12.5px/1.4 Tahoma, Arial, sans-serif', textAlign: 'left' }}>{ar}</span></button>
     );
   };
-  return <div role="group" aria-label="Which days" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{one('one', 'Only this day', 'اليوم ده بس')}{one('following', 'This one and all that come after it', 'ده وكل اللي بعده')}</div>;
+  return say(<div role="group" aria-label="Which days" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{one('one', 'Only this day', 'اليوم ده بس')}{one('following', 'This one and all that come after it', 'ده وكل اللي بعده')}</div>);
 }
 
 export default function MeetingAnswer(p) { return hasAnswers(p.ev) && ASKED_KINDS.indexOf(p.ev.event_type) !== -1 ? <Answer {...p} /> : <OldAnswer {...p} />; }
 function OldAnswer({ ev, me, today, onDone }) {
-  var [no, setNo] = useState(false); var [why, setWhy] = useState(''); var [scope, setScope] = useState('one'); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
+  var say = useSay(); var [no, setNo] = useState(false); var [why, setWhy] = useState(''); var [scope, setScope] = useState('one'); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
   if (!mayAnswer(ev, me) || isCalledOff(ev) || ev.event_date < today) { return null; }
   var declined = saidNo(ev, me); var many = repeats(ev);
   var send = function (yes) {
@@ -38,7 +40,7 @@ function OldAnswer({ ev, me, today, onDone }) {
     });
   };
   if (!no) {
-    return (
+    return say(
       <div data-calendar="answer" style={{ marginTop: 14 }}>
         <Label ar="هتيجي؟">Can you come?</Label><Wrong>{wrong}</Wrong>
         {declined ? <div style={{ font: '700 14px/1.45 ' + SANS, color: C.amber, marginBottom: 8 }}>You said you cannot come.</div> : null}
@@ -49,7 +51,7 @@ function OldAnswer({ ev, me, today, onDone }) {
       </div>
     );
   }
-  return (
+  return say(
     <div data-calendar="answer-no-box" style={{ marginTop: 14, border: '1px solid ' + C.line2, padding: 12 }}>
       <Label ar="مش هتقدر تيجي">You cannot come</Label><Wrong>{wrong}</Wrong>
       <input dir="auto" value={why} maxLength={300} aria-label="Why" placeholder="Why (you can leave it empty) · السبب" onChange={function (e) { setWhy(e.target.value); }} style={FIELD} />
@@ -71,7 +73,7 @@ function useAlive() { var on = useRef(true); useEffect(function () { on.current 
 // onTime = "Other time" opens somewhere else (an alert is no place to type in). bare = without the headline.
 export function Answer({ ev, me, small, wait, bare, onDone, onTime }) {
   var [part, setPart] = useState(function () { return !small && wantsTime(ev.id) ? 'time' : ''; }); var [scope, setScope] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [why, setWhy] = useState(''); var [justNo, setJustNo] = useState(false);
-  var [t, setT] = useState(null); var alive = useAlive(); var id = useRef(ev.id); id.current = ev.id;
+  var say = useSay(); var [t, setT] = useState(null); var alive = useAlive(); var id = useRef(ev.id); id.current = ev.id;
   useEffect(function () { setScope(''); setWrong(''); setWhy(''); setJustNo(false); setT(null); setPart(!small && wantsTime(ev.id) ? 'time' : ''); wantTime(''); }, [ev.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!canAnswerNow(ev, me, Date.now())) { return null; }
   var said = answerOf(ev, me); var many = repeats(ev); var days = !many ? 'one' : scope || (said ? 'one' : 'following'); var off = busy || !!wait; var mine = otherTimeOf(ev, me);
@@ -92,7 +94,7 @@ export function Answer({ ev, me, small, wait, bare, onDone, onTime }) {
       <Btn mark="answer-time" flex="1 1 120px" disabled={off} onClick={other} ar="ميعاد تاني">Other time</Btn>
     </div>
   );
-  return (
+  return say(
     <div data-calendar="answer" data-said={said || 'open'} style={{ marginTop: bare ? 0 : 14 }}>
       {bare ? null : <Label ar={said ? 'ردك' : 'هتيجي؟'}>{said ? 'Your answer' : 'Can you come?'}</Label>}<Wrong mark="answer-wrong">{wrong}</Wrong>
       {said ? <div data-calendar="my-answer" style={{ font: '700 15px/1.45 ' + SANS, color: said === 'yes' ? C.green : C.amber, marginBottom: 8 }}>{said === 'yes' ? '✓ You said yes.' : said === 'no' ? 'You said no.' : 'You asked for ' + whenWords(timeAsked(mine)) + '.'}</div> : null}
@@ -129,13 +131,13 @@ export function Answer({ ev, me, small, wait, bare, onDone, onTime }) {
 
 // "Move it to this time" and "Keep it", for whoever may change the entry. Moving it is the same as moving it in the calendar: everybody is told.
 export function TimeAsked({ ev, person, me, nameOf, wait, onDone, titled, short }) {
-  var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState(''); var alive = useAlive(); var t = otherTimeOf(ev, person); if (!t) { return null; }
+  var say = useSay(); var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState(''); var alive = useAlive(); var t = otherTimeOf(ev, person); if (!t) { return null; }
   var many = t.scope === 'following' && repeats(ev);
   var go = function (what) {
     if (busy || wait) { return; } setBusy(what); setWrong('');
     changeCalendar({ id: ev.id, action: what, person: person }).then(function (r) { if (!alive.current) { return; } setBusy(''); if (!r.ok) { setWrong(r.error || 'It could not be saved. Please try again.'); return; } onDone(r, savedWords(what === 'take' ? 'It is moved' : 'It stays at its time', r)); });
   };
-  return (
+  return say(
     <div data-calendar="time-asked" style={{ padding: short ? 0 : '8px 0' }}>
       <Wrong mark="time-wrong">{wrong}</Wrong>
       {titled || short ? null : <div style={{ font: '700 15px/1.45 ' + SANS, color: C.text }}>{person === me ? 'You' : nameOf(person)}</div>}
@@ -149,14 +151,15 @@ export function TimeAsked({ ev, person, me, nameOf, wait, onDone, titled, short 
 
 // Who said yes, who no, who asks for another time, who did not answer. An entry from before nobody was asked about: only who cannot come.
 export function WhoSaid({ ev, me, role, nameOf, came, onDone }) {
+  var say = useSay();
   if (!hasAnswers(ev) || ASKED_KINDS.indexOf(ev.event_type) === -1) { return null; }
-  var a = answersOf(ev); var over = isOver(ev, Date.now()); var may = mayChange(ev, me, role) && !isCalledOff(ev) && !over && !ev.completed; var name = function (p) { return p === me ? 'You' : nameOf(p); }; var here = came || [];
+  var a = answersOf(ev); var over = isOver(ev, Date.now()); var may = mayChange(ev, me, role) && !isCalledOff(ev) && !over && !ev.completed; var name = function (p) { return p === me ? say.text('You') : nameOf(p); }; var here = came || [];
   var line = function (key, words, ar, color, people, each) { return people.length ? <div data-calendar={'said-' + key} style={{ marginTop: 10 }}><Label ar={ar}><span style={{ color: color }}>{words}</span></Label>{each ? people.map(each) : <div style={TEXT}>{people.map(function (p) { return <span key={p} style={{ display: 'inline-block', marginRight: 12 }}><bdi>{name(p)}</bdi>{here.indexOf(p) !== -1 ? <b style={{ color: C.green }}> ✓ was here</b> : null}</span>; })}</div>}</div> : null; };
   var asked = wasAsked(ev); if (!asked && !a.no.length && !a.time.length && !a.yes.length) { return null; }
-  return (
+  return say(
     <div data-calendar="who-said" style={{ marginTop: 14 }}>
       {asked || a.yes.some(function (p) { return p !== ev.created_by; }) ? line('yes', over ? 'Said yes' : 'Coming', 'جايين', C.green, a.yes) : null}
-      {line('time', 'Asks for another time', 'طالب ميعاد تاني', C.amber, a.time, function (p) { return may && p !== me ? <TimeAsked key={p} ev={ev} person={p} me={me} nameOf={nameOf} onDone={onDone} /> : <div key={p} dir="auto" style={TEXT}>{name(p)}: {whenWords(timeAsked(otherTimeOf(ev, p)))}{otherTimeOf(ev, p).words ? '. ' + otherTimeOf(ev, p).words : ''}</div>; })}
+      {line('time', 'Asks for another time', 'طالب ميعاد تاني', C.amber, a.time, function (p) { return may && p !== me ? <TimeAsked key={p} ev={ev} person={p} me={me} nameOf={nameOf} onDone={onDone} /> : <div key={p} dir="auto" style={TEXT}>{name(p)}: {say.text(whenWords(timeAsked(otherTimeOf(ev, p))))}{otherTimeOf(ev, p).words ? '. ' + otherTimeOf(ev, p).words : ''}</div>; })}
       {line('no', 'Cannot come', 'مش جايين', C.red, a.no, function (p) { var r = ev.decline_reasons && ev.decline_reasons[p]; return <div key={p} dir="auto" style={TEXT}>{name(p)}{r ? ': ' + r : ''}</div>; })}
       {asked ? line('open', over ? 'Did not answer' : 'No answer yet', 'لسه مردوش', C.sub, a.open) : null}
     </div>
@@ -166,13 +169,13 @@ export function WhoSaid({ ev, me, role, nameOf, came, onDone }) {
 // Did it take place? Held · Not held · Moved. Held is the same as "done". Asked once, of the person who made it or the first person on it.
 export var NOT_REASONS = [['They did not come', 'ماجوش'], ['We could not go', 'ماقدرناش نروح'], ['No time for it', 'مكانش فيه وقت'], ['Not needed any more', 'مبقاش له لزوم']];
 export function ResultAsk({ ev, bare, onDone, onMove }) {
-  var [part, setPart] = useState(''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var alive = useAlive();
+  var say = useSay(); var [part, setPart] = useState(''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var alive = useAlive();
   var go = function (b, words) {
     if (busy) { return; } setBusy(true); setWrong('');
     changeCalendar(Object.assign({ id: ev.id }, b)).then(function (r) { if (!alive.current) { return; } setBusy(false); if (!r.ok && !r.same) { setWrong(r.error || 'It could not be saved. Please try again.'); return; } onDone(r, words); });
   };
   var not = function (r) { go({ action: 'not_held', reason: r }, 'Saved: it did not take place.'); };
-  return (
+  return say(
     <div data-calendar="result" style={{ marginTop: bare ? 0 : 14 }}>
       {bare ? null : <Label ar="حصل؟">Did it take place?</Label>}<Wrong mark="result-wrong">{wrong}</Wrong>
       {part === 'not' ? (
@@ -193,7 +196,7 @@ export function ResultAsk({ ev, bare, onDone, onMove }) {
   );
 }
 // the red block and the reason, wherever such an entry is shown
-export function NotHeld({ ev }) { return isNotHeld(ev) ? <div data-calendar="not-held" style={{ marginTop: 8 }}><Block color={TONE.red}>Did not take place</Block>{ev.not_held_reason ? <div dir="auto" style={Object.assign({}, TEXT, { marginTop: 5 })}>{ev.not_held_reason}</div> : null}</div> : null; }
+export function NotHeld({ ev }) { var say = useSay(); return isNotHeld(ev) ? say(<div data-calendar="not-held" style={{ marginTop: 8 }}><Block color={TONE.red}>Did not take place</Block>{ev.not_held_reason ? <div dir="auto" style={Object.assign({}, TEXT, { marginTop: 5 })}>{say.on ? say.reason(ev.not_held_reason) : ev.not_held_reason}</div> : null}</div>) : null; }
 
 // Inside an alert about an entry: Yes · No · Other time for whoever was invited; Move it · Keep it for whoever made it. Nothing when there is nothing to
 // answer. ready = the buttons of the box answer now. onOpen = open the entry (for "Other time"). onDone(words) = it is answered, the alert can go.

@@ -12,6 +12,10 @@ import { WhoIsFree, HoursBox } from './CalendarPeople';
 import CalendarWork, { MANAGERS } from './CalendarWork'; // v55.83-ALU: customer meetings and visits of a week, for managers
 import CalendarNotes from './CalendarNotes'; // v55.83-ALU: the notes box, with a ticket of a decision or an action
 import CalendarAsks, { asksCount, calendarAsks } from './CalendarAsks'; // v55.83-ALU: Yes or No, another time, and did it take place
+// v55.83-ALV — days of orders, the link for the own phone, and the calendar in Arabic (Max 28 Dec 2026, calendar step 4)
+import CalendarLinks from './CalendarLinks';
+import { CalendarLang, sayIn } from './CalendarSay';
+import { LANG_EVENT, changeMine, keepLang, langChosen, langHere, orderMarks, readMine, readOrderDays } from '../lib/calendar-mine';
 import { WeekView, DayStrip, DayView, MonthView, ListView, SearchBox, Legend, byDay, weekTitle, monthTitle, monthAr, longDay } from './CalendarViews';
 import { Card, EventLine, HeadBtn, SMALL } from './CalendarBits';
 import { MIN, busyList, clashMap, dayHere, firstFree, fromWords, bothOffices, searchEvents, timeWords } from '../lib/calendar-time';
@@ -23,7 +27,10 @@ import { ClockAsk } from './MeetingClock';
 import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
 
-export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened, openAt, onAtOpened, onMessage }) {
+// v55.83-ALV — the day and the view somebody was on when an order or a shipment was opened from here: Back brings them to the same place
+let leftAt = null; const back10 = () => (leftAt && Date.now() - leftAt.at < 600000 ? leftAt : null);
+
+export default function CalendarTab({ customers, user, userProfile, users, tickets, onOpenTicket, onReload, onRefresh: onRefreshProp, openEvent, onEventOpened, openAt, onAtOpened, onMessage, onOpenOrder }) {
   // v55.25 — Two long-standing bugs that made cancel/delete look broken:
   //
   //   (1) `toast` was referenced throughout this file but never declared
@@ -37,7 +44,11 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   //       but the calendar grid never re-fetched, so the cancelled
   //       event still appeared "live" on screen — looking exactly like
   //       "nothing happened." We accept either prop name and unify them.
-  const toast = useContext(ToastContext);
+  const rawToast = useContext(ToastContext);
+  // v55.83-ALV — the language of the calendar: English until somebody presses Arabic, here or on the button at the top of the Hub
+  const [calLang, setCalLang] = useState(() => langHere());
+  const say = sayIn(calLang);
+  const toast = useMemo(() => (rawToast && say.on ? { ...rawToast, success: w => rawToast.success(say.text(w)), error: w => rawToast.error(say.text(w)) } : rawToast), [rawToast, say]);
   const onRefresh = onRefreshProp || onReload;
   const [events, setEvents] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -45,10 +56,11 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const zone = useMemo(() => hereClock(), []);
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const [view, setView] = useState(() => { // week | day | month | list. A phone opens on the day, a computer on what was chosen last
+    if (back10()) return back10().view;
     if (typeof window !== 'undefined' && window.innerWidth < 768) return 'day';
     try { const v = window.localStorage.getItem('hub-calendar-view'); return ['week', 'day', 'month', 'list'].indexOf(v) !== -1 ? v : 'week'; } catch (e) { return 'week'; }
   });
-  const [selDate, setSelDate] = useState(() => onClock(Date.now(), hereClock()).date);
+  const [selDate, setSelDate] = useState(() => (back10() ? back10().date : onClock(Date.now(), hereClock()).date));
   const [many, setMany] = useState(30); // how many days the list shows
   const [search, setSearch] = useState(null); // null = closed
   const [adding, setAdding] = useState(null); // the box of a new entry: what stands in it already
@@ -56,6 +68,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const [hoursOpen, setHoursOpen] = useState(false);
   const [workOpen, setWorkOpen] = useState(false);
   const [hours, setHours] = useState({ ready: false, read: false, hours: [], off: [], free: [] }); // ready = sql/calendar-screen.sql was run; until then nothing of it is shown
+  // v55.83-ALV — what I chose for my own calendar (ready = sql/calendar-links.sql was run), and the days of orders that I switched on
+  const [mine, setMine] = useState(null);
+  const [linksOpen, setLinksOpen] = useState(false);
+  const [orderDays, setOrderDays] = useState(null);
   const [now, setNow] = useState(() => Date.now());
   const [calView, setCalView] = useState('my');
   // v55.36 — Pick a specific team member to view their calendar.
@@ -114,9 +130,25 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // Load once on mount. Previously called inline `if (!loaded) loadEvents()` in the
   // render body — that fires on EVERY render until the async resolves and updates
   // `loaded`, producing a burst of redundant network calls. useEffect fires once.
-  useEffect(() => { loadEvents(); }, []);
+  useEffect(() => { loadEvents(); leftAt = null; }, []);
   const loadHours = () => readHours().then(h => { if (h) setHours({ ...h, read: true }); else setHours(was => ({ ...was, read: true })); });
   useEffect(() => { loadHours(); }, []);
+  const loadOrders = () => readOrderDays().then(d => { setOrderDays(was => (d ? { us: d.us && d.us.error && was?.us?.list ? { ...was.us, error: d.us.error } : d.us, egypt: d.egypt && d.egypt.error && was?.egypt?.list ? { ...was.egypt, error: d.egypt.error } : d.egypt } : was)); }); // not read this time: what is on the screen stays
+  const gotMine = (m) => { setMine(m); if (m.on && (m.on.us || m.on.egypt)) loadOrders(); else setOrderDays(null); };
+  const chooseLang = (l) => { keepLang(l); setCalLang(l); if (mine?.ready && mine.lang !== l) changeMine({ action: 'lang', lang: l }).then(r => { if (r.ok) setMine(m => ({ ...m, lang: l })); }); };
+  useEffect(() => {
+    let on = true;
+    readMine().then(m => { if (!on || !m || !m.ready) return; gotMine(m); if (langChosen()) { if (m.lang !== langHere()) changeMine({ action: 'lang', lang: langHere() }); } else if (m.lang === 'ar') { keepLang('ar'); setCalLang('ar'); } });
+    const said = e => setCalLang(e.detail === 'ar' ? 'ar' : 'en');
+    window.addEventListener(LANG_EVENT, said);
+    return () => { on = false; window.removeEventListener(LANG_EVENT, said); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const wantsOrders = !!(mine?.on?.us || mine?.on?.egypt);
+  useEffect(() => {
+    if (!wantsOrders) return undefined;
+    const t = setInterval(() => { if (!document.hidden) loadOrders(); }, 300000);
+    return () => clearInterval(t);
+  }, [wantsOrders]); // eslint-disable-line react-hooks/exhaustive-deps
   // "in 25 minutes" goes on by itself; what others changed is read again every five minutes while somebody looks
   useEffect(() => {
     const a = setInterval(() => setNow(Date.now()), 30000);
@@ -188,12 +220,16 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       });
   }, [tickets]);
 
+  // v55.83-ALV — the days of orders, read from the orders themselves: they are saved nowhere here, make nobody busy and ring nobody
+  const orderEvents = useMemo(() => orderMarks(orderDays, say.text), [orderDays, say]);
+  const orderTrouble = { us: !!orderDays?.us?.error, egypt: !!orderDays?.egypt?.error };
+
   // Merge ticket pseudo-events into the main events stream. Kept as a
   // separate useMemo so downstream filters (visibleEvents) see a single
   // unified array.
   var allEvents = useMemo(function() {
-    return (events || []).filter(function (e) { return !isHiddenDay(e); }).concat(ticketEvents); // v55.83-ALQ: a repeating entry that was called off is crossed out once, not on every day
-  }, [events, ticketEvents]);
+    return (events || []).filter(function (e) { return !isHiddenDay(e); }).concat(ticketEvents, orderEvents); // v55.83-ALQ: a repeating entry that was called off is crossed out once, not on every day
+  }, [events, ticketEvents, orderEvents]);
 
   // Filter events based on calView.
   // Real events: "my" = assigned OR created by me OR I'm an attendee
@@ -217,6 +253,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (calView === 'my') {
       return allEvents.filter(function(e) {
         if (e._ticket) return e.assigned_to === focusUserId;
+        if (e._order) return focusUserId === myId; // what I switched on is for my own calendar
         // v54.1 — include multi-attendee meetings where the user is in
         // the attendees list. An event with attendees=[uid1, uid2, uid3]
         // shows on ALL three people's "My calendar" views.
@@ -374,7 +411,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       setNotesEvent(prev => prev?.id === notesEvent.id ? { ...prev, completed: meeting || ahead ? prev.completed : true, notes_count: (prev.notes_count || 0) + 1 } : prev);
       loadEvents();
     } catch (err) {
-      alert('Error posting note: ' + (err.message || err));
+      alert(say.text('Error posting note: ' + (err.message || err)));
     }
     setNotesPosting(false);
     return saved;
@@ -405,7 +442,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     try {
       const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'edit', note: note.id, text: text }); if (!r.ok) throw Error(r.error);
       await loadNotesThread(notesEvent.id);
-    } catch (err) { alert('Error: ' + err.message); return false; }
+    } catch (err) { alert(say.text('Error: ' + err.message)); return false; }
   };
 
   const deleteNote = async (noteId) => {
@@ -414,12 +451,12 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       if (toast) toast.error(lang === 'ar' ? 'لا يمكنك حذف ملاحظة شخص آخر' : "You can only delete your own notes");
       return;
     }
-    if (!confirm('Take this note out? The others will see that a note was taken out. / تشيل الملاحظة دي؟')) return;
+    if (!confirm(say.on ? 'تشيل الملاحظة دي؟ الباقيين هيشوفوا إن فيه ملاحظة اتشالت.' : 'Take this note out? The others will see that a note was taken out. / تشيل الملاحظة دي؟')) return;
     try {
       const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'out', note: noteId }); if (!r.ok) throw Error(r.error); // v55.83-ALQ — never deleted: its words stay in the log
       await loadNotesThread(notesEvent.id);
       loadEvents();
-    } catch (err) { alert('Error: ' + err.message); }
+    } catch (err) { alert(say.text('Error: ' + err.message)); }
   };
 
   const toggleActionItem = async (note) => {
@@ -428,7 +465,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       const newCompleted = !note.is_completed;
       const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'tick', note: note.id, done: newCompleted }); if (!r.ok) throw Error(r.error);
       await loadNotesThread(notesEvent.id);
-    } catch (err) { alert('Error: ' + err.message); }
+    } catch (err) { alert(say.text('Error: ' + err.message)); }
   };
 
   // Export the entire thread as plain text for copy-paste into email/WhatsApp.
@@ -470,7 +507,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       try {
         await meetingRequest(notesEvent.id,'checkin');
         if(toast) toast.success(notesEvent.event_type==='visit' ? 'Saved: you are there.' : 'Your meeting check-in is saved.');
-      } catch (err) { alert(err.message); }
+      } catch (err) { alert(say.text(err.message)); }
       finally { setNotesPosting(false); }
       return;
     }
@@ -484,13 +521,13 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       }
       setNotesEvent(null); setMeetingNotes('');
       loadEvents();
-    } catch (err) { alert('Error: ' + err.message); }
+    } catch (err) { alert(say.text('Error: ' + err.message)); }
   };
 
   // v55.83-ALQ — the box of one entry; start = 'postpone' opens it where a new day is chosen
   const openEditEvent = (ev, start, take) => { setEditStart(start || ''); setEditTake(take || null); setEditEvent(ev); };
   const closeEditEvent = () => { setEditEvent(null); setEditStart(''); setEditTake(null); };
-  const openAny = (ev) => { if (ev._ticket) { if (onOpenTicket) onOpenTicket(ev._ticket_id); } else openEditEvent(ev); };
+  const openAny = (ev) => { if (ev._order) { if (onOpenOrder) { leftAt = { view, date: selDate, at: Date.now() }; onOpenOrder(ev._side, ev._open); } } else if (ev._ticket) { if (onOpenTicket) onOpenTicket(ev._ticket_id); } else openEditEvent(ev); };
   const openNotes = (ev) => { closeEditEvent(); setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); };
   // v55.83-ALK — the clock was said on the server (for every day to come): read the calendar again, and put away the box it was said in
   const saidClock = (zone, n) => {
@@ -523,7 +560,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     {mayCheck(ev) ? (ev.event_type === 'visit' && checksIn(ev) ? '✓ I am here' : '✓ Check in') : (ev.notes_count > 0 || ev.meeting_notes) ? 'Notes (' + (ev.notes_count || 1) + ')' : 'Add a note'}</MiniBtn>;
   const joinButton = (ev) => /^https?:\/\//i.test(ev.join_link || '') ? <a key="join" href={ev.join_link} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', background: C.gold, color: '#000000', borderRadius: 2, padding: '6px 14px', minHeight: 36, boxSizing: 'border-box', font: '700 12.5px ' + SANS, textDecoration: 'none' }}>Join</a> : null;
   const buttonsOf = (ev) => {
-    if (ev._ticket || isCalledOff(ev)) return null;
+    if (ev._ticket || ev._order || isCalledOff(ev)) return null;
     if (isPostponed(ev)) return mayChange(ev, myId, userProfile?.role) ? <MiniBtn mark="line-new-day" gold onClick={() => openEditEvent(ev, 'postpone')}>Give it a new day</MiniBtn> : null;
     return <>{joinButton(ev)}{notesButton(ev)}{!ev.completed && mayChange(ev, myId, userProfile?.role) ? <MiniBtn mark="line-postpone" onClick={() => openEditEvent(ev, 'postpone')}>Postpone</MiniBtn> : null}</>;
   };
@@ -550,8 +587,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       </Card>
     );
   })();
-  const waiting = visibleEvents.filter(e => !e._ticket && isPostponed(e) && !e.completed && (e.created_by === focus || peopleOf(e).indexOf(focus) !== -1)).slice(-6);
-  const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}{MANAGERS.includes(userProfile?.role) ? <Btn mark="open-work" flex="1 1 190px" onClick={() => setWorkOpen(true)} ar="زيارات العملاء">Customer visits</Btn> : null}</div>;
+  const waiting = visibleEvents.filter(e => !e._ticket && !e._order && isPostponed(e) && !e.completed && (e.created_by === focus || peopleOf(e).indexOf(focus) !== -1)).slice(-6);
+  const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}{MANAGERS.includes(userProfile?.role) ? <Btn mark="open-work" flex="1 1 190px" onClick={() => setWorkOpen(true)} ar="زيارات العملاء">Customer visits</Btn> : null}{mine?.ready ? <Btn mark="open-links" flex="1 1 190px" onClick={() => setLinksOpen(true)} ar="الأوردرات والتليفون">Orders, phone, language</Btn> : null}</div>;
+  const shownSides = calView === 'my' && focus !== myId ? [] : ['us', 'egypt'].filter(s => orderDays?.[s]?.list?.length);
+  const troubleLines = calView === 'my' && focus !== myId ? [] : ['us', 'egypt'].filter(s => orderTrouble[s]);
   const waitCard = waiting.length ? <Card title="Needs a new day" ar="محتاج ميعاد" mark="waiting-card">{waiting.map(e => <div key={e.id} style={{ marginBottom: 10 }}><div dir="auto" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{e.title}</div><div style={{ ...SMALL, marginBottom: 6 }}>It was on {whenWords(e)}</div>{mayChange(e, myId, userProfile?.role) ? <MiniBtn mark="waiting-day" gold onClick={() => openEditEvent(e, 'postpone')}>Give it a new day</MiniBtn> : null}</div>)}</Card> : null;
   // v55.83-ALU — what waits for my own word, for me only: not when somebody else's calendar is looked at
   const saidIt = (r, words) => { if (toast) toast.success(words); loadEvents(); if (onRefresh) onRefresh(); };
@@ -562,12 +601,12 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const VIEWS = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['list', 'List']].filter(v => !(narrow && v[0] === 'week'));
   const common = { zone, today, now, me: myId, nameOf: getUserName, customerOf, clash, around, onOpen: openAny };
 
-  return (
+  return <CalendarLang.Provider value={calLang}>{say(
     <div data-calendar="screen" style={{ background: C.bg, color: C.text, fontFamily: SANS, padding: narrow ? '14px 10px 16px' : '18px 20px 24px', borderRadius: 2, boxSizing: 'border-box' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: narrow ? 8 : 18, marginBottom: 14 }}>
         <div style={{ flex: narrow ? '1 1 100%' : '1 1 260px', minWidth: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
           {narrow ? <><h2 style={{ flex: '1 1 0', minWidth: 0, font: '700 23px/1.2 ' + SANS, margin: 0, color: C.text }}>{title}</h2><HeadBtn mark="before" label="Earlier" onClick={() => step(-1)}>←</HeadBtn><HeadBtn mark="after" label="Later" onClick={() => step(1)}>→</HeadBtn></>
-            : <h2 style={{ font: '700 27px/1.2 ' + SANS, margin: 0, color: C.text }}>Calendar <span style={{ font: '400 18px/1.2 ' + SANS, color: C.sub, marginLeft: 8 }}>{title}{view === 'month' ? ' · ' : ''}{view === 'month' ? <span lang="ar" dir="rtl">{monthAr(selDate)}</span> : null}</span></h2>}
+            : <h2 style={{ font: '700 27px/1.2 ' + SANS, margin: 0, color: C.text }}>Calendar <span style={{ font: '400 18px/1.2 ' + SANS, color: C.sub, marginLeft: 8 }}>{title}{view === 'month' && !say.on ? ' · ' : ''}{view === 'month' ? <span lang="ar" dir="rtl">{monthAr(selDate)}</span> : null}</span></h2>}
         </div>
         <div data-calendar="move" style={{ display: 'flex', gap: 7, flex: narrow ? '1 1 100%' : '0 0 auto' }}>
           {narrow ? null : <HeadBtn mark="before" label="Earlier" onClick={() => step(-1)}>←</HeadBtn>}<HeadBtn mark="today" wide={narrow} onClick={() => setSelDate(today)}>Today</HeadBtn>{narrow ? null : <HeadBtn mark="after" label="Later" onClick={() => step(1)}>→</HeadBtn>}
@@ -586,6 +625,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             </select>
           )}
           <HeadBtn mark="open-search" wide={narrow} on={search !== null} onClick={() => setSearch(search === null ? '' : null)}>Search</HeadBtn>
+          {/* v55.83-ALV — the other language */}
+          <HeadBtn mark="lang" wide={narrow} label="The language of the calendar" onClick={() => chooseLang(say.on ? 'en' : 'ar')}>{say.on ? 'English' : 'عربي'}</HeadBtn>
         </div>
       </div>
 
@@ -606,13 +647,15 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <div style={{ font: '700 15px/1.45 ' + SANS, color: C.text }}>{mine.length === 1 ? 'One of your entries does' : mine.length + ' of your entries do'} not say which clock the time is on</div>
             {mine.map(e => (
               <div key={e.id} style={{ marginTop: 10 }}>
-                <div dir="auto" style={{ ...SMALL, color: C.text, marginBottom: 5 }}>{e.title} · from {whenWords(e)}{e.series_id ? ' · repeats' : ''}</div>
+                <div dir="auto" style={{ ...SMALL, color: C.text, marginBottom: 5 }}>{say.rtl}{say.typed(e.title)} · {say.text('from ' + whenWords(e))}{e.series_id ? say.text(' · repeats') : ''}</div>
                 <ClockAsk event={e} me={myId} role="" dark onSaid={saidClock} />
               </div>
             ))}
           </div>
         );
       })()}
+
+      {troubleLines.map(s => <div key={s} data-calendar={'orders-trouble-' + s} style={{ ...SMALL, color: C.amber, marginBottom: 10 }}>{s === 'us' ? 'The days of the US orders could not be read now.' : 'The days of the Egypt shipments could not be read now.'}</div>)}
 
       {search !== null ? <SearchBox value={search} onChange={setSearch} onClose={() => setSearch(null)} /> : null}
       {/* an entry from one line: on a computer always on top, on a phone behind the button at the bottom */}
@@ -627,14 +670,14 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       ) : !loaded ? <div style={{ ...SMALL, padding: '26px 0' }}>Loading…</div>
         : view === 'week' ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
-            <div style={{ flex: '1 1 700px', minWidth: 0 }}><WeekView days={days} date={selDate} {...common} onDay={goDay} onHour={(date, time) => openNew({ date, time, clock: zone })} /><div style={{ marginTop: 10 }}><Legend both={both} clash /></div></div>
+            <div style={{ flex: '1 1 700px', minWidth: 0 }}><WeekView days={days} date={selDate} {...common} onDay={goDay} onHour={(date, time) => openNew({ date, time, clock: zone })} /><div style={{ marginTop: 10 }}><Legend both={both} clash orders={shownSides} /></div></div>
             <aside style={{ flex: '0 1 290px', minWidth: 0 }}>
               {nextOne ? <Card title="Next" ar="اللي جاي" tone={C.gold} mark="next-card"><button type="button" onClick={() => openEditEvent(nextOne.ev)} style={{ display: 'block', background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}><span dir="auto" style={{ display: 'block', font: '700 17px/1.35 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{nextOne.ev.title}</span><span style={{ display: 'block', font: '400 15px/1.55 ' + SANS, color: C.body }}>{dayWords(onClock(nextOne.from, zone).date)}<br />{fromWords(nextOne.from, zone)}</span></button><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>{joinButton(nextOne.ev)}<MiniBtn mark="next-open" onClick={() => openEditEvent(nextOne.ev)}>Open it</MiniBtn></div></Card> : null}
               {asksCard}{clashCard}{waitCard}{tools}
             </aside>
           </div>
-        ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash /></div></>
-          : view === 'list' ? <ListView days={days} date={selDate} many={many} {...common} onMore={() => setMany(many + 30)} />
+        ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash orders={shownSides} /></div><div style={{ marginTop: 18 }}>{tools}</div></>
+          : view === 'list' ? <><ListView days={days} date={selDate} many={many} {...common} onMore={() => setMany(many + 30)} /><div style={{ marginTop: 18 }}>{tools}</div></>
             : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'flex-start' }}>
                 <div style={{ flex: '1 1 460px', minWidth: 0 }}><DayStrip date={selDate} today={today} days={days} onDay={setSelDate} /><DayView list={days[selDate] || []} date={selDate} {...common} buttonsOf={buttonsOf} cardButtons={buttonsOf} /></div>
@@ -648,6 +691,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {asking ? <WhoIsFree around={around} users={activeUsers} me={myId} today={today} start={asking} now={now} ready={hours.ready} onClose={() => setAsking(null)} onTake={o => { setAsking(null); setAdding(o); }} /> : null}
       {hoursOpen ? <HoursBox around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} zone={zone} events={events} now={now} onClose={() => setHoursOpen(false)} onSaved={words => { if (toast) toast.success(words); loadHours(); }} /> : null}
 
+      {linksOpen && mine ? <CalendarLinks mine={mine} lang={calLang} onLang={chooseLang} onMine={gotMine} trouble={orderTrouble} fmtWhen={iso => fmtET(iso, 'datetime')} onClose={() => setLinksOpen(false)} /> : null}
+
       {workOpen && MANAGERS.includes(userProfile?.role) ? <CalendarWork events={events} today={today} nameOf={getUserName} customerOf={customerOf} onOpen={ev => { setWorkOpen(false); openEditEvent(ev); }} onClose={() => setWorkOpen(false)} /> : null}
 
       {/* the notes of an entry, open also after it is over (CalendarNotes.jsx) */}
@@ -658,7 +703,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         const until = meetingEnd && Date.parse(meetingEnd) > Date.now() ? new Date(meetingEnd).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : '';
         return <CalendarNotes key={notesEvent.id} ev={notesEvent} me={myId} users={users} notes={notesThread} loading={notesThreadLoading} busy={notesPosting} canChange={canModifyNote} fmtWhen={iso => fmtET(iso, 'datetime')}
           check={{ can, visit: notesEvent.event_type === 'visit', minutes: meetingMinutes, setMinutes: visit && notesEvent.event_date === todayStr ? setMeetingMinutes : null, until, came: there.map(id => getUserName(id) || 'someone'), first: notesEvent.checked_in_at ? 'first at ' + fmtET(notesEvent.checked_in_at, 'datetime') : '',
-            onLeave: async () => { setNotesPosting(true); try { await meetingRequest(notesEvent.id, 'leave'); } catch (err) { alert(err.message); } finally { setNotesPosting(false); } } }}
+            onLeave: async () => { setNotesPosting(true); try { await meetingRequest(notesEvent.id, 'leave'); } catch (err) { alert(say.text(err.message)); } finally { setNotesPosting(false); } } }}
           draft={{ text: meetingNotes, setText: setMeetingNotes, kind: newNoteKind, setKind: setNewNoteKind }}
           onPost={postNewNote} onCheckIn={checkInWithNotes} onEdit={saveEditedNote} onOut={deleteNote} onTick={toggleActionItem} onExport={exportNotesAsText}
           onOpenTicket={onOpenTicket ? id => { setNotesEvent(null); onOpenTicket(id); } : null} onSaid={words => { if (toast) toast.success(words); }}
@@ -673,5 +718,5 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         extra={<><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
           call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />{isCalledOff(editEvent) || isPostponed(editEvent) ? null : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>{notesButton(editEvent)}</div>}</>} />}
     </div>
-  );
+  )}</CalendarLang.Provider>;
 }

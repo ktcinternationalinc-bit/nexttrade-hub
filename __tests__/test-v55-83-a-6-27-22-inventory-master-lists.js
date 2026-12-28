@@ -127,7 +127,7 @@ ok('5c: masterlists tab hidden if not super_admin and no permission',
 ok('5d: masterlists render branch passes isSuperAdmin prop',
   /subtab === 'masterlists' && \([\s\S]{0,200}<InventoryMasterAdmin[\s\S]{0,200}isSuperAdmin=\{isSuperAdmin\}/.test(inv));
 ok('5e: InventoryTab signature accepts isSuperAdmin prop',
-  /function InventoryTab\(\{ userProfile, modulePerms, toast, isSuperAdmin \}\)/.test(inv));
+  /function InventoryTab\(\{ userProfile, modulePerms, toast, isSuperAdmin(, openShipment, onBack)? \}\)/.test(inv));
 
 // ── 6. Page.jsx passes isSuperAdmin to InventoryTab ───────────────
 ok('6a: page.jsx mounts InventoryTab with isSuperAdmin',

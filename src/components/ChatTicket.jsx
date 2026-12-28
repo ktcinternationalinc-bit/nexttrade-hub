@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 import { LineFiles } from './ChatFiles';
 import { TICKET_LEVELS, TICKET_TITLE_MAX, TICKET_TEXT_MAX, cleanTitle, dayFrom, dayWords, isDone, ticketBlock } from '../lib/chat-tickets';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function low(v) { return String(v || '').toLowerCase(); }
 var small = { font: '400 13px/1.5 ' + SANS, color: C.sub };
@@ -76,17 +77,17 @@ export function TicketForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
 
 // Under the message. t = { number, state, status, who: [ids], due, by, at }; problem = the conversation is still marked as a problem
 export function TicketCard({ t, me, nameOf, fmtWhen, onOpen, problem }) {
-  var b = ticketBlock(t); var done = isDone(t); var when = '';
+  var say = useSay(); var b = ticketBlock(t); var done = isDone(t); var when = '';
   try { when = t.at && fmtWhen ? fmtWhen(t.at) : ''; } catch (e) { when = ''; }
   var name = function (id) { return low(id) === low(me) ? 'you' : nameOf(id) || 'Someone'; };
   var who = (t.who || []).map(name).join(', ');
   var says = done ? (t.state === 'resolved' ? 'Resolved' : 'Closed') + (t.by ? ' by ' + name(t.by) : '') + (when ? ' · ' + when : '') : t.state === 'gone' ? 'The ticket was deleted.' : t.hidden ? 'It does not show to everybody.' : (who ? 'For ' + who : 'For nobody yet') + (t.due ? ' · due ' + dayWords(t.due) : '');
-  return (
+  return say(
     <div data-hub-chats="ticket-card" data-state={t.state} style={{ marginTop: 9, background: '#000000', border: '1px solid ' + TONE[b.tone], borderRadius: 2, padding: '8px 10px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <span style={{ minWidth: 0 }}>
           <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px' }}><span style={{ font: '700 14px/1.35 ' + SANS, color: C.text, whiteSpace: 'nowrap' }}>{t.number}</span><Block color={TONE[b.tone]} mark="ticket-state">{b.label}</Block></span>
-          <span dir="auto" data-hub-chats="ticket-says" style={{ display: 'block', font: (done ? '600' : '400') + ' 13px/1.45 ' + SANS, color: done ? C.green : C.sub, marginTop: 5, overflowWrap: 'anywhere' }}>{says}</span>
+          <span dir="auto" data-hub-chats="ticket-says" style={{ display: 'block', font: (done ? '600' : '400') + ' 13px/1.45 ' + SANS, color: done ? C.green : C.sub, marginTop: 5, overflowWrap: 'anywhere' }}>{say.text(says)}</span>
         </span>
         {t.id && onOpen ? <MiniBtn mark="ticket-open" gold onClick={function () { onOpen(t.id); }}>Open ticket</MiniBtn> : null}
       </div>

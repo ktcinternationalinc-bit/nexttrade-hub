@@ -21,6 +21,8 @@ export function lengthWords(n) {
   var h = Math.floor(m / 60); var r = m % 60;
   return (h ? h + (h === 1 ? ' hour' : ' hours') : '') + (h && r ? ' ' : '') + (r ? r + ' minutes' : '');
 }
+// v55.83-ALV — the name a repeating entry has in the phones, when it is the one of the entry it was cut from (calendar_events.phone_uid, sql/calendar-links.sql)
+export function hasPhoneName(ev) { return !!ev && Object.prototype.hasOwnProperty.call(ev, 'phone_uid'); }
 // ", 1 hour" after the time in what people are told; nothing when nobody said it
 function takes(ev) { return ev && !ev.all_day && ev.event_time && cleanLength(ev.length_min) ? ' · ' + lengthWords(ev.length_min) : ''; }
 

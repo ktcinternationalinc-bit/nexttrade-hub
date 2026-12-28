@@ -101,7 +101,10 @@ var MACHINE_ONLY = ['/api/phone-receipt', '/api/ticket-notifications', '/api/mee
   // closed 5 Dec 2026 (Max: "Yes, close them now"): scheduler-only (CRON_SECRET) / a signed 15-minute link / a 410 stub that serves nothing
   '/api/social/dispatch', '/api/gmail/connect', '/api/plaid/match',
   // 10 Dec 2026 (Max: "Yes, build Hub link"): the warehouse Receipt Reconciliation feed, secret RECEIPT_FEED_TOKEN only, read only
-  '/api/hub-feed/card-charges'];
+  '/api/hub-feed/card-charges',
+  // 28 Dec 2026 (the calendar plan, step 4): the private link of one person for the calendar of their phone. The 64 random signs in the address are the
+  // secret, only their fingerprint is kept; read only, only the own entries, and an accountant's link is "not there" (test-calendar-links.cjs)
+  '/api/calendar/feed/x'];
 // NO sign-in check at all: the 22 routes listed here on 5 Dec were closed the same day (Max: "Yes, close them now";
 // test-v55-83-close-open-routes.js walks them). The list must stay empty — a new route uses the sign-in check or a machine list on purpose.
 var OPEN_NO_SIGN_IN = [];

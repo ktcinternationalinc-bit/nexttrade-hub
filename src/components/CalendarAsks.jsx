@@ -10,13 +10,14 @@ import { Answer, ResultAsk, TimeAsked } from './MeetingAnswer';
 import { asksFor, resultsFor, timesFor } from '../lib/calendar-results';
 import { repeatWords } from '../lib/calendar-rules';
 import { whenWords } from '../lib/meeting-clock';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 export function calendarAsks(events, me, now) { return { come: asksFor(events, me, now), times: timesFor(events, me, now), over: resultsFor(events, me, now) }; }
 export function asksCount(a) { return a.come.length + a.times.length + a.over.length; }
 
 // asks = calendarAsks(...). onDone(result, words) = something was answered: read again. onMove(ev) = the box where a new day is chosen.
 export default function CalendarAsks({ asks, me, nameOf, onOpen, onMove, onDone }) {
-  var [all, setAll] = useState({});
+  var say = useSay(); var [all, setAll] = useState({});
   var title = function (ev, words) { return <button type="button" data-calendar="ask-open" onClick={function () { onOpen(ev); }} style={{ display: 'block', width: '100%', background: 'transparent', border: 0, padding: 0, marginBottom: 9, textAlign: 'left', cursor: 'pointer', color: C.text }}>
     <span dir="auto" style={{ display: 'block', font: '700 16px/1.35 ' + SANS, overflowWrap: 'anywhere' }}>{ev.title}</span><span style={{ display: 'block', font: '400 13.5px/1.45 ' + SANS, color: C.body, marginTop: 2 }}>{words}</span></button>; };
   var by = function (ev) { return ev.created_by && ev.created_by !== me ? ' · from ' + nameOf(ev.created_by) : ''; };
@@ -30,7 +31,7 @@ export default function CalendarAsks({ asks, me, nameOf, onOpen, onMove, onDone 
       </div>
     );
   };
-  return (
+  return say(
     <React.Fragment>
       {part('come', 'Can you come?', 'هتيجي؟', asks.come, function (e) { return <React.Fragment>{title(e, whenWords(e) + (e.series_id ? ' · ' + repeatWords(e).toLowerCase() : '') + by(e))}<Answer ev={e} me={me} small bare onDone={onDone} /></React.Fragment>; })}
       {part('times', 'Asks for another time', 'طالب ميعاد تاني', asks.times, function (x) { return <React.Fragment>{title(x.ev, 'It is on ' + whenWords(x.ev))}<TimeAsked ev={x.ev} person={x.person} me={me} nameOf={nameOf} onDone={onDone} /></React.Fragment>; })}

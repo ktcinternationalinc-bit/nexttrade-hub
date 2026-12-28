@@ -4,12 +4,13 @@
 import React, { useState } from 'react';
 import { CLOCKS, cleanClock, clockName, clockSaid, hasTime, maySayClock, otherTime } from '../lib/meeting-clock';
 import { hubFetch } from '../lib/hub-fetch';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 // value = '' while nobody said it (an old entry): then nothing is chosen, and the other time is worked out as Cairo time
 // dark = in one of the black boxes (CalendarEdit.jsx)
 export function ClockPick({ value, onChange, date, time, disabled, dark }) {
-  var z = cleanClock(value); var other = time && !disabled ? otherTime(date, time, z || 'Africa/Cairo') : '';
-  return (
+  var tr = useSay(); var z = cleanClock(value); var other = time && !disabled ? otherTime(date, time, z || 'Africa/Cairo') : '';
+  return tr(
     <div data-meeting="clock-pick" className="mt-1.5">
       <div role="group" aria-label="On which clock" className="flex flex-wrap gap-1.5">
         {CLOCKS.map(function (c) {
@@ -27,7 +28,7 @@ export function ClockPick({ value, onChange, date, time, disabled, dark }) {
 
 // The question on an old entry, only for who may answer it. days = how many days to come a repeating entry has (0 = it does not repeat).
 export function ClockAsk({ event, me, role, dark, onSaid }) {
-  var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState('');
+  var tr = useSay(); var [busy, setBusy] = useState(''); var [wrong, setWrong] = useState('');
   if (!hasTime(event) || clockSaid(event) || !maySayClock(event, me, role)) { return null; }
   var say = function (zone) {
     if (busy) { return; }
@@ -39,7 +40,7 @@ export function ClockAsk({ event, me, role, dark, onSaid }) {
       }).catch(function () { setBusy(''); setWrong('It could not be saved. Please try again.'); });
   };
   var repeats = !!event.series_id;
-  return (
+  return tr(
     <div data-meeting="clock-ask" style={{ background: dark ? '#1a1400' : '#fff7d6', border: '1px solid ' + (dark ? '#f5b800' : '#8a6100'), borderRadius: 2, padding: '10px 12px', color: dark ? '#ffffff' : '#111111' }}>
       <div style={{ fontWeight: 700, fontSize: 14, lineHeight: 1.4 }}>Which clock is this time on? <span lang="ar" dir="rtl">الميعاد ده بتوقيت إيه؟</span></div>
       <div style={{ fontSize: 13, lineHeight: 1.45, marginTop: 3 }}>Nobody said it. Until you do, the Hub reads it as Cairo time.{repeats ? ' One answer counts for all days to come.' : ''}</div>

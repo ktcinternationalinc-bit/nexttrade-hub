@@ -36,6 +36,9 @@ function mount(element) {
       list.ran = mine.i;
       return draw(out, at);
     }
+    if (node.$$typeof === Symbol.for('react.portal')) { return draw(node.children, place + '/portal'); } // a box that is hung on the page itself
+    // <Some.Provider value={...}>: what is inside reads that value
+    if (node.type && node.type._context && 'value' in node.props) { var ctx = node.type._context, was = ctx._currentValue; ctx._currentValue = node.props.value; try { return draw(node.props.children, place); } finally { ctx._currentValue = was; } }
     var kids = draw(node.props.children, place + (typeof node.type === 'string' ? '<' + node.type + '>' : ''));
     if (typeof node.type !== 'string') { return kids; }
     var host = { type: node.type, props: node.props, children: kids };

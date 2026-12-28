@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, LBL } from './chat-look';
 import { onNowOpen, somethingOpen, isOpenNow, touched, lookAgain, waitsHere, allWaiting, showNext, moreWords, moreArabic } from '../lib/now-open';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function useStore() {
   var [, setN] = useState(0);
@@ -59,10 +60,11 @@ export default function WaitStrip({ place }) {
 }
 // Inside a box that lies over the screen (a list, a meeting, an agreement): how many wait behind it. asked = only when the person opened it.
 export function WaitLine({ of }) {
+  var say = useSay();
   useStore();
   var w = allWaiting();
   if (!w.n || !isOpenNow(of)) { return null; }
-  return (
+  return say(
     <div data-wait-strip="line" style={{ font: '600 13px/1.45 ' + SANS, color: w.hot ? C.red : C.gold, marginTop: 10 }}>
       {moreWords(w.n)}{w.hot && w.first ? ': ' + w.first : ''}. {w.n === 1 ? 'It comes' : 'They come'} when you close this. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{moreArabic(w.n)}</span>
     </div>

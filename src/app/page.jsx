@@ -33,6 +33,7 @@ import InvoicePaymentBadge from '../components/InvoicePaymentBadge';
 import PendingBankConfirmationsWidget from '../components/PendingBankConfirmationsWidget';
 import NadiaNewBuildCard from '../components/NadiaNewBuildCard';
 import CalendarTab from '../components/CalendarTab';
+import { sayLang } from '../lib/calendar-mine'; // v55.83-ALV: the language button sets the calendar too
 import DailyLogTab from '../components/DailyLogTab';
 import AdminTab from '../components/AdminTab';
 import SettingsTab from '../components/SettingsTab';
@@ -2376,6 +2377,17 @@ function HubApp() {
   // v55.83-ALT — an alert about working hours or days off: the calendar, with the box of the hours or on that day
   const [calendarAt, setCalendarAt] = useState(null);
   const openCalendarAt = (at) => { const a = String(at).toLowerCase(); alertOpenedHere('/?cal=' + a); setSidebarOpen(false); setCalendarAt({ at: a, n: Date.now() }); setTab('calendar'); goInto('cal ' + a, 'calendar'); };
+  // v55.83-ALV — a day of an order pressed in the calendar: a US order alone in the Order Monitor, an Egypt shipment alone in Inbound Shipments.
+  // Two businesses, two screens; each has its way back to the calendar.
+  const [inventoryOpen, setInventoryOpen] = useState(null); // { number, y, n } | null
+  const openOrderDay = (side, id) => {
+    const y = (typeof window !== 'undefined' && window.scrollY) || 0;
+    if (side === 'us') { openRecordAlert('order', String(id), { tab: 'calendar', y, label: 'the calendar', note: '' }); return; }
+    if (side !== 'egypt' || !id) return;
+    setInventoryOpen({ number: String(id), y, n: Date.now() }); setTab('inventory'); goInto('shipment ' + id, 'inventory');
+  };
+  const backFromShipment = () => { const r0 = inventoryOpen; leftRecord(); setInventoryOpen(null); setTab('calendar'); setTimeout(() => { try { window.scrollTo(0, (r0 && r0.y) || 0); } catch (e) { /* the calendar shows from the top */ } }, 80); };
+  useEffect(() => { if (tab !== 'inventory') setInventoryOpen(null); }, [tab]);
   const openRecordAlert = (kind, id, back) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
     const order = k === 'order' && /^[1-9][0-9]{0,9}$/.test(rid) ? rid : ''; // a task alert: that order in the Order Monitor
@@ -6097,7 +6109,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALU — newest build (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALV — newest build (the calendar in Arabic, a calendar file in the e-mails, a private link for the phone's own calendar, the days of orders). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALU — before it (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALT — before it (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ.2 — before it (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
@@ -6244,7 +6257,7 @@ function HubApp() {
             </button>
 
             {/* Lang toggle */}
-            <button onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}
+            <button onClick={() => { const l = lang === 'ar' ? 'en' : 'ar'; setLang(l); sayLang(l); }}
               className="px-2.5 py-1.5 text-[11px] font-mono font-bold border border-zinc-800 hover:border-zinc-600 rounded-sm transition-colors"
               style={{
                 background: '#0a0a0a',
@@ -15444,7 +15457,7 @@ function HubApp() {
         ========================================== */}
         {tab === 'inventory' && (
           <SafeSection label="Inventory">
-            <InventoryTab userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} toast={toast} />
+            <InventoryTab userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} toast={toast} openShipment={inventoryOpen} onBack={backFromShipment} />
           </SafeSection>
         )}
 
@@ -15528,7 +15541,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'calendar' && (
-          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} openAt={calendarAt} onAtOpened={() => setCalendarAt(null)} onMessage={openChatHere} /></SafeSection>
+          <SafeSection label="Calendar"><CalendarTab customers={customers} user={user} userProfile={userProfile} users={teamUsers} tickets={dashTickets} onOpenTicket={(tid) => { setOpenTicketId(tid); setTab('tickets'); }} onReload={loadAllData} openEvent={calendarEvent} onEventOpened={() => setCalendarEvent(null)} openAt={calendarAt} onAtOpened={() => setCalendarAt(null)} onMessage={openChatHere} onOpenOrder={openOrderDay} /></SafeSection>
         )}
 
         {/* ==========================================

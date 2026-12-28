@@ -16,22 +16,30 @@ var supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 );
 
+var FROM_EMAIL = 'notifications@ktcus.com';
+// the address the e-mails come from, without a name in front of it
+export function fromAddress() { var m = String(process.env.NOTIFICATION_FROM_EMAIL || FROM_EMAIL).match(/[^\s<>"',;]+@[^\s<>"',;]+/); return m ? m[0] : FROM_EMAIL; }
+
 // Internal: actually send an email via Resend
-async function sendResendEmail(to, subject, html) {
+// v55.83-ALV — files (optional) = [{ name, type, text }], the calendar file of an invitation. When Resend does not take the file, the e-mail goes without it.
+async function sendResendEmail(to, subject, html, files) {
   var apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     console.log('[notify-server] RESEND_API_KEY not set — email skipped for ' + to);
     return { sent: false, reason: 'RESEND_API_KEY not set' };
   }
-  var fromEmail = process.env.NOTIFICATION_FROM_EMAIL || 'notifications@ktcus.com';
+  var fromEmail = process.env.NOTIFICATION_FROM_EMAIL || FROM_EMAIL;
+  var mail = { from: fromEmail, to: to, subject: subject, html: html };
+  if (files && files.length) { mail.attachments = files.map(function (f) { return { filename: f.name, content: Buffer.from(f.text, 'utf8').toString('base64'), content_type: f.type }; }); }
   try {
     var res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-      body: JSON.stringify({ from: fromEmail, to: to, subject: subject, html: html }),
+      body: JSON.stringify(mail),
     });
     var data = await res.json();
     if (res.ok && data && data.id) return { sent: true, id: data.id };
+    if (mail.attachments && (res.status === 400 || res.status === 422)) return sendResendEmail(to, subject, html);
     return { sent: false, reason: (data && data.message) || 'Resend error' };
   } catch (err) {
     console.log('[notify-server] Resend request failed: ' + err.message);
@@ -62,8 +70,9 @@ async function writeNotificationRow(userId, type, subject, body, triggeredBy) {
 // @param subject      — email subject line
 // @param body         — HTML email body
 // @param triggeredBy  — UUID of the user whose action caused this notification
+// @param filesFor     — optional (v55.83-ALV): function (user) → the files for that person's e-mail, or null
 // @returns { attempted, sent, skipped }
-export async function notifyServer(type, recipientIds, subject, body, triggeredBy) {
+export async function notifyServer(type, recipientIds, subject, body, triggeredBy, filesFor) {
   var ids = Array.isArray(recipientIds) ? recipientIds : (recipientIds ? [recipientIds] : []);
   if (ids.length === 0) return { attempted: 0, sent: 0, skipped: 0 };
 
@@ -98,7 +107,8 @@ export async function notifyServer(type, recipientIds, subject, body, triggeredB
     var userPref = prefs[u.id] || {};
     var emailOk = (typeof userPref[type] === 'boolean') ? userPref[type] : true;
     if (!emailOk) { skipped++; continue; }
-    var r = await sendResendEmail(u.email, subject, body);
+    var files = null; if (filesFor) { try { files = filesFor(u); } catch (eF) { files = null; } } // without its file the e-mail still goes
+    var r = files && files.length ? await sendResendEmail(u.email, subject, body, files) : await sendResendEmail(u.email, subject, body);
     if (r.sent) sent++; else skipped++;
   }
   return { attempted: users.length, sent: sent, skipped: skipped };

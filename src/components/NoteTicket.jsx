@@ -10,6 +10,7 @@ import { newSendKey } from '../lib/chats';
 import { hubFetch } from '../lib/hub-fetch';
 import { whenWords } from '../lib/meeting-clock';
 import { KIND_WORD } from '../lib/calendar-rules';
+import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 var DOOR = '/api/calendar/note-tickets'; var LOST = 'It could not be saved. Please check your connection and try again.';
 // t = { ready, can, list }; make({ note, who, due }) → { ok, error, number }. Pressed again after a lost answer it is still one ticket (the same key).
@@ -31,9 +32,9 @@ export function useNoteTickets(eventId) {
 
 // value = { who, due }. people = who is on the entry, team = everybody else. none = words for "nobody" (then no ticket is made)
 export function WhoAndWhen({ value, onChange, people, team, me, disabled, none }) {
-  var [day, setDay] = useState(false); var now = new Date(); var quick = [['Tomorrow', dayFrom(now, 1)], ['In a week', dayFrom(now, 7)]]; var isQuick = !value.due || quick.some(function (q) { return q[1] === value.due; });
+  var say = useSay(); var [day, setDay] = useState(false); var now = new Date(); var quick = [['Tomorrow', dayFrom(now, 1)], ['In a week', dayFrom(now, 7)]]; var isQuick = !value.due || quick.some(function (q) { return q[1] === value.due; });
   var set = function (p) { onChange(Object.assign({}, value, p)); }; var name = function (p) { return p.id === me ? 'Me' : p.name; };
-  return (
+  return say(
     <div data-calendar="note-who">
       <Label ar="مين يعملها">Who does it</Label>
       <select data-calendar="note-person" aria-label="Who does it" value={value.who} disabled={disabled} onChange={function (e) { set({ who: e.target.value }); }} style={Object.assign({}, FIELD, { minHeight: 46 })}>
