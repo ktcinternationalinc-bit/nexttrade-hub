@@ -286,6 +286,25 @@ async function main() {
   var c1 = await ask(STAFF, { question: 'book a visit', history: [] });
   check('AI Assistant chat: change → pending_action (Yes / No card), nothing written', c1.body.pending_action && c1.body.pending_action.type === 'create_event' && writes('calendar_events').length === 0 && /Waiting for your Yes/.test(c1.body.answer), c1.body);
 
+  console.log('4b. v55.83-ALM: reminders, moves and notes of the assistant go through the calendar door, and still only after the Yes');
+  var MINE = 'e1000000-0000-4000-8000-000000000002', THEIRS = 'e1000000-0000-4000-8000-000000000001'; var REM = { type: 'create_personal_reminder', task: 'Send the list', due_date: '2099-12-29', due_time: '15:00', time_zone: 'America/New_York' };
+  var touchedCal = function () { return ['calendar_events', 'meeting_notes', 'reminders', 'team_reminders', 'scheduled_reminders'].filter(function (t) { return writes(t).length > 0; }).join(); };
+  var asks = [REM, { type: 'create_reminder', task: 'Call bank', target_users: OTHER, due_date: '2099-12-29' }, { type: 'update_event', event_id: MINE, new_event_time: '13:00' }, { type: 'add_meeting_notes', event_id: MINE, notes: 'Bring the list' }, { type: 'delete_event', event_id: MINE }]; var open = [];
+  for (var ai = 0; ai < asks.length; ai++) {
+    seed(); aiReplies = ['Fine.\n---ACTION_START---\n' + JSON.stringify(asks[ai]) + '\n---ACTION_END---']; var ga = await ask(STAFF, { question: 'do it', mode: 'greeter', systemOverride: 'You are Nadia.' });
+    if (touchedCal() || ga.body.pending_actions.length !== 1) { open.push(['greeter', asks[ai].type, touchedCal(), ga.body]); }
+    seed(); aiReplies = ['Fine.\n---ACTION_START---\n' + JSON.stringify(asks[ai]) + '\n---ACTION_END---']; var ca = await ask(STAFF, { question: 'do it', history: [] });
+    if (touchedCal() || !ca.body.pending_action) { open.push(['chat', asks[ai].type, touchedCal(), ca.body]); }
+  }
+  check('a reminder, a move, a note, calling off: both chats only propose, nothing is written in the calendar', !open.length, open);
+  seed(); aiCalls = []; aiReplies = [[{ type: 'tool_use', id: 'u9', name: 'create_reminder', input: { task: 'Send the list', due_date: '2099-12-29', due_time: '15:00', time_zone: 'America/New_York' } }], 'Press Yes.']; var va = await askv2(STAFF, { question: 'remind me' });
+  check('ask-v2: the same, and the card says the day, the time and the clock', !touchedCal() && va.body.pending_actions.length === 1 && va.body.pending_actions[0].action.due_time === '15:00' && /Reminder in your calendar: .*2099-12-29 at 15:00 New York time/.test(JSON.stringify(va.body)), va.body);
+  var got403 = []; var theirs = [{ type: 'update_event', event_id: THEIRS, new_event_time: '13:00' }, { type: 'add_meeting_notes', event_id: THEIRS, notes: 'x' }, { type: 'delete_event', event_id: THEIRS }];
+  for (var ti = 0; ti < theirs.length; ti++) { seed(); var tr = await ask(STAFF, { action: theirs[ti] }); if (tr.status !== 403 || touchedCal()) { got403.push([theirs[ti].type, tr.status, touchedCal(), tr.body]); } }
+  check('the Yes on an entry of somebody else: refused, nothing written (move, note, calling off)', !got403.length, got403);
+  seed(); var okN = await ask(STAFF, { action: { type: 'add_meeting_notes', event_id: MINE, notes: 'Bring the list' } }); check('the Yes on my own entry: the note is written once, under my name', okN.status === 200 && rowsOf('meeting_notes').length === 1 && rowsOf('meeting_notes')[0].author_id === STAFF, okN);
+  seed(); var spoof2 = await ask(STAFF, { action: Object.assign({ user_id: OTHER, created_by: OTHER, role: 'super_admin' }, REM) }); var made2 = (store.calendar_events || []).filter(function (e) { return e.title === 'Send the list'; })[0] || {}; check('a name or a role inside the request changes nothing: it is the reminder of the person who is signed in', spoof2.status === 200 && made2.created_by === STAFF && made2.assigned_to === STAFF && (made2.attendees || []).join() === STAFF, made2);
+
   console.log('5. money totals only from what the person may see');
   seed(); aiCalls = []; aiReplies = ['fine'];
   await ask(STAFF, { question: 'how are sales', history: [] });
@@ -363,7 +382,7 @@ async function main() {
   check('no login_events read by created_at anywhere in the route', !/from\('login_events'\)[\s\S]{0,120}created_at/.test(code));
   check('the only writes to tickets / calendar / reminders / messages / rates / invoices are inside executeChange', (function () {
     var outside = code.replace(/async function executeChange[\s\S]*?\nfunction canSeeTicketFor/, '');
-    return !/from\('(tickets|calendar_events|team_reminders|reminders|shipping_rates|invoices)'\)\.(insert|update|delete)/.test(outside) && !/from\('ai_memory'\)\.insert/.test(outside);
+    return !/from\('(tickets|calendar_events|team_reminders|reminders|shipping_rates|invoices)'\)\.(insert|update|delete)/.test(outside) && !/from\('ai_memory'\)\.insert/.test(outside) && !/(addEntry|changeEntry|reminderEntry)\(/.test(outside) && /changeEntry\(/.test(code); // v55.83-ALM: the calendar door too
   })());
   var runner = fs.readFileSync(path.join(ROOT, 'scripts/run-accounting-bank-regression.js'), 'utf8');
   check('this test is in the regression runner', /test-assistant-lockdown\.js/.test(runner));

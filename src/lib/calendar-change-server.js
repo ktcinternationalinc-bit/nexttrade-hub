@@ -14,7 +14,7 @@
 import { reminderTimesOf, addDays, newUUID } from './recurrence';
 import { bothTimes, dayWords, cleanClock, startOf, onClock, whenWords, NEW_YORK } from './meeting-clock';
 import { invited, isOff } from './meeting-soon';
-import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords } from './calendar-rules';
+import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords } from './calendar-rules';
 import { planFollowing, missingDays, saidNoToAll, planLine } from './calendar-series';
 import { isActiveUser } from './active-users';
 import { OUTSIDE, readRule } from './alert-rules-server';
@@ -223,7 +223,7 @@ export async function changeEntry(db, who, b, env, nowMs) {
     }
   }
   if (patch.customer_id) { var c = await ask(db.from('customers').select('id').eq('id', patch.customer_id).limit(1)); if (c.error) { return no('read'); } if (!(c.data || []).length) { return no('customer'); } }
-  var days = 1; var series = ev.series_id || null; var changedRows = []; var extra = {};
+  var days = 1; var series = ev.series_id || null; var changedRows = []; var cameBack = []; var extra = {};
 
   if (repeats(ev) && rhythm.length && !following) { return no('repeat'); }
   if (following && patch.recurring === 'none') { patch = Object.assign({}, patch, { recurring_end: after.event_date }); delete patch.recurring; } // "does not repeat any more" = this is the last day
@@ -232,6 +232,7 @@ export async function changeEntry(db, who, b, env, nowMs) {
     var plan = planFollowing(rows, ev, patch, { today: today, now: iso, me: me, newId: newUUID() }); if (!plan.ok) { return no(plan.why); }
     var w = await writeLines(db, plan.lines); if (w.error) { return no(takenAlready(w.error) ? 'taken' : 'write'); }
     after = plan.pivot; days = plan.days; series = plan.series; extra.gone = plan.gone; changedRows = plan.lines.filter(function (l) { return l.series_id === series && l.event_date >= after.event_date; });
+    var wasOff = {}; rows.forEach(function (r) { if (isCalledOff(r)) { wasOff[r.id] = true; } }); cameBack = changedRows.filter(function (l) { return wasOff[l.id] && !isCalledOff(l); });
     if (move || rhythm.length) { var f = await fillSeries(db, series, now, true); days += f.inserted; }
   } else {
     if (repeats(ev) && patch.event_date && !ev.original_event_date) { patch.original_event_date = ev.event_date; } // it keeps its place in the rhythm
@@ -256,22 +257,26 @@ export async function changeEntry(db, who, b, env, nowMs) {
     if (people.removed.length) { list.push({ to: people.removed, what: 'removed', d: by }); }
   }
   var note = Object.assign({}, clean.patch, { what: action === 'postpone' ? 'save' : action, scope: following ? 'following' : 'one', days: days, series: series }, people.added.length ? { added: people.added } : {}, people.removed.length ? { removed: people.removed } : {}, reason ? { reason: reason } : {});
-  var done = await Promise.all([move || people.added.length || patch.all_day !== undefined ? queueMails(db, changedRows, me, now, move ? null : people.added) : null, tell(db, me, list, env, now),
+  var done = await Promise.all([move || people.added.length || patch.all_day !== undefined ? queueMails(db, changedRows, me, now, move ? null : people.added) : null, cameBack.length && !move ? queueMails(db, cameBack, me, now) : null, tell(db, me, list, env, now),
     writeDown(db, me, ev, note, 'Changed ' + (after.event_type || 'entry') + ': ' + after.title + ' → ' + whenWords(after) + (following ? ' and all after it' : ''), now)]);
-  return Object.assign({ ok: true, id: ev.id, event: after, days: days, told: done[1] || 0 }, extra);
+  return Object.assign({ ok: true, id: ev.id, event: after, days: days, told: done[2] || 0 }, extra);
 }
 
 async function callOff(db, me, ev, reason, following, env, now, iso) {
-  if (isCalledOff(ev) && !following) { return no('off'); }
-  var off = { status: 'cancelled', cancelled_at: iso, cancelled_by: me, updated_at: iso }; var days = 1;
+  var already = isCalledOff(ev); if (already && !following) { return no('off'); }
+  // one press = one moment on all its days (sameCancel): putBack brings back these and no others. A day that is off already keeps its own moment, and the days after it join it.
+  var off = { status: 'cancelled', cancelled_at: (already && ev.cancelled_at) || iso, cancelled_by: me, updated_at: iso }; var days = 1; var w;
   if (following) {
-    // the later days first, marked as called off together with this one; then the day itself, with the reason. Each step can be repeated.
-    var rest = await ask(db.from('calendar_events').update(Object.assign({ cancellation_reason: WITH_SERIES + reason }, off)).eq('series_id', ev.series_id).gt('event_date', ev.event_date).is('cancelled_at', null).select('id'));
-    if (rest.error) { return no('write'); } days += (rest.data || []).length;
-    await ask(db.from('calendar_events').update({ recurring_end: addDays(ev.event_date, -1) }).eq('series_id', ev.series_id).lt('event_date', ev.event_date).select('id'));
-  }
-  if (!isCalledOff(ev)) {
-    var w = await ask(db.from('calendar_events').update(Object.assign({ cancellation_reason: reason || null }, off)).eq('id', ev.id).select('id'));
+    // this day, all that come after it and the new last day of the ones before it: ONE statement, so all of it is written or nothing
+    var all = await theDays(db, ev); if (!all) { return no('read'); }
+    var last = addDays(ev.event_date, -1); var later = all.filter(function (r) { return r.event_date > ev.event_date && !isCalledOff(r); });
+    if (already && !later.length) { return no('off'); }
+    var before = all.filter(function (r) { return r.event_date < ev.event_date && (!r.recurring_end || r.recurring_end > last); }); // an earlier end stays
+    w = await writeLines(db, [offLine(ev, already ? { cancelled_at: off.cancelled_at } : Object.assign({ cancellation_reason: reason || null }, off))]
+      .concat(later.map(function (r) { return offLine(r, Object.assign({ cancellation_reason: WITH_SERIES + reason }, off)); }), before.map(function (r) { return offLine(r, { recurring_end: last }); })));
+    if (w.error) { return no('write'); } days += later.length;
+  } else {
+    w = await ask(db.from('calendar_events').update(Object.assign({ cancellation_reason: reason || null }, off)).eq('id', ev.id).select('id'));
     if (w.error) { return no('write'); } if (!(w.data || []).length) { return no('gone'); }
   }
   var list = [{ to: onIt(ev), what: 'off', d: { before: ev, after: ev, all: following && days > 1, reason: reason } }];
@@ -280,12 +285,15 @@ async function callOff(db, me, ev, reason, following, env, now, iso) {
   return { ok: true, id: ev.id, event: Object.assign({}, ev, off, { cancellation_reason: reason || null }), days: days, told: done[0] || 0 };
 }
 
+// only the columns a calling off touches (with the two that every line needs): everything else of the day stays as it is now
+function offLine(r, x) { return Object.assign({ id: r.id, title: r.title, event_date: r.event_date, recurring_end: r.recurring_end || null, status: r.status || 'scheduled', cancelled_at: r.cancelled_at || null, cancelled_by: r.cancelled_by || null, cancellation_reason: r.cancellation_reason || null, updated_at: r.updated_at || null }, x); }
+
 async function putBack(db, me, ev, following, env, now, today) {
   if (!isCalledOff(ev)) { return no('on'); }
   var back = { status: 'scheduled', cancelled_at: null, cancelled_by: null, cancellation_reason: null, updated_at: new Date(now).toISOString() }; var rows = [ev]; var event_status = ev.event_status === 'cancelled' || ev.event_status === 'canceled' ? null : ev.event_status;
   if (following) {
     var all = await theDays(db, ev); if (!all) { return no('read'); }
-    var mine = all.filter(function (r) { return r.id !== ev.id && r.event_date > ev.event_date && r.event_date >= today && isCalledOff(r) && (String(r.cancellation_reason || '').indexOf('[series]') === 0 || (r.cancelled_at && r.cancelled_at === ev.cancelled_at)); });
+    var mine = all.filter(function (r) { return r.id !== ev.id && r.event_date > ev.event_date && r.event_date >= today && sameCancel(r, ev) && (!ev.recurring_end || r.event_date <= ev.recurring_end); }); // only what was called off with this day, up to its own end
     var before = all.filter(function (r) { return r.event_date < ev.event_date && (r.recurring_end || null) !== (ev.recurring_end || null); });
     rows = rows.concat(mine);
     var w = await writeLines(db, [planLine(Object.assign({}, ev, back, { event_status: event_status || null }))].concat(mine.map(function (r) { return planLine(Object.assign({}, r, back)); }), before.map(function (r) { return planLine(Object.assign({}, r, { recurring_end: ev.recurring_end || null })); })));

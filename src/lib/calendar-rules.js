@@ -58,10 +58,16 @@ export function daysOf(rows, ev, scope, today) {
   return (rows || []).filter(function (r) { return r.event_date >= ev.event_date && r.event_date >= today; })
     .sort(function (a, b) { return a.event_date < b.event_date ? -1 : a.event_date > b.event_date ? 1 : 0; });
 }
+// What one press called off carries one moment (cancelled_at) on all its days. Only that comes back together: a day that was called off alone,
+// or an earlier "this one and all after it", stays as it is.
+export function sameCancel(a, b) { return isCalledOff(a) && isCalledOff(b) && !!a.cancelled_at && a.cancelled_at === b.cancelled_at; }
 // A repeating entry that was called off makes no new days. "This one and all after it" leaves its mark on the last day; before v55.83-ALM
 // there was no mark: then it is over when everything still to come is called off. One single day called off does not end it.
+// With a last day only the days up to it count: what was called off after it says nothing about the days before.
 export function seriesIsOver(rows, today) {
-  var list = (rows || []).slice().sort(function (a, b) { return rhythmDay(a) < rhythmDay(b) ? 1 : -1; });
+  var all = (rows || []).slice().sort(function (a, b) { return rhythmDay(a) < rhythmDay(b) ? 1 : -1; });
+  var first = all.filter(function (r) { return r.is_series_master; })[0] || all[all.length - 1]; var end = (first && first.recurring_end) || '';
+  var list = all.filter(function (r) { return !end || rhythmDay(r) <= end; });
   if (!list.length) { return true; }
   if (!isCalledOff(list[0])) { return false; }
   if (String(list[0].cancellation_reason || '').indexOf('[series]') === 0 || list.every(isCalledOff)) { return true; }

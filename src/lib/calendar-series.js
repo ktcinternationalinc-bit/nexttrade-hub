@@ -65,13 +65,15 @@ export function planFollowing(rows, ev, patch, ctx) {
       return;
     }
     taken[day] = true;
-    var next = Object.assign({}, r, onlyEnd ? {} : fields, reset, { event_date: day, series_id: series, recurring_end: end, is_series_master: onlyEnd ? !!r.is_series_master : false });
+    // a day that was called off with an end of its own keeps that end (it comes back with it), unless the last day itself is what changes
+    var next = Object.assign({}, r, onlyEnd ? {} : fields, reset, { event_date: day, series_id: series, recurring_end: isCalledOff(r) && !newEnd ? r.recurring_end || null : end, is_series_master: onlyEnd ? !!r.is_series_master : false });
     if (moves || newRhythm) { next.original_event_date = null; }
     if (moves && next.event_status === 'postponed') { next.event_status = null; }
     if (end && day > end) { // after the new last day
       if (!isCalledOff(r)) { gone++; Object.assign(next, { status: 'cancelled', cancelled_at: ctx.now, cancelled_by: ctx.me, cancellation_reason: REPLACED }); }
     } else {
-      if (newEnd && String(r.cancellation_reason || '').indexOf(REPLACED) === 0 && will.by[day] !== undefined) { Object.assign(next, { status: 'scheduled', cancelled_at: null, cancelled_by: null, cancellation_reason: null }); } // an earlier last day had taken it away
+      var why = String(r.cancellation_reason || ''); var beyond = !!ev.recurring_end && r.event_date > ev.recurring_end; // called off together with an earlier day, after the old last day: a later last day brings it back
+      if (newEnd && isCalledOff(r) && will.by[day] !== undefined && (why.indexOf(REPLACED) === 0 || (beyond && why.indexOf('[series]') === 0))) { Object.assign(next, { status: 'scheduled', cancelled_at: null, cancelled_by: null, cancellation_reason: null }); } // an earlier last day had taken it away
       if (!isCalledOff(next)) { days++; }
     }
     lines.push(next);
