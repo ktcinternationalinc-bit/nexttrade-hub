@@ -338,6 +338,7 @@ function drawing() {
   console.log('\n5. The drawing');
   var React = require('react'); var S = require('react-dom/server'); var HC = require(path.join(ROOT, 'src/components/HubChats.jsx'));
   var draw = function (x) { return S.renderToStaticMarkup(x); };
+  var opened = function (fn) { var was = React.useState; React.useState = function (v) { return v === false ? [true, function () {}] : was(v); }; try { return fn(); } finally { React.useState = was; } }; // as if the line was pressed
   var B = function (id, from, start, group) { return { id: id, chat: C1, from: from, at: iso(T0), start: start, group: !!group }; };
   var html = draw(React.createElement(HC.MessageBoxesView, { front: B(9, DANA, 'Please send me your open orders…'), behind: [B(8, LEE, 'b'), B(7, KIM, 'c'), B(6, DANA, 'd'), B(5, DANA, 'e')], waiting: 7, nameOf: nameOf, fmtWhen: fmt, armed: true }));
   check('at most four are drawn, the number says how many wait', (html.match(/data-hub-chats="box-behind"/g) || []).length === 3 && html.indexOf('7 messages waiting for you') > 0);
@@ -347,10 +348,13 @@ function drawing() {
   check('a message is text, never a page', draw(React.createElement(HC.MessageBoxesView, { front: B(9, DANA, '<b>hi</b>'), waiting: 1, nameOf: nameOf, armed: true })).indexOf('&lt;b&gt;hi') > 0);
   var mem = function (id, x) { return Object.assign({ person_id: id, read_line_id: 0, read_at: null, rang_line_id: 0, rang_ok: false, rang_at: null }, x || {}); };
   var P = { line: { id: 5 }, members: [mem(DANA), mem(SAM, { read_line_id: 9 }), mem(LEE), mem(KIM)], lines: [{ id: 7, kind: 'text', person_id: SAM, at: iso(T0) }], marks: [{ person_id: LEE, kind: 'acked', line: 5, at: iso(T0) }], me: DANA, nameOf: nameOf, fmtWhen: fmt };
-  html = draw(React.createElement(HC.LineFates, Object.assign({ newest: true }, P)));
-  check('under my message: Kim No answer, Lee Acknowledged, Sam Replied, by name', /Kim.*No answer.*Lee.*Acknowledged.*15:00 · not opened yet.*Sam.*Replied/.test(html) && (html.match(/data-hub-chats="fate"/g) || []).length === 3 && html.indexOf('>Dana<') < 0, html.replace(/<[^>]+>/g, '|'));
-  html = draw(React.createElement(HC.LineFates, Object.assign({}, P, { newest: false, members: [mem(DANA), mem(SAM, { read_line_id: 9 }), mem(LEE, { read_line_id: 9 })] })));
-  check('an older message everybody opened is one short line', html.indexOf('✓ Opened by all 2') > 0 && html.indexOf('data-hub-chats="fate"') < 0);
+  // v55.83-ALG: one line, and the names once it is pressed (test-message-receipts.js looks closer)
+  html = draw(React.createElement(HC.LineFates, P));
+  check('under my message one line: 2 of 3 not opened, 1 replied, 1 acknowledged, and no names yet', html.replace(/<[^>]+>/g, '').indexOf('2 of 3 not opened · 1 replied · 1 acknowledged') >= 0 && html.indexOf('data-hub-chats="fate"') < 0, html.replace(/<[^>]+>/g, '|'));
+  html = opened(function () { return draw(React.createElement(HC.LineFates, P)); });
+  check('pressed: Kim No answer, Lee Acknowledged, Sam Replied, by name', /Kim.*No answer.*Lee.*Acknowledged.*15:00 · not opened yet.*Sam.*Replied/.test(html) && (html.match(/data-hub-chats="fate"/g) || []).length === 3 && html.indexOf('>Dana<') < 0, html.replace(/<[^>]+>/g, '|'));
+  html = draw(React.createElement(HC.LineFates, Object.assign({}, P, { members: [mem(DANA), mem(SAM, { read_line_id: 9 }), mem(LEE, { read_line_id: 9 })] })));
+  check('a message everybody opened is one short green line', html.indexOf('Both opened it') > 0 && html.indexOf('data-tone="green"') > 0 && html.indexOf('data-hub-chats="fate"') < 0);
   html = draw(React.createElement(HC.ChatThreadView, { chat: { id: C1, people: [DANA, SAM], closed_at: null }, me: DANA, nameOf: nameOf, fmtWhen: fmt, lines: [{ id: 4, kind: 'text', person_id: SAM, body: 'old', at: iso(T0) }, { id: 6, kind: 'text', person_id: SAM, body: 'fresh', at: iso(T0) }], members: [mem(DANA, { read_line_id: 5 }), mem(SAM)], open: true, text: '' }));
   check('inside a conversation only the line I have not read yet blinks NEW', (html.match(/data-hub-chats="line-new"/g) || []).length === 1 && html.indexOf('line-new') < html.indexOf('>fresh<') && html.indexOf('line-new') > html.indexOf('>old<'));
   check('a person whose device asks for less movement sees it steady', /prefers-reduced-motion: reduce\)\{\[data-hub-blink\]\{animation:none\}\}/.test(rd('src/components/HubChats.jsx')));
