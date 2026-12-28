@@ -15416,7 +15416,7 @@ function HubApp() {
         {/* v55.83-AJG — the ticket on the screen was opened from a daily ticket list: one press brings the list again */}
         {tab === 'tickets' && <TicketListStrip back={ticketBack} onBack={() => backToTicketList(false)} />}
         {tab === 'tickets' && (
-          <SafeSection label="Tickets"><TicketsTab onMessage={openChatHere} toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
+          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => {
             if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
             // v55.83-A.6.13 — return to whichever tab the user was on
             // when they clicked the ticket link (e.g. dashboard).
@@ -15569,7 +15569,7 @@ function HubApp() {
         {tab === 'ticketsmerged' && isSuperAdmin && (
           <SafeSection label="Tickets (try-out)"><TicketsMergedTab
             onExportWork={() => exportExcel(dashTickets.map(t => ({ Number: t.ticket_number, Title: t.title, Status: t.status, Priority: t.priority, Assigned: getUserName(t.assigned_to), Created: t.created_at, Due: t.due_date, Client: t.client_name })), 'Tickets_Export', 'Tickets')}
-            work={<TicketsTab onMessage={openChatHere} toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onTicketModalClosed={() => {
+            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => {
               if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
               // v55.83-A.6.13 — return to whichever tab the user was on
               // when they clicked the ticket link (e.g. dashboard).
