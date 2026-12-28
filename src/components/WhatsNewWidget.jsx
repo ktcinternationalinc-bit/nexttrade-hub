@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALQ.2', date: '2026-12-28', label: 'An old copy of the Hub on your phone or computer now opens the newest one by itself', items: [
+    { type: 'fix', text: 'After a repair, a phone could still bring back the old Hub from its memory, with the same red error box. Now the Hub sees that by itself and opens the repaired version. You do not have to press anything.' },
+    { type: 'fix', text: 'لو الموبايل أو الكمبيوتر فتح نسخة قديمة من النظام، النظام دلوقتي بياخد باله لوحده ويفتح النسخة الجديدة. مش محتاج تدوس على حاجة.' },
+    { type: 'fix', text: '“Retry” on an error box now opens the newest Hub when there is one, instead of starting the old one again.' },
+    { superAdminOnly: true, text: 'No SQL. At most two tries for one new version, so a screen can never reload in circles. While somebody works, nothing reloads: only a stopped Hub, or the loading screen.' },
+  ] },
   { version: 'v55.83-ALQ.1', date: '2026-12-28', label: 'Repaired: “KTC Hub encountered an error” on Home', items: [
     { type: 'fix', text: 'After this morning’s calendar version, the Hub stopped with a red error box when Home opened. That is repaired. If you still see it, press “Reload Page” once.' },
     { type: 'fix', text: 'لو كانت بتظهر لك رسالة خطأ حمرا لما تفتح الصفحة الرئيسية، ده اتصلح. لو لسه ظاهرة، دوس “Reload Page” مرة واحدة.' },

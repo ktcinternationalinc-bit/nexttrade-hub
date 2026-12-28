@@ -64,6 +64,7 @@ import NadiaActionBridge from '../components/NadiaActionBridge';
 // v55.83-AJI — the floating "Wake Nadia" pill is no longer mounted (Max 24 Dec 2026: "Please remove the Wake Nadia that's available on the bottom of every page. There's no need for it anymore."). The component file stays on disk.
 import ShippingRatesTab from '../components/ShippingRatesTab';
 import ErrorBoundary, { SafeSection } from '../components/ErrorBoundary';
+import { freshAtStart } from '../lib/hub-fresh'; // v55.83-ALQ.2: a phone may bring back an old copy of the Hub
 import HubLoading, { ListsLoading } from '../components/HubLoading'; // the ONE loading screen (Max 27 Dec 2026)
 import { mayOpen, mustWaitForLists, MENU_WAIT_MS, OLD_HOME_WAIT_MS } from '../lib/first-screen';
 import NotificationBell from '../components/NotificationBell';
@@ -518,6 +519,7 @@ function HubApp() {
   const [waited, setWaited] = useState(0); // the longest the first screen waits after the person is known: 1 = for the menu lines, 2 = for the lists of the old Home
   const menuAnswered = (k) => setMenuAnswers(m => (m[k] ? m : { ...m, [k]: true }));
   const pageOpened = useRef(false); // once the page was shown, the loading screen never comes back over it
+  useEffect(() => { freshAtStart(); }, []); // v55.83-ALQ.2: an old copy opens the newest Hub, only while the loading screen is up
 
   // Navigation
   const [tab, setTab] = useState('dashboard');
@@ -6011,7 +6013,7 @@ function HubApp() {
   // ==========================================
   return (
     <>{loadingScreen}
-    <ErrorBoundary label="KTC Hub encountered an error" showDetails>
+    <ErrorBoundary label="KTC Hub encountered an error" showDetails whole>
     {/* v55.42 — VOICE DISABLED.
         VoiceController (the "Hey Nadia" wake-word listener with the
         bottom-left pill and OFF button) is no longer mounted. Reasoning
@@ -6071,7 +6073,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALQ.1 — newest build (the older Home drew a box with a list that was gone, and the whole Hub stopped; on ALQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ.2 — newest build (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
