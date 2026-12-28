@@ -12,12 +12,11 @@
 //     stays set; the row won't retry. Intentional (avoids duplicate sends)
 //     but does mean hung sends are silently dropped. Document in send_result
 //     if adding timeout handling later.
-//   - DST: cairoToUTC hardcoded to UTC+2. On Egypt DST boundaries (last
-//     Friday of April / last Thursday of October) reminders may fire 1 hour off.
 // ============================================================
 
 import { supabase } from './supabase';
 import { computeReminderTimes } from './recurrence';
+import { bothTimes, dayWords } from './meeting-clock'; // v55.83-ALG: every time on both clocks
 
 // ------------------------------------------------------------
 // Event reminders
@@ -28,7 +27,7 @@ import { computeReminderTimes } from './recurrence';
 // thanks to the unique index — subsequent calls on the same tuple silently
 // upsert instead of duplicating.
 //
-// @param eventRow  — the calendar_events row (needs id, event_date, event_time, title, assigned_to)
+// @param eventRow  — the calendar_events row (needs id, event_date, event_time, time_zone, title, assigned_to)
 // @param userIds   — array of user UUIDs who should receive these reminders
 // @param createdBy — the UUID of the user creating/scheduling (audit)
 // @returns { inserted: number }
@@ -37,7 +36,7 @@ export async function scheduleEventReminders(eventRow, userIds, createdBy) {
   const ids = Array.isArray(userIds) ? userIds.filter(Boolean) : (userIds ? [userIds] : []);
   if (ids.length === 0) return { inserted: 0 };
 
-  const times = computeReminderTimes(eventRow.event_date, eventRow.event_time);
+  const times = computeReminderTimes(eventRow.event_date, eventRow.event_time, eventRow.time_zone);
   if (times.length === 0) return { inserted: 0 };
 
   // Skip reminders whose scheduled_for is already in the past — no point
@@ -49,8 +48,8 @@ export async function scheduleEventReminders(eventRow, userIds, createdBy) {
 
   const subject = 'Upcoming: ' + (eventRow.title || 'Event');
   const body = eventRow.title ? ('<p>Reminder: <strong>' + escapeHtml(eventRow.title) + '</strong> on <strong>'
-    + eventRow.event_date + '</strong>'
-    + (eventRow.event_time ? ' at <strong>' + eventRow.event_time + '</strong>' : '')
+    + dayWords(eventRow.event_date) + '</strong>'
+    + (bothTimes(eventRow) ? ' at <strong>' + bothTimes(eventRow) + '</strong>' : '')
     + '</p>') : '';
 
   const rows = [];
@@ -93,15 +92,18 @@ export async function scheduleEventReminders(eventRow, userIds, createdBy) {
 // Cancel all pending reminders for a given event. Used when the event is
 // completed, cancelled, or deleted. Only clears UNSENT rows; sent rows are
 // preserved for the audit trail.
-export async function cancelEventReminders(eventId) {
+// userId (v55.83-ALG) = only that person's: one person who declines must not take the e-mails of everybody else away.
+export async function cancelEventReminders(eventId, userId) {
   if (!eventId) return { deleted: 0 };
   try {
-    const { error, count } = await supabase
+    let q = supabase
       .from('scheduled_reminders')
       .delete({ count: 'exact' })
       .eq('target_kind', 'event')
       .eq('target_id', eventId)
       .is('sent_at', null);
+    if (userId) q = q.eq('target_user_id', userId);
+    const { error, count } = await q;
     if (error) throw error;
     return { deleted: count || 0 };
   } catch (err) {

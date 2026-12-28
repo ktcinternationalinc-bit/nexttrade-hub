@@ -5,6 +5,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/meetings/soon",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/plaid/bank-history",
       "schedule": "2-59/5 * * * *"
     },

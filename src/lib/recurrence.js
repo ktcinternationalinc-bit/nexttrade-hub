@@ -7,6 +7,7 @@
 // Calendar date strings everywhere are 'YYYY-MM-DD'.
 // Times are 'HH:mm' or 'HH:mm:ss'.
 // ============================================================
+import { CAIRO, cleanClock, momentOf } from './meeting-clock'; // v55.83-ALG: real time zones, summer time included
 
 // ------------------------------------------------------------
 // Date helpers
@@ -119,12 +120,8 @@ export function generateOccurrences(master, fromDateStr, untilDateStr, maxN) {
 // ------------------------------------------------------------
 // Cairo ⇄ UTC conversion
 // ------------------------------------------------------------
-// Egypt uses UTC+2 (EET). DST (EEST, UTC+3) reinstated 2023 — last Friday of
-// April → last Thursday of October. V1 hardcodes UTC+2; on DST boundaries,
-// reminders can fire 1 hour off. Acceptable for day_before/day_of. For
-// 30min_before, document as a gap.
-export const CAIRO_OFFSET_HOURS = 2;
-
+// v55.83-ALG — by the real clock of Cairo, summer time included (it was a fixed UTC+2, an hour off from the end of April to the end of
+// October: "30 minutes before" came 30 minutes after the start).
 // Given a Cairo local 'YYYY-MM-DD' + optional 'HH:mm', return the UTC ISO string.
 // If time missing, uses 00:00 local.
 export function cairoToUTC(dateStr, timeStr) {
@@ -135,9 +132,8 @@ export function cairoToUTC(dateStr, timeStr) {
     const tm = String(timeStr).match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
     if (tm) { h = +tm[1]; mm = +tm[2]; }
   }
-  // Cairo local wall-clock → UTC: subtract the offset.
-  const utcMs = Date.UTC(p.y, p.m - 1, p.d, h - CAIRO_OFFSET_HOURS, mm, 0);
-  return new Date(utcMs).toISOString();
+  const utcMs = momentOf(dateStr, String(h).padStart(2, '0') + ':' + String(mm).padStart(2, '0'), CAIRO);
+  return Number.isFinite(utcMs) ? new Date(utcMs).toISOString() : null;
 }
 
 // ------------------------------------------------------------
@@ -150,7 +146,8 @@ export function cairoToUTC(dateStr, timeStr) {
 //   day_before    = (event_date - 1 day) at 18:00 Cairo  (evening "tomorrow..." ping)
 //   day_of        =  event_date          at 08:00 Cairo  (morning "today..." ping)
 //   30min_before  =  event_datetime - 30 minutes          (if event_time exists)
-export function computeReminderTimes(eventDateStr, eventTimeStr) {
+// zone (v55.83-ALG) = the clock the event's time was typed on (calendar_events.time_zone); empty = Cairo, as before.
+export function computeReminderTimes(eventDateStr, eventTimeStr, zone) {
   if (!parseDateStr(eventDateStr)) return [];
   const result = [];
 
@@ -171,9 +168,9 @@ export function computeReminderTimes(eventDateStr, eventTimeStr) {
 
   // 30min_before — only if event has a time
   if (eventTimeStr) {
-    const eventUTC = cairoToUTC(eventDateStr, eventTimeStr);
-    if (eventUTC) {
-      const thirtyMinEarlier = new Date(new Date(eventUTC).getTime() - 30 * 60 * 1000).toISOString();
+    const eventMs = momentOf(eventDateStr, eventTimeStr, cleanClock(zone) || CAIRO);
+    if (Number.isFinite(eventMs)) {
+      const thirtyMinEarlier = new Date(eventMs - 30 * 60 * 1000).toISOString();
       result.push({
         remind_type: '30min_before',
         scheduled_for: thirtyMinEarlier,

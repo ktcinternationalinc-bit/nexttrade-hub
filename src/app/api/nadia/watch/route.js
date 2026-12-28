@@ -26,6 +26,7 @@ import { scanForAlerts } from '../../../../lib/decision-engine';
 import { loadUserPermissions, revenueSwitchedOff } from '../../../../lib/server-permissions'; // v55.83-XK
 import { egyptAllowedCtx } from '../../../../lib/egypt-access'; // v55.83-AFJ
 import * as briefingEngine from '../../../../lib/briefing-engine';
+import { bothTimes, startOf } from '../../../../lib/meeting-clock'; // v55.83-ALG
 import { isCronCall, requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the Vercel cron only (Authorization: Bearer CRON_SECRET); POST (manual flush) = a signed-in
 // person for THEMSELVES (the super admin: anyone, or every owner when no user_id is given).
@@ -43,13 +44,14 @@ async function loadUserBusinessContext(userId) {
     supabase.from('tickets').select('id, ticket_number, title, status, priority, due_date, assigned_to, created_at, updated_at').neq('status', 'Closed').limit(500),
     supabase.from('invoices').select('id, customer_name, customer_name_en, customer_id, invoice_date, total_collected, outstanding, order_number, invoice_number').limit(2000),
     supabase.from('checks').select('id, check_number, amount, status, due_date').eq('status', 'pending').limit(200),
-    supabase.from('calendar_events').select('id, title, event_date, event_time, assigned_to, description').eq('event_date', today).limit(50),
+    supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').eq('event_date', today).limit(50),
     supabase.from('follow_ups').select('id, task, due_date, completed, customer_id, assigned_to').eq('completed', false).limit(200),
     supabase.from('customers').select('id, name, name_en').limit(500),
   ]);
   return {
     todayStr: today,
     nowMs: Date.now(),
+    clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALG
     userId: userId,
     tickets: (results[0] && results[0].data) || [],
     invoices: (results[1] && results[1].data) || [],

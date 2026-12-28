@@ -18,6 +18,7 @@ import { notifyServer } from '../../../../lib/notify-server';
 import { isCronCall, requireSignedIn, guardFail } from '../../../../lib/route-guards';
 import { createNoStoreClient } from '../../../../lib/no-store-db';
 import { watchAlertsSoon } from '../../../../lib/alert-watch-server'; // v55.83-AIJ
+import { eventMail } from '../../../../lib/meeting-soon'; // v55.83-ALG
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — the Vercel cron (Authorization: Bearer CRON_SECRET) or a signed-in person
 // (the Calendar screen flushes due reminders when it opens). The batch stays capped at BATCH_LIMIT.
 
@@ -36,7 +37,22 @@ var supabase = createClient(
 
 var BATCH_LIMIT = 200;
 
-async function dispatchOne(row) {
+// v55.83-ALG — the words of an e-mail about a calendar entry are made when it leaves, from the entry as it is now: the time on both
+// clocks, and no e-mail about a meeting that was called off, or that this person declined, or "in 30 minutes" after it started.
+// An entry that cannot be read keeps the words that were written down with the reminder.
+async function eventsOf(rows) {
+  var ids = [];
+  rows.forEach(function (r) { if (r.target_kind === 'event' && r.target_id && ids.indexOf(r.target_id) === -1) { ids.push(r.target_id); } });
+  var out = {};
+  if (!ids.length) { return out; }
+  try {
+    var e = await supabase.from('calendar_events').select('*').in('id', ids);
+    if (!e.error) { (e.data || []).forEach(function (x) { out[x.id] = x; }); }
+  } catch (err) { /* the words written down are used */ }
+  return out;
+}
+
+async function dispatchOne(row, event) {
   // Claim the row: update sent_at IFF still null. If another worker grabbed
   // it, our update affects 0 rows and we bail.
   var claimRes = await supabase
@@ -60,6 +76,12 @@ async function dispatchOne(row) {
 
   var subj = row.subject_snapshot || 'Reminder';
   var body = row.body_snapshot || '<p>Reminder</p>';
+  var now = event ? eventMail(event, row.target_user_id, row.remind_type, Date.now()) : null;
+  if (now && now.skip) {
+    await supabase.from('scheduled_reminders').update({ send_result: { sent: false, reason: now.skip } }).eq('id', row.id);
+    return { id: row.id, skipped: true, reason: now.skip };
+  }
+  if (now) { subj = now.subject; body = now.body; }
 
   try {
     var res = await notifyServer(type, [row.target_user_id], subj, body, row.created_by);
@@ -85,7 +107,7 @@ async function runDispatch(limit) {
 
   var dueRes = await supabase
     .from('scheduled_reminders')
-    .select('id, target_user_id, remind_type, subject_snapshot, body_snapshot, created_by')
+    .select('id, target_user_id, target_kind, target_id, remind_type, subject_snapshot, body_snapshot, created_by')
     .is('sent_at', null)
     .lte('scheduled_for', nowIso)
     .order('scheduled_for', { ascending: true })
@@ -95,8 +117,9 @@ async function runDispatch(limit) {
 
   var due = dueRes.data || [];
   var sent = 0, skipped = 0, failed = 0, details = [];
+  var events = await eventsOf(due);
   for (var i = 0; i < due.length; i++) {
-    var r = await dispatchOne(due[i]);
+    var r = await dispatchOne(due[i], events[due[i].target_id]);
     details.push(r);
     if (r.sent) sent++;
     else if (r.skipped) skipped++;

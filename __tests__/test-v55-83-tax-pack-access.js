@@ -94,7 +94,7 @@ var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API, ORIGINAL_AP
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
 var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|taxPackIdentity|authorizeMonthlyStatementAccount|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
 // only a machine with a secret / signature / scheduler token gets in (never a person's sign-in)
-var MACHINE_ONLY = ['/api/phone-receipt', '/api/ticket-notifications', '/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
+var MACHINE_ONLY = ['/api/phone-receipt', '/api/ticket-notifications', '/api/meetings/soon', '/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
   '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/hub-feed/release-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
   '/api/phone/outbound', '/api/phone/recording-callback', '/api/phone/transcribe-async', '/api/phone/transcribe-cron', '/api/phone/voicemail-record', '/api/releases/worker',
   '/api/wave/sync-pull', '/api/whatsapp/webhook',

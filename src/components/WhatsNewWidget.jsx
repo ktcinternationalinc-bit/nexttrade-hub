@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALG', date: '2026-12-28', label: 'An alert 15 minutes before a meeting, and every time on both clocks', items: [
+    'Fifteen minutes before a meeting in the calendar, everybody who is invited gets an alert on the phone, on the computer and as a box in the Hub. It names the meeting and the time. Whoever declined, or is checked in already, gets none. A meeting that was moved rings before its new time, and one that was called off does not ring.',
+    'Open it shows that meeting alone: who is invited, what it is about, the link to join, and Check in.',
+    'Every time in the calendar now shows on both clocks, for example 9:15 AM New York · 4:15 PM Cairo. When you add something, choose New York time or Cairo time; the other one shows beside it at once.',
+    'Older entries do not say which clock they were typed on. They are read as Cairo time, as before. If one of yours is New York time, the calendar asks you on top: one press, and for a repeating meeting that counts for all days to come.',
+    'Fixed: the reminder e-mails came one hour late while Egypt is on summer time; when one person declined a meeting, everybody else lost their reminder e-mails too; the calendar stopped after its first thousand entries; and the assistant could not add anything to the calendar.'
+  ]},
   { version: 'v55.83-ALF', date: '2026-12-27', label: 'KTC cash reports follow bank categories and distinguish equal payments', items: [
     'In Income & expenses, open a category and choose Change on an eligible KTC bank line. This updates the same record you see in Transactions. Linked payments and split allocations stay with their source.',
     'For same-day payments of the same amount, the Hub checks the full description before filling a blank historical category. It also recognizes IRS tax payments categorized by rule.',

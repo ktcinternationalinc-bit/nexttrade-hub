@@ -147,7 +147,9 @@ function scoreUnacknowledgedTickets(tickets, userId, todayStr) {
   return items;
 }
 
-function scoreImminentMeetings(events, userId, todayStr, nowMs) {
+// clock (v55.83-ALG) = meeting-clock.js, handed over by the route: this file is kept in the old form (module.exports), which cannot import it.
+// With it a meeting starts on its own clock and shows both times; without it (the tests) the time is read as the clock of the computer.
+function scoreImminentMeetings(events, userId, todayStr, nowMs, clock) {
   var items = [];
   (events || []).forEach(function(e) {
     if (e.event_date !== todayStr) return;
@@ -157,9 +159,8 @@ function scoreImminentMeetings(events, userId, todayStr, nowMs) {
     // How close is the meeting?
     var startMs = nowMs;
     if (e.event_time) {
-      try {
-        startMs = new Date(todayStr + 'T' + e.event_time).getTime();
-      } catch (er) {}
+      var at = clock ? clock.startOf(e) : new Date(todayStr + 'T' + e.event_time).getTime();
+      if (isFinite(at)) startMs = at;
     }
     var minsAway = Math.round((startMs - nowMs) / 60000);
     if (minsAway < -30) return; // happened over 30 min ago — past us
@@ -175,7 +176,7 @@ function scoreImminentMeetings(events, userId, todayStr, nowMs) {
     items.push({
       score: score,
       kind: 'meeting',
-      title: (e.title || 'Meeting') + (e.event_time ? ' @ ' + e.event_time : ''),
+      title: (e.title || 'Meeting') + (clock ? (clock.bothTimes(e) ? ' @ ' + clock.bothTimes(e) : '') : e.event_time ? ' @ ' + e.event_time : ''),
       why: 'Scheduled for ' + label + (e.description ? ' — ' + e.description.substring(0, 60) : ''),
       urgency: minsAway <= 30 ? 'critical' : minsAway <= 120 ? 'high' : 'medium',
       action_label: 'View calendar',
@@ -294,7 +295,7 @@ function buildBriefing(input) {
     .concat(scoreOverdueInvoices(input.invoices, todayStr))
     .concat(scoreOverdueTickets(input.tickets, userId, todayStr))
     .concat(scoreUnacknowledgedTickets(input.tickets, userId, todayStr))
-    .concat(scoreImminentMeetings(input.calendar_events, userId, todayStr, nowMs))
+    .concat(scoreImminentMeetings(input.calendar_events, userId, todayStr, nowMs, input.clock))
     .concat(scorePendingChecks(input.checks, todayStr))
     .concat(scoreStaleFollowUps(input.follow_ups, userId, todayStr))
     .concat(scoreColdCustomers(input.customers, input.invoices, userId, todayStr));

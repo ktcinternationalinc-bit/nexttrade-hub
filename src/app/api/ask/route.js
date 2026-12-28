@@ -23,6 +23,7 @@ import * as briefingEngine from '../../../lib/briefing-engine';
 import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canChangeTicket, canChangeEvent, proposalFor, isChangeAction, summarizeLoginEvents, NOT_DONE } from '../../../lib/assistant-guard';
 import { loadUserPermissions } from '../../../lib/server-permissions';
 import { audit } from '../../../lib/audit-server';
+import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALG: every time on both clocks
 import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
 
 var supabase = createClient(
@@ -311,10 +312,14 @@ async function executeChange(a, userId, ctx, people) {
         return { ok: false, result: 'conflict', answer: '⚠️ Time conflict: ' + (cf.data[0].title || 'another event') + ' is already at ' + a.event_time + ' on ' + a.event_date + '. Nothing was booked. Press Yes below to book both anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
       }
     }
-    var ce = await supabase.from('calendar_events').insert({ title: a.title, event_date: a.event_date, event_time: a.event_time || null, event_type: a.event_type || 'meeting', notes: a.notes || null, assigned_to: evFor, created_by: userId });
+    // v55.83-ALG — with the clock the person meant (none said: the Hub asks that person in the Calendar). The words went into a column that
+    // does not exist ("notes"), so the assistant could not add an entry at all: they are the description.
+    var ceRow = { title: a.title, event_date: a.event_date, event_time: a.event_time || null, event_type: a.event_type || 'meeting', description: a.notes || a.description || null, assigned_to: evFor, attendees: [evFor], created_by: userId };
+    if (a.event_time && cleanClock(a.time_zone)) ceRow.time_zone = a.time_zone;
+    var ce = await supabase.from('calendar_events').insert(ceRow);
     if (ce && ce.error) throw ce.error;
-    if (evFor !== userId) notifyEventScheduledServer([evFor], a.title, a.event_date, userId).catch(function () {});
-    return { ok: true, answer: '✅ Event added' + (evFor !== userId && personName(people, evFor) ? ' for ' + personName(people, evFor) : '') + ': ' + a.title + ' on ' + a.event_date + (a.event_time ? ' at ' + a.event_time : '') + (a.force ? ' (the other event at that time is kept)' : '') };
+    if (evFor !== userId) notifyEventScheduledServer([evFor], a.title, whenWords(ceRow), userId).catch(function () {});
+    return { ok: true, answer: '✅ Event added' + (evFor !== userId && personName(people, evFor) ? ' for ' + personName(people, evFor) : '') + ': ' + a.title + ' on ' + a.event_date + (a.event_time ? ' at ' + (bothTimes(ceRow) || a.event_time) : '') + (a.force ? ' (the other event at that time is kept)' : '') };
   }
   if (type === 'update_event' || type === 'delete_event' || type === 'add_meeting_notes') {
     var ev = await findEvent(a);
@@ -324,7 +329,7 @@ async function executeChange(a, userId, ctx, people) {
     if (type === 'delete_event') {
       var dRes = await supabase.from('calendar_events').delete().eq('id', ev.id);
       if (dRes && dRes.error) throw dRes.error;
-      return { ok: true, answer: '🗑 Cancelled event: ' + ev.title + ' on ' + ev.event_date + (ev.event_time ? ' at ' + ev.event_time : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
+      return { ok: true, answer: '🗑 Cancelled event: ' + ev.title + ' on ' + ev.event_date + (ev.event_time ? ' at ' + (bothTimes(ev) || ev.event_time) : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
     }
     if (type === 'add_meeting_notes') {
       if (!a.notes) return { ok: false, status: 400, answer: '⚠️ No notes were given.' };
@@ -349,11 +354,12 @@ async function executeChange(a, userId, ctx, people) {
     if (a.new_title) patch.title = a.new_title;
     if (a.new_event_date) patch.event_date = a.new_event_date;
     if (a.new_event_time !== undefined) patch.event_time = a.new_event_time || null;
+    if (cleanClock(a.time_zone) && nTime) patch.time_zone = a.time_zone; // v55.83-ALG
     if (a.new_event_type) patch.event_type = a.new_event_type;
     if (a.new_assigned_to) patch.assigned_to = a.new_assigned_to;
     var pRes = await supabase.from('calendar_events').update(patch).eq('id', ev.id);
     if (pRes && pRes.error) throw pRes.error;
-    return { ok: true, answer: '✅ Event changed: ' + (patch.title || ev.title) + ' → ' + (patch.event_date || ev.event_date) + ((patch.event_time || ev.event_time) ? ' at ' + (patch.event_time || ev.event_time) : '') };
+    return { ok: true, answer: '✅ Event changed: ' + (patch.title || ev.title) + ' → ' + (patch.event_date || ev.event_date) + (bothTimes(Object.assign({}, ev, patch)) ? ' at ' + bothTimes(Object.assign({}, ev, patch)) : '') };
   }
   if (type === 'create_reminder') {
     var rTarget = a.target_users || a.assigned_to || 'all';
@@ -746,7 +752,7 @@ export async function POST(request) {
           var cEvStart = new Date().toISOString().substring(0, 10);
           var cEvEnd = new Date(Date.now() + 14 * 86400000).toISOString().substring(0, 10);
           var ceRes = await supabase.from('calendar_events')
-            .select('title, event_date, event_time, event_type, assigned_to')
+            .select('title, event_date, event_time, time_zone, all_day, event_type, assigned_to')
             .gte('event_date', cEvStart)
             .lte('event_date', cEvEnd)
             .order('event_date', { ascending: true })
@@ -771,7 +777,7 @@ export async function POST(request) {
                   dayName = WEEKDAYS[dt.getDay()];
                 }
               } catch (_) {}
-              superAdminBlock += '- ' + (dayName ? dayName + ' ' : '') + e.event_date + (e.event_time ? ' at ' + e.event_time : '') + ' [' + uName + ']: ' + (e.title || '') + ' (' + (e.event_type || 'event') + ')\n';
+              superAdminBlock += '- ' + (dayName ? dayName + ' ' : '') + e.event_date + (bothTimes(e) ? ' at ' + bothTimes(e) : '') + ' [' + uName + ']: ' + (e.title || '') + ' (' + (e.event_type || 'event') + ')\n';
             });
           }
         } catch(e) {}
@@ -812,10 +818,11 @@ export async function POST(request) {
         actionSyntaxBlock += '  * send_team_message: {"type":"send_team_message","target_user_id":"<user_uuid>","message":"<text>","urgent":false}\n';
         actionSyntaxBlock += '  * create_ticket: {"type":"create_ticket","title":"<title>","description":"<detail>","priority":"low|medium|high","assigned_to":"<user_uuid>","due_date":"YYYY-MM-DD"}\n';
         actionSyntaxBlock += '    └ priority MUST be exactly one of: low, medium, high (lowercase). Do NOT use "urgent", "critical", "normal", or capitalized variants — they will be normalized but always emit one of the three exact values.\n';
-        actionSyntaxBlock += '  * create_event: {"type":"create_event","title":"<title>","event_date":"YYYY-MM-DD","event_time":"HH:MM","assigned_to":"<user_uuid>","force":false}\n';
-        actionSyntaxBlock += '  * update_event: {"type":"update_event","event_id":"<uuid>" OR "title_match":"<partial title>","event_date":"<existing YYYY-MM-DD>","new_title":"<new>","new_event_date":"YYYY-MM-DD","new_event_time":"HH:MM","new_assigned_to":"<user_uuid>","force":false}\n';
+        actionSyntaxBlock += '  * create_event: {"type":"create_event","title":"<title>","event_date":"YYYY-MM-DD","event_time":"HH:MM","time_zone":"America/New_York|Africa/Cairo","assigned_to":"<user_uuid>","force":false}\n';
+        actionSyntaxBlock += '  * update_event: {"type":"update_event","event_id":"<uuid>" OR "title_match":"<partial title>","event_date":"<existing YYYY-MM-DD>","new_title":"<new>","new_event_date":"YYYY-MM-DD","new_event_time":"HH:MM","time_zone":"America/New_York|Africa/Cairo","new_assigned_to":"<user_uuid>","force":false}\n';
         actionSyntaxBlock += '  * delete_event: {"type":"delete_event","event_id":"<uuid>" OR "title_match":"<partial>","event_date":"YYYY-MM-DD"}\n';
         actionSyntaxBlock += 'CALENDAR RULES:\n';
+        actionSyntaxBlock += '- time_zone = the clock the user means. If they did not say New York time or Cairo time, ASK before you add or move anything. Always say a time on both clocks, as in the list.\n';
         actionSyntaxBlock += '- create_event and update_event auto-check for time conflicts against existing events for the same person. If there is a conflict you will get a warning back saying "Time conflict: ... Say schedule anyway or override". Tell the user about the conflict and ASK if they want to override. If they say yes/override/anyway/do it/book both, re-emit the action with "force":true.\n';
         actionSyntaxBlock += '- When the user says "move my 2pm meeting to 3pm" or "reschedule the Tuesday call" → use update_event with title_match + event_date to find it, then new_event_time / new_event_date for the new slot.\n';
         actionSyntaxBlock += '- When the user says "cancel my 2pm meeting" or "delete the Tuesday event" → use delete_event.\n';
@@ -991,7 +998,7 @@ export async function POST(request) {
             supabase.from('tickets').select('id, ticket_number, title, status, priority, due_date, assigned_to, created_by, additional_assignees, is_private, private_to, is_confidential').neq('status', 'Closed').limit(500),
             supabase.from('invoices').select('id, customer_name, customer_name_en, customer_id, invoice_date, total_collected, outstanding, order_number, invoice_number').limit(2000),
             supabase.from('checks').select('id, check_number, amount, status, due_date').eq('status', 'pending').limit(200),
-            supabase.from('calendar_events').select('id, title, event_date, event_time, assigned_to, description').eq('event_date', new Date().toISOString().substring(0, 10)).limit(50),
+            supabase.from('calendar_events').select('id, title, event_date, event_time, time_zone, all_day, assigned_to, description').eq('event_date', new Date().toISOString().substring(0, 10)).limit(50),
             supabase.from('follow_ups').select('id, task, due_date, completed, customer_id, assigned_to').eq('completed', false).limit(200),
             supabase.from('customers').select('id, name, name_en').limit(500),
           ]);
@@ -1024,6 +1031,7 @@ export async function POST(request) {
             userId: userId,
             todayStr: new Date().toISOString().substring(0, 10),
             nowMs: Date.now(),
+            clock: { bothTimes: bothTimes, startOf: startOf }, // v55.83-ALG
             tickets: visibleTickets,
             // Assistant lock-down — money only with the screen's own switch (Sales / Treasury-Checks / Customers), like the menu
             invoices: askScope.sales ? ((briefingDataRes[1] && briefingDataRes[1].data) || []) : [],
@@ -1270,7 +1278,7 @@ export async function POST(request) {
       safe(supabase.from('debts').select('debtor_name, total_debt').limit(100)),
       safe(supabase.from('shipping_rates').select('origin, destination, vendor_name, shipping_line, rate_type, rate_amount, currency, transit_days, expiry_date, container_type').order('effective_date', { ascending: false }).limit(200)),
       safe(supabase.from('follow_ups').select('task, due_date, completed, customer_id, assigned_to').order('due_date', { ascending: true }).limit(100)),
-      safe(supabase.from('calendar_events').select('title, event_date, event_time, event_type').order('event_date', { ascending: true }).limit(50)),
+      safe(supabase.from('calendar_events').select('title, event_date, event_time, time_zone, all_day, event_type').order('event_date', { ascending: true }).limit(50)),
       safe(supabase.from('inventory').select('product_id, reference_number, description, product_type, roll_count, net_weight, stock_status').limit(200)),
       safe(supabase.from('daily_log').select('entry_text, log_date, auto_generated').order('created_at', { ascending: false }).limit(30)),
       safe(supabase.from('vendor_contacts').select('*').eq('is_active', true).order('company_name')),
@@ -1376,15 +1384,15 @@ export async function POST(request) {
     context += 'Current User: ' + currentUserName + ' (ID: ' + currentUserId + ', Role: ' + currentUserRole + ')\n';
     context += 'When computing day-of-week for any date, ALWAYS match the weekday provided in CALENDAR EVENTS. Never compute it yourself.\n';
     // S22.7 (Apr 23 2026) — Timezone awareness. Max works from US Eastern.
-    // The team is in Cairo (Egypt, UTC+2 / +3 with DST). All event_time
-    // values stored in the DB are Egypt LOCAL TIME (company convention).
-    // Tell Nadia so she can explain times in BOTH zones when it matters.
+    // The team is in Cairo (Egypt, UTC+2 / +3 with DST). Every
+    // entry says on which clock its time is (v55.83-ALG; none = Cairo, as before).
+    // Tell Nadia so she says every time on BOTH clocks.
     context += '\n===== TIMEZONE CONTEXT =====\n';
     context += 'Company HQ timezone: Cairo, Egypt (UTC+2 / UTC+3 DST)\n';
     context += 'User (' + currentUserName + ') appears to work from US Eastern Time (UTC-4 / UTC-5 DST).\n';
-    context += 'All event_time values in calendar_events are Egypt LOCAL TIME (company convention).\n';
-    context += 'When discussing a time with the user, show BOTH: "3:00 PM Cairo (9:00 AM Eastern)". Egypt is typically 6–7 hours ahead of US Eastern.\n';
-    context += 'When the user asks to SCHEDULE an event and they give a time without specifying zone, ASK which zone they mean. Default to Cairo for events involving Egypt team members.\n';
+    context += 'Every calendar entry has its own clock (time_zone); one without a clock is read as Cairo time. The times in the lists below are already given on both clocks.\n';
+    context += 'When discussing a time with the user, show BOTH: "9:15 AM New York · 4:15 PM Cairo". Egypt is typically 6–7 hours ahead of US Eastern.\n';
+    context += 'When the user asks to SCHEDULE an event and they give a time without specifying zone, ASK which zone they mean.\n';
     context += 'When the user says "my tickets" or "assigned to me", match assigned_to against ID: ' + currentUserId + '\n';
     if (restrictedModules.length > 0) {
       context += 'ACCESS RESTRICTIONS: This user does NOT have access to: ' + restrictedModules.join(', ') + '. If they ask about restricted data, politely tell them they do not have access to that information and should contact their manager.\n';
@@ -1438,7 +1446,7 @@ export async function POST(request) {
     context += '- If you created a ticket earlier in this conversation, ALWAYS use update_ticket with its ticket_number for follow-up requests.\n';
     context += '- When the user says "update it", "change it", "add to it", "also", "and", or refers to a ticket by context (not by number), check the conversation history for the most recently discussed ticket and use update_ticket.\n';
     context += '- Only use create_ticket when the user explicitly asks to create a NEW/DIFFERENT ticket about a clearly different topic.\n';
-    context += '- create_event: {type:"create_event", title, event_date, event_time, event_type, assigned_to}\n';
+    context += '- create_event: {type:"create_event", title, event_date, event_time, time_zone ("America/New_York" or "Africa/Cairo"), event_type, assigned_to}\n';
     context += '  assigned_to (optional, uuid from TEAM list) — when scheduling FOR another team member.\n';
     context += '- create_reminder: {type:"create_reminder", task, due_date, due_time, priority, target_users}\n';
     context += '  target_users: "all" (everyone), or a uuid from TEAM list (specific person).\n';
@@ -1670,7 +1678,7 @@ export async function POST(request) {
 
     context += '\nUPCOMING EVENTS:\n';
     calendarEvents.filter(function(e) { return e.event_date >= today; }).slice(0, 10).forEach(function(e) {
-      context += '- ' + e.event_date + ' ' + (e.event_time || '') + ': ' + e.title + '\n';
+      context += '- ' + e.event_date + ' ' + bothTimes(e) + ': ' + e.title + '\n';
     });
 
     context += '\nTEAM:\n';

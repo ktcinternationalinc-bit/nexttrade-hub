@@ -30,6 +30,7 @@ import { revenueScope, AI_REFUSAL } from '../../../lib/revenue-visibility'; // v
 import { loadUserPermissions } from '../../../lib/server-permissions'; // Assistant lock-down (8 Dec 2026)
 import { readScope, filterVisibleTickets, changeRule, proposalFor, NOT_DONE } from '../../../lib/assistant-guard';
 import { audit } from '../../../lib/audit-server';
+import { whenWords } from '../../../lib/meeting-clock'; // v55.83-ALG
 
 // Assistant lock-down — a read tool answers only inside the person's own screens (same rule as the menu)
 function notYours(what) { return { error: 'Not your access — ' + what + '. Nothing was looked up.' }; }
@@ -132,13 +133,14 @@ async function toolGetCalendar(input, ctx) {
   if (!ctx || !ctx.scope || !ctx.scope.calendar) return notYours('the Calendar is switched off for you');
   if (!input.date_from || !input.date_to) return { error: 'date_from and date_to required' };
   var q = supabase.from('calendar_events')
-    .select('id, title, event_date, event_type, assigned_to, location, notes')
+    .select('id, title, event_date, event_time, time_zone, all_day, event_type, assigned_to, location, description, status')
     .gte('event_date', input.date_from)
     .lte('event_date', input.date_to);
   if (input.user_id) q = q.eq('assigned_to', input.user_id);
   var r = await q.limit(Math.min(100, Number(input.limit) || 30)).order('event_date', { ascending: true });
   if (r.error) return { error: sanitizeErr(r.error) };
-  return { events: r.data || [], count: (r.data || []).length };
+  var events = (r.data || []).map(function (e) { return Object.assign({}, e, { when: whenWords(e) }); }); // v55.83-ALG: the time on both clocks
+  return { events: events, count: events.length };
 }
 
 async function toolGetAIAlerts(input, ctx) {

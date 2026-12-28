@@ -7,6 +7,7 @@ import { randomBytes } from 'crypto';
 import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
 import { CHAT_MEMBERS } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { answeredNow } from './answer-waiting'; // v55.83-AKO
+import { MEETING_SOON, startOfAlert, soonOver } from './meeting-soon'; // v55.83-ALG
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
@@ -28,7 +29,7 @@ export function pushKeys(env) {
 // send one payload to a list of saved devices and write the result on each line
 // v55.83-AJA — ring (from armRing): each device then gets its own one-time token in its own copy of the alert, to report back with
 export async function ringDevices(db, subs, alert, k, ring) {
-  var payload = Object.assign({}, alert); delete payload.inside; // v55.83-AIP — the owner's own words never leave the Hub: no phone company gets them, no lock screen shows them
+  var payload = Object.assign({}, alert); delete payload.good_for; delete payload.inside; // v55.83-AIP — the owner's own words never leave the Hub: no phone company gets them, no lock screen shows them
   var text = JSON.stringify(payload);
   // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
   // the information that I need". For an iPhone or iPad the same alert also says which page it opens, so the phone itself goes there.
@@ -40,7 +41,7 @@ export async function ringDevices(db, subs, alert, k, ring) {
   var results = await Promise.all((subs || []).map(function (s) {
     var words = phoneOpensIt(s) ? textPhone : text;
     if (tokens[s.id]) { words = JSON.stringify(Object.assign(JSON.parse(words), { r: tokens[s.id] })); }
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, words, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
+    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, words, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag, ttl: Number(alert && alert.good_for) || undefined })
       .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
   }));
   var delivered = 0;
@@ -74,7 +75,8 @@ export async function noteRing(db, people, payload, per, actorId, ring) {
 // did this person acknowledge that team message. Read only, and only when such an alert waits. Never throws: what cannot be read
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
-  var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null, answered: {} };
+  var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null, answered: {}, meetings: {} };
+  var meets = (list || []).filter(function (a) { return a && !a.done_at && a.what === MEETING_SOON && startOfAlert(a); }).slice(0, 60); // v55.83-ALG
   var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }
@@ -92,6 +94,18 @@ export async function alertFacts(db, userId, list) {
   });
   if (setup) { var mine = await devicesOf(db, [userId]); if (mine.ok) { facts.places = placesOn(mine.subs); } }
   if (late.length) { try { facts.answered = await answeredNow(db, userId, late, Date.now()); } catch (e0) { /* not known */ } }
+  if (meets.length) {
+    try {
+      var ids = meets.map(function (a) { return a.subject.substring(5, 41); });
+      var ev = await db.from('calendar_events').select('id, event_date, event_time, time_zone, all_day, status, event_status, cancelled_at, assigned_to, attendees, declined_by').in('id', ids).limit(100);
+      if (ev && !ev.error) {
+        meets.forEach(function (a) {
+          var over = soonOver((ev.data || []).filter(function (x) { return x.id === a.subject.substring(5, 41); })[0] || null, userId, startOfAlert(a), Date.now());
+          if (over) { facts.meetings[a.subject] = over; }
+        });
+      }
+    } catch (eM) { /* not known */ }
+  }
   if (orders.length) {
     try {
       var q = await db.from(ASK_TABLE).select('order_id, asked_at, answer, answered_at, closed_at, closed_reason').in('order_id', orders).order('asked_at', { ascending: false }).limit(300);
