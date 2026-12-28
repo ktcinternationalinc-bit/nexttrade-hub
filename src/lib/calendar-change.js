@@ -13,6 +13,10 @@ export function calendarHistory(id) {
 export function savedWords(said, r) {
   return said + (r.days > 1 ? ' for ' + r.days + ' days' : '') + '.' + (r.gone ? ' ' + r.gone + (r.gone === 1 ? ' day was' : ' days were') + ' taken away.' : '') + (r.told ? ' ' + (r.told === 1 ? '1 person was' : r.told + ' people were') + ' told.' : '');
 }
+// v55.83-ALU — "Other time" pressed in an alert: the entry opens with that question open. '' = forgotten again.
+var timeOf = { id: '', at: 0 };
+export function wantTime(id) { timeOf = { id: id, at: Date.now() }; }
+export function wantsTime(id) { return !!id && timeOf.id === id && Date.now() - timeOf.at < 20000; }
 // v55.83-ALT — working hours, days off and free days (calendar-hours-server.js). ready = false: the script was not run yet, and nothing of it is shown.
 export function readHours() {
   return hubFetch('/api/calendar/hours').then(function (r) { return r.json(); }).then(function (j) { return j && j.ok ? { ready: !!j.ready, hours: j.hours || [], off: j.off || [], free: j.free || [] } : null; }).catch(function () { return null; });

@@ -4,11 +4,14 @@ import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, logActivity } from '../lib/supabase';
 import { addDays, addMonthsClamp } from '../lib/recurrence';
 import { changeCalendar, savedWords, readHours } from '../lib/calendar-change'; // v55.83-ALQ: every change goes through one door on the server
-import { NOTE_OUT, canBeOn, isHiddenDay, isCalledOff, isPostponed, isOn, mayChange, peopleOf } from '../lib/calendar-rules';
+import { ASKED_KINDS, checksIn, isNotHeld, canBeOn, isHiddenDay, isCalledOff, isPostponed, isOn, mayChange, peopleOf } from '../lib/calendar-rules';
 import CalendarEdit from './CalendarEdit';
 // v55.83-ALT — the new screen (Max 28 Dec 2026, calendar step 2): week, day, month and list, an entry from one line, who is free, search
 import CalendarNew from './CalendarNew';
 import { WhoIsFree, HoursBox } from './CalendarPeople';
+import CalendarWork, { MANAGERS } from './CalendarWork'; // v55.83-ALU: customer meetings and visits of a week, for managers
+import CalendarNotes from './CalendarNotes'; // v55.83-ALU: the notes box, with a ticket of a decision or an action
+import CalendarAsks, { asksCount, calendarAsks } from './CalendarAsks'; // v55.83-ALU: Yes or No, another time, and did it take place
 import { WeekView, DayStrip, DayView, MonthView, ListView, SearchBox, Legend, byDay, weekTitle, monthTitle, monthAr, longDay } from './CalendarViews';
 import { Card, EventLine, HeadBtn, SMALL } from './CalendarBits';
 import { MIN, busyList, clashMap, dayHere, firstFree, fromWords, bothOffices, searchEvents, timeWords } from '../lib/calendar-time';
@@ -51,6 +54,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const [adding, setAdding] = useState(null); // the box of a new entry: what stands in it already
   const [asking, setAsking] = useState(null); // who is free: { people, date }
   const [hoursOpen, setHoursOpen] = useState(false);
+  const [workOpen, setWorkOpen] = useState(false);
   const [hours, setHours] = useState({ ready: false, read: false, hours: [], off: [], free: [] }); // ready = sql/calendar-screen.sql was run; until then nothing of it is shown
   const [now, setNow] = useState(() => Date.now());
   const [calView, setCalView] = useState('my');
@@ -77,8 +81,6 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       Math.max(0,Date.parse(meetingEnd)-Date.now()));
     return ()=>clearTimeout(timer);
   },[meetingEnd,notesEvent?.id]);
-  const [editingNoteId, setEditingNoteId] = useState(null);
-  const [editingNoteDraft, setEditingNoteDraft] = useState('');
   const [newNoteKind, setNewNoteKind] = useState('note'); // 'note' | 'action_item' | 'decision'
   // the entry whose box is open (CalendarEdit.jsx), and where in it: '' or 'postpone'
   const [editEvent, setEditEvent] = useState(null);
@@ -303,7 +305,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
   // Attendance is per participant. A completed calendar entry can still have
   // invitees who haven't checked in. The server rechecks eligibility on save.
-  const eligibleMeeting = ev => ev?.event_type === 'meeting' && myId && ev.event_date <= todayStr &&
+  // v55.83-ALU: a visit too, once sql/calendar-results.sql was run
+  const eligibleMeeting = ev => checksIn(ev) && myId && (ev.event_type === 'visit' ? ev.event_date === todayStr : ev.event_date <= todayStr) &&
     !ev.cancelled_at && ![ev.status,ev.event_status].some(s=>['cancelled','canceled','postponed'].includes(s)) &&
     !ev.declined_by?.includes(myId) && (ev.assigned_to===myId || ev.created_by===myId || ev.attendees?.includes(myId));
   const needsCheckIn = ev => eligibleMeeting(ev) && !checkins[ev.id]?.includes(myId) &&
@@ -328,7 +331,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   },[notesEvent?.id,myId]);
 
   // Only an explicit check-in (with or without a note) records attendance.
-  const postNewNote = async () => {
+  const postNewNote = async () => { // answers { note } when it was saved
+    let saved = null;
     if (!notesEvent) return;
     const text = meetingNotes.trim();
     if (!text) return;
@@ -336,19 +340,21 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     setNotesPosting(true);
     try {
       const wasCompleted = !!notesEvent.completed;
-      const meeting = notesEvent.event_type==='meeting';
+      const meeting = checksIn(notesEvent);
       const checkingIn = meeting ? needsCheckIn(notesEvent) : !wasCompleted;
       if(meeting && checkingIn) await meetingRequest(notesEvent.id,'checkin');
       // Insert the new note row
       // v55.83-ALQ — on the server: the people on it are told that there is a new note
       const posted=await changeCalendar({ id: notesEvent.id, action: 'note', op: 'add', text: text, kind: newNoteKind || 'note' });
       if(!posted.ok) throw Error((meeting && checkingIn ? 'Checked in. Note was not saved. ' : '')+posted.error);
+      saved = { note: posted.note };
       if(posted.told && toast) toast.success(savedWords('The note is saved', posted));
       // First-time post also stamps attendance on the parent event —
       // BUT ONLY when the poster is the owner or creator. Side-attendees
       // posting their own notes shouldn't decide attendance for everyone.
       const isOwnerOrCreator = (notesEvent.assigned_to === myId) || (notesEvent.created_by === myId);
-      if (!meeting && !wasCompleted && isOwnerOrCreator) {
+      const ahead = ASKED_KINDS.includes(notesEvent.event_type) && notesEvent.event_date > todayStr; // v55.83-ALU: a note before the call does not say that it took place
+      if (!meeting && !wasCompleted && isOwnerOrCreator && !ahead) {
         await doneEvent(notesEvent.id);
       }
       // Archive this specific note to the daily log (so Daily Log stays a full timeline)
@@ -365,12 +371,13 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       setNewNoteKind('note');
       await loadNotesThread(notesEvent.id);
       // Update the parent event object so its notes_count reflects immediately
-      setNotesEvent(prev => prev?.id === notesEvent.id ? { ...prev, completed: meeting ? prev.completed : true, notes_count: (prev.notes_count || 0) + 1 } : prev);
+      setNotesEvent(prev => prev?.id === notesEvent.id ? { ...prev, completed: meeting || ahead ? prev.completed : true, notes_count: (prev.notes_count || 0) + 1 } : prev);
       loadEvents();
     } catch (err) {
       alert('Error posting note: ' + (err.message || err));
     }
     setNotesPosting(false);
+    return saved;
   };
 
   // v55.31 — only the author or an admin can edit/delete a note.
@@ -388,21 +395,17 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   };
 
   // Edit your own note (or any, if admin). Does NOT create a new row.
-  const saveEditedNote = async () => {
-    if (!editingNoteId) return;
-    const text = (editingNoteDraft || '').trim();
-    if (!text) return;
-    // Find the note in the thread to verify ownership before sending the update.
-    var note = (notesThread || []).find(function (n) { return n.id === editingNoteId; });
+  const saveEditedNote = async (note, words) => { // answers false when it was not saved: the box keeps the words
+    const text = (words || '').trim();
+    if (!note || !text) return false;
     if (!canModifyNote(note)) {
       if (toast) toast.error(lang === 'ar' ? 'لا يمكنك تعديل ملاحظة شخص آخر' : "You can only edit your own notes");
-      return;
+      return false;
     }
     try {
-      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'edit', note: editingNoteId, text: text }); if (!r.ok) throw Error(r.error);
-      setEditingNoteId(null); setEditingNoteDraft('');
+      const r = await changeCalendar({ id: notesEvent.id, action: 'note', op: 'edit', note: note.id, text: text }); if (!r.ok) throw Error(r.error);
       await loadNotesThread(notesEvent.id);
-    } catch (err) { alert('Error: ' + err.message); }
+    } catch (err) { alert('Error: ' + err.message); return false; }
   };
 
   const deleteNote = async (noteId) => {
@@ -462,11 +465,11 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
   const checkInWithNotes = async () => {
     if (!notesEvent || notesPosting) return;
-    if (notesEvent.event_type==='meeting') {
+    if (checksIn(notesEvent)) {
       setNotesPosting(true);
       try {
         await meetingRequest(notesEvent.id,'checkin');
-        if(toast) toast.success('Your meeting check-in is saved.');
+        if(toast) toast.success(notesEvent.event_type==='visit' ? 'Saved: you are there.' : 'Your meeting check-in is saved.');
       } catch (err) { alert(err.message); }
       finally { setNotesPosting(false); }
       return;
@@ -499,7 +502,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     if (!openEvent || !loaded) return;
     const ev = events.find(e => e.id === openEvent.id);
     if (ev) {
-      setSelDate(dayHere(ev, zone)); setSearch(null); openEditEvent(ev);
+      setSelDate(dayHere(ev, zone)); setSearch(null); openEditEvent(ev, openEvent.start);
     } else if (toast) toast.error('This entry is no longer in the calendar.');
     if (onEventOpened) onEventOpened();
   }, [openEvent, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -515,8 +518,9 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
   // ---- v55.83-ALT: the buttons of one entry ----
   // checking in and the notes: the same box as before
-  const notesButton = (ev) => <MiniBtn key="notes" mark="line-notes" gold={ev.completed ? needsCheckIn(ev) : ev.event_type !== 'meeting' || needsCheckIn(ev)} onClick={() => openNotes(ev)}>
-    {(ev.completed ? needsCheckIn(ev) : ev.event_type !== 'meeting' || needsCheckIn(ev)) ? '✓ Check in' : (ev.notes_count > 0 || ev.meeting_notes) ? 'Notes (' + (ev.notes_count || 1) + ')' : 'Add a note'}</MiniBtn>;
+  const mayCheck = (ev) => ev.completed ? needsCheckIn(ev) : checksIn(ev) ? needsCheckIn(ev) : !isNotHeld(ev);
+  const notesButton = (ev) => <MiniBtn key="notes" mark="line-notes" gold={mayCheck(ev)} onClick={() => openNotes(ev)}>
+    {mayCheck(ev) ? (ev.event_type === 'visit' && checksIn(ev) ? '✓ I am here' : '✓ Check in') : (ev.notes_count > 0 || ev.meeting_notes) ? 'Notes (' + (ev.notes_count || 1) + ')' : 'Add a note'}</MiniBtn>;
   const joinButton = (ev) => /^https?:\/\//i.test(ev.join_link || '') ? <a key="join" href={ev.join_link} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', background: C.gold, color: '#000000', borderRadius: 2, padding: '6px 14px', minHeight: 36, boxSizing: 'border-box', font: '700 12.5px ' + SANS, textDecoration: 'none' }}>Join</a> : null;
   const buttonsOf = (ev) => {
     if (ev._ticket || isCalledOff(ev)) return null;
@@ -547,8 +551,12 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     );
   })();
   const waiting = visibleEvents.filter(e => !e._ticket && isPostponed(e) && !e.completed && (e.created_by === focus || peopleOf(e).indexOf(focus) !== -1)).slice(-6);
-  const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}</div>;
+  const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}{MANAGERS.includes(userProfile?.role) ? <Btn mark="open-work" flex="1 1 190px" onClick={() => setWorkOpen(true)} ar="زيارات العملاء">Customer visits</Btn> : null}</div>;
   const waitCard = waiting.length ? <Card title="Needs a new day" ar="محتاج ميعاد" mark="waiting-card">{waiting.map(e => <div key={e.id} style={{ marginBottom: 10 }}><div dir="auto" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{e.title}</div><div style={{ ...SMALL, marginBottom: 6 }}>It was on {whenWords(e)}</div>{mayChange(e, myId, userProfile?.role) ? <MiniBtn mark="waiting-day" gold onClick={() => openEditEvent(e, 'postpone')}>Give it a new day</MiniBtn> : null}</div>)}</Card> : null;
+  // v55.83-ALU — what waits for my own word, for me only: not when somebody else's calendar is looked at
+  const saidIt = (r, words) => { if (toast) toast.success(words); loadEvents(); if (onRefresh) onRefresh(); };
+  const myAsks = !calViewUser || calViewUser === myId ? calendarAsks(events, myId, now) : null;
+  const asksCard = myAsks && asksCount(myAsks) ? <section data-calendar="asks" style={{ background: C.panel, border: '1px solid ' + C.gold, borderBottom: 0, borderRadius: 2, marginBottom: 14 }}><CalendarAsks asks={myAsks} me={myId} nameOf={getUserName} onOpen={ev => openEditEvent(ev)} onMove={ev => openEditEvent(ev, 'postpone')} onDone={saidIt} /></section> : null;
   const both = view === 'week' && bothOffices(around, selDate, zone).length > 0;
   const title = view === 'week' ? weekTitle(selDate) : view === 'month' ? monthTitle(selDate) : view === 'list' ? 'from ' + dayWords(selDate) : longDay(selDate);
   const VIEWS = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['list', 'List']].filter(v => !(narrow && v[0] === 'week'));
@@ -622,7 +630,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <div style={{ flex: '1 1 700px', minWidth: 0 }}><WeekView days={days} date={selDate} {...common} onDay={goDay} onHour={(date, time) => openNew({ date, time, clock: zone })} /><div style={{ marginTop: 10 }}><Legend both={both} clash /></div></div>
             <aside style={{ flex: '0 1 290px', minWidth: 0 }}>
               {nextOne ? <Card title="Next" ar="اللي جاي" tone={C.gold} mark="next-card"><button type="button" onClick={() => openEditEvent(nextOne.ev)} style={{ display: 'block', background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}><span dir="auto" style={{ display: 'block', font: '700 17px/1.35 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{nextOne.ev.title}</span><span style={{ display: 'block', font: '400 15px/1.55 ' + SANS, color: C.body }}>{dayWords(onClock(nextOne.from, zone).date)}<br />{fromWords(nextOne.from, zone)}</span></button><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>{joinButton(nextOne.ev)}<MiniBtn mark="next-open" onClick={() => openEditEvent(nextOne.ev)}>Open it</MiniBtn></div></Card> : null}
-              {clashCard}{waitCard}{tools}
+              {asksCard}{clashCard}{waitCard}{tools}
             </aside>
           </div>
         ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash /></div></>
@@ -630,7 +638,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'flex-start' }}>
                 <div style={{ flex: '1 1 460px', minWidth: 0 }}><DayStrip date={selDate} today={today} days={days} onDay={setSelDate} /><DayView list={days[selDate] || []} date={selDate} {...common} buttonsOf={buttonsOf} cardButtons={buttonsOf} /></div>
-                <aside style={{ flex: '1 1 260px', minWidth: 0, maxWidth: narrow ? 'none' : 420 }}>{clashCard}{waitCard}{tools}</aside>
+                <aside style={{ flex: '1 1 260px', minWidth: 0, maxWidth: narrow ? 'none' : 420 }}>{asksCard}{clashCard}{waitCard}{tools}</aside>
               </div>
             )}
       {/* two round buttons of the Hub stand at the bottom, 16 to 64 px from the edges: the green phone on the left, the blue + on the right. The bar ends before both */}
@@ -640,199 +648,28 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {asking ? <WhoIsFree around={around} users={activeUsers} me={myId} today={today} start={asking} now={now} ready={hours.ready} onClose={() => setAsking(null)} onTake={o => { setAsking(null); setAdding(o); }} /> : null}
       {hoursOpen ? <HoursBox around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} zone={zone} events={events} now={now} onClose={() => setHoursOpen(false)} onSaved={words => { if (toast) toast.success(words); loadHours(); }} /> : null}
 
-      {/* Meeting Notes Thread Modal — multi-note, multi-author, append-only,
-          always open-able even after the meeting is done. Exportable. */}
+      {workOpen && MANAGERS.includes(userProfile?.role) ? <CalendarWork events={events} today={today} nameOf={getUserName} customerOf={customerOf} onOpen={ev => { setWorkOpen(false); openEditEvent(ev); }} onClose={() => setWorkOpen(false)} /> : null}
+
+      {/* the notes of an entry, open also after it is over (CalendarNotes.jsx) */}
       {notesEvent && (() => {
-        const canCheckIn = notesEvent.event_type==='meeting' ? needsCheckIn(notesEvent) : !notesEvent.completed;
-        const closeModal = () => { setNotesEvent(null); setMeetingNotes(''); setNewNoteKind('note'); setEditingNoteId(null); setEditingNoteDraft(''); };
-        const authorName = (uid) => {
-          const u = (users || []).find(x => x.id === uid);
-          return u ? u.name : (uid === myId ? 'Me' : '—');
-        };
-        const canEditNote = (n) => n && !n._legacy && n.note_text !== NOTE_OUT && (n.author_id === myId || !!userProfile?.is_admin);
-        // Bottom-right phone widget sits at bottom-6 right-6 on z-50. Our modal
-        // is a full-screen overlay so that's fine — but the backdrop clicks and
-        // any fixed inner content need to stay above it. z-[60] does the trick.
-        return (
-        <div className="fixed inset-0 bg-black/60 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={closeModal}>
-          <div className="bg-white w-full sm:max-w-lg sm:rounded-2xl rounded-t-2xl overflow-hidden flex flex-col" style={{ maxHeight: '88vh' }} onClick={e => e.stopPropagation()}>
-            {/* Header — title reflects mode so user knows if they're Editing vs Adding vs first-time Check-In */}
-            <div className="px-5 py-3 border-b border-slate-100 flex items-start justify-between">
-              <div className="flex-1 min-w-0">
-                <h3 className="text-base font-bold truncate">
-                  {canCheckIn
-                    ? '✓ Check In / تسجيل الحضور'
-                    : (notesThread.length > 0 || notesEvent.meeting_notes)
-                      ? '📝 Meeting Notes / ملاحظات الاجتماع'
-                      : '📝 Add Meeting Notes / إضافة ملاحظات'}
-                </h3>
-                <div className="text-xs text-slate-500 truncate">{notesEvent.title}</div>
-                <div className="text-[10px] text-slate-500">{whenWords(notesEvent)} · {notesThread.length} note{notesThread.length === 1 ? '' : 's'}</div>
-                {notesEvent.description && (
-                  <div className="mt-2 px-2 py-1.5 rounded bg-blue-50 border border-blue-100 text-[11px] text-blue-900 whitespace-pre-wrap leading-snug">
-                    <span className="font-semibold">📋 Agenda: </span>{notesEvent.description}
-                  </div>
-                )}
-                {canCheckIn && notesEvent.event_type==='meeting' && notesEvent.event_date===todayStr &&
-                  <label className="mt-2 block rounded bg-blue-50 p-2 text-xs text-blue-900">
-                    Meeting duration in minutes
-                    <input type="number" min="1" max="480" step="1" value={meetingMinutes} disabled={notesPosting}
-                      onChange={e=>setMeetingMinutes(e.target.value)} className="ml-2 w-20 rounded border p-1" />
-                    <span className="block mt-1">While signed in, meeting time counts as active from check-in. Automatic sign-out still applies after 45 minutes without input.</span>
-                  </label>}
-                {meetingEnd && Date.parse(meetingEnd)>Date.now() &&
-                  <div className="mt-2 rounded bg-emerald-50 p-2 text-xs text-emerald-900">
-                    Meeting time counts as active while signed in until {new Date(meetingEnd).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})} ET.
-                    <button type="button" className="ml-2 rounded bg-emerald-800 px-2 py-1 text-white" disabled={notesPosting}
-                      onClick={async()=>{
-                        setNotesPosting(true);
-                        try { await meetingRequest(notesEvent.id,'leave'); }
-                        catch(err) { alert(err.message); }
-                        finally { setNotesPosting(false); }
-                      }}>Leave meeting</button>
-                  </div>}
-                {/* For meetings, show verified check-ins separately from notes. */}
-                {(function () {
-                  var attendeeIds = {};
-                  if (notesEvent.checked_in_by) attendeeIds[notesEvent.checked_in_by] = true;
-                  if (notesEvent.event_type==='meeting') (checkins[notesEvent.id]||[]).forEach(uid=>{attendeeIds[uid]=true;});
-                  else (notesThread || []).forEach(function (n) {
-                    if (n.author_id) attendeeIds[n.author_id] = true;
-                  });
-                  var names = Object.keys(attendeeIds).map(function (uid) {
-                    return getUserName ? (getUserName(uid) || 'someone') : 'someone';
-                  });
-                  if (names.length === 0) return null;
-                  return (
-                    <div className="mt-2 px-2 py-1.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 leading-snug">
-                      <span className="font-semibold">✓ Attended: </span>{names.join(', ')}
-                      {notesEvent.checked_in_at && (
-                        <span className="text-emerald-700"> · first check-in {fmtET ? fmtET(notesEvent.checked_in_at, 'datetime') : notesEvent.checked_in_at}</span>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-              <div className="flex gap-1 ml-2">
-                {notesThread.length > 0 && (
-                  <button onClick={exportNotesAsText}
-                    title="Export all notes as .txt (also copied to clipboard)"
-                    className="px-2 py-1 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 rounded">
-                    📥 Export
-                  </button>
-                )}
-                <button onClick={closeModal} className="px-2 py-1 text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-              </div>
-            </div>
-
-            {/* Thread */}
-            <div className="flex-1 overflow-y-auto px-4 py-3 bg-slate-50" style={{ minHeight: 120 }}>
-              {notesThreadLoading && <div className="text-center text-xs text-slate-400 py-4">Loading thread...</div>}
-              {!notesThreadLoading && notesThread.length === 0 && (
-                <div className="text-center text-xs text-slate-400 py-6">
-                  No notes yet. Be the first to add one below.<br />
-                  <span className="text-[10px]">Notes stay with this meeting forever — you can keep adding to them later.</span>
-                </div>
-              )}
-              {notesThread.map(n => {
-                const isMe = n.author_id === myId;
-                const kindStyle = n.note_kind === 'decision'
-                  ? { bg: 'bg-amber-50', border: 'border-amber-200', label: '💡 DECISION', lbl: 'text-amber-900' }
-                  : n.note_kind === 'action_item'
-                  ? { bg: n.is_completed ? 'bg-emerald-50' : 'bg-blue-50', border: n.is_completed ? 'border-emerald-200' : 'border-blue-200', label: n.is_completed ? '✓ DONE' : '☐ ACTION', lbl: n.is_completed ? 'text-emerald-700' : 'text-blue-700' }
-                  : { bg: 'bg-white', border: 'border-slate-200', label: null, lbl: '' };
-                return (
-                  <div key={n.id} className={'mb-2 rounded-xl border ' + kindStyle.bg + ' ' + kindStyle.border + ' p-3'}>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-1.5 text-[10px]">
-                        <span className="font-bold text-slate-700">{authorName(n.author_id)}</span>
-                        <span className="text-slate-400">{fmtET(n.created_at, 'datetime')}</span>
-                        {n.updated_at && n.updated_at !== n.created_at && <span className="text-slate-400 italic">(edited)</span>}
-                        {kindStyle.label && <span className={'font-bold ' + kindStyle.lbl}>{kindStyle.label}</span>}
-                        {n._legacy && <span className="font-bold text-slate-400">(legacy)</span>}
-                      </div>
-                      {canEditNote(n) && editingNoteId !== n.id && (
-                        <div className="flex gap-1">
-                          {n.note_kind === 'action_item' && (
-                            <button onClick={() => toggleActionItem(n)} title={n.is_completed ? 'Reopen' : 'Mark done'}
-                              className="text-[10px] px-1.5 py-0.5 rounded hover:bg-white/60">
-                              {n.is_completed ? '↺' : '✓'}
-                            </button>
-                          )}
-                          <button onClick={() => { setEditingNoteId(n.id); setEditingNoteDraft(n.note_text); }}
-                            className="text-[10px] px-1.5 py-0.5 rounded hover:bg-white/60">✏️</button>
-                          <button onClick={() => deleteNote(n.id)}
-                            className="text-[10px] px-1.5 py-0.5 rounded hover:bg-red-100 text-red-700">🗑</button>
-                        </div>
-                      )}
-                    </div>
-                    {editingNoteId === n.id ? (
-                      <div>
-                        <textarea value={editingNoteDraft} onChange={e => setEditingNoteDraft(e.target.value)}
-                          rows={3} className="w-full px-2 py-1.5 text-sm border border-slate-300 rounded" />
-                        <div className="flex gap-1 mt-1">
-                          <button onClick={saveEditedNote} className="px-2 py-1 bg-emerald-500 text-white rounded text-[10px] font-bold">Save</button>
-                          <button onClick={() => { setEditingNoteId(null); setEditingNoteDraft(''); }} className="px-2 py-1 bg-slate-200 rounded text-[10px]">Cancel</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div dir="auto" className={'text-sm whitespace-pre-wrap break-words ' + (n.note_text === NOTE_OUT ? 'italic text-slate-500' : 'text-slate-800')}>{n.note_text}</div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Composer */}
-            <div className="border-t-2 border-emerald-200 p-3 bg-white">
-              {/* S18.5 — prominent "Add new note" banner so user knows the
-                  bottom composer is for appending to the thread, not editing
-                  the existing ones above. */}
-              {notesThread.length > 0 && (
-                <div className="flex items-center gap-2 mb-2 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded text-[11px] text-emerald-800 font-semibold">
-                  <span>➕</span>
-                  <span>Add a new note — existing notes above stay untouched</span>
-                </div>
-              )}
-              <div className="flex gap-1 mb-2">
-                {[
-                  ['note', '📝 Note'],
-                  ['action_item', '☐ Action'],
-                  ['decision', '💡 Decision'],
-                ].map(([v, l]) => (
-                  <button key={v} onClick={() => setNewNoteKind(v)}
-                    className={'px-2 py-1 rounded text-[10px] font-bold ' + (newNoteKind === v ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600')}>
-                    {l}
-                  </button>
-                ))}
-              </div>
-              <textarea value={meetingNotes} onChange={e => setMeetingNotes(e.target.value)}
-                placeholder={newNoteKind === 'action_item' ? 'Describe the action item...' : newNoteKind === 'decision' ? 'What was decided?' : 'Add a note to the meeting...'}
-                rows={3} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg mb-2" />
-              <div className="flex gap-2">
-                <button onClick={postNewNote} disabled={notesPosting || !meetingNotes.trim()}
-                  className="flex-1 px-3 py-2 bg-emerald-500 text-white rounded-lg text-sm font-bold disabled:opacity-40">
-                  {notesPosting ? 'Saving...' : canCheckIn ? '✓ Check In & Post Note' : '+ Add Note'}
-                </button>
-                {canCheckIn && (
-                  <button onClick={checkInWithNotes} disabled={notesPosting}
-                    className="px-3 py-2 border-2 border-emerald-500 text-emerald-600 rounded-lg text-sm font-bold"
-                    title="Mark attended without adding a note">
-                    ✓ Just Check In
-                  </button>
-                )}
-              </div>
-              <div className="text-[9px] text-slate-500 mt-1 text-center">All notes visible to team · Each post archived to Daily Log</div>
-            </div>
-          </div>
-        </div>
-        );
+        const visit = checksIn(notesEvent); const can = visit ? needsCheckIn(notesEvent) : !notesEvent.completed && !isNotHeld(notesEvent);
+        // who was there: a meeting and a visit by their check-ins, anything else by who wrote about it
+        const there = [...new Set([notesEvent.checked_in_by, ...(visit ? checkins[notesEvent.id] || [] : notesThread.map(n => n.author_id))].filter(Boolean))];
+        const until = meetingEnd && Date.parse(meetingEnd) > Date.now() ? new Date(meetingEnd).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : '';
+        return <CalendarNotes key={notesEvent.id} ev={notesEvent} me={myId} users={users} notes={notesThread} loading={notesThreadLoading} busy={notesPosting} canChange={canModifyNote} fmtWhen={iso => fmtET(iso, 'datetime')}
+          check={{ can, visit: notesEvent.event_type === 'visit', minutes: meetingMinutes, setMinutes: visit && notesEvent.event_date === todayStr ? setMeetingMinutes : null, until, came: there.map(id => getUserName(id) || 'someone'), first: notesEvent.checked_in_at ? 'first at ' + fmtET(notesEvent.checked_in_at, 'datetime') : '',
+            onLeave: async () => { setNotesPosting(true); try { await meetingRequest(notesEvent.id, 'leave'); } catch (err) { alert(err.message); } finally { setNotesPosting(false); } } }}
+          draft={{ text: meetingNotes, setText: setMeetingNotes, kind: newNoteKind, setKind: setNewNoteKind }}
+          onPost={postNewNote} onCheckIn={checkInWithNotes} onEdit={saveEditedNote} onOut={deleteNote} onTick={toggleActionItem} onExport={exportNotesAsText}
+          onOpenTicket={onOpenTicket ? id => { setNotesEvent(null); onOpenTicket(id); } : null} onSaid={words => { if (toast) toast.success(words); }}
+          onClose={() => { setNotesEvent(null); setMeetingNotes(''); setNewNoteKind('note'); }} />;
       })()}
 
       {/* v55.83-ALQ — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
       {editEvent && <CalendarEdit event={editEvent} start={editStart} me={myId} role={userProfile?.role} users={users} customers={customers} today={todayStr}
         fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock} around={around} take={editTake}
         onDone={words => { if (toast) toast.success(words); closeEditEvent(); loadEvents(); if (onRefresh) onRefresh(); }}
+        onAnswered={(words, r) => { if (toast) toast.success(words); if (r && r.event) setEditEvent(e => (e && e.id === r.event.id ? { ...e, ...r.event } : e)); loadEvents(); if (onRefresh) onRefresh(); }}
         extra={<><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
           call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />{isCalledOff(editEvent) || isPostponed(editEvent) ? null : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>{notesButton(editEvent)}</div>}</>} />}
     </div>

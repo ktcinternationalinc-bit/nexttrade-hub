@@ -42,9 +42,10 @@ ok('2c: REGRESSION GUARD — old closure-captured `recording` check is gone',
 // ITEM 3 — Calendar attendance + notes display
 // =============================================================
 ok('3a: calendar shows attendance summary from checked_in_by + notes thread authors',
-  /attendeeIds\[notesEvent\.checked_in_by\][\s\S]{0,400}notesThread[\s\S]{0,200}author_id/.test(calendar));
-ok('3b: attendance summary renders Attended: <names>',
-  /✓ Attended:[\s\S]{0,100}names\.join\(', '\)/.test(calendar));
+  /new Set\(\[notesEvent\.checked_in_by,[\s\S]{0,200}notesThread\.map\(n => n\.author_id\)/.test(calendar));
+// v55.83-ALU: the box of the notes is a file of its own
+ok('3b: attendance summary renders the names of who was there',
+  /came: there\.map/.test(calendar) && /check\.came\.join\(', '\)/.test(fs.readFileSync(path.join(__dirname, '..', 'src/components/CalendarNotes.jsx'), 'utf8')));
 
 // =============================================================
 // ITEM 4 — Stagnant priority-board items penalize HR score

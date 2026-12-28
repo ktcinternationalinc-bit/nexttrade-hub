@@ -53,7 +53,7 @@ export function boxWords(alert) {
     return { body: body, how: /^CHNG:hours/.test(a.subject) ? 'Press Open it: the hours are there. If they are wrong, change them there.\nاضغط Open it: المواعيد هناك، ولو فيها غلط غيّرها هناك.'
       : 'Press Open it: the calendar opens on that day.\nاضغط Open it: الكالندر هيفتح على اليوم ده.' };
   }
-  if (a.what === 'meeting_change') { return { body: body, how: 'Press Open it to see it. If you are invited, say there if you can come.\nاضغط Open it عشان تشوفه. ولو انت معزوم قول هناك هتيجي ولا لأ.' }; } // v55.83-ALQ
+  if (a.what === 'meeting_change') { return { body: body, how: /asks for another time/.test(String(a.title || '')) ? 'Press Open it: move it to that time, or keep it.\nاضغط Open it: انقله للميعاد ده أو سيبه زي ما هو.' : 'Press Open it to see it. If you are invited, say if you can come.\nاضغط Open it عشان تشوفه. ولو انت معزوم قول هتيجي ولا لأ.' }; } // v55.83-ALQ
   if (a.what === 'meeting_soon') { return { body: body, how: 'Press Open it: the meeting, the link to join and Check in are there.\nاضغط Open it: الاجتماع والرابط وتسجيل الحضور هناك.' }; } // v55.83-ALK
   if (a.what === 'answer_late') { // v55.83-AKO
     return { body: body, how: /:team$/.test(String(a.subject || '')) ? 'Press Open it. Make sure they write back or press Acknowledge.\nاضغط Open it، واتأكد إنهم يردوا أو يضغطوا Acknowledge.'

@@ -53,7 +53,7 @@ export function MiniBtn({ mark, onClick, disabled, gold, children }) {
 }
 // red words when something did not work
 export function Wrong({ children, mark }) { return children ? <div data-hub-chats={mark || 'error'} role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{children}</div> : null; }
-export function Label({ children, ar, note }) { return <div style={Object.assign({}, LBL, { color: C.gold, margin: '0 0 6px' })}>{children}{ar ? <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, margin: '0 6px' }}>{ar}</span> : null}{note ? <span style={{ color: C.sub }}> · {note}</span> : null}</div>; }
+export function Label({ children, ar, note }) { return <div style={Object.assign({}, LBL, { color: C.gold, margin: '0 0 6px' })}>{children}{ar ? <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, margin: '0 6px', display: 'inline-block' }}>{ar}</span> : null}{note ? <span style={{ color: C.sub }}> · {note}</span> : null}</div>; }
 export var FIELD = { width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 12px', font: '400 16px/1.45 ' + SANS };
 
 // names as a person says them: "you", "you and Lee", "Dana, Lee and Kim". me comes first, as "you".

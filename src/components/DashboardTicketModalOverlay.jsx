@@ -32,6 +32,7 @@ export default function DashboardTicketModalOverlay({
   lang,
   isAdmin,
   modulePerms,
+  onEvent, // v55.83-ALU: the meeting a ticket was made in
 }) {
   if (!ticketId) return null;
 
@@ -66,6 +67,7 @@ export default function DashboardTicketModalOverlay({
             onOpenTicketHandled={function () { /* one-shot, no-op */ }}
             onTicketModalClosed={onClose}
             detailOnly={true}
+            onEvent={onEvent}
           />
         </div>
       </div>

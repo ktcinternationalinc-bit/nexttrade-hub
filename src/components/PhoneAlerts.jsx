@@ -620,8 +620,10 @@ export var ALERT_POP_ARM_MS = 900;
 // seen (v55.83-AKC) = the alert was tapped again after it was opened: the box says so, and its second button only closes it.
 // v55.83-ALK — an alert about a meeting: 'soon' until a minute before it starts, then 'on'; '' for every other alert
 function meetingWaits(a) { var at = a && (a.what === 'meeting_soon' || isEarlyReminder(a)) ? startOfAlert(a) : 0; return !at ? '' : Date.now() + alertsBox.skew < at - 60000 ? 'soon' : 'on'; }
-export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep }) {
+// answer (v55.83-ALU) = the buttons that answer it at once, for an alert about a calendar entry (MeetingAnswer.jsx AlertAnswer)
+export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, onSleep, answer }) {
   var part = useSeen();
+  var [asks, setAsks] = useState(false); // v55.83-ALU: buttons to answer stand under the words, always in sight; then Open it is not the first thing to press
   var a = alert;
   if (!a) { return null; }
   var seen = !!(a.done_at || a.slept_at);
@@ -645,20 +647,21 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
           <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{soonTitle(a, Date.now() + alertsBox.skew)}</h2>
           {a.topic ? <div data-phone-alerts="pop-topic" style={{ font: '700 16px/1.4 ' + SANS, color: C.gold, marginTop: 8, overflowWrap: 'anywhere' }}>SUBJECT: <bdi>{a.topic}</bdi></div> : null}
           {words.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ whiteSpace: 'pre-line', unicodeBidi: 'plaintext', font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{words.body}</div> : null}
-          {how ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4, whiteSpace: 'pre-line', unicodeBidi: 'plaintext' }}>{how}</div></div> : null}
+          {how && !asks ? <div data-phone-alerts="pop-how" style={{ marginTop: 12, padding: '10px 12px', borderLeft: '3px solid ' + C.gold, background: '#111111' }}><div style={Object.assign({}, LBL, { color: C.gold })}>What to do</div><div style={{ font: '600 15px/1.5 ' + SANS, color: C.text, marginTop: 4, whiteSpace: 'pre-line', unicodeBidi: 'plaintext' }}>{how}</div></div> : null}
           <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>
           {seen ? <div data-phone-alerts="pop-seen" style={{ font: '600 13px/1.45 ' + SANS, color: C.green, marginTop: 6 }}>{a.slept_at && !a.done_at ? 'You put this alert to sleep. It stays open until the task is finished.' : alertCloses(a.what) === 'open' && a.done_how !== ALERT_DONE.task_done ? 'You opened this alert before.' : a.done_how}</div> : null}
           {!seen && a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again" style={{ font: '600 13px/1.45 ' + SANS, color: C.amber, marginTop: 6 }}>{alertWaitWords(a.what)}</div> : null}
         </div>
         <div style={{ padding: '12px 16px 16px' }}>
+          {typeof answer === 'function' ? answer(setAsks) : null}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" data-phone-alerts="pop-open" disabled={!ready} onClick={onOpen}
-              style={{ flex: '1 1 200px', background: C.gold, color: '#000000', border: 0, borderRadius: 2, padding: '10px 16px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+              style={{ flex: asks ? '1 1 110px' : '1 1 200px', background: asks ? '#000000' : C.gold, color: asks ? C.text : '#000000', border: asks ? '1px solid ' + C.sub : 0, borderRadius: 2, padding: '10px 16px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
               <span style={{ display: 'block', font: '700 14px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{goes ? 'Open it' : 'Got it'}</span>
               <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>{goes ? 'افتحها' : 'تم'}</span>
             </button>
             <button type="button" data-phone-alerts="pop-later" disabled={!ready} onClick={onLater}
-              style={{ flex: '1 1 160px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+              style={{ flex: asks ? '1 1 130px' : '1 1 160px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
               <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{second[0]}</span>
               <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>{second[1]}</span>
             </button>
@@ -688,7 +691,8 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater, 
 // ticketLists (v55.83-AJG) = { call, seen, busy, onOpen(where, row), onAll(where) }: how a daily ticket list is read and opened on this
 // page; busy = the person is in one of the lists, or on a ticket opened from it.
 // openLists (v55.83-AKZ) = { call, seen, busy, onOpen(list, row, data) }: the same for the daily lists of open work.
-export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }) {
+// answerOf (v55.83-ALU) = (id of a calendar entry, { ready, open, seen, shown }) → the buttons to answer it in the box itself; shown(yes) = they stand there
+export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists, answerOf }) {
   var [, setTick] = useState(0);
   var [armed, setArmed] = useState(false);
   var [mounted, setMounted] = useState(false);
@@ -750,13 +754,14 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists }
   var where = ticketLists ? listLink(a.url) : null; // v55.83-AJG: the list itself, with OPEN beside every ticket
   var list = openLists ? openLink(a.url) : ''; // v55.83-AKZ: with OPEN beside every record
   var seen = function () { alertsBox.done[a.id] = true; frontGone(a.id); chose(a); if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); } };
+  var entry = answerOf && a.what === 'meeting_change' ? String(a.url || '').match(/\?meet=([0-9a-f-]{36})$/i) : null;
   var card = (
     <div ref={hostRef} data-phone-alerts="pop-host">
       {where ? <TicketListPop key={a.id} where={where} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={ticketLists.seen} call={ticketLists.call} fmtWhen={fmtWhen}
         onOpen={function (row) { if (armed) { seen(); ticketLists.onOpen(where, row); } }} onAll={function () { if (armed) { seen(); ticketLists.onAll(where); } }} onDone={seen} onLater={later} />
         : list ? <OpenListPop key={a.id} list={list} count={due.length} when={fmtWhen ? fmtWhen(a.at) : ''} ready={armed} seen={openLists.seen} call={openLists.call}
           onOpen={function (row, data) { if (armed) { seen(); openLists.onOpen(list, row, data); } }} onDone={seen} onLater={later} />
-        : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} onSleep={sleep} />}
+        : <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} onSleep={sleep} answer={entry ? function (shown) { return answerOf(entry[1].toLowerCase(), { ready: armed, open: open, seen: seen, shown: shown }); } : null} />}
     </div>
   );
   if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(card, document.body); }

@@ -12,6 +12,7 @@ import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/chec
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
 import { bothTimes, startOf } from '../lib/meeting-clock'; // v55.83-ALK: every time in the calendar on both clocks, New York and Cairo
 import MeetingBox from '../components/MeetingBox';
+import { AlertAnswer } from '../components/MeetingAnswer'; // v55.83-ALU — Yes, No or another time, in the alert itself
 import { EventFrom } from '../components/ChatEvent';
 import * as XLSX from 'xlsx';
 import CRMTab from '../components/CRMTab';
@@ -2364,8 +2365,14 @@ function HubApp() {
   // v55.83-ALK — a meeting: its own box over the screen; "Open in the calendar" in it goes to that day, with the box where it can be changed
   const [meetingOpen, setMeetingOpen] = useState('');
   const [calendarEvent, setCalendarEvent] = useState(null);
+  const [calendarN, setCalendarN] = useState(0); // v55.83-ALU: something was answered in an alert: Home reads its calendar again
+  const nameOfPerson = (id) => (teamUsers.find(u => u.id === id) || {}).name || 'Somebody';
   useEffect(() => { nowOpen('meeting', meetingOpen); }, [meetingOpen]); // v55.83-ALP: nothing covers it
-  const openInCalendar = (ev) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, n: Date.now() }); setTab('calendar'); goInto('event ' + ev.id, 'calendar'); };
+  // start = 'postpone' (v55.83-ALU): where a new day is chosen
+  const openInCalendar = (ev, start) => { setMeetingOpen(''); setCalendarEvent({ id: ev.id, start: start === 'postpone' ? start : '', n: Date.now() }); setTab('calendar'); goInto('event ' + ev.id, 'calendar'); };
+  const saidInCalendar = (words) => { if (toast) toast.success(words); };
+  const moveInCalendar = (ev) => openInCalendar(ev, 'postpone');
+  const answerInAlert = userProfile?.id ? (id, box) => <AlertAnswer id={id} me={userProfile.id} role={userProfile.role} nameOf={nameOfPerson} ready={box.ready} onShown={box.shown} onOpen={box.open} onDone={(words) => { box.seen(); saidInCalendar(words); setCalendarN(n => n + 1); }} /> : null;
   // v55.83-ALT — an alert about working hours or days off: the calendar, with the box of the hours or on that day
   const [calendarAt, setCalendarAt] = useState(null);
   const openCalendarAt = (at) => { const a = String(at).toLowerCase(); alertOpenedHere('/?cal=' + a); setSidebarOpen(false); setCalendarAt({ at: a, n: Date.now() }); setTab('calendar'); goInto('cal ' + a, 'calendar'); };
@@ -6090,7 +6097,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALT — newest build (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALU — newest build (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALT — before it (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ.2 — before it (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
@@ -6442,7 +6450,7 @@ function HubApp() {
       {/* v55.83-AIC.3 (Max 20 Dec 2026: "wherever they are in the portal, a pop-up box shows up ... they have to acknowledge ... and go
           right there, or ... remind me later") — an alert that waits for this person pops up over every screen: Open it / Remind me
           later. It sits under the team message box above, which keeps its own Acknowledge. */}
-      <PhoneAlertsPopup onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} ticketLists={ticketLists} openLists={openLists} />
+      <PhoneAlertsPopup onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} answerOf={answerInAlert} ticketLists={ticketLists} openLists={openLists} />
       {ticketListBox}
       <OpenListBox box={openListBox} call={openListCall} seen={openListSeen.current} onOpen={(row, data) => openFromList(openListBox.list, row, data)} onClose={() => setOpenListBox(null)} />
       {/* v55.83-AIH (Max 21 Dec 2026: "If I send them a message, they can respond to it ... message back and forth until the conversation
@@ -6458,7 +6466,7 @@ function HubApp() {
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
       {/* v55.83-ALK (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
-      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
+      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onSaid={saidInCalendar} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
         extra={<EventFrom eventId={meetingOpen} me={userProfile.id} nameOf={(id) => (teamUsers.find(u => u.id === id) || {}).name} fmtWhen={(iso) => fmtET(iso, 'datetime')} onMessage={(c, l) => { setMeetingOpen(''); openChatHere(c, l); }}
           call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} /> : null}
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
@@ -10931,7 +10939,7 @@ function HubApp() {
               if (fxRate && fxRate.rate) nhAlso.push({ label: 'USD / EGP ' + Number(fxRate.rate).toFixed(2), onClick: null });
               return (
                 <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
-                  calendar={<HomeCalendar me={nhMe} role={userProfile?.role} users={teamUsers} posts={reminders} n={meetingOpen} onOpen={setMeetingOpen}
+                  calendar={<HomeCalendar me={nhMe} role={userProfile?.role} users={teamUsers} posts={reminders} n={meetingOpen + '|' + calendarN} onOpen={setMeetingOpen} onSaid={saidInCalendar} onMove={visibleTabs.some(i => i.id === 'calendar') ? moveInCalendar : null}
                     onCalendar={visibleTabs.some(function (i) { return i.id === 'calendar'; }) ? function () { openDashboardModule('calendar'); } : null} />}
                   workFeed={React.cloneElement(homeFeed, { onCounts: setNhFeedCounts })}
                   ticketsLoading={!ticketsReady} myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
@@ -10973,6 +10981,7 @@ function HubApp() {
               lang={lang}
               isAdmin={isAdmin}
               modulePerms={modulePerms}
+              onEvent={setMeetingOpen}
             />
 
             <TeamPresence onOpenHistory={isAdmin || (modulePerms?.Admin && userProfile?.id && teamUsers?.some(u => u?.active && u.reports_to === userProfile.id)) ? () => { if (openDashboardModule('admin')) setOpenLogins(true); } : undefined} />
@@ -15480,7 +15489,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'crm' && (
-          <SafeSection label="CRM"><CRMTab toast={toast} customers={customers} invoices={invoices} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} isAdmin={isAdmin} onSelectInvoice={setSelectedInvoice} lang={lang} modulePerms={modulePerms} /></SafeSection>
+          <SafeSection label="CRM"><CRMTab toast={toast} customers={customers} invoices={invoices} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} isAdmin={isAdmin} onSelectInvoice={setSelectedInvoice} lang={lang} modulePerms={modulePerms} onEvent={setMeetingOpen} eventN={meetingOpen + '|' + calendarN} /></SafeSection>
         )}
 
         {tab === 'social' && (
@@ -15502,7 +15511,7 @@ function HubApp() {
         {/* v55.83-AJG — the ticket on the screen was opened from a daily ticket list: one press brings the list again */}
         {tab === 'tickets' && <TicketListStrip back={ticketBack} onBack={() => backToTicketList(false)} />}
         {tab === 'tickets' && (
-          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => { leftRecord();
+          <SafeSection label="Tickets"><TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onEvent={setMeetingOpen} onTicketModalClosed={() => { leftRecord();
             if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
             // v55.83-A.6.13 — return to whichever tab the user was on
             // when they clicked the ticket link (e.g. dashboard).
@@ -15655,7 +15664,7 @@ function HubApp() {
         {tab === 'ticketsmerged' && isSuperAdmin && (
           <SafeSection label="Tickets (try-out)"><TicketsMergedTab
             onExportWork={() => exportExcel(dashTickets.map(t => ({ Number: t.ticket_number, Title: t.title, Status: t.status, Priority: t.priority, Assigned: getUserName(t.assigned_to), Created: t.created_at, Due: t.due_date, Client: t.client_name })), 'Tickets_Export', 'Tickets')}
-            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onTicketModalClosed={() => { leftRecord();
+            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} show={ticketShow} onMessage={openChatHere} onEvent={setMeetingOpen} onTicketModalClosed={() => { leftRecord();
               if (ticketBack) { backToTicketList(true); return; } // v55.83-AJG — it was opened from a daily ticket list: that list again
               // v55.83-A.6.13 — return to whichever tab the user was on
               // when they clicked the ticket link (e.g. dashboard).

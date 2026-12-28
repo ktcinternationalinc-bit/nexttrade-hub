@@ -3,6 +3,8 @@
 // reminder e-mails follow it, the people on it are told, and it is written down who changed what.
 //   changeEntry(db, who, b, env, nowMs)   who = { id, role }   b = { id, action, scope, change, date, yes, reason }
 //     action: save | cancel | restore | postpone | answer | done | note      scope: one | following (this day and all that come after it)
+//     step 3 (sql/calendar-results.sql): answer with b.answer = yes | no | time · take | keep { person } (another time that somebody asked for) ·
+//     held (the same as done) | not_held { reason }
 //   addEntry(db, who, b, env, nowMs)      a new entry, also a repeating one and the follow-up of a customer
 //   fillSeries(db, seriesId, nowMs, gaps) the days of a repeating entry that are still missing (also the job of every night)
 //   clockSaid(db, me, ev, zone, env, now) after somebody said which clock an old entry is on: its hour may be another one now
@@ -12,10 +14,10 @@
 // Nothing is ever deleted: called off is a mark and can be put back. Every function answers { ok, why, ... } and never throws.
 // Server only. SWC-safe: var + string concatenation only.
 import { reminderTimesOf, addDays, newUUID } from './recurrence';
-import { bothTimes, dayWords, cleanClock, startOf, onClock, whenWords, NEW_YORK } from './meeting-clock';
+import { bothTimes, dayWords, cleanClock, startOf, onClock, whenWords, momentOf, NEW_YORK } from './meeting-clock';
 import { invited, isOff } from './meeting-soon';
-import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords, hasLength, cleanLength, notThere } from './calendar-rules';
-import { planFollowing, missingDays, saidNoToAll, planLine } from './calendar-series';
+import { KINDS, REPEATS, TITLE_MAX, TEXT_MAX, PLACE_MAX, PEOPLE_MAX, WITH_SERIES, mayChange, mayAnswer, peopleOf, saidNo, isCalledOff, repeats, sameCancel, NOTE_OUT, repeatWords, seriesIsOver, moved, changeParts, whoCameAndWent, tellWords, hasLength, cleanLength, notThere, hasAnswers, saidYes, otherTimeOf, answersOf, NOT_HELD, ASKED_KINDS } from './calendar-rules';
+import { planFollowing, missingDays, saidNoToAll, saidYesToAll, askedAgain, planLine } from './calendar-series';
 import { isActiveUser } from './active-users';
 import { OUTSIDE, readRule } from './alert-rules-server';
 import { alertIsOn } from './alert-rules';
@@ -30,7 +32,8 @@ export var WHY = {
   write: 'It could not be saved. Nothing was changed. Please try again.', not_yours: 'Only the person who made it, the person it is given to, or a manager can change this.',
   title: 'Type a title.', date: 'Choose the day.', time: 'Choose the time.', length: 'It can take from 5 minutes to 24 hours.', clock: 'Say which clock this time is on: New York or Cairo.', past: 'That time has passed already.', people: 'Choose who is on it, from the people who work here now.',
   end: 'The last day is before the first one.', link: 'The link must start with https://', long: 'That is too long.', taken: 'This repeating entry already has a day on that date. Choose another day.', over: 'This day is over. Open the next one to change all that come after it.',
-  repeat: 'To change how it repeats, choose “This one and all that come after it”.', off: 'It was called off. Put it back first.', on: 'It is not called off.', nothing: 'Nothing was changed.', not_invited: 'You are not on this one.', customer: 'This customer was not found.', note: 'Type the note first.', note_gone: 'This note is no longer there.', note_yours: 'Only the person who wrote it, or a manager, can change this note.'
+  repeat: 'To change how it repeats, choose “This one and all that come after it”.', off: 'It was called off. Put it back first.', on: 'It is not called off.', nothing: 'Nothing was changed.', not_invited: 'You are not on this one.', customer: 'This customer was not found.', note: 'Type the note first.', note_gone: 'This note is no longer there.', note_yours: 'Only the person who wrote it, or a manager, can change this note.',
+  time_gone: 'This was answered already.', same_time: 'That is the time it has now.', early: 'It has not started yet. To take it out, call it off.', reason: 'Say in a few words why it did not take place.', held: 'It is marked as done already.', not_ready: 'This is not switched on yet.'
 };
 export function whySays(why) { return WHY[why] || WHY.write; }
 
@@ -113,9 +116,9 @@ export async function fillSeries(db, seriesId, nowMs, gaps) {
     if (u.error) { out.error = 'the team could not be read'; return out; }
     var here = all.filter(function (p) { return (u.data || []).some(function (x) { return x.id === p && isActiveUser(x); }); });
     if (!here.length) { out.nobody = true; return out; }
-    var declined = saidNoToAll(rows, today).filter(function (p) { return here.indexOf(p) !== -1; }); var clock = cleanClock(master.time_zone);
+    var declined = saidNoToAll(rows, today).filter(function (p) { return here.indexOf(p) !== -1; }); var clock = cleanClock(master.time_zone); var yes = saidYesToAll(rows, today);
     var made = miss.days.map(function (d) {
-      return Object.assign(clock ? { time_zone: clock } : {}, hasLength(master) ? { length_min: master.length_min || null } : {}, { title: master.title, event_date: d, event_time: master.event_time, event_type: master.event_type, recurring: master.recurring, recurring_end: master.recurring_end,
+      return Object.assign(clock ? { time_zone: clock } : {}, hasLength(master) ? { length_min: master.length_min || null } : {}, yes ? { accepted_by: yes.filter(function (p) { return here.indexOf(p) !== -1; }) } : {}, { title: master.title, event_date: d, event_time: master.event_time, event_type: master.event_type, recurring: master.recurring, recurring_end: master.recurring_end,
         recurrence_interval: master.recurrence_interval, assigned_to: here.indexOf(master.assigned_to) !== -1 ? master.assigned_to : here[0], customer_id: master.customer_id, created_by: master.created_by, series_id: seriesId, is_series_master: false,
         attendees: here, declined_by: declined, description: master.description || null, location: master.location || null, join_link: master.join_link || null, all_day: !!master.all_day });
     });
@@ -155,12 +158,15 @@ export async function tellPeople(db, me, list, env) {
 // the same for a change of an entry: list = [{ to: [ids], what, d }]
 function tell(db, me, list, env, nowMs) {
   return tellPeople(db, me, list.map(function (x) {
-    var ev = x.d.after || x.d.before; var at = startOf(ev); var soon = x.what !== 'note' && x.what !== 'done' && isFinite(at) && at > nowMs && at - nowMs < 86400000;
-    return { to: x.to, mail: x.what === 'no' ? 'event_declined' : 'event_scheduled', say: function (by) { var w = tellWords(x.what, Object.assign({}, x.d, { by: by })); return { id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: soon, url: '/?meet=' + low(ev.id), subject: w.subject, html: w.html }; } };
+    var ev = x.d.after || x.d.before; var at = startOf(ev); var soon = ['note', 'done', 'not_held', 'comes', 'all'].indexOf(x.what) === -1 && isFinite(at) && at > nowMs && at - nowMs < 86400000;
+    return { to: x.to, mail: x.what === 'no' || x.what === 'time' ? 'event_declined' : 'event_scheduled', say: function (by) { var w = tellWords(x.what, Object.assign({}, x.d, { by: by })); return { id: low(ev.id), title: w.title, body: w.body, inside: w.inside, tag: 'meet-change-' + ev.id, urgent: soon, url: '/?meet=' + low(ev.id), subject: w.subject, html: w.html }; } };
   }), env);
 }
 // an entry that was made somewhere else (from a message, chat-events-server.js): the same invitation as from the Calendar
-export function tellInvited(db, me, ev, env, nowMs) { return tell(db, low(me), [{ to: peopleOf(ev), what: 'added', d: { before: ev, after: ev } }], env, Number(nowMs) || Date.now()); }
+export async function tellInvited(db, me, ev, env, nowMs) {
+  if (peopleOf(ev).some(function (p) { return p !== low(me); })) { try { await db.from('calendar_events').update({ accepted_by: [] }).eq('id', ev.id).is('accepted_by', null); } catch (e) { /* the invitation goes out either way */ } } // they are asked if they can come; before the script was run nothing happens here
+  return tell(db, low(me), [{ to: peopleOf(ev), what: 'added', d: { before: ev, after: ev } }], env, Number(nowMs) || Date.now());
+}
 // everybody on it who is still coming, and the person who made it
 function onIt(ev) { return invited(ev).concat(ev.created_by && !saidNo(ev, ev.created_by) ? [ev.created_by] : []); }
 function toCome(ev, nowMs) { var at = startOf(ev); return isFinite(at) ? at > nowMs : ev.event_date >= todayOf(nowMs); }
@@ -208,6 +214,10 @@ export async function changeEntry(db, who, b, env, nowMs) {
   if (action === 'answer') { return answer(db, me, ev, b, following && repeats(ev), env, now, today); }
   if (action === 'note') { return noteOn(db, me, who, ev, b, env, now, iso); }
   if (!mayChange(ev, me, who.role)) { return no('not_yours'); }
+  if (action === 'take') { return takeTime(db, who, ev, b, env, now); }
+  if (action === 'keep') { return keepTime(db, me, ev, b, env, now, today); }
+  if (action === 'held') { return hasStarted(ev, now) ? finish(db, me, who, id, b, now, iso, env) : no('early'); }
+  if (action === 'not_held') { return notHeld(db, me, ev, b, env, now, iso); }
   var reason = words(b.reason).substring(0, 500);
   following = following && repeats(ev);
   if (following && ev.event_date < today) { return no('over'); }
@@ -246,8 +256,9 @@ export async function changeEntry(db, who, b, env, nowMs) {
     if (move || rhythm.length) { var f = await fillSeries(db, series, now, true); days += f.inserted; }
   } else {
     if (repeats(ev) && patch.event_date && !ev.original_event_date) { patch.original_event_date = ev.event_date; } // it keeps its place in the rhythm
-    if (move) { patch.declined_by = []; patch.decline_reasons = {}; } // moved: everybody is asked again
-    if (ev.event_status === 'postponed' && (move || action === 'postpone')) { patch.event_status = null; }
+    if (move) { Object.assign(patch, askedAgain(ev)); } // moved: everybody is asked again
+    else if (patch.attendees && Array.isArray(ev.accepted_by)) { patch.accepted_by = ev.accepted_by.filter(function (p) { return peopleOf(after).indexOf(p) !== -1; }); } // who is taken off and comes back later is asked again
+    if ((ev.event_status === 'postponed' && (move || action === 'postpone')) || (ev.event_status === NOT_HELD && move)) { patch.event_status = null; }
     var starts = !repeats(ev) && patch.recurring && patch.recurring !== 'none';
     if (starts) { if (after.recurring_end && after.recurring_end < after.event_date) { return no('end'); } series = newUUID(); Object.assign(patch, { series_id: series, is_series_master: true, original_event_date: null, recurrence_interval: after.recurrence_interval || 1 }); }
     if (!Object.keys(patch).length) { return Object.assign(no('nothing'), { same: true }); }
@@ -326,24 +337,90 @@ async function postpone(db, me, ev, reason, env, now) {
   return { ok: true, id: ev.id, event: Object.assign({}, ev, { event_status: 'postponed' }), days: 1, told: done[0] || 0 };
 }
 
-// Yes or No of a person who is invited
+// Another time that somebody asks for: { ok, time } or { ok: false, why }.
+export function cleanOther(ev, b, nowMs) {
+  var date = String(b.date || ''); var time = cleanTime(b.time); var clock = cleanClock(b.clock); var say = words(b.words != null ? b.words : b.reason).replace(/\s+/g, ' ').substring(0, 200);
+  if (!isDay(date)) { return no('date'); } if (!time) { return no('time'); } if (!clock) { return no('clock'); }
+  var at = momentOf(date, time, clock); if (!isFinite(at)) { return no('time'); } if (at <= nowMs) { return no('past'); } if (at === startOf(ev)) { return no('same_time'); }
+  return { ok: true, time: Object.assign({ date: date, time: time.substring(0, 5), clock: clock, scope: b.scope === 'following' && repeats(ev) ? 'following' : 'one', at: new Date(nowMs).toISOString() }, say ? { words: say } : {}) };
+}
+// this day, or this one and all after it, as far as the person is on them
+async function daysFor(db, ev, person, following) {
+  if (!following) { return [ev]; } var all = await theDays(db, ev);
+  return all && [ev].concat(all.filter(function (r) { return r.event_date > ev.event_date && r.id !== ev.id && !isCalledOff(r) && peopleOf(r).indexOf(person) !== -1; }));
+}
+// One person's answer is written by the database in one go (public.calendar_answer), so two people who press at the same moment both stay.
+function writeAnswer(db, person, rows, what, reason, time) { return ask(db.rpc('calendar_answer', { p_person: person, p_ids: rows.map(function (r) { return r.id; }), p_answer: what, p_reason: reason || null, p_time: time || null })); }
+
+// Yes, No or another time, of a person who is invited
 async function answer(db, me, ev, b, following, env, now, today) {
   if (!mayAnswer(ev, me)) { return no('not_invited'); }
   if (isCalledOff(ev)) { return no('off'); }
   if (ev.event_date < today) { return no('past'); }
-  var yes = b.yes === true; var reason = words(b.reason).substring(0, 300);
-  var rows = [ev]; if (following) { var all = await theDays(db, ev); if (!all) { return no('read'); } rows = [ev].concat(all.filter(function (r) { return r.event_date > ev.event_date && peopleOf(r).indexOf(me) !== -1; })); }
-  var next = rows.filter(function (r) { return saidNo(r, me) === yes || (!yes && reason); }).map(function (r) {
-    var why = Object.assign({}, r.decline_reasons || {}); delete why[me]; if (!yes && reason) { why[me] = reason; }
-    return { id: r.id, title: r.title, event_date: r.event_date, declined_by: (r.declined_by || []).filter(function (p) { return p !== me; }).concat(yes ? [] : [me]), decline_reasons: why };
-  });
-  if (!next.length) { return Object.assign(no('nothing'), { same: true }); }
-  var w = await writeLines(db, next); if (w.error) { return no('write'); }
-  var mine = next.filter(function (n) { return n.id === ev.id; })[0]; var after = mine ? Object.assign({}, ev, mine) : ev;
-  var done = await Promise.all([tell(db, me, [{ to: [ev.created_by, ev.assigned_to], what: yes ? 'yes' : 'no', d: { before: ev, after: after, all: next.length > 1, reason: reason } }], env, now),
-    yes ? queueMails(db, rows.map(function (r) { return Object.assign({}, r, { declined_by: (r.declined_by || []).filter(function (p) { return p !== me; }) }); }), me, now, [me]) : null,
-    writeDown(db, me, ev, Object.assign({ what: 'answer', yes: yes, scope: following ? 'following' : 'one', days: next.length }, reason ? { reason: reason } : {}), (yes ? 'Accepted: ' : 'Declined: ') + ev.title + ' on ' + whenWords(ev), now)]);
-  return { ok: true, id: ev.id, event: after, days: next.length, told: done[0] || 0 };
+  var ready = hasAnswers(ev); var what = b.answer === 'time' ? 'time' : b.answer === 'yes' || (b.answer === undefined && b.yes === true) ? 'yes' : 'no'; var yes = what === 'yes'; var reason = what === 'no' ? words(b.reason).substring(0, 300) : ''; var time = null;
+  if (what === 'time') {
+    if (!ready) { return no('not_ready'); } if (ASKED_KINDS.indexOf(ev.event_type) === -1) { return no('bad'); } if (hasStarted(ev, now)) { return no('past'); }
+    var t = cleanOther(ev, Object.assign({}, b, { scope: following ? 'following' : 'one' }), now); if (!t.ok) { return t; } time = t.time;
+  }
+  var rows = await daysFor(db, ev, me, following); if (!rows) { return no('read'); }
+  var change = rows.filter(function (r) { return what === 'time' ? true : saidNo(r, me) === yes || !!otherTimeOf(r, me) || (yes && ready && !saidYes(r, me)) || (!yes && reason && (r.decline_reasons || {})[me] !== reason); });
+  if (!change.length) { return Object.assign(no('nothing'), { same: true }); }
+  var wasNo = change.filter(function (r) { return saidNo(r, me); }); var after = ev; var w;
+  if (ready) {
+    w = await writeAnswer(db, me, change, what, reason, time); if (w.error) { return no('write'); }
+    var now1 = (Array.isArray(w.data) ? w.data : []).filter(function (x) { return x && x.id === ev.id; })[0]; if (now1) { after = Object.assign({}, ev, now1); }
+  } else { // before the script: only Yes and No, as it was
+    var next = change.map(function (r) {
+      var why = Object.assign({}, r.decline_reasons || {}); delete why[me]; if (!yes && reason) { why[me] = reason; }
+      return { id: r.id, title: r.title, event_date: r.event_date, declined_by: (r.declined_by || []).filter(function (p) { return p !== me; }).concat(yes ? [] : [me]), decline_reasons: why };
+    });
+    w = await writeLines(db, next); if (w.error) { return no('write'); }
+    var mine = next.filter(function (n) { return n.id === ev.id; })[0]; if (mine) { after = Object.assign({}, ev, mine); }
+  }
+  // Who made it hears every No, every other time and every "after all". A plain Yes rings once: when the last one has answered.
+  var d = { before: ev, after: after, all: change.length > 1, reason: reason }; var say = what;
+  if (what === 'time') { d.time = time; d.reason = time.words || ''; }
+  if (yes && !wasNo.length) {
+    var a = answersOf(after); var asked = peopleOf(after).filter(function (p) { return p !== ev.created_by; }); say = a.open.length || !Array.isArray(after.accepted_by) ? '' : asked.length === 1 ? 'comes' : 'all';
+    var out = asked.filter(function (p) { return a.no.indexOf(p) !== -1; }).length; var others = asked.filter(function (p) { return a.time.indexOf(p) !== -1; }).length;
+    d.count = 'Yes: ' + (asked.length - out - others) + ' · No: ' + out + (others ? ' · Another time: ' + others : '');
+  }
+  var done = await Promise.all([say ? tell(db, me, [{ to: [ev.created_by, ev.assigned_to], what: say, d: d }], env, now) : 0,
+    yes && wasNo.length ? queueMails(db, wasNo.map(function (r) { return Object.assign({}, r, { declined_by: (r.declined_by || []).filter(function (p) { return p !== me; }) }); }), me, now, [me]) : null,
+    writeDown(db, me, ev, Object.assign({ what: 'answer', answer: what, yes: yes, scope: following ? 'following' : 'one', days: change.length }, reason ? { reason: reason } : {}, time ? { time: time } : {}, yes && wasNo.length ? { after_no: true } : {}),
+      (yes ? 'Accepted: ' : time ? 'Asked for another time: ' : 'Declined: ') + ev.title + ' on ' + whenWords(ev), now)]);
+  return { ok: true, id: ev.id, event: after, days: change.length, told: done[0] || 0 };
+}
+function hasStarted(ev, nowMs) { var at = startOf(ev); return isFinite(at) ? at <= nowMs : ev.event_date <= todayOf(nowMs); }
+
+// "Move it to this time": the same as moving it in the calendar, so everybody is told and asked again. Who asked for that time comes.
+async function takeTime(db, who, ev, b, env, now) {
+  var p = low(b.person); var t = otherTimeOf(ev, p); if (!t) { return no('time_gone'); } var following = t.scope === 'following' && repeats(ev);
+  var r = await changeEntry(db, who, { id: ev.id, action: 'save', scope: following ? 'following' : 'one', change: { event_date: t.date, event_time: t.time, time_zone: t.clock, all_day: false } }, env, now);
+  if (!r.ok) { return r; }
+  var rows = await daysFor(db, r.event, p, following); if (rows) { await writeAnswer(db, p, rows, 'yes'); } // if this one fails they are only asked once more
+  return r;
+}
+// "Keep it": it stays, and who asked for another time is told and says Yes or No
+async function keepTime(db, me, ev, b, env, now, today) {
+  var p = low(b.person); var t = otherTimeOf(ev, p); if (!t) { return no('time_gone'); }
+  var rows = await daysFor(db, ev, p, t.scope === 'following' && repeats(ev)); if (!rows) { return no('read'); }
+  var w = await writeAnswer(db, p, rows, 'open'); if (w.error) { return no('write'); }
+  var mine = (Array.isArray(w.data) ? w.data : []).filter(function (x) { return x && x.id === ev.id; })[0]; var after = mine ? Object.assign({}, ev, mine) : ev;
+  var done = await Promise.all([ev.event_date >= today ? tell(db, me, [{ to: [p], what: 'kept', d: { before: ev, after: after, all: rows.length > 1, time: t } }], env, now) : 0,
+    writeDown(db, me, ev, { what: 'kept', person: p, time: t, scope: rows.length > 1 ? 'following' : 'one', days: rows.length }, 'Kept the time of ' + ev.title + ': ' + whenWords(ev), now)]);
+  return { ok: true, id: ev.id, event: after, days: rows.length, told: done[0] || 0 };
+}
+
+// It did not take place. (That it did is "done", see finish.) The reason stands on the entry; "Held" after it takes this back.
+async function notHeld(db, me, ev, b, env, now, iso) {
+  var reason = words(b.reason).replace(/\s+/g, ' ').substring(0, 300);
+  if (!hasAnswers(ev)) { return no('not_ready'); } if (isCalledOff(ev)) { return no('off'); } if (ev.completed) { return no('held'); } if (!hasStarted(ev, now)) { return no('early'); } if (!reason) { return no('reason'); }
+  if (ev.event_status === NOT_HELD && ev.not_held_reason === reason) { return Object.assign(no('nothing'), { same: true }); }
+  var next = { event_status: NOT_HELD, not_held_reason: reason, updated_at: iso };
+  var w = await ask(db.from('calendar_events').update(next).eq('id', ev.id).select('id')); if (w.error) { return no('write'); } if (!(w.data || []).length) { return no('gone'); }
+  var done = await Promise.all([tell(db, me, [{ to: onIt(ev), what: 'not_held', d: { before: ev, after: ev, reason: reason } }], env, now), writeDown(db, me, ev, { what: 'not_held', reason: reason }, 'Did not take place: ' + ev.title + ' on ' + whenWords(ev) + ': ' + reason, now)]);
+  return { ok: true, id: ev.id, event: Object.assign({}, ev, next), days: 1, told: done[0] || 0 };
 }
 
 // It is done: an entry that is not a meeting (a meeting has its own check-in), and the follow-up on the customer's page together with it,
@@ -361,15 +438,19 @@ async function finish(db, me, who, id, b, now, iso, env) {
   if (ev && isCalledOff(ev) && !fu) { return no('off'); }
   var ids = rows.filter(function (r) { return !r.completed && !isCalledOff(r); }).map(function (r) { return r.id; });
   if (ids.length) {
-    var w = await ask(db.from('calendar_events').update({ completed: true, event_status: 'attended', checked_in_at: iso, checked_in_by: me, updated_at: iso }).in('id', ids).select('id')); if (w.error) { return no('write'); }
+    // a meeting counts as a check-in only for somebody who was on it: the person who made it for others was not there
+    var there = !(ev && ev.event_type === 'meeting') || (peopleOf(ev).indexOf(me) !== -1 && !saidNo(ev, me));
+    var its1 = Object.assign({ completed: true, event_status: 'attended', updated_at: iso }, there && !(ev && ev.checked_in_at) ? { checked_in_at: iso, checked_in_by: me } : {}, rows.some(function (r) { return r.not_held_reason; }) ? { not_held_reason: null } : {});
+    var w = await ask(db.from('calendar_events').update(its1).in('id', ids).select('id')); if (w.error) { return no('write'); }
   }
   if (fu && !fu.completed) { var f = await ask(db.from('follow_ups').update({ completed: true, completed_at: iso }).eq('id', id).select('id')); if (f.error) { return no('write'); } }
   if (!ids.length && !(fu && !fu.completed)) { return Object.assign(no('nothing'), { same: true }); }
   var told = 0; if (rows.length) {
     var its = []; rows.forEach(function (r) { its = its.concat(onIt(r)); });
-    told = (await Promise.all([tell(db, me, [{ to: its, what: 'done', d: { before: rows[0], after: rows[0] } }], env, now), writeDown(db, me, rows[0], { what: 'done', completed: true }, 'Done: ' + rows[0].title, now)]))[0];
+    var quiet = b.action === 'held' && rows[0].event_type === 'meeting'; // like a check-in: whoever was there knows it
+    told = (await Promise.all([quiet ? 0 : tell(db, me, [{ to: its, what: 'done', d: { before: rows[0], after: rows[0] } }], env, now), writeDown(db, me, rows[0], { what: b.action === 'held' ? 'held' : 'done', completed: true }, (b.action === 'held' ? 'Took place: ' : 'Done: ') + rows[0].title, now)]))[0];
   }
-  return { ok: true, id: id, event: ev ? Object.assign({}, ev, { completed: true, event_status: 'attended', checked_in_at: iso, checked_in_by: me }) : null, days: 1, told: told };
+  return { ok: true, id: id, event: ev ? Object.assign({}, ev, ids.length ? its1 : { completed: true }) : null, days: 1, told: told };
 }
 
 // The notes of an entry. b.op: add { text, kind } | edit { note, text } | tick { note, done } | out { note }. Taking a note out keeps its words
@@ -420,6 +501,7 @@ export async function addEntry(db, who, b, env, nowMs) {
   var many = REPEATS.indexOf(b.repeat) !== -1; if (b.repeat && b.repeat !== 'none' && !many) { return no('bad'); }
   var blank = { title: '', event_date: '', event_type: '', attendees: [], assigned_to: null, all_day: false };
   if (b.length) { var col = await ask(db.from('calendar_events').select('length_min').limit(1)); if (!col.error) { blank.length_min = null; } else if (!notThere(col.error)) { return no('read'); } } // only when the script was not run yet it is saved without a length
+  var asks = false; if (people.some(function (p) { return p !== me; })) { var col2 = await ask(db.from('calendar_events').select('accepted_by').limit(1)); asks = !col2.error; } // the others are asked if they can come (sql/calendar-results.sql)
   var c = cleanChange(blank, Object.assign({ title: b.title, event_date: b.date, event_time: b.time || null, time_zone: b.clock || null, event_type: KINDS.indexOf(b.type) === -1 ? 'meeting' : b.type, length_min: b.length || null, description: b.about || '', location: b.place || '', join_link: b.link || '',
     customer_id: b.customer || null, people: people }, many ? { recurring: b.repeat, recurrence_interval: b.every || 1, recurring_end: b.until || null } : {}));
   if (!c.ok) { return c; }
@@ -428,7 +510,7 @@ export async function addEntry(db, who, b, env, nowMs) {
   var u = await ask(db.from('users').select('id, role, active').in('id', people).limit(PEOPLE_MAX)); if (u.error) { return no('read'); }
   if ((u.data || []).filter(function (x) { return isActiveUser(x) && OUTSIDE.indexOf(x.role) === -1; }).length !== people.length) { return no('people'); }
   if (c.patch.customer_id) { var cu = await ask(db.from('customers').select('id').eq('id', c.patch.customer_id).limit(1)); if (cu.error) { return no('read'); } if (!(cu.data || []).length) { return no('customer'); } }
-  var row = Object.assign({ id: given || newUUID(), created_by: me, status: 'scheduled', recurring: 'none', all_day: !c.patch.event_time }, c.patch, { attendees: people, assigned_to: people[0] }, many ? { series_id: newUUID(), is_series_master: true, recurrence_interval: c.patch.recurrence_interval || 1 } : {});
+  var row = Object.assign({ id: given || newUUID(), created_by: me, status: 'scheduled', recurring: 'none', all_day: !c.patch.event_time }, c.patch, { attendees: people, assigned_to: people[0] }, many ? { series_id: newUUID(), is_series_master: true, recurrence_interval: c.patch.recurrence_interval || 1 } : {}, asks ? { accepted_by: [] } : {});
   var task = words(b.task).substring(0, 500); var fresh = null;
   if (task) {
     if (!row.customer_id) { return no('customer'); }

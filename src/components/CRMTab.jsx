@@ -9,6 +9,7 @@ import { ClockPick } from './MeetingClock';
 import { changeCalendar, savedWords } from '../lib/calendar-change'; // v55.83-ALQ
 import { newUUID } from '../lib/recurrence';
 import EmailComposer from './EmailComposer';
+import CustomerMeetings from './CustomerMeetings'; // v55.83-ALU: the meetings and visits of a customer, read from the calendar
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';
 import { fE, fmt } from '../lib/utils';
@@ -26,7 +27,7 @@ const PIPELINE_STAGES = [
   { v: 'lost', l: 'Lost', c: '#ef4444', icon: '❌' },
 ];
 
-export default function CRMTab({ toast, customers, invoices, user, userProfile, users, onReload, isAdmin, onSelectInvoice, lang, modulePerms, initialClient }) {
+export default function CRMTab({ toast, customers, invoices, user, userProfile, users, onReload, isAdmin, onSelectInvoice, lang, modulePerms, initialClient, onEvent, eventN }) {
   const myId = userProfile?.id;
   const people = usePeopleMap(myId);
   const author = id => crmAuthorName(users, people.map, id);
@@ -705,6 +706,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       <CrmPeopleContext.Provider value={people}>
         <CrmClientHistory client={sel} users={users} canSeeContact={canSeeContact} reloadKey={histKey} />
       </CrmPeopleContext.Provider>
+      <CustomerMeetings customerId={sel.id} users={users} n={eventN + '|' + histKey + '|' + followUps.filter(fu => fu.completed).length + '/' + followUps.length} onOpen={onEvent} />
       {canSeeSales(sel) ? (
         <div className="grid grid-cols-4 gap-2 mb-3">
           <div className="bg-blue-50 rounded-lg p-2 text-center"><div className="text-[9px] text-slate-500">Sales</div><div className="text-sm font-bold text-blue-600">{fE(totalSales)}</div></div>

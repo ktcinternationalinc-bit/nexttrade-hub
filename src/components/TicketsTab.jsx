@@ -8,6 +8,7 @@ import { fmtET, todayET } from '../lib/et-time';
 import RichCommentComposer from './RichCommentComposer';
 import PriorityBoard from './PriorityBoard';
 import AlertTicks, { RANG_EVENT } from './AlertTicks'; // v55.83-AJA — how far the phone alert got, for the person who assigned or answered
+import { TicketFromNote } from './NoteTicket'; // v55.83-ALU: the meeting a ticket was made in
 import { TicketFrom } from './ChatTicket'; // the message a ticket was made of (Max 27 Dec 2026)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-AIG — a ticket assigned or answered also rings the phone and pops up in the Hub
 
@@ -45,7 +46,7 @@ const STATUS_DESC = {New:'Just created — nobody has looked at it yet',Acknowle
   'On Hold':'Paused intentionally — not urgent right now',Review:'Work done — needs someone to check/approve',Closed:'Complete — no more action needed',Reopened:'Was closed but needs more work'};
 const USER_COLORS = ['#8b5cf6','#0ea5e9','#f59e0b','#10b981','#ec4899','#ef4444','#6366f1','#14b8a6','#f97316','#06b6d4','#a855f7','#84cc16'];
 
-export default function TicketsTab({ toast, customers, user, userProfile, users, onReload, lang, isAdmin, modulePerms, openTicketId, onOpenTicketHandled, onTicketModalClosed, detailOnly, show, onMessage }) {
+export default function TicketsTab({ toast, customers, user, userProfile, users, onReload, lang, isAdmin, modulePerms, openTicketId, onOpenTicketHandled, onTicketModalClosed, detailOnly, show, onMessage, onEvent }) {
   const myId = userProfile?.id || user?.id;
   const canManage = isAdmin || userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
   const isSuperAdmin = userProfile?.role === 'super_admin';
@@ -1004,6 +1005,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
         ) : null}
 
         {/* it was made of a message: back to that message, for the people of that conversation */}
+        <TicketFromNote ticketId={sel.id} me={myId} nameOf={getUserName} onOpen={onEvent} />
         <TicketFrom ticketId={sel.id} me={myId} nameOf={getUserName} fmtWhen={(iso) => fmtDate(iso)} onMessage={onMessage}
           call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
 

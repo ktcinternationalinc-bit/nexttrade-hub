@@ -7,10 +7,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { C, SANS, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD, useSeen } from './chat-look';
 import { ClockPick, ClockAsk } from './MeetingClock';
-import MeetingAnswer, { WhichDays } from './MeetingAnswer';
+import MeetingAnswer, { NotHeld, ResultAsk, WhichDays, WhoSaid } from './MeetingAnswer';
+import { needsResult } from '../lib/calendar-results'; // v55.83-ALU: who said what, and did it take place
 import { WaitLine } from './WaitStrip'; // how many alerts wait behind it
 import { AreTheyFree, LengthPick } from './CalendarBits'; // v55.83-ALT: how long it takes, and who has something at that time
-import { canBeOn, ringWords, KINDS, KIND_WORD, KIND_AR, REPEATS, peopleOf, saidNo, mayChange, isCalledOff, isPostponed, repeats, repeatWords, reasonWords, historyLine } from '../lib/calendar-rules';
+import { ASKED_KINDS, hasAnswers, wasAsked, canBeOn, ringWords, KINDS, KIND_WORD, KIND_AR, REPEATS, peopleOf, saidNo, mayChange, isCalledOff, isPostponed, repeats, repeatWords, reasonWords, historyLine } from '../lib/calendar-rules';
 import { changeCalendar, calendarHistory, savedWords } from '../lib/calendar-change';
 import { nowOpen } from '../lib/now-open';
 import { bothTimes, clockSaid, cleanClock, dayWords, hasTime, hereClock, maySayClock, momentOf, onClock, whenWords } from '../lib/meeting-clock';
@@ -27,7 +28,8 @@ export function changedOnly(was, is) { var out = {}; Object.keys(is).forEach(fun
 
 // around = who is busy when (calendar-time.js busyList, the working hours and the days off); take = { date, time, clock }: a free time somebody pressed
 // start = '' | 'postpone' | 'cancel'. onDone(words, result) = it was saved. extra = something to show under the title (the way back to a message)
-export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onSaid, extra, around, take }) {
+// onAnswered(words, result) = an answer was saved: the box stays open with the new state
+export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onAnswered, onSaid, extra, around, take }) {
   var ev = event; var was = useMemo(function () { return formOf(ev); }, [ev]); var given = function () { return take ? Object.assign({}, was, { event_date: take.date, event_time: take.time, time_zone: take.clock, all_day: false }) : was; };
   var [f, setF] = useState(given); var [scope, setScope] = useState('one'); var [stage, setStage] = useState(start || ''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
   var [list, setList] = useState(undefined); var [mounted, setMounted] = useState(false); var box = useRef(null); var seen = useSeen(); var id = useRef(ev.id); id.current = ev.id;
@@ -143,7 +145,7 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
   } else {
     body = (
       <div data-calendar="stage-read">
-        <div style={text}>{peopleOf(ev).map(function (p) { return p === me ? 'You' : nameOf(p); }).join(', ')}</div>
+        {wasAsked(ev) && ASKED_KINDS.indexOf(ev.event_type) !== -1 ? null : <div style={text}>{peopleOf(ev).map(function (p) { return p === me ? 'You' : nameOf(p); }).join(', ')}</div>}
         {ev.location ? <div style={gap}><Label ar="المكان">Where</Label><div dir="auto" style={text}>{ev.location}</div></div> : null}
         {/^https?:\/\//i.test(ev.join_link || '') ? <div style={gap}><a href={ev.join_link} target="_blank" rel="noreferrer" style={{ color: C.gold, font: '700 15px/1.5 ' + SANS }}>Join</a></div> : null}
         {ev.description ? <div style={gap}><Label ar="الموضوع">What it is about</Label><div dir="auto" style={Object.assign({}, text, { whiteSpace: 'pre-wrap' })}>{ev.description}</div></div> : null}
@@ -164,11 +166,14 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
           <div data-calendar="when" style={{ font: '700 15px/1.5 ' + SANS, color: C.gold, margin: '6px 0 10px' }}>{lengthOf(ev) ? dayWords(ev.event_date) + ' · ' + timeWords(ev) + ' · ' + lengthWords(lengthOf(ev)) : whenWords(ev) + (bothTimes(ev) ? '' : ' · All day')}</div>
           {off || late || ev.completed ? <div style={{ marginBottom: 12 }}><Block color={off ? TONE.red : late ? TONE.amber : TONE.green} mark="edit-state">{off ? 'Called off' : late ? 'Postponed, no new day yet' : 'Done'}</Block></div> : null}
           {ev.original_event_date && ev.original_event_date !== ev.event_date ? <div style={Object.assign({}, small, { marginBottom: 10 })}>Moved from {dayWords(ev.original_event_date)}.</div> : null}
+          <NotHeld ev={ev} />
+          {!stage && may && hasAnswers(ev) && needsResult(ev, Date.now()) ? <div style={{ margin: '0 0 14px' }}><ResultAsk ev={ev} onMove={function () { setStage('postpone'); setF(was); setWrong(''); }} onDone={function (r, words) { onDone(words, r); }} /></div> : null}
           <WaitLine of="calendar-entry" />
           {extra || null}
           {body}
-          <MeetingAnswer ev={ev} me={me} today={today} onDone={function (r, words) { onDone(words, r); }} />
-          {declined.length ? <div data-calendar="declined" style={gap}><Label ar="مش جايين">Cannot come</Label>{declined.map(function (p) { var r = ev.decline_reasons && ev.decline_reasons[p]; return <div key={p} dir="auto" style={text}>{nameOf(p)}{r ? ': ' + r : ''}</div>; })}</div> : null}
+          <MeetingAnswer ev={ev} me={me} today={today} onDone={function (r, words) { (hasAnswers(ev) && onAnswered ? onAnswered : onDone)(words, r); }} />
+          <WhoSaid ev={ev} me={me} role={role} nameOf={nameOf} onDone={function (r, words) { (onAnswered || onDone)(words, r); }} />
+          {declined.length && !(hasAnswers(ev) && ASKED_KINDS.indexOf(ev.event_type) !== -1) ? <div data-calendar="declined" style={gap}><Label ar="مش جايين">Cannot come</Label>{declined.map(function (p) { var r = ev.decline_reasons && ev.decline_reasons[p]; return <div key={p} dir="auto" style={text}>{nameOf(p)}{r ? ': ' + r : ''}</div>; })}</div> : null}
           <div style={{ marginTop: 18, borderTop: '1px solid ' + C.line, paddingTop: 12 }}>
             {list === undefined ? <MiniBtn mark="edit-history" onClick={function () { var e = ev.id; setList(null); calendarHistory(e).then(function (l) { if (id.current === e) { setList(l || false); } }); }}>Who changed what · مين غيّر إيه</MiniBtn>
               : <div data-calendar="history"><Label ar="مين غيّر إيه">Who changed what</Label>

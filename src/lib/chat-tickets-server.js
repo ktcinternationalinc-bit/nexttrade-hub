@@ -15,7 +15,7 @@ import { ringTicketEvent } from './record-alerts-server';
 export var CHAT_TICKETS = 'hub_chat_tickets';
 var LINK_COLS = 'id, chat_id, line_id, ticket_id, ticket_number, made_by, with_files, done, done_by, done_at';
 var TICKET_COLS = 'id, ticket_number, status, assigned_to, additional_assignees, created_by, due_date, closed_by, closed_at, is_private, private_to, is_confidential';
-var OUTSIDE = ['accountant', 'client', 'customer', 'vendor']; // people outside the company never get a ticket of a conversation
+export var OUTSIDE = ['accountant', 'client', 'customer', 'vendor']; // people outside the company never get a ticket of a conversation
 var AGAIN_MS = 60000;      // a database where the script was not run is asked again after a minute
 var MAY_MS = 60000;        // what a person may do is asked again after a minute
 var WAIT_MS = 4000;        // the alert and the email go out while the person waits, at most this long: the ticket itself is saved already
@@ -77,6 +77,14 @@ async function tell(db, me, who, ticket, title, env, nowMs, made) {
   await Promise.race([Promise.all(jobs.map(function (j) { return Promise.resolve(j).catch(function () { return null; }); })), cap]);
   clearTimeout(t);
 }
+// May this person make tickets, and may the other one get one? '' = yes, else why not.
+export async function mayGive(db, me, who) {
+  var got = await Promise.all([loadUserPermissions(db, me), ask(db.from('users').select('id, role, active').eq('id', who).limit(1))]);
+  if (!got[0] || got[0].readError || got[1].error) { return 'read'; }
+  if (!canUseModule(got[0], 'Tickets')) { return 'ticket_off'; }
+  var person = (got[1].data || [])[0];
+  return !person || !isActiveUser(person) || OUTSIDE.indexOf(low(person.role)) !== -1 ? 'ticket_who' : '';
+}
 // Make it. b = { id (the conversation), line, title, text, who, due, level, only, files, key }. Answers { ok, why, ticket, already }
 // (already = somebody made one of this message before: that one is given back and no second one is made).
 export async function ticketFromMessage(db, me, b, env, nowMs) {
@@ -88,11 +96,7 @@ export async function ticketFromMessage(db, me, b, env, nowMs) {
   if (!isChatId(who)) { return { ok: false, why: 'ticket_who' }; }
   if (b.due && !cleanDay(b.due)) { return { ok: false, why: 'ticket_day' }; }
   if (!TICKET_LEVELS.some(function (l) { return l[0] === level; })) { return { ok: false, why: 'bad' }; }
-  var got = await Promise.all([loadUserPermissions(db, me), ask(db.from('users').select('id, role, active').eq('id', who).limit(1))]);
-  if (!got[0] || got[0].readError || got[1].error) { return { ok: false, why: 'read' }; }
-  if (!canUseModule(got[0], 'Tickets')) { return { ok: false, why: 'ticket_off' }; }
-  var person = (got[1].data || [])[0];
-  if (!person || !isActiveUser(person) || OUTSIDE.indexOf(low(person.role)) !== -1) { return { ok: false, why: 'ticket_who' }; }
+  var bad = await mayGive(db, me, who); if (bad) { return { ok: false, why: bad }; }
   var r = await ask(db.rpc('hub_ticket_from_message', { p_me: me, p_chat: low(b.id), p_line: line, p_title: title, p_text: text, p_who: who, p_due: cleanDay(b.due), p_level: level, p_only: b.only === true, p_files: b.files === true, p_key: key }));
   if (r.error) {
     var m = String(r.error.message || '');
@@ -132,3 +136,6 @@ export async function messageOfTicket(db, me, ticketId) {
   if (isMember(chat, me)) { from.chat = low(link.chat_id); from.line = Number(link.line_id); }
   return { ok: true, from: from };
 }
+
+// v55.83-ALU: a ticket made of a note in the calendar (note-tickets-server.js) goes the same way: these are the parts that both use.
+export { mayOf as ticketRights, shown as shownTicket, plain as plainTicket, tell as tellTicket, notThere as ticketsNotThere, TICKET_COLS };

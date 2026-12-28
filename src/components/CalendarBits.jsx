@@ -3,7 +3,7 @@
 // something takes, and who is free. The look of Messages (chat-look.jsx): true black, square corners, solid blocks with black letters.
 import React, { useMemo, useState } from 'react';
 import { C, SANS, AR, LBL, TONE, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
-import { KIND_WORD, isCalledOff, isPostponed, peopleOf, saidNo, reasonWords, repeatWords } from '../lib/calendar-rules';
+import { KIND_WORD, answerOf, otherTimeOf, wasAsked, isNotHeld, isCalledOff, isPostponed, peopleOf, saidNo, reasonWords, repeatWords } from '../lib/calendar-rules';
 import { LENGTHS, MIN, bothRanges, busyMinutes, dayHere, daysWords, endOf, firstFree, freeOnDay, fromWords, hoursWords, lengthBetween, lengthOf, lengthWords, rangeWords, standing, startsIn } from '../lib/calendar-time';
 import { cleanClock, clockName, clockSaid, clockTime, dayWords, hasTime, momentOf, onClock, otherClock, startOf } from '../lib/meeting-clock';
 
@@ -36,7 +36,7 @@ export function inWords(ev, now) {
 // one entry in a list. buttons = what can be pressed under it, only in the day; there its text stands too, up to three lines
 export function EventLine({ ev, me, nameOf, customerOf, zone, now, clash, onOpen, showDay, buttons }) {
   var at = startOf(ev); var timed = hasTime(ev) && isFinite(at); var other = otherClock(zone); var a = timed ? onClock(at, zone) : null; var b = timed ? onClock(at, other) : null; var off = isCalledOff(ev);
-  var customer = ev.customer_id ? customerOf(ev.customer_id) : ''; var soon = off || isPostponed(ev) ? '' : inWords(ev, now); var ticket = !!ev._ticket;
+  var customer = ev.customer_id ? customerOf(ev.customer_id) : ''; var not = isNotHeld(ev); var soon = off || not || isPostponed(ev) ? '' : inWords(ev, now); var ticket = !!ev._ticket;
   var sub = ticket ? ['from the ticket', ev.assigned_to === me ? 'You' : nameOf(ev.assigned_to)] : [lengthOf(ev) ? lengthWords(lengthOf(ev)) : '', whoWords(ev, me, nameOf), customer && String(ev.title || '').indexOf(customer) === -1 ? customer : '', ev.location || '', repeatWords(ev).toLowerCase()];
   return (
     <div data-calendar="line" style={{ borderBottom: '1px solid ' + C.line }}>
@@ -54,7 +54,8 @@ export function EventLine({ ev, me, nameOf, customerOf, zone, now, clash, onOpen
           {off && reasonWords(ev) ? <span dir="auto" style={Object.assign({ display: 'block' }, SMALL)}>Why: {reasonWords(ev)}</span> : null}
           {timed && !clockSaid(ev) ? <span style={Object.assign({ display: 'block' }, SMALL)}>Read as Cairo time: nobody said the clock.</span> : null}
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 5 }}>
-            {soon ? <Block color={TONE.amber}>{soon}</Block> : null}{clash && !off ? <Block color={TONE.red}>Clash</Block> : null}{off ? <Block color={TONE.red}>Called off</Block> : null}{isPostponed(ev) ? <Block color={TONE.amber}>Postponed</Block> : null}{ev.completed ? <Block color={TONE.green}>Done</Block> : null}
+            {soon ? <Block color={TONE.amber}>{soon}</Block> : null}{clash && !off ? <Block color={TONE.red}>Clash</Block> : null}{off ? <Block color={TONE.red}>Called off</Block> : null}{isPostponed(ev) ? <Block color={TONE.amber}>Postponed</Block> : null}{ev.completed ? <Block color={TONE.green}>Done</Block> : null}{not ? <Block color={TONE.red}>Did not take place</Block> : null}
+            {wasAsked(ev) && !off && !not && !ev.completed && at > now && !answerOf(ev, me) && peopleOf(ev).indexOf(me) !== -1 ? <Block color={TONE.amber} mark="line-waits">Say yes or no</Block> : null}{wasAsked(ev) && ev.created_by === me && !off && !ev.completed && at > now && peopleOf(ev).some(function (p) { return !!otherTimeOf(ev, p); }) ? <Block color={TONE.amber} mark="line-other">Another time is asked for</Block> : null}
           </span>
         </span>
         {ticket ? <span style={Object.assign({}, LBL, { flex: '0 0 auto', border: '1px dashed ' + ev._ticket_color, color: C.text, padding: '3px 7px', borderRadius: 2 })}>Ticket</span> : <span style={{ flex: '0 0 auto' }}><Block color={colorOf(ev)}>{KIND_WORD[ev.event_type] || 'Entry'}</Block></span>}

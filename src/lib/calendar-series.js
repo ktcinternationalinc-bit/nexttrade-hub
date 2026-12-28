@@ -6,7 +6,7 @@
 // statement, so either everything is changed or nothing.
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
 import { nthOccurrence, addDays } from './recurrence';
-import { REPEATS, REPLACED, rhythmDay, isCalledOff, hasLength } from './calendar-rules';
+import { REPEATS, REPLACED, NOT_HELD, rhythmDay, isCalledOff, hasLength, hasAnswers, saidYes } from './calendar-rules';
 
 export var HORIZON_DAYS = 180; // this far ahead the days of a repeating entry stand in the calendar (the nightly job adds the next ones)
 var MOST = 20000;
@@ -24,7 +24,12 @@ export function horizonOf(today) { return addDays(today, HORIZON_DAYS); }
 export var PLAN_COLS = ['id', 'title', 'event_date', 'event_time', 'time_zone', 'all_day', 'event_type', 'customer_id', 'location', 'join_link', 'description', 'attendees', 'assigned_to',
   'recurring', 'recurrence_interval', 'recurring_end', 'series_id', 'is_series_master', 'original_event_date', 'status', 'event_status', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'declined_by', 'decline_reasons'];
 // v55.83-ALT — how long it takes goes along only where the calendar has that column (sql/calendar-screen.sql): before the script was run no line names it.
-export function planLine(row) { var o = {}; PLAN_COLS.forEach(function (c) { o[c] = row[c] === undefined ? null : row[c]; }); if (o.all_day === null) { o.all_day = false; } if (hasLength(row)) { o.length_min = row.length_min || null; } return o; }
+export function planLine(row) { var o = {}; PLAN_COLS.forEach(function (c) { o[c] = row[c] === undefined ? null : row[c]; }); if (o.all_day === null) { o.all_day = false; } if (hasLength(row)) { o.length_min = row.length_min || null; }
+  if (hasAnswers(row)) { o.accepted_by = Array.isArray(row.accepted_by) ? row.accepted_by : null; o.other_times = row.other_times || null; o.not_held_reason = row.not_held_reason || null; } // step 3, the same way (sql/calendar-results.sql)
+  return o; }
+
+// An entry with a new time: nobody has said yes or no to it yet, and nobody has said that it did not take place.
+export function askedAgain(ev) { return Object.assign({ declined_by: [], decline_reasons: {} }, hasAnswers(ev) ? { accepted_by: [], other_times: {}, not_held_reason: null } : {}); }
 
 // rows = all days of the entry; ev = the chosen day; patch = the changed columns; ctx = { today, now (ISO), me, newId }.
 // Answers { ok, why } or { ok: true, lines (what is written), pivot (the chosen day as it will be), series, days (how many days it takes), gone (days taken away) }.
@@ -50,11 +55,11 @@ export function planFollowing(rows, ev, patch, ctx) {
   // what changes on every day: everything but the day itself
   var fields = Object.assign({}, patch); delete fields.event_date;
   var timeMoves = moves || ['event_time', 'time_zone', 'all_day'].some(function (k) { return Object.prototype.hasOwnProperty.call(patch, k); });
-  var reset = timeMoves ? { declined_by: [], decline_reasons: {} } : {}; // moved: everybody is asked again
+  var reset = timeMoves ? askedAgain(ev) : {}; // moved: everybody is asked again
   var taken = {}; var lines = []; var gone = 0; var days = 1;
   var pivot = Object.assign({}, ev, fields, reset, { event_date: now.event_date, series_id: series, is_series_master: series === ctx.newId || !before.length ? true : !!ev.is_series_master,
     original_event_date: moves || newRhythm ? null : ev.original_event_date || null, recurring_end: end });
-  if (moves && ev.event_status === 'postponed') { pivot.event_status = null; }
+  if (moves && (ev.event_status === 'postponed' || ev.event_status === NOT_HELD)) { pivot.event_status = null; }
   taken[pivot.event_date] = true;
   mine.forEach(function (r) {
     var day = r.event_date; var keep = true;
@@ -103,4 +108,10 @@ export function saidNoToAll(rows, today) {
   var coming = (rows || []).filter(function (r) { return r.event_date >= today && !isCalledOff(r); });
   if (coming.length < 2) { return []; }
   return (coming[0].declined_by || []).filter(function (p) { return coming.every(function (r) { return (r.declined_by || []).indexOf(p) !== -1; }); });
+}
+// The same for Yes: who said yes to all that is to come has said it for the days that are added later too. undefined = nobody was asked in this one.
+export function saidYesToAll(rows, today) {
+  var coming = (rows || []).filter(function (r) { return r.event_date >= today && !isCalledOff(r); }); var last = coming[coming.length - 1];
+  if (!last || !Array.isArray(last.accepted_by)) { return undefined; }
+  return coming.length < 2 ? [] : last.accepted_by.filter(function (p) { return coming.every(function (r) { return saidYes(r, p); }); });
 }

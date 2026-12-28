@@ -32,6 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALU', date: '2026-12-28', label: 'Meetings with a result: who comes, did it take place, and what was decided', items: [
+    { type: 'new', text: 'When you are invited you press Yes, No or Other time: in the alert itself, on Home, or in the entry. For something that repeats, Yes is for this one and all that come after it, and you can say No for one day only. If you do not answer, you are reminded once, a day before.' },
+    { type: 'new', text: 'Other time: choose the day and time that is good for you, on your own clock, and write a few words if you like. Whoever made the meeting gets an alert with “Move it to this time” and “Keep it”. One press, and everybody on it is told.' },
+    { type: 'new', text: 'The entry shows who comes, who cannot come and why, who asks for another time, and who did not answer yet. When a meeting is moved, everybody is asked again.' },
+    { type: 'new', text: 'After a meeting, a visit or a call, the person who made it or the first person on it is asked once: Held, Not held or Moved. These questions stand in one short list on Home and in the calendar. They are no alerts, and after two weeks they go away.' },
+    { type: 'new', text: 'In the notes, a decision or an action becomes a ticket: choose who does it and until when, and press once. The note shows if the ticket is open or closed, and the ticket opens the meeting it came from.' },
+    { type: 'new', text: 'On the page of a customer in the CRM you now see the meetings, visits and calls with that customer: what comes, what took place, and the notes.' },
+    { type: 'new', text: '“I am here” is now on visits too. The time counts as active time, as it does in a meeting.' },
+    { adminOnly: true, type: 'new', text: 'For managers: Calendar → Customer visits. How many meetings and visits with customers took place in a week, for each person, and if they were planned before or entered later. It is only to look at. No work grade uses it.' },
+    'A note that you write before a call no longer marks the call as done.',
+  ]},
   { version: 'v55.83-ALT', date: '2026-12-28', label: 'The new calendar: your week or your day, an entry from one line, and who is free', items: [
     { type: 'new', text: 'The calendar has a new look. On a computer it opens on your week, on a phone on your day. There are also a month and a list of what comes. Every time stands on both clocks, your own first.' },
     { type: 'new', text: 'Write one line, for example “call Dana tomorrow 3pm”, in English or Arabic. The calendar shows what it understood: the day, the time on both clocks, the people and the kind. What it did not understand, it asks. Nothing is saved before you press Save. You can also fill in a form.' },

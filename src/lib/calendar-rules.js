@@ -58,6 +58,33 @@ export function mayChange(ev, me, role) {
 }
 export function mayAnswer(ev, me) { return !!ev && !!me && ev.created_by !== me && peopleOf(ev).indexOf(me) !== -1; }
 
+// ---- Yes, No, another time (step 3, sql/calendar-results.sql) ----
+// No stays where it always was (declined_by, decline_reasons). New beside it: accepted_by = who said yes; other_times = who asks for another time,
+// { person: { date, time, clock, words, scope, at } }. An entry read with all its columns says by itself if they are there: until the script was
+// run everything goes on as before. accepted_by empty (not a list) = an entry from before: nobody was asked, so nobody "did not answer".
+export var ASKED_KINDS = ['meeting', 'visit', 'call']; // nobody is invited to a task, a reminder or a deadline
+export function hasAnswers(ev) { return !!ev && Object.prototype.hasOwnProperty.call(ev, 'accepted_by'); }
+export function wasAsked(ev) { return !!ev && Array.isArray(ev.accepted_by); }
+export function saidYes(ev, me) { return list(ev && ev.accepted_by).indexOf(me) !== -1; }
+export function otherTimeOf(ev, me) { var o = ev && ev.other_times; var t = o && typeof o === 'object' && !Array.isArray(o) ? o[me] : null; return t && t.date && t.time && t.clock ? t : null; }
+export function timeAsked(t) { return { event_date: t.date, event_time: t.time, time_zone: t.clock, all_day: false }; } // like an entry, for whenWords and startOf
+// what this person said: 'no' | 'yes' | 'time' | '' (nothing yet). The person who made it and is on it comes, without a question.
+export function answerOf(ev, p) { return saidNo(ev, p) ? 'no' : saidYes(ev, p) ? 'yes' : otherTimeOf(ev, p) ? 'time' : ev && ev.created_by === p ? 'yes' : ''; }
+// → { yes: [], no: [], time: [], open: [] }, everybody on it once
+export function answersOf(ev) { var out = { yes: [], no: [], time: [], open: [] }; peopleOf(ev).forEach(function (p) { out[answerOf(ev, p) || 'open'].push(p); }); return out; }
+// may this person answer now? Only before it starts, and not while it is called off or waits for a new day
+export function canAnswerNow(ev, me, nowMs) {
+  if (!mayAnswer(ev, me) || ASKED_KINDS.indexOf(ev.event_type) === -1 || isCalledOff(ev) || isPostponed(ev) || ev.completed) { return false; }
+  var at = startOf(ev); return isFinite(at) ? at > nowMs : ev.event_date >= new Date(nowMs).toISOString().substring(0, 10);
+}
+export function waitsForMe(ev, me, nowMs) { return wasAsked(ev) && canAnswerNow(ev, me, nowMs) && !answerOf(ev, me); }
+
+// It did not take place: event_status 'not_held', with a short reason. That it did is what it always was: completed.
+export var NOT_HELD = 'not_held';
+export function isNotHeld(ev) { return !!ev && !ev.completed && low(ev.event_status) === NOT_HELD; }
+// "I am here": a meeting always, a visit once the script was run (then the database takes it too)
+export function checksIn(ev) { return !!ev && (ev.event_type === 'meeting' || (ev.event_type === 'visit' && hasAnswers(ev))); }
+
 // ---- repeating entries ----
 export function repeats(ev) { return !!ev && !!ev.series_id && REPEATS.indexOf(ev.recurring) !== -1; }
 // the day an entry has in its rhythm: a day that was moved alone keeps its own place there
@@ -136,6 +163,7 @@ export var NOTE_OUT = 'This note was taken out.';
 // title of a visit are read in the Hub (inside).
 var SAYS = {
   moved: ['moved', 'اتغير ميعاد'], off: ['called off', 'اتلغى'], on: ['is on again', 'رجع تاني'], added: ['you are invited', 'انت معزوم على'], removed: ['you are no longer on it', 'مبقتش معاهم في'],
+  comes: ['is coming', 'هييجي'], time: ['asks for another time', 'طالب ميعاد تاني'], kept: ['it stays at this time', 'الميعاد زي ما هو في'], all: ['Everybody answered', 'كله رد على'], not_held: ['did not take place', 'محصلش'], ask: ['can you come?', 'هتيجي؟'],
   changed: ['changed', 'فيه تغيير في'], done: ['is done', 'خلصت'], note: ['new note', 'ملحوظة جديدة في'], postponed: ['postponed, no new date yet', 'اتأجل ومفيش ميعاد جديد لسه'], no: ['cannot come', 'مش هيقدر ييجي'], yes: ['is coming after all', 'هييجي']
 };
 function safe(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
@@ -144,22 +172,26 @@ export function tellWords(what, d) {
   var shown = ev.event_type === 'meeting' ? ': ' + title.substring(0, 80) : '';
   var by = String(d.by || 'Someone'); var all = d.all ? '\nThis counts for this day and all days after it.' : '';
   var mine = ['task', 'reminder', 'deadline'].indexOf(ev.event_type) !== -1; // nobody is invited to a task: it is for that person
-  var lines = [];
-  if (what === 'moved') { lines.push('Before: ' + whenWords(d.before) + takes(d.before)); lines.push('Now: ' + whenWords(d.after) + takes(d.after)); }
-  else if (what === 'no' || what === 'yes') { lines.push(whenWords(ev)); }
-  else { lines.push((what === 'off' || what === 'postponed' ? 'It was on ' : '') + whenWords(ev) + takes(ev)); }
-  var head = what === 'no' || what === 'yes' ? by + ' ' + says[0] + (shown || ': ' + kind.toLowerCase()) : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : kind + shown + ' · ' + says[0]) : what === 'removed' || what === 'note' ? kind + shown + ' · ' + says[0] : kind + ' ' + says[0] + shown;
-  var ar = what === 'no' || what === 'yes' ? '' : '\n' + (what === 'added' && mine ? 'عندك' : says[1]) + ' ' + (KIND_AR[ev.event_type] || '') + (what === 'added' && mine ? ' جديد' + (ev.event_type === 'task' ? 'ة' : '') : '') + '.';
+  var lines = []; var one = ['no', 'yes', 'comes', 'time'].indexOf(what) !== -1; // what one person said
+  if (what === 'time') { lines.push('It is on ' + whenWords(ev)); lines.push('Asked for: ' + whenWords(timeAsked(d.time))); }
+  else if (what === 'kept') { lines.push(whenWords(ev)); lines.push('You asked for: ' + whenWords(timeAsked(d.time))); lines.push('Can you come?'); }
+  else if (what === 'all') { lines.push(whenWords(ev)); lines.push(d.count); }
+  else if (what === 'moved') { lines.push('Before: ' + whenWords(d.before) + takes(d.before)); lines.push('Now: ' + whenWords(d.after) + takes(d.after)); }
+  else if (one || what === 'ask') { lines.push(whenWords(ev)); }
+  else { lines.push((what === 'off' || what === 'postponed' || what === 'not_held' ? 'It was on ' : '') + whenWords(ev) + takes(ev)); }
+  var head = what === 'all' ? says[0] + (shown || ': ' + kind.toLowerCase()) : one ? by + ' ' + says[0] + (shown || ': ' + kind.toLowerCase()) : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : kind + shown + ' · ' + says[0]) : what === 'removed' || what === 'note' || what === 'kept' || what === 'ask' ? kind + shown + ' · ' + says[0] : kind + ' ' + says[0] + shown;
+  var quiet = one || what === 'all' || what === 'ask'; // the headline says already who it is, or nobody did it
+  var ar = one ? '' : what === 'ask' ? '\n' + says[1] + ' ' + (KIND_AR[ev.event_type] || '') : '\n' + (what === 'added' && mine ? 'عندك' : says[1]) + ' ' + (KIND_AR[ev.event_type] || '') + (what === 'added' && mine ? ' جديد' + (ev.event_type === 'task' ? 'ة' : '') : '') + '.';
   var short = parts.length ? '\n' + (what === 'moved' ? 'Also changed: ' : 'Changed: ') + parts.map(function (x) { return x[0]; }).join(', ') + '.' : ''; // a locked phone: what changed, never the typed words
   var more = parts.map(function (x) { return x[1].substring(0, 140); }).concat(what === 'note' && d.note ? [String(d.note.text || '').substring(0, 160)] : []);
-  var full = (shown ? '' : title + '\n') + lines.join('\n') + (what === 'no' || what === 'yes' ? '' : '\nBy ' + by + '.') + all + (d.reason ? '\nWhy: ' + String(d.reason).substring(0, 160) : '')
+  var full = (shown ? '' : title + '\n') + lines.join('\n') + (quiet ? '' : '\nBy ' + by + '.') + all + (d.reason ? '\nWhy: ' + String(d.reason).substring(0, 160) : '')
     + (more.length ? '\n' + more.join('\n') : '');
   return {
     title: 'KTC Hub · ' + head, body: lines.join('\n') + short + all + ar, inside: full + ar,
-    subject: (what === 'no' || what === 'yes' ? by + ' ' + says[0] : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : 'You are invited') : what === 'removed' ? 'You are no longer on it' : what === 'note' ? kind + ', ' + says[0] : kind + ' ' + says[0]) + ': ' + title,
+    subject: (what === 'all' ? says[0] : what === 'ask' ? 'Can you come?' : what === 'kept' ? 'It stays at this time' : one ? by + ' ' + says[0] : what === 'added' ? (mine ? 'New ' + kind.toLowerCase() + ' for you' : 'You are invited') : what === 'removed' ? 'You are no longer on it' : what === 'note' ? kind + ', ' + says[0] : kind + ' ' + says[0]) + ': ' + title,
     html: '<p><strong>' + safe(title) + '</strong></p><p>' + lines.map(safe).join('<br>') + '</p>' + (all ? '<p>' + safe(all.trim()) + '</p>' : '')
       + (parts.length || (what === 'note' && d.note) ? '<p>' + (what === 'note' ? [d.note.text] : parts.map(function (x) { return x[1]; })).map(safe).join('<br>') + '</p>' : '')
-      + (what === 'no' || what === 'yes' ? '' : '<p>By ' + safe(by) + '.</p>') + (d.reason ? '<p>Why: ' + safe(d.reason) + '</p>' : '')
+      + (quiet ? '' : '<p>By ' + safe(by) + '.</p>') + (d.reason ? '<p>Why: ' + safe(d.reason) + '</p>' : '')
   };
 }
 // one line of the history of an entry, for the box: "Moved from Wed, Jan 13 · 10:00 AM ... to ..."
@@ -173,6 +205,12 @@ export function historyLine(h, nameOf) {
   if (w === 'done') { return 'Marked it done'; }
   if (w === 'clock') { return 'Said which clock it is: ' + (n.time_zone === 'America/New_York' ? 'New York' : 'Cairo') + ' time' + all; }
   if (w === 'note') { return String(n.words || 'note').replace(/^./, function (c) { return c.toUpperCase(); }); }
+  if (w === 'answer' && n.answer === 'time') { return 'Asked for another time' + (n.time ? ': ' + whenWords(timeAsked(n.time)) : '') + all + (n.time && n.time.words ? '. ' + n.time.words : ''); }
+  if (w === 'answer' && n.answer === 'yes' && !n.after_no) { return 'Is coming' + all; }
+  if (w === 'kept') { return 'Kept the time that it has' + all; }
+  if (w === 'not_held') { return 'It did not take place' + (n.reason ? ': ' + n.reason : ''); }
+  if (w === 'held') { return 'It took place'; }
+  if (w === 'ticket') { return 'Made ticket ' + String(n.ticket_number || '') + ' of a note'; }
   if (w === 'answer') { return n.yes ? 'Is coming after all' : 'Said no' + (n.reason ? ': ' + n.reason : ''); }
   var parts = [];
   if (n.event_date !== undefined || n.event_time !== undefined || n.time_zone !== undefined || n.all_day !== undefined) {

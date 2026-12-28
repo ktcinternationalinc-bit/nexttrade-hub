@@ -54,7 +54,7 @@ test('participants can check in when the shared event is complete',()=>{
   const source=read('src/components/CalendarTab.jsx');
   require('sucrase').transform(source,{transforms:['jsx','imports']});
   const helpers=source.slice(source.indexOf('const eligibleMeeting ='),source.indexOf('const meetingRequest ='));
-  const check=(ev,checkins={})=>vm.runInNewContext(helpers+'\nneedsCheckIn(ev)',{ev,checkins,myId:participant,todayStr:'2026-12-15'});
+  const check=(ev,checkins={})=>vm.runInNewContext(helpers+'\nneedsCheckIn(ev)',{ev,checkins,myId:participant,todayStr:'2026-12-15',checksIn:e=>e?.event_type==='meeting'});
   const ev={id:event,event_type:'meeting',attendees:[owner,participant],completed:true,checked_in_by:owner,checked_in_at:'2026-12-15T11:00:00Z',event_date:'2026-12-15'};
   assert.ok(check(ev));
   assert.ok(!check(ev,{[event]:[participant]}));

@@ -10,9 +10,10 @@ import { ClockAsk } from './MeetingClock';
 import { bothTimes, dayWords, startOf } from '../lib/meeting-clock';
 import { lengthOf, lengthWords, timeWords } from '../lib/calendar-time';
 import { invited, isOff } from '../lib/meeting-soon';
-import { KIND_WORD, KIND_AR, isPostponed, mayChange, reasonWords } from '../lib/calendar-rules';
+import { KIND_WORD, KIND_AR, ASKED_KINDS, checksIn, hasAnswers, isNotHeld, isPostponed, mayChange, reasonWords, wasAsked } from '../lib/calendar-rules';
+import { needsResult, saysResult } from '../lib/calendar-results'; // v55.83-ALU: did it take place
 import { changeCalendar } from '../lib/calendar-change';
-import MeetingAnswer from './MeetingAnswer';
+import MeetingAnswer, { NotHeld, ResultAsk, WhoSaid } from './MeetingAnswer';
 import { todayET } from '../lib/et-time';
 import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { hubFetch } from '../lib/hub-fetch';
@@ -20,8 +21,8 @@ import { supabase } from '../lib/supabase';
 
 function safeLink(u) { return /^https?:\/\//i.test(String(u || '')) ? u : ''; }
 
-// extra = something more to show under the meeting (the way back to a message)
-export default function MeetingBox({ id, me, role, users, onClose, onCalendar, extra }) {
+// extra = something more to show under the meeting (the way back to a message). onCalendar(ev, 'postpone') = in the calendar, where a new day is chosen.
+export default function MeetingBox({ id, me, role, users, onClose, onCalendar, onSaid, extra }) {
   var [ev, setEv] = useState(null); var [wrong, setWrong] = useState(''); var [busy, setBusy] = useState(false);
   var [came, setCame] = useState(null); var [minutes, setMinutes] = useState('60'); var [mounted, setMounted] = useState(false); var [, tick] = useState(0);
   var seen = useSeen(); var box = useRef(null); var now = useRef(id); now.current = id;
@@ -60,11 +61,12 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
 
   var off = ev ? isOff(ev) : false; var at = ev ? startOf(ev) : NaN; var left = Math.round((at - Date.now()) / 60000);
   var note = !!ev && ev.event_type === 'reminder'; var single = !!ev && ev.event_type !== 'meeting'; var done = single && !!ev.completed; var late = isPostponed(ev);
-  var says = !ev ? '' : off ? 'Called off' : done ? 'Done' : late ? 'Postponed, no new day yet' : note && isFinite(at) && left < 1 ? 'It is time' : !isFinite(at) ? '' : left > 60 ? '' : left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -60 ? 'It has started' : '';
+  var says = !ev ? '' : off ? 'Called off' : done ? 'Done' : isNotHeld(ev) ? '' : late ? 'Postponed, no new day yet' : note && isFinite(at) && left < 1 ? 'It is time' : !isFinite(at) ? '' : left > 60 ? '' : left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -60 ? 'It has started' : '';
   var coming = ev ? invited(ev) : []; var no = (ev && ev.declined_by) || [];
   var mine = ev && (coming.indexOf(me) !== -1 || ev.created_by === me) && no.indexOf(me) === -1;
   var here = (came || []).indexOf(me) !== -1 || (ev && ev.checked_in_by === me && !!ev.checked_in_at);
-  var canCheck = ev && ev.event_type === 'meeting' && mine && !off && !late && !here; var today = todayET(); var early = canCheck && ev.event_date > today;
+  var there = checksIn(ev); var asked = !!ev && wasAsked(ev) && ASKED_KINDS.indexOf(ev.event_type) !== -1; var ask4 = !!ev && hasAnswers(ev) && needsResult(ev, Date.now()) && (saysResult(ev, me) || mayChange(ev, me, role)); // over, and nobody said if it took place
+  var canCheck = ev && there && mine && !off && !late && !here && !ask4 && !(ev.event_type === 'visit' && ev.completed); var today = todayET(); var early = canCheck && ev.event_date > today;
   var link = ev ? safeLink(ev.join_link) : '';
   var line = { font: '400 15px/1.5 ' + SANS, color: C.body, overflowWrap: 'anywhere' };
   var card = (
@@ -84,12 +86,15 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
               {says ? <div style={{ marginTop: 8 }}><Block color={off ? TONE.red : done ? TONE.green : TONE.amber} mark="meeting-state">{says}</Block></div> : null}
               {off && reasonWords(ev) ? <div dir="auto" style={Object.assign({}, line, { marginTop: 6 })}>{reasonWords(ev)}</div> : null}
               <div style={{ marginTop: 12 }}><ClockAsk event={ev} me={me} role={role} dark onSaid={read} /></div>
-              <div style={{ marginTop: 14 }}><Label ar={note || ev.event_type === 'task' ? 'لمين' : 'مين جاي'}>{note || ev.event_type === 'task' ? 'For whom' : 'Who is invited'}</Label>
+              <NotHeld ev={ev} />
+              {ask4 ? <ResultAsk ev={ev} onMove={onCalendar ? function () { onCalendar(ev, 'postpone'); } : null} onDone={function (r, w) { read(); if (onSaid) { onSaid(w); } }} /> : null}
+              {asked ? null : <div style={{ marginTop: 14 }}><Label ar={note || ev.event_type === 'task' ? 'لمين' : 'مين جاي'}>{note || ev.event_type === 'task' ? 'For whom' : 'Who is invited'}</Label>
                 <div style={line}>{coming.map(function (p) { return <span key={p} data-meeting="person" style={{ display: 'inline-block', marginRight: 12 }}><bdi>{p === me ? 'You' : nameOf(p)}</bdi>{(came || []).indexOf(p) !== -1 ? <b style={{ color: C.green }}> ✓ checked in</b> : null}</span>; })}
-                  {no.length ? <span data-meeting="not-coming" style={{ display: 'block', color: C.sub }}>Not coming: {no.map(function (p) { return p === me ? 'you' : nameOf(p); }).join(', ')}</span> : null}</div></div>
+                  {no.length ? <span data-meeting="not-coming" style={{ display: 'block', color: C.sub }}>Not coming: {no.map(function (p) { return p === me ? 'you' : nameOf(p); }).join(', ')}</span> : null}</div></div>}
               {ev.location ? <div style={{ marginTop: 14 }}><Label ar="المكان">Where</Label><div dir="auto" style={line}>{ev.location}</div></div> : null}
               {ev.description ? <div style={{ marginTop: 14 }}><Label ar="الموضوع">What it is about</Label><div dir="auto" data-meeting="about" style={Object.assign({}, line, { whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto' })}>{ev.description}</div></div> : null}
               <MeetingAnswer ev={ev} me={me} today={todayET()} onDone={read} />
+              {asked ? <WhoSaid ev={ev} me={me} role={role} nameOf={nameOf} came={came} onDone={function (r, w) { read(); if (onSaid) { onSaid(w); } }} /> : null}
               {extra || null}
             </React.Fragment>
           ) : null}
@@ -97,12 +102,12 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, e
         {ev ? (
           <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
             {here ? <div data-meeting="here" style={{ font: '700 14px/1.45 ' + SANS, color: C.green, marginBottom: 10 }}>✓ You are checked in.</div> : null}
-            {early ? <div data-meeting="early" style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginBottom: 10 }}>Check in opens on {dayWords(ev.event_date)}, New York time.</div> : null}
+            {early ? <div data-meeting="early" style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginBottom: 10 }}>{ev.event_type === 'visit' ? 'I am here' : 'Check in'} opens on {dayWords(ev.event_date)}, New York time.</div> : null}
             {canCheck && !early && ev.event_date === today ? <label style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', font: '400 14px/1.45 ' + SANS, color: C.body, marginBottom: 10 }}>How long is it, in minutes?
               <input data-meeting="minutes" type="number" inputMode="numeric" min="1" max="480" value={minutes} onChange={function (e) { setMinutes(e.target.value); }} style={Object.assign({}, FIELD, { width: 96 })} /></label> : null}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {canCheck && !early ? <Btn mark="meeting-checkin" gold flex="1 1 160px" disabled={busy} onClick={function () { setBusy(true); ask('checkin').then(function () { setBusy(false); }); }} ar="تسجيل الحضور">{busy ? 'Saving…' : '✓ Check in'}</Btn> : null}
-              {single && mine && !off && !done ? <Btn mark="meeting-done" gold flex="1 1 160px" disabled={busy} onClick={finish} ar="خلصته">{busy ? 'Saving…' : '✓ It is done'}</Btn> : null}
+              {canCheck && !early ? <Btn mark="meeting-checkin" gold flex="1 1 160px" disabled={busy} onClick={function () { setBusy(true); ask('checkin').then(function () { setBusy(false); }); }} ar="تسجيل الحضور">{busy ? 'Saving…' : ev.event_type === 'visit' ? '✓ I am here' : '✓ Check in'}</Btn> : null}
+              {single && mine && !off && !done && !ask4 && !isNotHeld(ev) && !(canCheck && !early) ? <Btn mark="meeting-done" gold flex="1 1 160px" disabled={busy} onClick={finish} ar="خلصته">{busy ? 'Saving…' : '✓ It is done'}</Btn> : null}
               {link && !off ? <a data-meeting="join" href={link} target="_blank" rel="noreferrer" style={{ flex: '1 1 160px', boxSizing: 'border-box', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: '1px solid ' + C.gold, color: C.gold, textAlign: 'center', textDecoration: 'none', font: '700 12.5px/1.4 ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Join the meeting<span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, letterSpacing: 0 }}>ادخل الاجتماع</span></a> : null}
               {onCalendar ? <Btn mark="meeting-calendar" flex="1 1 160px" onClick={function () { onCalendar(ev); }} ar="افتحه في التقويم">Open in the calendar</Btn> : null}
             </div>
