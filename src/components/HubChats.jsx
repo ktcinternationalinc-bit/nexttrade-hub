@@ -23,7 +23,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
   newestLine, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_KEPT_KEY_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend,
-  newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject, openHomes, shownLines, linkParts, toAck } from '../lib/chats';
+  newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject, openHomes, shownLines, linkParts, withTail, toAck } from '../lib/chats';
 import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
 import { useFind, FindBar, FindTabs, FindResults, FoundView, SubjectBox } from './ChatFind';
 import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFiles } from '../lib/chat-files'; // v55.83-AKK — a file or a photo with a message (Max 26 Dec 2026)
@@ -105,8 +105,8 @@ export function openChatsPanel() { box.bySelf = false; box.panel = true; box.wan
 // Messages on a NEW conversation that already has its subject and its words. slot = what it is about ('order:1724'): it is kept apart
 // from the new conversation the person may already be writing, and from the one about another order.
 export function openNewMessage(f) {
-  var text = cleanLine(f && f.text); if (!text) { return false; }
-  box.fill = { slot: String(f.slot || 'other'), subject: cleanSubject(f.subject), text: text };
+  var text = cleanLine(f && f.text); var tail = cleanLine(f && f.tail); if (!text && !tail) { return false; } // tail, first, word (v55.83-ALY): about an entry of the calendar, see meeting-message.js
+  box.fill = { slot: String(f.slot || 'other'), subject: cleanSubject(f.subject), text: text, tail: tail, first: f.first || [], word: f.word || '' };
   box.bySelf = false; box.panel = true; box.want = null; box.wantN++; tell(); return true;
 }
 // Open the Messages panel on one conversation (an alert about it was opened, or its line in the list was pressed).
@@ -321,33 +321,39 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
 }
 
 // v55.83-AKM — the words of a line; a link to an order of the Hub is a button that opens it (onOrder), never the long address.
-export function LineWords({ text, onOrder, onBill, onAgreement }) {
+export function LineWords({ text, onOrder, onBill, onAgreement, onMeeting }) {
   return linkParts(text).map(function (x, i) {
-    var what = x.agreement ? 'agreement' : x.bill ? 'bill' : x.order ? 'order' : ''; var id = x[what]; var go = { agreement: onAgreement, bill: onBill, order: onOrder }[what]; // v55.83-AKR: a bill too; AKS: an agreement
+    var what = x.agreement ? 'agreement' : x.bill ? 'bill' : x.order ? 'order' : x.meeting ? 'meeting' : ''; var id = x[what]; var go = { agreement: onAgreement, bill: onBill, order: onOrder, meeting: onMeeting }[what]; // ALY: an entry of the calendar
+    // v55.83-AKR: a bill too; AKS: an agreement
     if (!what) { return <React.Fragment key={i}>{x.text}</React.Fragment>; }
-    return <a key={i} data-hub-chats={'open-' + what} href={what === 'agreement' && !go ? undefined : '/?' + what + '=' + id} onClick={go ? function (e) { e.preventDefault(); go(id); } : undefined}
-      style={{ display: 'inline-block', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 12px', margin: '4px 0', font: '700 13px ' + SANS, textDecoration: 'none' }}>{'Open the ' + what + ' ↗'}</a>;
+    return <a key={i} data-hub-chats={'open-' + what} href={what === 'agreement' && !go ? undefined : '/?' + (what === 'meeting' ? 'meet' : what) + '=' + id} onClick={go ? function (e) { e.preventDefault(); go(id); } : undefined}
+      style={{ display: 'inline-block', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 12px', margin: '4px 0', font: '700 13px ' + SANS, textDecoration: 'none' }}>{'Open the ' + (x.word || what) + ' ↗'}</a>;
   });
 }
 
 // New conversation: tick the people, write the first line.
 // v55.83-AKF: onSubject = the subject is typed too, and no conversation starts without one.
 // v55.83-AKK: files = what goes with the first message; canFiles = false while one is still on its way or did not go up.
-export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem, mayMark, owner }) {
+export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem, mayMark, owner, with_ }) {
+  // v55.83-ALY: with_ = { tail, first, word }: the message is about an entry of the calendar. Its people stand on top; what it is about goes along by itself
+  var tail = (with_ && with_.tail) || ''; var word = (with_ && with_.word) || 'meeting'; var onIt = (with_ && with_.first) || []; var isOn = function (p) { return onIt.indexOf(String(p.id).toLowerCase()) !== -1; };
+  var list = onIt.length ? (people || []).filter(isOn).concat((people || []).filter(function (p) { return !isOn(p); })) : people; var theirs = (list || []).filter(isOn); var left = theirs.filter(function (p) { return !(picked || {})[p.id]; });
   var ticked = Object.keys(picked || {}).filter(function (k) { return picked[k]; }); var n = ticked.length;
   // v55.83-AKO: "This is about a problem" is for the owner, and for a manager once somebody of that manager is ticked (mayMark). It is not shown to others
   var about = onProblem ? ticked.filter(function (id) { return !mayMark || mayMark(id); }) : []; var asksProblem = !!onProblem && (!!owner || about.length > 0);
-  var can = n > 0 && (!!cleanLine(text) || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || !!whoIsResponsible(about, problem.person)); // a problem has somebody who is responsible
+  var can = n > 0 && (!!cleanLine(text) || !!tail || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || !!whoIsResponsible(about, problem.person)); // a problem has somebody who is responsible
   return (
     <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-      <div style={Object.assign({}, LBL, { color: C.gold, padding: '10px 14px 6px' })}>Who is it for? Tick one person or several</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px 6px' }}><span style={Object.assign({}, LBL, { color: C.gold })}>Who is it for? Tick one person or several</span>
+        {theirs.length > 1 && left.length ? <MiniBtn mark="tick-all" onClick={function () { left.forEach(function (p) { onToggle(p.id); }); }}>Tick everybody on the {word} ({theirs.length})</MiniBtn> : null}</div>
       <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', borderTop: '1px solid ' + C.line, borderBottom: '1px solid ' + C.line }}>
-        {(people || []).length ? people.map(function (p) {
+        {(list || []).length ? list.map(function (p) {
           var on = !!(picked || {})[p.id];
           return (
             <label key={p.id} data-hub-chats="pick" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderTop: '1px solid ' + C.line, cursor: 'pointer', background: on ? C.mine : C.panel }}>
               <input type="checkbox" checked={on} onChange={function () { onToggle(p.id); }} style={{ width: 18, height: 18, accentColor: C.gold }} />
               <span dir="auto" style={{ font: (on ? '700' : '500') + ' 14px ' + SANS, color: C.text }}>{p.name}</span>
+              {isOn(p) ? <span data-hub-chats="on-it" style={{ font: '600 12.5px ' + SANS, color: C.gold, marginLeft: 'auto', whiteSpace: 'nowrap' }}>on the {word}</span> : null}
             </label>
           );
         }) : <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px' }}>No other active person was found.</div>}
@@ -361,9 +367,12 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
           </div>
         ) : null}
         {onSubject ? <Label ar="الرسالة">Message</Label> : null}
-        <textarea data-hub-chats="new-text" dir="auto" value={text} maxLength={CHAT_LINE_MAX} rows={Math.max(3, Math.min(9, String(text || '').split('\n').length))} placeholder="Type the first message…" onChange={function (e) { onText(e.target.value); }}
+        <textarea data-hub-chats="new-text" dir="auto" value={text} maxLength={CHAT_LINE_MAX - (tail ? tail.length + 2 : 0)} rows={Math.max(3, Math.min(9, String(text || '').split('\n').length))} placeholder={tail ? 'Type your message about this ' + word + '…' : 'Type the first message…'} onChange={function (e) { onText(e.target.value); }}
           onPaste={onAddFiles ? function (e) { var got = pastedFiles(e); if (got) { onAddFiles(got); } } : undefined}
           style={{ width: '100%', boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'vertical' }} />
+        {tail ? <div data-hub-chats="goes-along" style={{ marginTop: 6, borderLeft: '3px solid ' + C.gold, background: '#000000', padding: '7px 10px' }}>
+          <div style={{ font: '700 12.5px/1.4 ' + SANS, color: C.gold }}>This goes with your message <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>بيتبعت مع رسالتك</span></div>
+          {linkParts(tail).map(function (x, i) { return x.text ? <div key={i} dir="auto" style={{ font: '400 13.5px/1.45 ' + SANS, color: C.text, whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: 84, overflowY: 'auto' }}>{x.text.trim()}</div> : <div key={i} style={{ font: '400 13px/1.45 ' + SANS, color: C.sub }}>and a button that opens the {x.word}</div>; })}</div> : null}
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
         {asksProblem ? <ProblemChoice check={issuesIn(text)} on={problem.on} person={problem.person} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
@@ -563,7 +572,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
             <div key={l.id} data-line={l.id} data-hub-chats={mineLine ? 'line-mine' : 'line-theirs'} style={{ outline: Number(l.id) === atLine ? '3px solid ' + C.gold : 0, maxWidth: '84%', marginLeft: mineLine ? 'auto' : 0, marginBottom: 8, background: mineLine ? C.mine : C.theirs, border: '1px solid ' + (mineLine ? C.gold : C.line2), borderRadius: 2, padding: '7px 10px' }}>
               <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}</div>
               {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} boss={box.boss} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} call={agreeCall} onChanged={onAgreeChanged} onDone={onAgreeDone} onMove={onAgreeMove} onEdit={onAgreeEdit} />
-                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} onBill={onBill} onAgreement={onAgreeOpen} /></div> : null}<LineFiles line={l} /></>}
+                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} onBill={onBill} onAgreement={onAgreeOpen} onMeeting={onEventOpen} /></div> : null}<LineFiles line={l} /></>}
               {ticketOf(tickets, l.id) ? <TicketCard t={ticketOf(tickets, l.id)} me={me} nameOf={nameOf} fmtWhen={fmtWhen} onOpen={onTicketOpen} problem={!!problemOpen} /> : null}
               {eventsOf(events, l.id).map(function (e) { return <EventCard key={e.id} e={e} me={me} nameOf={nameOf} onOpen={onEventOpen} />; })}
               {ackNow && ackNow.line.id === l.id ? (ackNow.acked
@@ -641,7 +650,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (fill) {
       var was = auto.current[next] || { text: '', subject: '' };
       kept = { picked: kept.picked, prob: kept.prob, text: kept.text && kept.text !== was.text ? kept.text : fill.text, subject: kept.subject && kept.subject !== was.subject ? kept.subject : fill.subject };
-      auto.current[next] = { text: fill.text, subject: fill.subject };
+      auto.current[next] = { text: fill.text, subject: fill.subject, tail: fill.tail, first: fill.first, word: fill.word };
     }
     slotRef.current = next; setSlot(next); setPicked(kept.picked); setNewText(kept.text); setNewSubject(kept.subject); setProb(kept.prob || { on: false, person: null });
   }
@@ -651,7 +660,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var back = which === 'new' ? null : otherNew.current.new; delete otherNew.current.new;
     slotRef.current = 'new'; setSlot('new'); setPicked((back && back.picked) || {}); setNewText((back && back.text) || ''); setNewSubject((back && back.subject) || ''); setProb((back && back.prob) || { on: false, person: null });
   }
-  function isNew(id) { return id === 'new' || /^(order|bill):|^other$/.test(String(id || '')); }
+  function isNew(id) { return id === 'new' || /^(order|bill|meeting):|^other$/.test(String(id || '')); }
   var [naming, setNaming] = useState(null);       // the conversation whose subject is being typed
   var [tab, setTab] = useState('chats');          // 'chats' | 'agreements'
   var [agreeSet, setAgreeSet] = useState('all');  // which of my agreements show: 'all' | 'me' | 'others'
@@ -1086,7 +1095,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   };
   var start = function () {
     var ids = Object.keys(picked).filter(function (k) { return picked[k]; });
-    var mySlot = slotRef.current; var body = cleanLine(newText); var with_ = tray.ready(mySlot);
+    var mySlot = slotRef.current; var typed = cleanLine(newText); var body = withTail(typed, (auto.current[mySlot] || {}).tail); var with_ = tray.ready(mySlot);
     var subject = s.more ? cleanSubject(newSubject) : '';
     if (!ids.length || !with_ || (!body && !with_.length) || busy || (s.more && !subject) || working.current) { return; }
     var mark = ids.filter(mayMark); var isProblem = prob.on && (s.boss || mark.length > 0); // v55.83-AKO
@@ -1095,7 +1104,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
     var onNewView = function () { return box.panel && viewRef.current === 'new' && slotRef.current === mySlot; };
-    var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent(mySlot, { text: body, error: why }); } }; // the people and the words are still in New conversation
+    var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent(mySlot, { text: typed, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
     Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, resp ? { problem: resp } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
       working.current = false; setBusy(false);
@@ -1149,7 +1158,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   };
   var makeTicket = function (f) {
     if (!ticketing || working.current) { return; }
-    var w = ticketing; var body = { action: 'ticket_make', id: w.chat, line: w.line, title: cleanLine(f.title), text: f.text, who: f.who, due: f.due || null, level: f.level, only: f.only === true, files: f.files === true };
+    var w = ticketing; var body = { action: 'ticket_make', id: w.chat, line: w.line, title: cleanLine(f.title), text: f.text, who: f.who[0], more: f.who.slice(1), due: f.due || null, level: f.level, only: f.only === true, files: f.files === true };
     ticketTry.current = keyForSend(ticketTry.current, JSON.stringify(body), Date.now(), CHAT_KEPT_KEY_MS);
     var here = function () { return box.panel && viewRef.current === 'ticket' && onTicketForm.current === w.chat + '|' + w.line; };
     var failed = function (why) { working.current = false; setTicketBusy(false); if (here()) { setTicketWrong(why); } };
@@ -1157,7 +1166,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     Promise.resolve().then(function () { return callRef.current(Object.assign({ key: ticketTry.current.key }, body)); }).then(function (j) {
       if (!j || !j.ok) { failed((j && j.error) || 'The ticket could not be saved. Try again.'); return; }
       working.current = false; setTicketBusy(false); ticketTry.current = null; delete ticketKept.current[w.chat + '|' + w.line];
-      if (here()) { setTicketing(null); if (j.already) { carry.current = { text: '', note: 'Somebody made a ticket of this message already: ' + j.number + '. No second one was made.' }; } openChatHere(w.chat, w.line); }
+      if (here()) { setTicketing(null); if (j.already) { carry.current = { text: '', note: 'Somebody made a ticket of this message already: ' + j.number + '. No second one was made.' }; } else if (j.alone) { carry.current = { text: '', note: 'Ticket ' + j.number + ' is made, but only for the first person. The others could not be added: press Open ticket and add them there.' }; } openChatHere(w.chat, w.line); }
     }).catch(function () { failed('The ticket could not be saved. Check the internet connection and press Create ticket again.'); });
   };
   // v55.83-AKO — it is a problem, it is solved, it is not: the Hub writes it down and the strip on top follows
@@ -1261,7 +1270,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   if (s.panel) {
     var bodyView;
     if (view === 'new') {
-      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss}
+      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss} with_={auto.current[slot]}
         onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
     } else if (view === 'agree' && writing) {

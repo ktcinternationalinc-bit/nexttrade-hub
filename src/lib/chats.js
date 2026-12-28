@@ -58,11 +58,21 @@ var BILL_LINK = new RegExp('(?:Open the bill: )?https://(?:hub\\.ktcus\\.com|nex
 export function agreementLinkLine(id) { return 'Open the agreement: https://hub.ktcus.com/?agreement=' + id; }
 var AGREE_LINK = new RegExp('(?:Open the agreement: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?agreement=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
 
+// v55.83-ALY — and the door to one entry of the calendar (meeting-message.js): the meeting, visit, call ... alone, as it stands there now
+export function meetLinkLine(id, word) { return 'Open the ' + (word || 'meeting') + ': https://hub.ktcus.com/?meet=' + id; }
+var MEET_DOOR = new RegExp('(?:Open the (meeting|visit|call|task|reminder|deadline|entry): )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?meet=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
+// what a person typed, and under it what goes with it by itself; the door at its end is never cut off
+export function withTail(text, tail) {
+  var t = cleanLine(tail); var s = cleanLine(text); if (!t) { return s; }
+  return (s ? cleanLine(s.substring(0, Math.max(0, CHAT_LINE_MAX - t.length - 2))) + '\n\n' : '') + t;
+}
+
 export function linkParts(text) {
   var s = String(text || ''); var parts = []; var at = 0; var doors = [];
   s.replace(ORDER_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { order: id } }); return all; });
   s.replace(BILL_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { bill: id.toLowerCase() } }); return all; });
   s.replace(AGREE_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { agreement: id.toLowerCase() } }); return all; });
+  s.replace(MEET_DOOR, function (all, word, id, from) { doors.push({ from: from, to: from + all.length, door: { meeting: id.toLowerCase(), word: String(word || 'meeting').toLowerCase() } }); return all; });
   doors.sort(function (a, b) { return a.from - b.from; }).forEach(function (d) { if (d.from > at) { parts.push({ text: s.substring(at, d.from) }); } parts.push(d.door); at = d.to; });
   if (at < s.length || !parts.length) { parts.push({ text: s.substring(at) }); }
   return parts;

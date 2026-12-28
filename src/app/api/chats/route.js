@@ -31,10 +31,10 @@
 // say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
 //   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved', 'confirm' (AKP)
 // start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
-//   POST { action: 'ticket_make', id, line, title, text, who, due, level, only, files, key } -> { ok, ticket, number, already }  a ticket made of one message (sql/message-tickets.sql); already = somebody made one of it before
+//   POST { action: 'ticket_make', id, line, title, text, who, more, due, level, only, files, key } -> { ok, ticket, number, already, alone }  a ticket made of one message (sql/message-tickets.sql); more = who else does it (v55.83-ALY); alone = made, but the others could not be added; already = somebody made one of it before
 //   POST { action: 'ticket_from', ticket }                -> { ok, from }                      on a ticket: the message it was made of (null = none); the way to the conversation only for the people in it
 //   POST { action: 'event_make', id, line, what, title, text, date, time, clock, people, place, key } -> { ok, event, already }  a reminder or a meeting in the calendar, made of one message (sql/message-calendar.sql)
-//   POST { action: 'event_from', event }                  -> { ok, from }                      on a calendar entry: the message it was made of; null also when this person is not in that conversation
+//   POST { action: 'event_from', event }                  -> { ok, from, about }                   on a calendar entry: the message it was made of; null also when this person is not in that conversation
 // open / look then also say events and can_event, in the same way, and tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says who wrote and the subject, never what was written.
@@ -50,7 +50,7 @@ import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreeme
 import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
 import { waitingNow, ackFromList } from '../../../lib/message-morning-server'; // v55.83-ALW: what waits for me, in Messages and on Home
 import { ticketFromMessage, messageOfTicket } from '../../../lib/chat-tickets-server';
-import { eventFromMessage, messageOfEvent } from '../../../lib/chat-events-server';
+import { eventFromMessage, messageOfEvent, messagesAboutEvent } from '../../../lib/chat-events-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -287,8 +287,8 @@ export async function POST(req) {
     return evm.ok ? answer(evm) : refused(evm);
   }
   if (action === 'event_from') {
-    var evf = await messageOfEvent(db, me, body.event);
-    return evf.ok ? answer(evf) : refused(evf);
+    var evf = await Promise.all([messageOfEvent(db, me, body.event), messagesAboutEvent(db, me, body.event)]); // about (v55.83-ALY): the conversations about it that this person is in
+    return evf[0].ok ? answer(Object.assign({}, evf[0], { about: evf[1] })) : refused(evf[0]);
   }
   if (action === 'ticket_from') {
     var tkf = await messageOfTicket(db, me, body.ticket);

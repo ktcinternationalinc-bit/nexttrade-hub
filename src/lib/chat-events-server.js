@@ -5,7 +5,7 @@
 // people who are on it; the way from the calendar to the conversation is given only to the people in that conversation.
 // Until the script was run: no button, nothing on the message, and nothing else changes. Every function answers { ok, why, ... } and never throws.
 // Server only. SWC-safe: var + string concatenation only.
-import { CHAT_LINES, CHAT_TABLE, isMember, cleanKey, isChatId } from './chats';
+import { CHAT_LINES, CHAT_TABLE, isMember, cleanKey, isChatId, shownSubject } from './chats';
 import { EVENT_KINDS, EVENT_TITLE_MAX, EVENT_TEXT_MAX, EVENT_PLACE_MAX, EVENT_PEOPLE_MAX, eventMissing, placeOrLink, shownEvent } from './chat-events';
 import { cleanTitle } from './chat-tickets';
 import { whenWords } from './meeting-clock';
@@ -120,4 +120,18 @@ export async function messageOfEvent(db, me, eventId) {
   var chat = (two[0].data || [])[0]; var line = (two[1].data || [])[0];
   if (!chat || !line || !isMember(chat, me)) { return { ok: true, from: null }; }
   return { ok: true, from: { chat: low(link.chat_id), line: Number(link.line_id), by: low(line.person_id), at: line.at } };
+}
+
+// v55.83-ALY — on a calendar entry: the conversations in which somebody wrote about it (its door stands in the message, meeting-message.js), newest
+// first, at most five, and only those this person is in: of the others nothing is said. Answers a list, also when it could not be read ([]).
+export async function messagesAboutEvent(db, me, eventId) {
+  if (!me || !isChatId(eventId)) { return []; }
+  var r = await ask(db.from(CHAT_LINES).select('id, chat_id, person_id, at').ilike('body', '%/?meet=' + low(eventId) + '%').order('id', { ascending: false }).limit(100));
+  if (r.error || !(r.data || []).length) { return []; }
+  var newest = {}; var ids = []; r.data.forEach(function (l) { var c = low(l.chat_id); if (!newest[c]) { newest[c] = l; ids.push(c); } });
+  var c = await ask(db.from(CHAT_TABLE).select('*').in('id', ids)); if (c.error) { return []; }
+  var mine = {}; (c.data || []).forEach(function (x) { if (isMember(x, me)) { mine[low(x.id)] = x; } });
+  return ids.filter(function (id) { return mine[id]; }).slice(0, 5).map(function (id) {
+    var l = newest[id]; return { chat: id, line: Number(l.id), by: low(l.person_id), at: l.at, subject: shownSubject(mine[id].subject), people: (mine[id].people || []).map(low).filter(function (p) { return p !== low(me); }) };
+  });
 }

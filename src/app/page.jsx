@@ -75,7 +75,8 @@ import TeamMessagePopup, { showTeamMessage } from '../components/TeamMessagePopu
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
 import InvoicePeek from '../components/InvoicePeek'; import { accountingScreenVisible } from '../lib/accounting-nav-visibility'; // v55.83-AKS: an invoice that goes with an agreement
-import HubChats, { openChatHere, openChatsPanel, closeChatsPanel, chatsAreReady, loadMyChats, openAskHere } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
+import { meetingMessage } from '../lib/meeting-message'; // v55.83-ALY: a message about an entry of the calendar
+import HubChats, { openNewMessage, openChatHere, openChatsPanel, closeChatsPanel, chatsAreReady, loadMyChats, openAskHere } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
 import MyTasks from '../components/MyTasks'; // My tasks: a person's own open tasks, Done buttons and report cards (work grades)
 import AlertsMessages, { showEveryMessage } from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
@@ -6137,7 +6138,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALX — newest build (a trial, off for everybody: one list of what waits instead of the boxes; on ALW). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALY — newest build (a message about a meeting, right from the meeting; several people on a ticket from a message; on ALX). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALX — (a trial, off for everybody: one list of what waits instead of the boxes; on ALW). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALW — (the messages that still wait for a person stand on top of Messages and on Home until they are answered or acknowledged; on ALV). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALV — (the calendar in Arabic, a calendar file in the e-mails, a private link for the phone's own calendar, the days of orders). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALU — (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
@@ -6511,7 +6513,7 @@ function HubApp() {
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
       {/* v55.83-ALK (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
-      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onSaid={saidInCalendar} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
+      {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onSaid={saidInCalendar} onWrite={chatsAreReady() ? (ev) => { setMeetingOpen(''); openNewMessage(meetingMessage(ev, userProfile.id)); } : null} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
         extra={<EventFrom eventId={meetingOpen} me={userProfile.id} nameOf={(id) => (teamUsers.find(u => u.id === id) || {}).name} fmtWhen={(iso) => fmtET(iso, 'datetime')} onMessage={(c, l) => { setMeetingOpen(''); openChatHere(c, l); }}
           call={(b) => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />} /> : null}
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}

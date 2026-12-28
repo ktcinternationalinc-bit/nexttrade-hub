@@ -21,6 +21,13 @@ export function firstFor(people, me) {
   var o = (people || []).filter(function (p) { return low(p) !== low(me); });
   return o.length === 1 ? low(o[0]) : '';
 }
+// v55.83-ALY (Max, 28 Dec 2026: "when I open a ticket from the messengers, I should be able to add more than one person as an assignee"):
+// everybody who gets it, each once and in the order they were chosen. The first one is who the ticket is assigned to, the others are added to it,
+// exactly as the Tickets screen keeps them.
+export var TICKET_PEOPLE_MAX = 20;
+export function ticketPeopleOf(who, more) {
+  return [].concat(who || [], Array.isArray(more) ? more : []).map(low).filter(function (p, i, l) { return p && l.indexOf(p) === i; });
+}
 // a day some days from today, in the calendar of whoever looks. now = a Date
 export function dayFrom(now, days) {
   var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12);

@@ -13,6 +13,7 @@ import { WaitLine } from './WaitStrip'; // how many alerts wait behind it
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 import { AreTheyFree, LengthPick } from './CalendarBits'; // v55.83-ALT: how long it takes, and who has something at that time
 import { ASKED_KINDS, hasAnswers, wasAsked, canBeOn, ringWords, KINDS, KIND_WORD, KIND_AR, REPEATS, peopleOf, saidNo, mayChange, isCalledOff, isPostponed, repeats, repeatWords, reasonWords, historyLine } from '../lib/calendar-rules';
+import { meetingWord } from '../lib/meeting-message';
 import { changeCalendar, calendarHistory, savedWords } from '../lib/calendar-change';
 import { nowOpen } from '../lib/now-open';
 import { bothTimes, clockSaid, cleanClock, dayWords, hasTime, hereClock, maySayClock, momentOf, onClock, whenWords } from '../lib/meeting-clock';
@@ -30,8 +31,9 @@ export function changedOnly(was, is) { var out = {}; Object.keys(is).forEach(fun
 // around = who is busy when (calendar-time.js busyList, the working hours and the days off); take = { date, time, clock }: a free time somebody pressed
 // start = '' | 'postpone' | 'cancel'. onDone(words, result) = it was saved. extra = something to show under the title (the way back to a message)
 // onAnswered(words, result) = an answer was saved: the box stays open with the new state
-export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onAnswered, onSaid, extra, around, take }) {
-  var say = useSay();
+// onWrite(entry) = a message about it (v55.83-ALY): the box makes room for Messages, so a change that was not saved is asked about first
+export default function CalendarEdit({ event, start, me, role, users, customers, today, fmtWhen, onClose, onDone, onAnswered, onSaid, extra, around, take, onWrite }) {
+  var say = useSay(); var [asked, setAsked] = useState(false);
   var ev = event; var was = useMemo(function () { return formOf(ev); }, [ev]); var given = function () { return take ? Object.assign({}, was, { event_date: take.date, event_time: take.time, time_zone: take.clock, all_day: false }) : was; };
   var [f, setF] = useState(given); var [scope, setScope] = useState('one'); var [stage, setStage] = useState(start || ''); var [why, setWhy] = useState(''); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState('');
   var [list, setList] = useState(undefined); var [mounted, setMounted] = useState(false); var box = useRef(null); var seen = useSeen(); var id = useRef(ev.id); id.current = ev.id;
@@ -171,6 +173,8 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
           <NotHeld ev={ev} />
           {!stage && may && hasAnswers(ev) && needsResult(ev, Date.now()) ? <div style={{ margin: '0 0 14px' }}><ResultAsk ev={ev} onMove={function () { setStage('postpone'); setF(was); setWrong(''); }} onDone={function (r, words) { onDone(words, r); }} /></div> : null}
           <WaitLine of="calendar-entry" />
+          {onWrite ? <div style={{ margin: '0 0 12px' }}><Btn mark="edit-message" flex="0 1 auto" gold={asked} disabled={busy} onClick={function () { if (any && !asked) { setAsked(true); return; } onWrite(ev); }} ar="ابعت رسالة عن ده">{asked ? 'Write it without saving' : '✉ Send a message about this ' + meetingWord(ev)}</Btn>
+            {asked ? <div data-calendar="message-asks" style={Object.assign({}, text, { color: C.amber, marginTop: 6 })}>You changed something here and did not save it. Save it first, or press again to write without saving.</div> : null}</div> : null}
           {extra || null}
           {body}
           <MeetingAnswer ev={ev} me={me} today={today} onDone={function (r, words) { (hasAnswers(ev) && onAnswered ? onAnswered : onDone)(words, r); }} />

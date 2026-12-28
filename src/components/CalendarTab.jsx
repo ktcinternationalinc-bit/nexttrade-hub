@@ -25,6 +25,8 @@ import { fmtET, todayET } from '../lib/et-time';
 import { bothTimes, dayWords, whenWords, clocksToSay, hereClock, onClock } from '../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
 import { ClockAsk } from './MeetingClock';
 import { EventFrom } from './ChatEvent'; // the message an entry was made of (Max 27 Dec 2026)
+import { openNewMessage, chatsAreReady } from './HubChats'; // v55.83-ALY: a message about an entry
+import { meetingMessage, meetingWord } from '../lib/meeting-message';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM
 
 // v55.83-ALV — the day and the view somebody was on when an order or a shipment was opened from here: Back brings them to the same place
@@ -712,10 +714,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
       {/* v55.83-ALQ — one box for everything about one entry (CalendarEdit.jsx): change, postpone, call off, put back, say no, and who changed what */}
       {editEvent && <CalendarEdit event={editEvent} start={editStart} me={myId} role={userProfile?.role} users={users} customers={customers} today={todayStr}
-        fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock} around={around} take={editTake}
+        fmtWhen={iso => fmtET(iso, 'datetime')} onClose={closeEditEvent} onSaid={saidClock} around={around} take={editTake} onWrite={chatsAreReady() ? ev => { closeEditEvent(); openNewMessage(meetingMessage(ev, myId)); } : null}
         onDone={words => { if (toast) toast.success(words); closeEditEvent(); loadEvents(); if (onRefresh) onRefresh(); }}
         onAnswered={(words, r) => { if (toast) toast.success(words); if (r && r.event) setEditEvent(e => (e && e.id === r.event.id ? { ...e, ...r.event } : e)); loadEvents(); if (onRefresh) onRefresh(); }}
-        extra={<><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} onMessage={onMessage}
+        extra={<><EventFrom eventId={editEvent.id} me={myId} nameOf={id => (users || []).find(u => u.id === id)?.name} fmtWhen={iso => fmtET(iso, 'datetime')} word={meetingWord(editEvent)} onMessage={onMessage ? (c, l) => { closeEditEvent(); onMessage(c, l); } : null}
           call={b => hubFetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />{isCalledOff(editEvent) || isPostponed(editEvent) ? null : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>{notesButton(editEvent)}</div>}</>} />}
     </div>
   )}</CalendarLang.Provider>;

@@ -17,12 +17,13 @@ import MeetingAnswer, { NotHeld, ResultAsk, WhoSaid } from './MeetingAnswer';
 import { todayET } from '../lib/et-time';
 import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { hubFetch } from '../lib/hub-fetch';
+import { meetingWord } from '../lib/meeting-message';
 import { supabase } from '../lib/supabase';
 
 function safeLink(u) { return /^https?:\/\//i.test(String(u || '')) ? u : ''; }
 
-// extra = something more to show under the meeting (the way back to a message). onCalendar(ev, 'postpone') = in the calendar, where a new day is chosen.
-export default function MeetingBox({ id, me, role, users, onClose, onCalendar, onSaid, extra }) {
+// onWrite(ev) = a message about it (v55.83-ALY). extra = something more to show under the meeting (the way back to a message). onCalendar(ev, 'postpone') = in the calendar, where a new day is chosen.
+export default function MeetingBox({ id, me, role, users, onClose, onCalendar, onSaid, extra, onWrite }) {
   var [ev, setEv] = useState(null); var [wrong, setWrong] = useState(''); var [busy, setBusy] = useState(false);
   var [came, setCame] = useState(null); var [minutes, setMinutes] = useState('60'); var [mounted, setMounted] = useState(false); var [, tick] = useState(0);
   var seen = useSeen(); var box = useRef(null); var now = useRef(id); now.current = id;
@@ -109,6 +110,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, o
               {canCheck && !early ? <Btn mark="meeting-checkin" gold flex="1 1 160px" disabled={busy} onClick={function () { setBusy(true); ask('checkin').then(function () { setBusy(false); }); }} ar="تسجيل الحضور">{busy ? 'Saving…' : ev.event_type === 'visit' ? '✓ I am here' : '✓ Check in'}</Btn> : null}
               {single && mine && !off && !done && !ask4 && !isNotHeld(ev) && !(canCheck && !early) ? <Btn mark="meeting-done" gold flex="1 1 160px" disabled={busy} onClick={finish} ar="خلصته">{busy ? 'Saving…' : '✓ It is done'}</Btn> : null}
               {link && !off ? <a data-meeting="join" href={link} target="_blank" rel="noreferrer" style={{ flex: '1 1 160px', boxSizing: 'border-box', minHeight: 44, padding: '8px 12px', borderRadius: 2, border: '1px solid ' + C.gold, color: C.gold, textAlign: 'center', textDecoration: 'none', font: '700 12.5px/1.4 ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Join the meeting<span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, letterSpacing: 0 }}>ادخل الاجتماع</span></a> : null}
+              {onWrite ? <Btn mark="meeting-message" flex="1 1 160px" onClick={function () { onWrite(ev); }} ar="ابعت رسالة عن ده">{'✉ Message about this ' + meetingWord(ev)}</Btn> : null}
               {onCalendar ? <Btn mark="meeting-calendar" flex="1 1 160px" onClick={function () { onCalendar(ev); }} ar="افتحه في التقويم">Open in the calendar</Btn> : null}
             </div>
             {onCalendar && mayChange(ev, me, role) ? <div style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 8 }}>To move it, change it or call it off: open it in the calendar.</div> : null}

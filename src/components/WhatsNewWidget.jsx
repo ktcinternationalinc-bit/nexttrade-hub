@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALY', date: '2026-12-28', label: 'A message right from a meeting, and several people on a ticket from a message', items: [
+    { type: 'new', text: 'Open a meeting, a visit, a call or anything else in the Calendar and press “Send a message about this meeting”. Choose the people and type your message. The meeting goes along by itself: its title, its time on both clocks and a button that opens it. The people on the meeting stand on top of the list, and one press ticks them all.' },
+    { type: 'new', text: 'The same button stands in the box of a meeting that opens from an alert or from Home.' },
+    { type: 'new', text: 'In the meeting you see the conversations about it that you are in, and open them from there.' },
+    { type: 'new', text: 'A ticket made from a message can go to several people. In the form press every name that does it, or add somebody who is not in the conversation. The first one is who it is assigned to, the others are on it too, and each of them gets the alert.' },
+    { type: 'fix', text: '“Open the message” on a calendar entry opened the conversation behind the box of the entry. Now the box makes room for it.' },
+    { superAdminOnly: true, text: 'Max 28 Dec 2026: “If I go into the calendar, into a meeting, I should have a message where I can message about this meeting and send it to someone.” “When I open a ticket from the messengers, I should be able to add more than one person as an assignee.” No SQL. The title of the meeting is the subject, so it can show on a locked phone, as decided the same day; what is typed never does.' },
+  ]},
   { version: 'v55.83-ALX', date: '2026-12-28', label: 'A trial: one list of what waits for you, instead of the boxes', items: [
     { type: 'new', text: 'This is a trial and it is switched off. Nothing changes on your screen until it is switched on for you.' },
     { type: 'new', text: 'With it, opening the Hub shows one list, sorted into “Do now” and “Can wait today”. Each line says what to do. Open shows that one thing alone. NEXT brings the next one, and LIST brings the list back.' },

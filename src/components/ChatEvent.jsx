@@ -129,24 +129,33 @@ export function EventCard({ e, me, nameOf, onOpen }) {
   );
 }
 
-// On the calendar entry: it was made of a message. It shows only to the people in that conversation; to everybody else nothing at all.
-export function EventFrom({ eventId, call, me, nameOf, fmtWhen, onMessage }) {
-  var say = useSay(); var [t, setT] = useState(null); var now = useRef(null); now.current = eventId;
+// On the calendar entry: it was made of a message, and (v55.83-ALY) the conversations about it. It shows only to the people in that conversation; to everybody else nothing at all.
+// word = what it is: meeting, visit, call ...
+export function EventFrom({ eventId, call, me, nameOf, fmtWhen, onMessage, word }) {
+  var say = useSay(); var [t, setT] = useState(null); var [about, setAbout] = useState([]); var now = useRef(null); now.current = eventId;
   useEffect(function () {
-    var id = eventId; var on = true; setT(null);
+    var id = eventId; var on = true; setT(null); setAbout([]);
     if (!id || !call) { return undefined; }
-    Promise.resolve().then(function () { return call({ action: 'event_from', event: id }); }).then(function (j) { if (on && now.current === id && j && j.ok && j.from) { setT(j.from); } }).catch(function () { /* the entry shows without it */ });
+    Promise.resolve().then(function () { return call({ action: 'event_from', event: id }); }).then(function (j) { if (on && now.current === id && j && j.ok) { if (j.from) { setT(j.from); } setAbout((Array.isArray(j.about) ? j.about : []).filter(function (a) { return a && a.chat; })); } }).catch(function () { /* the entry shows without it */ });
     return function () { on = false; };
   }, [eventId]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!t) { return null; }
-  var when = ''; try { when = t.at && fmtWhen ? fmtWhen(t.at) : ''; } catch (e) { when = ''; }
-  return say(
-    <div data-hub-chats="event-from" style={{ background: C.panel, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, padding: '10px 12px', margin: '14px 0 0', fontFamily: SANS, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+  if (!t && !about.length) { return null; }
+  var whenOf = function (iso) { try { return iso && fmtWhen ? fmtWhen(iso) : ''; } catch (e) { return ''; } }; var when = t ? whenOf(t.at) : '';
+  return say(<div>
+    {t ? <div data-hub-chats="event-from" style={{ background: C.panel, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, padding: '10px 12px', margin: '14px 0 0', fontFamily: SANS, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', font: '700 14px/1.4 ' + SANS, color: C.gold }}>Made from a message <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>من رسالة</span></span>
         <span dir="auto" style={{ display: 'block', font: '400 13.5px/1.45 ' + SANS, color: C.body }}>{say.text('Written by ' + (t.by === low(me) ? 'you' : nameOf(t.by) || 'Someone') + (when ? ' · ' + when : ''))}</span>
       </span>
       {onMessage ? <Btn mark="event-message" gold onClick={function () { onMessage(t.chat, t.line); }} ar="افتح الرسالة">Open the message</Btn> : null}
-    </div>
-  );
+    </div> : null}
+    {about.length ? <div data-hub-chats="event-about" style={{ background: C.panel, border: '1px solid ' + C.line, borderRadius: 2, padding: '10px 12px', margin: '14px 0 0', fontFamily: SANS }}>
+      <div style={{ font: '700 14px/1.4 ' + SANS, color: C.gold }}>{'Messages about this ' + (word || 'meeting')} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>رسايل عن ده</span></div>
+      {about.map(function (a) {
+        return <div key={a.chat} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 8 }}>
+          <span style={{ minWidth: 0 }}><span dir="auto" style={{ display: 'block', font: '700 14px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{(a.people || []).map(function (p) { return nameOf(p) || say.text('Someone'); }).join(', ')}</span>
+            <span style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub }}>{say.text('Written by ' + (a.by === low(me) ? 'you' : nameOf(a.by) || 'Someone') + (whenOf(a.at) ? ' · ' + whenOf(a.at) : ''))}</span></span>
+          {onMessage ? <MiniBtn mark="about-open" gold onClick={function () { onMessage(a.chat, a.line); }}>Open it</MiniBtn> : null}</div>;
+      })}</div> : null}
+  </div>);
 }

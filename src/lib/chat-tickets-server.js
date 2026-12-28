@@ -5,7 +5,7 @@
 // Until the script was run: no button, no block, and nothing else in the Hub changes. Every function answers { ok, why, ... } and never throws.
 // Server only. SWC-safe: var + string concatenation only.
 import { CHAT_LINES, CHAT_TABLE, CHAT_LINE_COLS, isMember, cleanKey, isChatId } from './chats';
-import { TICKET_LEVELS, TICKET_TEXT_MAX, cleanTitle, cleanDay } from './chat-tickets';
+import { TICKET_LEVELS, TICKET_TEXT_MAX, TICKET_PEOPLE_MAX, cleanTitle, cleanDay, ticketPeopleOf } from './chat-tickets';
 import { loadUserPermissions } from './server-permissions';
 import { canSeeTicket, canUseModule, isSuperCtx, ticketAssignees } from './assistant-guard';
 import { isActiveUser } from './active-users';
@@ -67,36 +67,55 @@ export async function ticketsOfChat(db, me, chatId) {
   return { can: can, list: links.map(function (l) { return shown(l, by[low(l.ticket_id)], got[1], me); }) };
 }
 
+// who = one person, or everybody who gets it
 async function tell(db, me, who, ticket, title, env, nowMs, made) {
   var jobs = [ringTicketEvent(db, me, ticket.ticket_id, 'assigned', env, nowMs)]; // it looks itself: once per ticket, only right after it was made
   if (made) {
     // read only now: that file opens the email connection as soon as it is read, and nothing else in Messages needs it
-    jobs.push(import('./notify-server').then(function (n) { return n.notifyTicketAssignedServer([who], ticket.ticket_number + ' ' + title, me); }));
+    jobs.push(import('./notify-server').then(function (n) { return n.notifyTicketAssignedServer([].concat(who), ticket.ticket_number + ' ' + title, me); }));
   }
   var t = null; var cap = new Promise(function (r) { t = setTimeout(r, WAIT_MS); });
   await Promise.race([Promise.all(jobs.map(function (j) { return Promise.resolve(j).catch(function () { return null; }); })), cap]);
   clearTimeout(t);
 }
-// May this person make tickets, and may the other one get one? '' = yes, else why not.
+// May this person make tickets, and may the other one (or everybody in a list) get one? '' = yes, else why not.
 export async function mayGive(db, me, who) {
-  var got = await Promise.all([loadUserPermissions(db, me), ask(db.from('users').select('id, role, active').eq('id', who).limit(1))]);
+  var ids = [].concat(who);
+  var got = await Promise.all([loadUserPermissions(db, me), ask(db.from('users').select('id, role, active').in('id', ids).limit(ids.length))]);
   if (!got[0] || got[0].readError || got[1].error) { return 'read'; }
   if (!canUseModule(got[0], 'Tickets')) { return 'ticket_off'; }
-  var person = (got[1].data || [])[0];
-  return !person || !isActiveUser(person) || OUTSIDE.indexOf(low(person.role)) !== -1 ? 'ticket_who' : '';
+  var fine = (got[1].data || []).filter(function (p) { return isActiveUser(p) && OUTSIDE.indexOf(low(p.role)) === -1; }).map(function (p) { return low(p.id); });
+  return ids.every(function (id) { return fine.indexOf(low(id)) !== -1; }) ? '' : 'ticket_who';
 }
-// Make it. b = { id (the conversation), line, title, text, who, due, level, only, files, key }. Answers { ok, why, ticket, already }
-// (already = somebody made one of this message before: that one is given back and no second one is made).
+// v55.83-ALY: the others who get it too. Only on a ticket that this very press made (also when its first answer was lost) and that has nobody
+// added yet: what somebody changed on the ticket since then stays. false = it could not be written.
+async function addOthers(db, me, made, key, more) {
+  if (!more.length) { return true; }
+  if (made.made !== true) {
+    var mine = await ask(db.from(CHAT_TICKETS).select('ticket_id').eq('ticket_id', made.ticket_id).eq('made_by', me).eq('send_key', key).limit(1));
+    if (mine.error) { return false; }
+    if (!(mine.data || []).length) { return true; } // somebody else made it: it stays as it is
+  }
+  for (var i = 0; i < 2; i++) {
+    var r = await ask(db.from('tickets').update({ additional_assignees: JSON.stringify(more) }).eq('id', made.ticket_id).is('additional_assignees', null).select('id'));
+    if (!r.error) { return true; }
+  }
+  return false;
+}
+// Make it. b = { id (the conversation), line, title, text, who, more, due, level, only, files, key }. Answers { ok, why, ticket, already, alone }
+// (already = somebody made one of this message before: that one is given back and no second one is made; more = who else gets it; alone = the
+// ticket is made, but the others could not be added to it).
 export async function ticketFromMessage(db, me, b, env, nowMs) {
   var key = cleanKey(b.key); var title = cleanTitle(b.title); var text = String(b.text == null ? '' : b.text).trim();
   var who = low(b.who); var line = Number(b.line); var level = String(b.level || 'medium');
   if (!isChatId(b.id) || !Number.isSafeInteger(line) || line < 1 || !key) { return { ok: false, why: 'bad' }; }
   if (!title) { return { ok: false, why: 'ticket_title' }; }
   if (text.length > TICKET_TEXT_MAX) { return { ok: false, why: 'ticket_long' }; }
-  if (!isChatId(who)) { return { ok: false, why: 'ticket_who' }; }
+  var all = ticketPeopleOf(who, b.more); var more = all.slice(1);
+  if (!isChatId(who) || !all.every(isChatId) || all.length > TICKET_PEOPLE_MAX) { return { ok: false, why: 'ticket_who' }; }
   if (b.due && !cleanDay(b.due)) { return { ok: false, why: 'ticket_day' }; }
   if (!TICKET_LEVELS.some(function (l) { return l[0] === level; })) { return { ok: false, why: 'bad' }; }
-  var bad = await mayGive(db, me, who); if (bad) { return { ok: false, why: bad }; }
+  var bad = await mayGive(db, me, all); if (bad) { return { ok: false, why: bad }; }
   var r = await ask(db.rpc('hub_ticket_from_message', { p_me: me, p_chat: low(b.id), p_line: line, p_title: title, p_text: text, p_who: who, p_due: cleanDay(b.due), p_level: level, p_only: b.only === true, p_files: b.files === true, p_key: key }));
   if (r.error) {
     var m = String(r.error.message || '');
@@ -104,14 +123,16 @@ export async function ticketFromMessage(db, me, b, env, nowMs) {
   }
   var made = Array.isArray(r.data) ? r.data[0] : r.data;
   if (!made || !made.ticket_id) { return { ok: false, why: 'ticket_write' }; }
+  var added = await addOthers(db, me, made, key, more); // before the alert: it goes to everybody who is on the ticket
   if (made.made === true) { // the same notes that the Tickets screen leaves: the audit trail and the daily log
     await Promise.all([ask(db.from('audit_log').insert({ table_name: 'tickets', record_id: made.ticket_id, action: 'create', new_values: { ticket_number: made.ticket_number, title: title, from_message: line }, changed_by: me })),
       ask(db.from('daily_log').insert({ user_id: me, entry_text: 'Created ' + made.ticket_number + ' from a message' + (b.only === true ? ' [CONFIDENTIAL]' : ': ' + title), log_category: 'ticket', auto_generated: true, log_date: new Date().toISOString().substring(0, 10) }))]);
   }
-  await tell(db, me, who, made, title, env, nowMs, made.made === true && who !== low(me));
-  var all = await ticketsOfChat(db, me, b.id);
-  var t = (all.list || []).filter(function (x) { return x.line === line; })[0] || null;
-  return { ok: true, ticket: t, number: String(made.ticket_number || ''), already: made.made !== true && !!t && t.made_by !== low(me) };
+  var told = (added ? all : [who]).filter(function (p) { return p !== low(me); });
+  await tell(db, me, told, made, title, env, nowMs, made.made === true && told.length > 0);
+  var now = await ticketsOfChat(db, me, b.id);
+  var t = (now.list || []).filter(function (x) { return x.line === line; })[0] || null;
+  return { ok: true, ticket: t, number: String(made.ticket_number || ''), already: made.made !== true && !!t && t.made_by !== low(me), alone: !added };
 }
 
 // On the ticket: the message it was made of. Answers { ok, from }: from = null when it was not made of one, or this person may not open the

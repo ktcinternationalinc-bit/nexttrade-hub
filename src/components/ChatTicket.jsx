@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 import { LineFiles } from './ChatFiles';
-import { TICKET_LEVELS, TICKET_TITLE_MAX, TICKET_TEXT_MAX, cleanTitle, dayFrom, dayWords, isDone, ticketBlock } from '../lib/chat-tickets';
+import { TICKET_LEVELS, TICKET_TITLE_MAX, TICKET_TEXT_MAX, cleanTitle, dayFrom, dayWords, isDone, ticketBlock, ticketPeopleOf } from '../lib/chat-tickets';
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function low(v) { return String(v || '').toLowerCase(); }
@@ -15,15 +15,20 @@ export function Pick({ mark, on, onClick, children, disabled }) {
 }
 var row = { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 };
 
-// The form. start = { chat, line, from (who wrote it), title, text, who, people: [{ id, name }] in the conversation, team: everybody else, files: how many }
+// The form. who = everybody who does it, in the order they were chosen (v55.83-ALY: more than one person).
+// start = { chat, line, from (who wrote it), title, text, who, people: [{ id, name }] in the conversation, team: everybody else, files: how many }
 export function TicketForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
-  var [f, setF] = useState({ title: start.title || '', text: start.text || '', who: start.who || '', due: start.due || '', level: start.level || 'medium', files: start.files > 0 && start.withFiles !== false, only: !!start.only });
-  var [other, setOther] = useState(!!start.who && !start.people.some(function (p) { return p.id === start.who; }));
+  var [f, setF] = useState({ title: start.title || '', text: start.text || '', who: ticketPeopleOf(start.who), due: start.due || '', level: start.level || 'medium', files: start.files > 0 && start.withFiles !== false, only: !!start.only });
+  var [other, setOther] = useState(false);
   var [day, setDay] = useState(false);
   var set = function (p) { setF(function (o) { var n = Object.assign({}, o, p); if (onKeep) { onKeep(n); } return n; }); };
   var now = new Date(); var quick = [['Today', dayFrom(now, 0)], ['Tomorrow', dayFrom(now, 1)], ['In a week', dayFrom(now, 7)]];
   var isQuick = !f.due || quick.some(function (q) { return q[1] === f.due; });
-  var can = !busy && !!cleanTitle(f.title) && !!f.who;
+  var can = !busy && !!cleanTitle(f.title) && f.who.length > 0;
+  var on = function (id) { return f.who.indexOf(id) !== -1; };
+  var flip = function (id) { setF(function (o) { var n = Object.assign({}, o, { who: o.who.indexOf(id) !== -1 ? o.who.filter(function (x) { return x !== id; }) : o.who.concat([id]) }); if (onKeep) { onKeep(n); } return n; }); };
+  var nameIn = function (id) { var p = start.people.concat(start.team).filter(function (x) { return x.id === id; })[0]; return id === low(me) ? 'Me' : (p && p.name) || 'Someone'; };
+  var added = start.team.filter(function (p) { return on(p.id); }); var others = start.team.filter(function (p) { return !on(p.id); }); var open = other || added.length > 0;
   return (
     <div data-hub-chats="ticket-form" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid ' + C.line }}>
@@ -36,20 +41,22 @@ export function TicketForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
         <Label ar="المطلوب">What has to be done</Label>
         <textarea data-hub-chats="ticket-text" dir="auto" aria-label="What has to be done" value={f.text} maxLength={TICKET_TEXT_MAX} rows={4} onChange={function (e) { set({ text: e.target.value }); }} style={Object.assign({}, FIELD, { resize: 'vertical', marginBottom: start.files > 0 ? 6 : 14 })} />
         {start.files > 0 ? <label data-hub-chats="ticket-files" style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, marginBottom: 14, cursor: 'pointer', color: C.text, font: '600 14px ' + SANS }}><input type="checkbox" checked={f.files} onChange={function () { set({ files: !f.files }); }} style={{ width: 20, height: 20, accentColor: C.gold }} />{start.files === 1 ? 'The file of the message goes with it' : 'The ' + start.files + ' files of the message go with it'}</label> : null}
-        <Label ar="مين يعملها">Who does it</Label>
-        <div role="group" aria-label="Who does it" style={Object.assign({}, row, other ? { marginBottom: 8 } : null)}>
-          {start.people.map(function (p) { return <Pick key={p.id} mark="ticket-who" on={!other && f.who === p.id} onClick={function () { setOther(false); set({ who: p.id }); }}><span dir="auto">{p.id === low(me) ? 'Me' : p.name}</span></Pick>; })}
-          {start.team.length ? <Pick mark="ticket-other" on={other} onClick={function () { setOther(true); if (start.people.some(function (p) { return p.id === f.who; })) { set({ who: '' }); } }}>Somebody else</Pick> : null}
+        <Label ar="مين يعملها؟ ممكن أكتر من واحد">Who does it? One person or several</Label>
+        <div role="group" aria-label="Who does it" style={Object.assign({}, row, { marginBottom: 8 })}>
+          {start.people.map(function (p) { return <Pick key={p.id} mark="ticket-who" on={on(p.id)} onClick={function () { flip(p.id); }}><span dir="auto">{(on(p.id) ? '✓ ' : '') + nameIn(p.id)}</span></Pick>; })}
+          {added.map(function (p) { return <Pick key={p.id} mark="ticket-who" on onClick={function () { flip(p.id); }}><span dir="auto">{'✓ ' + p.name}</span></Pick>; })}
+          {others.length && !open ? <Pick mark="ticket-other" on={false} onClick={function () { setOther(true); }}>Somebody else</Pick> : null}
         </div>
-        {other ? (
-          <div style={{ marginBottom: 14 }}>
-            <select data-hub-chats="ticket-team" aria-label="Somebody else" value={f.who} onChange={function (e) { set({ who: e.target.value }); }} style={Object.assign({}, FIELD, { minHeight: 46 })}>
-              <option value="">Choose the person</option>
-              {start.team.map(function (p) { return <option key={p.id} value={p.id}>{p.name}</option>; })}
-            </select>
-            <div style={Object.assign({}, small, { marginTop: 6 })}>That person gets the ticket, not this conversation.</div>
+        {open ? (
+          <div style={{ marginBottom: 8 }}>
+            {others.length ? <select data-hub-chats="ticket-team" aria-label="Somebody else" value="" onChange={function (e) { if (e.target.value) { flip(e.target.value); } }} style={Object.assign({}, FIELD, { minHeight: 46 })}>
+              <option value="">{added.length ? '+ One more person' : 'Choose the person'}</option>
+              {others.map(function (p) { return <option key={p.id} value={p.id}>{p.name}</option>; })}
+            </select> : null}
+            <div style={Object.assign({}, small, { marginTop: 6 })}>{!added.length ? 'That person gets the ticket, not this conversation.' : added.map(function (p) { return p.name; }).join(', ') + (added.length > 1 ? ' get' : ' gets') + ' the ticket, not this conversation.'}</div>
           </div>
         ) : null}
+        <div data-hub-chats="ticket-people" style={Object.assign({}, small, { marginBottom: 14 })}>{f.who.length > 1 ? 'It is assigned to ' + nameIn(f.who[0]).replace(/^Me$/, 'you') + ' first, with ' + f.who.slice(1).map(function (p) { return nameIn(p).replace(/^Me$/, 'you'); }).join(', ') + ' on it too. ' + (on(low(me)) ? 'The others get the alert.' : 'All of them get the alert.') : 'Press more names if several people do it.'}</div>
         <Label ar="آخر ميعاد">Due</Label>
         <div role="group" aria-label="Due" style={row}>
           {quick.map(function (q) { return <Pick key={q[0]} mark="ticket-due" on={f.due === q[1]} onClick={function () { setDay(false); set({ due: q[1] }); }}>{q[0]}</Pick>; })}
@@ -69,7 +76,7 @@ export function TicketForm({ start, me, busy, wrong, onKeep, onBack, onMake }) {
       <div style={{ padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
         <Wrong mark="ticket-wrong">{wrong}</Wrong>
         <div style={{ display: 'flex' }}><Btn mark="ticket-make" gold flex="1 1 auto" disabled={!can} onClick={function () { onMake(f); }} ar="افتح التذكرة">{busy ? 'Saving…' : 'Create ticket'}</Btn></div>
-        <div style={Object.assign({}, small, { textAlign: 'center', marginTop: 8 })}>{!f.who ? 'Choose who does it.' : 'The message shows the ticket, and says when it is closed.'}</div>
+        <div style={Object.assign({}, small, { textAlign: 'center', marginTop: 8 })}>{!f.who.length ? 'Choose who does it.' : 'The message shows the ticket, and says when it is closed.'}</div>
       </div>
     </div>
   );

@@ -40,7 +40,7 @@ const bill = { id: ID, vendor_name: 'Example Haulers', bill_number: 'TEST 9001',
   check('the button is there for whoever sees the bill', BR.billActions(b, { canManage: false, canWrite: true }).join() === 'history,message' && BR.billActions(b, { canManage: true }).indexOf('message') === -1 && BR.barActions(BR.billActions(b, { canManage: true, canWrite: true }), 'validate').left.includes('message'));
   const src = f => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
   const B = src('components/BillsTab.jsx'), P = src('app/page.jsx'), H = src('components/HubChats.jsx');
-  check('the screen writes, never sends', /openNewMessage\(billMessage\(/.test(B) && /canWrite: chatsAreReady\(\)/.test(B) && /onBill=\{openBillHere\}/.test(P) && /\^\(order\|bill\):\/\.test\(next\)/.test(H) && /\^\(order\|bill\):\|\^other\$/.test(H));
+  check('the screen writes, never sends', /openNewMessage\(billMessage\(/.test(B) && /canWrite: chatsAreReady\(\)/.test(B) && /onBill=\{openBillHere\}/.test(P) && /\^\(order\|bill\):\/\.test\(next\)/.test(H) && /\^\(order\|bill\|meeting\):\|\^other\$/.test(H));
   check('the whole sentence of each check is in the message', m.text.includes(M.NOT_VALIDATED_SAY) && m.text.includes(M.EXTRA_SAY));
   console.log(ok + ' passed, ' + bad + ' failed'); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('FAILED', e); process.exit(1); });
