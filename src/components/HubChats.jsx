@@ -23,7 +23,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_LINE_MAX, CHAT_LIST_MS, CHAT_HERE_MS, CHAT_RELOAD_AFTER_MS, isChatId, cleanLine, chatTitle, isGroup, mergeLines,
   newestLine, chatsWithNew, lookEvery, isHere, touchedSince, putAway, wordsBack, CHAT_OPEN_WAIT_MS, CHAT_KEPT_KEY_MS, CHAT_IDLE_MS, CHAT_OFF_RECHECK_MS, keyForSend,
-  newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, lineFates, fateNote, FATE_WORDS, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject, openHomes, shownLines, linkParts, toAck } from '../lib/chats';
+  newsTop, CHAT_LIVE_MS, CHAT_LIVE_LIST_MS, CHAT_SIDE_MIN_PX, boxesToShow, nextBoxAt, rowFateWords, CHAT_BOXES_DRAWN, CHAT_BOX_ARM_MS, CHAT_BOX_LATER_MS, CHAT_BOX_HOLD_MS, CHAT_BOX_TYPING_MS, CHAT_SUBJECT_MAX, cleanSubject, openHomes, shownLines, linkParts, toAck } from '../lib/chats';
 import { C, SANS, AR, LBL, TONE, Veil, Block, Btn, MiniBtn, Label, FIELD } from './chat-look';
 import { useFind, FindBar, FindTabs, FindResults, FoundView, SubjectBox } from './ChatFind';
 import { bodyWithFiles, wordsOfLine, keepLinks, linksEnding, linksCame, sameFiles } from '../lib/chat-files'; // v55.83-AKK — a file or a photo with a message (Max 26 Dec 2026)
@@ -37,6 +37,8 @@ import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
 import { MESSAGES_TAB_CSS, tabState } from '../lib/side-tabs'; // v55.83-ALD
 import { TicketForm, TicketCard } from './ChatTicket'; // a ticket made from a message (Max 27 Dec 2026)
 import { firstFor, firstTitle, ticketOf, mayMake, ticketWords } from '../lib/chat-tickets';
+import { LineFates, RECEIPTS_CSS } from './ChatReceipts'; // v55.83-ALG: under my own message, one line that opens
+export { LineFates };
 
 function low(v) { return String(v || '').toLowerCase(); }
 
@@ -325,33 +327,6 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
   );
 }
 
-// v55.83-AJF — under my own message: what each person did with it, by name. The newest message, and every older one somebody has not
-// opened yet, show a line per person; an older one that everybody opened is one short line.
-export function LineFates({ line, newest, members, marks, lines, me, nameOf, fmtWhen }) {
-  var all = lineFates(line, members, marks, lines, me);
-  if (!all.length) { return null; }
-  var seen = all.every(function (f) { return f.state === 'opened' || f.state === 'replied'; });
-  if (seen && !newest) {
-    var one = all.length === 1 ? all[0] : null;
-    var note = one ? fateNote(one, fmtWhen) : '';
-    return <div data-hub-chats="fates-short" style={{ font: '600 11.5px/1.4 ' + SANS, color: C.green, marginTop: 4 }}>{one ? '✓ ' + FATE_WORDS[one.state].label + (note ? ' ' + note : '') : '✓ Opened by all ' + all.length}</div>;
-  }
-  return (
-    <div data-hub-chats="fates" style={{ marginTop: 8 }}>
-      {all.map(function (f) {
-        var w = FATE_WORDS[f.state];
-        return (
-          <div key={f.person_id} data-hub-chats="fate" data-state={f.state} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', padding: '5px 0', borderTop: '1px solid ' + C.line }}>
-            <span dir="auto" style={{ font: '700 13px/1.3 ' + SANS, color: C.text, flex: '0 1 auto', minWidth: 64, overflowWrap: 'anywhere' }}>{nameOf(f.person_id) || 'Someone'}</span>
-            <Block color={TONE[w.tone]} mark="fate-block">{w.label}</Block>
-            <span style={{ font: '400 12px/1.4 ' + SANS, color: C.sub, flex: '1 1 110px' }}>{fateNote(f, fmtWhen)}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 // v55.83-AJF — the stack of boxes, one per message that waits. front = the one in front; behind = the ones that show behind it, the
 // next one first; waiting = how many wait altogether. The drawing alone, so the tests can render it.
 export function MessageBoxesView({ front, behind, waiting, nameOf, fmtWhen, armed, busy, error, onOpen, onAck, onLater, onFront }) {
@@ -489,7 +464,6 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
   // v55.83-AKM: Acknowledge inside the conversation too, under the newest message I did not answer. An agreement that waits for my answer has its own buttons.
   var ackNow = open && onAck ? toAck(lines, marks, me) : null;
   if (ackNow && ackNow.line.agreement_id && agreeRow) { var ackAgree = agreeRow(ackNow.line.agreement_id); if (!ackAgree || waitsForMe(ackAgree, me)) { ackNow = null; } }
-  var myNewest = newestLine((lines || []).filter(function (l) { return l && l.kind === 'text' && l.person_id === me; }));
   return (
     <div data-hub-chats="thread" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderBottom: '1px solid ' + C.line }}>
@@ -539,7 +513,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
                   {onAgree ? <button type="button" data-hub-chats="agree-on-this" aria-label="Ask the others to agree to this message" title="Ask the others to agree to this message" onClick={function () { onAgree(l); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0', minHeight: 32, font: '600 12.5px ' + SANS, cursor: 'pointer' }}>Ask others to agree</button> : null}
                 </div>
               ) : null}
-              {mineLine && !(l.agreement_id && agreeRow && agreeRow(l.agreement_id)) ? <LineFates line={l} newest={Number(l.id) === myNewest} members={members} marks={marks} lines={lines} me={me} nameOf={nameOf} fmtWhen={fmtWhen} /> : null}
+              {mineLine && !(l.agreement_id && agreeRow && agreeRow(l.agreement_id)) ? <LineFates line={l} members={members} marks={marks} lines={lines} me={me} nameOf={nameOf} fmtWhen={fmtWhen} /> : null}
             </div>
           );
         })}
@@ -1274,6 +1248,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var all = (
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
+      <style>{RECEIPTS_CSS}</style>
       {!s.panel ? <ChatsTab count={edge.fresh} waits={edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
       {inner}
       {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />

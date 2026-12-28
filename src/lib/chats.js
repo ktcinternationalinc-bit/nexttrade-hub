@@ -424,6 +424,38 @@ export function fateNote(f, fmtWhen) {
   var tail = x.state === 'acked' ? 'not opened yet' : x.state === 'opened' ? (x.acked ? 'acknowledged' : 'no reply yet') : '';
   return when + (when && tail ? ' · ' : '') + tail;
 }
+// v55.83-ALG — everybody in ONE short line, for under my message: { parts: [{ text, tone }], tone, ar, more } or null when nobody else is in it.
+// The first part says how many have not opened it (red: nobody did anything with it; amber: some did) or that all did (green). Opened and
+// replied are two things, so the second part says how many replied, or that nobody did yet. No alerts on is said here too: that person cannot
+// know. tone of the line = tone of the first part; a part without a tone is plain. more = the names tell more than this line does.
+export function fatesLine(fates, fmtWhen) {
+  var all = fates || []; var n = all.length;
+  if (!n) { return null; }
+  var how = function (test) { return all.filter(test).length; };
+  var replied = how(function (f) { return f.state === 'replied'; });
+  var left = how(function (f) { return f.state === 'none' || f.state === 'acked'; });
+  var acked = how(function (f) { return f.state === 'acked' || (f.state === 'opened' && f.acked === true); });
+  var silent = how(function (f) { return f.state === 'none' && f.why === 'no_phone'; });
+  var parts = [];
+  if (n === 1) {
+    var one = all[0]; var when = '';
+    try { when = one.at && fmtWhen ? fmtWhen(one.at) : ''; } catch (e) { when = ''; }
+    if (one.state === 'none') { return { parts: [{ text: 'Not opened', tone: 'red' }].concat(silent ? [{ text: 'alerts off', tone: 'red' }] : []), tone: 'red', ar: 'لسه ما اتفتحتش', more: true }; }
+    var w = FATE_WORDS[one.state];
+    parts.push({ text: w.label + (when ? ' ' + when : ''), tone: one.state === 'opened' ? 'green' : w.tone });
+    if (one.state === 'acked') { parts.push({ text: 'not opened yet', tone: 'amber' }); }
+    if (one.state === 'opened') { parts.push(acked ? { text: 'acknowledged', tone: '' } : { text: 'no reply yet', tone: 'amber' }); }
+    return { parts: parts, tone: parts[0].tone, ar: one.state === 'opened' && !acked ? 'اتفتحت، لسه مفيش رد' : w.ar, more: false };
+  }
+  var tone = !left ? 'green' : left === n && !acked ? 'red' : 'amber';
+  parts.push({ text: left ? left + ' of ' + n + ' not opened' : (n === 2 ? 'Both ' : 'All ' + n + ' ') + (replied === n ? 'replied' : 'opened it'), tone: tone });
+  if (replied && replied < n) { parts.push({ text: replied + ' replied', tone: '' }); }
+  if (acked) { parts.push({ text: acked + ' acknowledged', tone: '' }); }
+  if (silent) { parts.push({ text: silent + (silent === 1 ? ' has' : ' have') + ' alerts off', tone: 'red' }); }
+  if (!left && !replied && !acked) { parts.push({ text: 'no reply yet', tone: 'amber' }); }
+  var ar = left === n ? 'لسه محدش فتحها' : left ? (left === 1 ? 'واحد من ' + n + ' لسه ما فتحهاش' : left + ' من ' + n + ' لسه ما فتحوهاش') : replied === n ? 'الكل رد' : !replied && !acked ? 'الكل فتحها، لسه مفيش رد' : 'الكل فتحها';
+  return { parts: parts, tone: tone, ar: ar, more: true };
+}
 // One block for a whole conversation in the list, about the newest message I wrote in it: { state, n, of } or null when I wrote none.
 // With one other person: what they did. In a group: how many replied; nobody yet, how many opened; nobody yet, how many acknowledged.
 export function rowFate(fates) {
