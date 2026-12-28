@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALQ.1', date: '2026-12-28', label: 'Repaired: “KTC Hub encountered an error” on Home', items: [
+    { type: 'fix', text: 'After this morning’s calendar version, the Hub stopped with a red error box when Home opened. That is repaired. If you still see it, press “Reload Page” once.' },
+    { type: 'fix', text: 'لو كانت بتظهر لك رسالة خطأ حمرا لما تفتح الصفحة الرئيسية، ده اتصلح. لو لسه ظاهرة، دوس “Reload Page” مرة واحدة.' },
+    { type: 'fix', text: 'If one part of Home has a fault, only that part says so now. The rest of the Hub keeps working.' },
+    { type: 'new', text: '“Today’s Events” on Home now also says how many entries you have in the next 7 days.' },
+    { superAdminOnly: true, text: 'No SQL. A new test draws this page and looks through every file of the Hub for names that are used but do not exist.' },
+  ] },
   { version: 'v55.83-ALQ', date: '2026-12-28', label: 'The calendar: moving, calling off and postponing work for all days, everybody is told, and your day is on Home', items: [
     { type: 'new', text: 'Home now shows “My calendar”: what is yours today, in the order of the real time, on both clocks. Meetings, calls, visits, tasks and reminders. One press opens that entry alone.' },
     { type: 'new', text: 'A reminder now rings 15 minutes before, and again at its own time, unless you pressed “It is done”. Calls and visits ring 15 minutes before too, like meetings.' },

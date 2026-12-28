@@ -41,6 +41,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
   // are now waiting for the creator to retest.
   const [bugsToRetest, setBugsToRetest] = useState([]);
   const todayStr = todayET();
+  const weekStr = new Date(Date.parse(todayStr + 'T12:00:00Z') + 7 * 86400000).toISOString().substring(0, 10); // v55.83-ALQ.1
   const getUserName = (id) => (users || []).find(u => u.id === id)?.name || '';
   const myId = userProfile?.id || user?.id;
 
@@ -66,7 +67,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
       } catch (err) { console.warn('[dashboard] tickets load failed:', err && err.message); }
       // calendar_events
       try {
-        const r = await supabase.from('calendar_events').select('*').eq('event_date', todayStr);
+        const r = await supabase.from('calendar_events').select('*').gte('event_date', todayStr).lte('event_date', weekStr).order('event_date').limit(500);
         if (!cancelled) setEvents(r.data || []);
       } catch (err) { console.warn('[dashboard] events load failed:', err && err.message); }
       // follow_ups
@@ -141,6 +142,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
   const needsAck = myTickets.filter(t => t.status === 'New');
   // v55.83-ALQ — mine (also when I am only invited), not called off, not what I said no to, by the real time
   const todayEvents = (events || []).filter(e => e.event_date === todayStr && isOn(e, myId)).sort((a, b) => (startOf(a) || 0) - (startOf(b) || 0));
+  const upcomingEvents = (events || []).filter(e => e.event_date > todayStr && isOn(e, myId)); // v55.83-ALQ.1: the box below counts them; without this line the whole Hub crashed
   const myFollowUps = (followUps || []).filter(fu => fu.assigned_to === myId || fu.created_by === myId);
   const overdueFollowUps = myFollowUps.filter(fu => fu.due_date && fu.due_date < todayStr);
   const overdueTickets = [...myTickets, ...ticketsICreated].filter(t => t.due_date && t.due_date < todayStr);
@@ -263,7 +265,7 @@ export default function PersonalDashboard({ user, userProfile, isAdmin, isSuperA
         counts that aren't covered by the new structure. */}
     <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
       {(isAdmin || teamTickets.length > 0) && <div className="bg-white rounded-lg p-3 cursor-pointer hover:shadow" onClick={()=>navigate('tickets')} style={{borderLeftWidth:3,borderLeftColor:'#f59e0b'}}><div className="text-xs text-slate-700">Team Tickets</div><div className="text-lg font-extrabold">{teamTickets.length}</div></div>}
-      <div className="bg-white rounded-lg p-3 cursor-pointer hover:shadow" onClick={()=>navigate('calendar')} style={{borderLeftWidth:3,borderLeftColor:'#0ea5e9'}}><div className="text-xs text-slate-700">Today's Events</div><div className="text-lg font-extrabold">{todayEvents.length}</div><div className="text-xs text-slate-600">{upcomingEvents.length} upcoming</div></div>
+      <div className="bg-white rounded-lg p-3 cursor-pointer hover:shadow" onClick={()=>navigate('calendar')} style={{borderLeftWidth:3,borderLeftColor:'#0ea5e9'}}><div className="text-xs text-slate-700">Today's Events</div><div className="text-lg font-extrabold">{todayEvents.length}</div><div className="text-xs text-slate-600">{upcomingEvents.length} in the next 7 days</div></div>
       <div className="bg-white rounded-lg p-3 cursor-pointer hover:shadow" onClick={()=>navigate('crm')} style={{borderLeftWidth:3,borderLeftColor:overdueFollowUps.length>0?'#ef4444':'#f59e0b'}}><div className="text-xs text-slate-700">Follow-ups</div><div className="text-lg font-extrabold">{myFollowUps.length}</div>{overdueFollowUps.length>0&&<div className="text-[10px] text-red-600 font-bold">⚠️ {overdueFollowUps.length} overdue</div>}</div>
       {monthlyTotal>0&&<div className="bg-white rounded-lg p-3 cursor-pointer hover:shadow" onClick={()=>navigate('sales')} style={{borderLeftWidth:3,borderLeftColor:'#10b981'}}><div className="text-xs text-slate-700">Sales ({thisMonth})</div><div className="text-lg font-extrabold text-emerald-600">{fE(monthlyTotal)}</div></div>}
     </div>

@@ -6071,7 +6071,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALQ — newest build (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ.1 — newest build (the older Home drew a box with a list that was gone, and the whole Hub stopped; on ALQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}
@@ -11053,11 +11054,13 @@ function HubApp() {
                 stays up top (renderSection="ai" below) but the rest follows
                 the priorities per Max's spec: "These should be kept but go
                 below (not above) the new dashboard GUI". */}
+            <SafeSection label="This part of Home">{/* v55.83-ALQ.1: a fault in one part of Home stays in that part */}
             <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
               invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
               canViewFullDashboard={seeEgyptDash}
               onOpenCompanySales={visibleTabs.some(item => item.id === 'sales') ? opts => openDashboardModule('sales', opts) : undefined}
               renderSection="rest" onOpenEvent={setMeetingOpen} />
+            </SafeSection>
 
             {/* v55.83-A.6.27.9 — What's New is COLLAPSED by default now.
                 Was auto-prominent at the top, which was repetitive on every
@@ -12976,9 +12979,9 @@ function HubApp() {
                 </button>
               ) : null;
               return (
-                <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
+                <SafeSection label="This part of Home"><PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
                   invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
-                  chatSurface={nadiaChatSurface} renderSection="ai" />
+                  chatSurface={nadiaChatSurface} renderSection="ai" /></SafeSection>
               );
             })()}
 
