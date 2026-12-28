@@ -40,6 +40,7 @@ async function billsToCheck(db) {
   if(payroll.error || !payroll.ids) throw Error('payroll not known');         // then no bill rings
   return bills.filter(b=>!b.disputed && !payroll.ids[b.ref.slice(1)]);
 }
+export const billsWaiting=async db=>(await billsToCheck(db)).length;          // v55.83-ALX: how many, for the one list
 export async function ownFacts(db,rules) {
   const groups=new Set(rules.map(r=>whenRow(r.when).group)), lost=new Set(), none={orders:[],look:null};
   const get=(group,read,empty)=>groups.has(group) ? inTime(read(db)).catch(()=>{ lost.add(group); return empty; }) : empty;
@@ -193,6 +194,27 @@ export async function ownOpenNow(db,alert,now,may) {
   const facts=await ownFacts(db,[a.rule]);
   if(facts.lost.has(group) || (group==='order' && facts.look===null)) return {ok:false,why:'read'};
   return {ok:true,rule:a.rule,group,items:ownItems(a.alert,a.rule,facts,now).filter(i=>i.by<=knownTo(a.rule,facts,now))};
+}
+
+// v55.83-ALX — for the one list: the alerts of the owner that go to this person, and what each one still finds. subjects = the names of the alerts
+// that rang for this person. {alert:{state:'open',rule,group,items}|{state:'time'|'gone'|'lost'}}, or null when it could not be read. A person who only
+// got it because nobody else opened it (the next person) has the records that rang for them; the whole list only when the list itself rang.
+export async function ownForPerson(db,me,subjects,now,may) {
+  const rung=new Set(subjects.map(s=>/^OWN:([a-z0-9_]+):/.exec(s)?.[1]).filter(Boolean)), own=await readOwn(db);
+  if(!own.known) return own.missing ? {} : null;
+  const mine=a=>(a.people||[]).some(p=>String(p).toLowerCase()===me), out={}, isTime=a=>whenRow(a.rule.when).group==='time';
+  for(const k of rung) out[k]={state:'gone'};
+  const list=own.list.filter(a=>rung.has(a.alert) || mine(a)), records=list.filter(a=>!isTime(a) && may(a.rule));
+  for(const a of list) if(isTime(a)) out[a.alert]={state:'time'};
+  if(!records.length) return out;
+  const facts=await ownFacts(db,records.map(a=>a.rule));
+  for(const a of records) {
+    const group=whenRow(a.rule.when).group;
+    if(facts.lost.has(group) || (group==='order' && facts.look===null)) { out[a.alert]={state:'lost'}; continue; }
+    const items=ownItems(a.alert,a.rule,facts,now).filter(i=>i.by<=knownTo(a.rule,facts,now) && (mine(a) || subjects.includes('OWN:'+a.alert+':list') || subjects.includes(ownSubject(a.alert,a.rule,i))));
+    out[a.alert]={state:'open',rule:a.rule,group,items};
+  }
+  return out;
 }
 
 // ── the screen

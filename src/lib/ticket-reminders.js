@@ -53,6 +53,7 @@ export function listTickets(list, tickets, f) {
       return (team || t.created_by === x.of) && day < x.today && day >= addDays(x.today, -CLOSED_DAYS);
     }
     var due = dayOf(t.due_date);
+    if (list === 'nodate') { return !isDone(t) && !due && holders(t, x.active).indexOf(x.of) !== -1; } // v55.83-ALX: only the one list asks for it
     if (isDone(t) || !due || !(list === 'late' ? due < x.today : due === want)) { return false; }
     return team || holders(t, x.active).indexOf(x.of) !== -1;
   });

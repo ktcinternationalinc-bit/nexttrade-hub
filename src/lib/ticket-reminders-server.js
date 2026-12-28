@@ -82,6 +82,24 @@ export async function ticketMorning(db, rules, now, ring, tooLate) {
   return n;
 }
 
+// v55.83-ALX — the open tickets of one person, for the one list (one-list-server.js): { today, late, soon, nodate, open: { id: true } }, or null when
+// they could not be read. open = every ticket this person has that is not finished, whatever its date.
+export async function myTickets(db, me, nowMs) {
+  var today = etDateStr(new Date(nowMs));
+  var got = await Promise.all([pages(function () { return db.from('tickets').select(TICKET_COLS).neq('status', 'Closed'); }), ask(db.from('users').select('id, active').limit(500))]);
+  if (!got[0] || got[1].error || !Array.isArray(got[1].data)) { return null; }
+  var active = {}; got[1].data.forEach(function (u) { if (u && u.id && u.active !== false) { active[u.id] = true; } });
+  var out = { open: {} };
+  ['today', 'late', 'soon', 'nodate'].forEach(function (list) {
+    out[list] = listTickets(list, got[0], { of: me, viewer: me, today: today, active: active, closedDay: closedDay }).map(function (t) {
+      var due = dayOf(t.due_date);
+      return { id: String(t.id).toLowerCase(), number: String(t.ticket_number || ''), title: String(t.title || '').substring(0, 200), days: due && due < today ? daysBetween(due, today) : 0 };
+    });
+  });
+  got[0].forEach(function (t) { if (t && !isDone(t) && holders(t, active).indexOf(me) !== -1) { out.open[String(t.id).toLowerCase()] = true; } });
+  return out;
+}
+
 // Nobody opened a list in 2 hours: is there still something in it, and what does the next person read? { subject: { title, url } }, or
 // null when it could not be read. The next person opens THAT person's list.
 export async function listsStillOpen(db, subjects, now) {

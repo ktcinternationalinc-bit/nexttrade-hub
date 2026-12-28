@@ -36,8 +36,8 @@ import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
 import { MESSAGES_TAB_CSS, tabState, stillWaits } from '../lib/side-tabs'; // v55.83-ALD
-import { nowOpen, somethingOpen, forgetOpen } from '../lib/now-open'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
-import WaitStrip, { useHeld, useWaits } from './WaitStrip';
+import { nowOpen, somethingOpen, forgetOpen, isQuiet, popUp } from '../lib/now-open'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
+import WaitStrip, { useHeld, useWaits, useQuiet } from './WaitStrip';
 import WaitingMessages from './WaitingMessages'; // v55.83-ALW: what still waits for me, on top of the list and on Home
 import { TicketForm, TicketCard } from './ChatTicket'; // a ticket made from a message (Max 27 Dec 2026)
 import { LineActs, EventForm, EventCard } from './ChatEvent'; // and a reminder or a meeting in the calendar
@@ -152,7 +152,7 @@ export function askInFront(nowMs) {
   if (!box.ready || !box.asks.length || (box.off && nowMs < Number(box.off.until))) { box.askUp = null; return null; }
   // v55.83-ALP: while the person is in something they opened, only the one they ask for is there. One that came by itself, and lay under the
   // box they opened something from, waits like all others.
-  var held = somethingOpen(nowMs, 'agreement');
+  var held = somethingOpen(nowMs, 'agreement') || isQuiet(); // v55.83-ALX: with the one list it stands there
   var due = asksDue(nowMs).filter(function (a) { return !held || a.id === box.askFront; });
   var a = due.filter(function (x) { return x.id === box.askUp; })[0] || due.filter(function (x) { return x.id === box.askFront; })[0] || due[0] || null;
   if (a && !box.askUp && box.askFront !== a.id && nowMs - box.typedAt < CHAT_BOX_TYPING_MS) { return null; }
@@ -176,7 +176,8 @@ export function openAskHere(id, chat) {
   var v = String(id || '').toLowerCase();
   nowOpen('agreement', v); // v55.83-ALP: it is on its way: no other box in between
   return loadMyChats(true).catch(function () { return null; }).then(function () {
-    var a = box.asks.filter(function (x) { return x && !x.ended && String(x.id).toLowerCase() === v; })[0];
+    var a = box.asks.filter(function (x) { return x && (!x.ended || isQuiet()) && String(x.id).toLowerCase() === v; })[0];
+    if (a && a.ended && box.call) { Promise.resolve(box.call({ action: 'agree_seen', id: a.id })).catch(function () { /* its OK says it again */ }); } // v55.83-ALX: how mine ended stands in the one list until I opened it: its own box says it
     if (a) { askNow(a); } else { openChatHere(chat); nowOpen('agreement', null); }
   });
 }
@@ -444,7 +445,8 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   // v55.83-ALP: the person is in something they opened: only the conversation they ask for comes (its alert was tapped, or NEXT)
   var held = useHeld('message-box'); var asked = box.front && due.some(function (b) { return b.chat === box.front; }) ? box.front : null;
   useEffect(function () { if (s.ready && box.front && !asked) { box.front = null; } });
-  if (held) { due = due.filter(function (b) { return b.chat === asked; }); }
+  var quiet = useQuiet(); // v55.83-ALX: with the one list only a problem this person is responsible for comes by itself
+  if (held) { due = due.filter(function (b) { return b.chat === asked; }); } else if (quiet) { due = due.filter(function (b) { return b.chat === asked || b.problem === 'mine'; }); }
   var wait = !up.current && due.length ? CHAT_BOX_TYPING_MS - (now - box.typedAt) : 0;
   if (wait > 0) { due = []; }
   var front = (box.front && due.filter(function (b) { return b.chat === box.front; })[0]) || due.filter(function (b) { return b.id === frontId; })[0] || due[0] || null;
@@ -452,6 +454,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
   up.current = !!front;
   var tapped = front && front.chat === asked ? asked : null; // it was asked for: nothing covers it either
   useEffect(function () { nowOpen('message-box', tapped); return function () { nowOpen('message-box', null); }; }, [tapped]);
+  useEffect(function () { popUp('message', id); return function () { popUp('message', ''); }; }, [id]); // v55.83-ALX
   var next = nextBoxAt(box.boxes, facts);
   useEffect(function () {
     if (typeof window === 'undefined') { return undefined; }
@@ -912,7 +915,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v55.83-ALP: the side that opened by itself, and that nobody touched, goes when the person opens something; it comes again when they are finished
-  var heldHere = useHeld('messages');
+  var quietHere = useQuiet(); var heldHere = useHeld('messages') || quietHere; // v55.83-ALX: with the one list nothing opens by itself over the work
   useEffect(function () { if (heldHere && s.panel && box.bySelf) { closeChatsPanel(); box.sideUp = box.sideWas || 0; } }, [heldHere, s.panel]);
   // v55.83-AJF: something new came: the side opens by itself, on the list, where it blinks (never inside the conversation: that would count
   // as opened). Not while the person types, and not on a phone, where the side would cover everything: there the Messages tab blinks.
@@ -1364,7 +1367,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
       <style>{RECEIPTS_CSS}</style>
-      {!s.panel ? <ChatsTab count={edge.fresh} waits={edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
+      {!s.panel ? <ChatsTab count={edge.fresh} waits={quietHere ? 0 : edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
       {inner}
       {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />
         : ask && ask.ended ? <AgreementEnded key={myId + ask.id} ask={ask} about={aboutOf(ask)} nameOf={nameOf} fmtWhen={fmtWhen} call={doCall} onDone={askOver} onRead={function (id) { askOver(id); openChatsPanel(); openAgreement(id); }} />

@@ -612,6 +612,7 @@ var MANIFEST = [
   { f: 'test-calendar-draws.cjs', label: 'new', why: 'Max 28 Dec 2026 ("KTC Hub encountered an error"): every box and view of the calendar is really drawn, with every kind of entry, before and after the script, as a plain person, a manager and the super admin' },
   { f: 'test-home-draws.cjs', label: 'new', why: 'Max 28 Dec 2026 ("KTC Hub encountered an error: Can\'t find variable: upcomingEvents"): the older Home is really drawn, and no file uses a name that does not exist' },
   { f: 'test-open-stays-open.cjs', label: 'new', why: 'Max 28 Dec 2026 ("You click on once to open but it just takes you to the next alert"): what a person opened stays alone on the screen; the other alerts, lists, messages, agreements and team messages wait, are counted and are marked in no way; NEXT brings one; run through the page\'s own doors with several kinds waiting at once.' },
+  { f: 'test-one-list.cjs', label: 'new', why: 'Max 28 Dec 2026 (one list instead of the boxes, "make sure it is practical and will help organize peoples time and work"), a trial that is off for everybody: one thing is one line and stays until the work is done; what cannot be read is never called done; only my own, nothing is changed; the switch is the owner\'s; one box, Open shows that thing alone, the old way is one press away.' },
 ];
 
 var results = [];

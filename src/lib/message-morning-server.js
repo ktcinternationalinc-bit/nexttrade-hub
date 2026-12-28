@@ -158,7 +158,7 @@ export async function messagesListFor(db, me, nowMs, here) {
     var opened = !r.fresh && readAt[r.chat] >= r.last;
     var who = r.from.map(function (p) { return name[p] || 'Somebody'; }).join(', ');
     return { id: r.id, kind: r.kind, open: r.id, chat: r.chat, no: (r.kind === 'agreement' ? 'Agreement · ' : '') + (r.subject || 'Message from ' + who), what: who + (r.group ? ' (group)' : '') + ' · ' + sinceWords(r.at, nowMs) + (r.lines.length > 1 ? ' · ' + r.lines.length + ' messages' : ''),
-      opened: opened, note: opened ? 'You opened it, but did not answer' : '', ack: r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '' };
+      opened: opened, note: opened ? 'You opened it, but did not answer' : '', ack: r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '', at: r.at };
   }) };
 }
 // Acknowledge on a line of the list: every message that line stands for, exactly as the Acknowledge of Messages does it (ackLine checks each

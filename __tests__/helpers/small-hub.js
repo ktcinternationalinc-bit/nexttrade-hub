@@ -10,7 +10,7 @@ function source(page) {
     return p.slice(a, b);
   };
   var closed = p.slice(p.indexOf('onTicketModalClosed={() => {') + 'onTicketModalClosed={'.length); closed = closed.slice(0, closed.indexOf('\n          }} />') + 12);
-  var imports = p.split('\n').filter(function (l) { return /^import .*'\.\.\/(components\/(MeetingBox|ChatEvent|TeamMessagePopup|HubChats|TicketLists|OpenLists|WaitStrip|PhoneAlerts)|lib\/(hub-fetch|et-time|team-messages|ticket-reminders|open-lists|now-open))'/.test(l); }).join('\n').split("'../").join("'../src/");
+  var imports = p.split('\n').filter(function (l) { return /^import .*'\.\.\/(components\/(OneList|MeetingBox|ChatEvent|TeamMessagePopup|HubChats|TicketLists|OpenLists|WaitStrip|PhoneAlerts)|lib\/(hub-fetch|et-time|team-messages|ticket-reminders|open-lists|now-open))'/.test(l); }).join('\n').split("'../").join("'../src/");
   return "import React, { useState, useEffect, useRef } from 'react';\n" + imports + "\n" + [
     'const nothing = () => {};',
     'export default function SmallHub({ me, teamUsers, team, invoices, dbInsert }) {',
@@ -30,6 +30,7 @@ function source(page) {
     cut('        <WaitStrip place="page" />', '\n      </div>'),
     '    </div>',
     '    <main id="main" style={{ padding: 16, color: \'#e4e4e7\', fontFamily: "Inter, \'Segoe UI\', system-ui, sans-serif" }}>',
+    "      {tab === 'dashboard' ? " + cut('<OneListHome ackCall', '</OneListHome>').replace(/<PhoneAlertsFeed[^\n]*/, '<p data-old-feed="1">Phone alerts</p>').replace(/\{\/\*[^\n]*\*\/\}/, '') + "</OneListHome> : null}",
     "      {tab === 'dashboard' ? <h1 data-screen=\"home\" style={{ fontSize: 21, fontWeight: 700 }}>Home</h1>",
     "        : tab === 'tickets' ? <div data-screen=\"ticket\" data-what={ticket || ''}><Back onClick={() => { setTicket(null); ticketClosed(); }}>← Back</Back><h1 style={{ fontSize: 21, fontWeight: 700 }}>{ticket ? 'Ticket T-0142' : 'Tickets'}</h1><Lines /></div>",
     "        : tab === 'accounting' ? <div data-screen=\"accounting\" data-what={JSON.stringify(acctDeepLink)}>{acctReturn ? <Back onClick={returnFromAccounting}>← Back to {acctReturn.label}</Back> : null}<h1 style={{ fontSize: 21, fontWeight: 700 }}>{acctDeepLink && acctDeepLink.sub === 'orders' ? 'Order 1899' : 'Accounting'}</h1><Lines /></div>",
@@ -69,7 +70,18 @@ function pretendHub(now) {
   hub.read = {}; hub.lines = hub.boxes.map(lineOf);
   hub.say = function (id, chat, from, words) { var b = { id: id, chat: chat, from: from, at: iso(now()), start: words }; hub.boxes = [b].concat(hub.boxes); hub.lines.push(lineOf(b)); };
   var due = function () { return hub.boxes.filter(function (b) { return !(hub.read[b.chat] >= b.id); }); };
+  // v55.83-ALX — /api/one-list: off for everybody, unless the check gives hub.facts (what thingsOf of one-list.js wants); hub.list = the switch
+  hub.list = { state: 'off', later: 0 };
+  var oneList = function (b) {
+    if (b.action === 'old' || b.action === 'new') { hub.list.state = b.action === 'old' ? 'may' : 'on'; return { ok: true, state: hub.list.state }; }
+    if (b.action === 'later') { hub.list.later = now() + 1800000; return { ok: true, later: hub.list.later, now: now() }; }
+    if (b.action === 'people' || b.action === 'give') { if (b.action === 'give') { hub.given = (hub.given || {}); hub.given[b.person] = b.on; } return { ok: true, people: hub.users.map(function (u) { return { id: u.id, name: u.name, state: (hub.given || {})[u.id] ? 'on' : 'off' }; }) }; }
+    var j = { ok: true, state: hub.list.state, later: hub.list.later, now: now() };
+    if (b.action === 'list' && j.state === 'on') { if (hub.listFault) { return { ok: false, error: 'This could not be read right now. Try again.' }; } var t = require('../../src/lib/one-list.js').thingsOf(hub.facts(), now()); j.things = t.items; j.asleep = t.asleep; j.lost = t.lost; }
+    return j;
+  };
   hub.answer = function (url, b) {
+    if (url === '/api/one-list') { calls.push(Object.assign({ url: url }, b)); return oneList(b); }
     calls.push(Object.assign({ url: url }, b)); var action = b && b.action;
     if (url === '/api/phone-alerts') { if (action === 'alert_opened') { hub.alerts = hub.alerts.map(function (a) { return a.id === b.id ? Object.assign({}, a, { opened_at: iso(now()), done_at: iso(now()), done_how: 'Opened in the Hub' }) : a; }); } return action === 'my_alerts' ? { ok: true, now: now(), list: hub.alerts } : { ok: true }; }
     if (url === '/api/ticket-lists') { return { ok: true, list: b.list, who: '', today: '2026-12-28', rows: hub.tickets !== undefined ? hub.tickets : [{ id: TKT, number: 'T-0142', title: 'Call the trucker about the pick-up', due: '2026-12-22', days: 6 }, { id: u('32'), number: 'T-0139', title: 'Send the packing list', due: '2026-12-26', days: 2 }] }; }

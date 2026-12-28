@@ -10,7 +10,9 @@ export var OPEN_QUIET_MS = 5 * 60 * 1000;  // after that the boxes come once not
 
 // on = what is open: 'record' (an order, a bill, a wire, a ticket …), 'messages', 'agreement', 'meeting', 'list', 'setup', and the box of an
 // alert or a message that was tapped ('alert-box', 'message-box'). waits = what waits, by kind.
-var box = { on: {}, touched: 0, waits: {}, listeners: [], turn: 0 };
+// v55.83-ALX: quiet = this person has the one list (OneList.jsx): the boxes do not come by themselves, except what cannot wait; bar = what the strip
+// says then: { n, words, ar, done, list: shows the list, next: opens the next thing }.
+var box = { on: {}, touched: 0, waits: {}, listeners: [], turn: 0, quiet: false, bar: null, ended: '', up: {} };
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 export function onNowOpen(fn) { box.listeners.push(fn); return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); }; }
 
@@ -18,17 +20,19 @@ export function onNowOpen(fn) { box.listeners.push(fn); return function () { box
 function holds(x, nowMs) { return !!x && (x.until ? nowMs < x.until : nowMs - x.at < OPEN_KEEP_MS || nowMs - box.touched < OPEN_QUIET_MS); }
 function clean(nowMs) {
   var gone = false;
-  Object.keys(box.on).forEach(function (k) { if (!holds(box.on[k], nowMs)) { delete box.on[k]; gone = true; } });
+  Object.keys(box.on).forEach(function (k) { if (!holds(box.on[k], nowMs)) { delete box.on[k]; gone = true; box.ended = 'time'; } });
   return gone;
 }
 // key = the kind of thing, id = which one (nothing = it is closed). until = it was left without being finished (the person went on to another
 // screen by the menu): it keeps the boxes away until then, whatever happens.
 export function nowOpen(key, id, until) {
   var old = box.on[key]; var v = id ? String(id) : ''; var u = Number(until) || 0;
-  if (!v) { if (old) { delete box.on[key]; tell(); } return; }
+  if (!v) { if (old) { delete box.on[key]; box.ended = 'closed'; tell(); } return; }
   if (old && old.id === v) { if (old.until !== u) { old.until = u; tell(); } return; }
   box.on[key] = { id: v, at: Date.now(), until: u }; box.turn += 1; tell();
 }
+// How the last thing that was open ended: 'closed' = the person closed it or went back; 'time' = its time was up (they had left it, or were away).
+export function endedHow() { return box.ended; }
 // Goes up with every new thing that is opened: a box that was asked for over the last one was not asked for over this one.
 export function openTurn() { return box.turn; }
 // Is the person in something? except = the box that asks, when it is the one that was tapped.
@@ -51,11 +55,19 @@ function nextOne() {
 // { n, first, hot }: how many wait, all kinds together, and the one that NEXT shows
 export function allWaiting() {
   var w = nextOne();
+  if (box.bar) { return { n: box.bar.n, first: w && w.hot ? w.first || '' : '', hot: !!(w && w.hot) }; } // one list, one number
   return { n: ORDER.reduce(function (n, k) { return n + (box.waits[k] ? box.waits[k].n : 0); }, 0), first: w ? w.first || '' : '', hot: !!(w && w.hot) };
 }
-export function showNext() { var w = nextOne(); if (w && w.show) { w.show(); } }
+export function showNext() { var w = nextOne(); if (box.bar && !(w && w.hot)) { box.bar.next(); return; } if (w && w.show) { w.show(); } }
+export function setQuiet(on) { if (box.quiet !== !!on) { box.quiet = !!on; tell(); } }
+export function isQuiet() { return box.quiet; }
+// A box that comes by itself says that it is on the screen (id) or gone (''): the list does not take its place. Nothing else asks for it.
+export function popUp(kind, id) { var was = box.up[kind]; if (id) { box.up[kind] = id; } else { delete box.up[kind]; } if (was && !id && box.quiet) { tell(); } }
+export function somePopUp() { return Object.keys(box.up).length > 0; }
+export function setBar(b) { var say = function (x) { return x ? [x.n, x.more, x.words, x.ar, x.done].join('|') : ''; }; var was = say(box.bar); box.bar = b || null; if (say(box.bar) !== was) { tell(); } }
+export function listBar() { return box.bar; }
 export function moreWords(n) { return n + (n === 1 ? ' more waits for you' : ' more wait for you'); }
 export function moreArabic(n) { return n === 1 ? 'لسه حاجة واحدة مستنياك' : 'لسه ' + n + ' مستنيينك'; }
 // Another person signs in, or a test starts again: nothing is open.
-export function forgetOpen() { box.on = {}; box.touched = 0; tell(); }
+export function forgetOpen() { box.on = {}; box.ended = 'time'; box.touched = 0; tell(); } // quiet and bar belong to the one list, up to the boxes: they forget them themselves
 export function forgetWaits() { box.waits = {}; tell(); }

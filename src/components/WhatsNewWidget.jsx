@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALX', date: '2026-12-28', label: 'A trial: one list of what waits for you, instead of the boxes', items: [
+    { type: 'new', text: 'This is a trial and it is switched off. Nothing changes on your screen until it is switched on for you.' },
+    { type: 'new', text: 'With it, opening the Hub shows one list, sorted into “Do now” and “Can wait today”. Each line says what to do. Open shows that one thing alone. NEXT brings the next one, and LIST brings the list back.' },
+    { type: 'new', text: 'One thing is one line, however often it rang. A line stays until the work is done, whoever finished it and on whatever screen. Then it goes away by itself. News goes away when you open it.' },
+    { type: 'new', text: 'An invitation in the calendar stays on the list until you press Yes, No or Other time, here or on Home. When somebody asks you for another time, it stays until you move the entry or keep it.' },
+    { type: 'new', text: 'Only an urgent message to the team, a problem you have to solve, a meeting that starts soon and a reminder at its time come over your work. Everything else is counted on the tab WAITING on the right edge, which blinks when something new comes. The phones ring as before.' },
+    { type: 'new', text: '“The old way” is one press. So is coming back to the list.' },
+    { superAdminOnly: true, text: 'To switch it on: left menu → Set-up → Alerts & messages → “One list instead of the boxes · trial”, on top. Press OFF beside a name and it says ON. Start with yourself. Press ON and the list is taken away again. No SQL. From Max, 28 Dec 2026: “We just want to make sure it is practical and will help organize peoples time and work”.' },
+  ] },
   { version: 'v55.83-ALW', date: '2026-12-28', label: 'Your messages that still wait now have a fixed place, in Messages and on Home', items: [
     { type: 'new', text: 'Press MESSAGES. On top stands a new list, “Messages waiting for you”, in two parts: “Not opened”, and “Opened, no answer yet”. Each line says the subject, who wrote and since when, the oldest first. Press OPEN to read it and answer, or ACKNOWLEDGE.' },
     { type: 'new', text: 'The same list stands on Home, at the top, in the box with your phone alerts. Everybody has it, and everybody sees only their own messages.' },

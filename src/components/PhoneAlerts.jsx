@@ -20,13 +20,13 @@ import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily tic
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
 import { openLink } from '../lib/open-lists';
-import { isEarlyReminder, startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALK: the minutes to a meeting go on in the box
+import { isCalendarAlert, isEarlyReminder, startOfAlert, soonTitle } from '../lib/meeting-soon'; // v55.83-ALK: the minutes to a meeting go on in the box
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
 import { useChats, showMessageBox, tappedMessageWaits, openWaiting, ackWaiting } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
-import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
-import { nowOpen } from '../lib/now-open';
+import { useHeld, useWaits, useQuiet } from './WaitStrip'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
+import { nowOpen, isQuiet, popUp } from '../lib/now-open';
 import WaitingMessages from './WaitingMessages'; // v55.83-ALW: the messages that still wait stand in this box until they are answered
 import { alertsBeside, waitParts } from '../lib/side-tabs';
 
@@ -720,6 +720,8 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists, 
   // v55.83-ALP: a meeting that starts soon is the next one, then the newest. While the person is in something they opened (held), only the alert
   // they ask for comes: the one that was tapped, or NEXT. The others are counted there and nothing about them changes.
   var held = useHeld('alert-box'); var waiting = due.filter(function (x) { return x !== front && !(alertsBox.asking && x.what === 'setup_both'); });
+  var byTheClock = function (x) { return !!meetingWaits(x) || isCalendarAlert(x.what); }; // a meeting in 15 minutes, a reminder at its time
+  if (useQuiet()) { due = due.filter(byTheClock); waiting = waiting.filter(byTheClock); } // v55.83-ALX: everything else stands in the one list; a tapped alert (front) shows its box as before
   var nextUp = waiting.filter(function (x) { return meetingWaits(x); })[0] || waiting[0] || null;
   useWaits('alerts', waiting.length, nextUp ? (meetingWaits(nextUp) ? soonTitle(nextUp, now + alertsBox.skew) : nextUp.title || '').replace(/^KTC Hub · /, '') : '', !!nextUp && !!meetingWaits(nextUp), function () { putInFront(nextUp.id); });
   if (front) { due = [front].concat(due.filter(function (x) { return x.id !== front.id; })); }
@@ -730,6 +732,7 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists, 
   var aId = a ? a.id : null;
   var tapped = front && a === front ? a.id : null; // it was asked for: nothing covers it either
   useEffect(function () { nowOpen('alert-box', tapped); return function () { nowOpen('alert-box', null); }; }, [tapped]);
+  useEffect(function () { popUp('alert', aId); return function () { popUp('alert', ''); }; }, [aId]); // v55.83-ALX
   var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
   // an alert comes on top: take the keyboard off the screen below, and let the buttons answer after a moment
   useEffect(function () {
@@ -1023,7 +1026,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         if (!pick) { return; }
         // v55.83-AKC: its box comes in front (it used to go straight to the record). A tap that said which alert it was goes before this guess.
         if (alertsBox.front && Date.now() - alertsBox.frontAt < 15000) { return; }
-        if (alertsBox.later[pick.id] > Date.now()) { return; }
+        if (alertsBox.later[pick.id] > Date.now() || isQuiet()) { return; } // v55.83-ALX: with the one list the list comes
         putInFront(pick.id);
       });
     };

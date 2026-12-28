@@ -99,6 +99,16 @@ function money(v, currency) { return (Number(v) || 0).toLocaleString('en-US', { 
 function etWords(ms) { return dueWords(etDateStr(new Date(ms))); }
 function cut(v, n) { return String(v || '').replace(/\s+/g, ' ').trim().substring(0, n); }
 var ORDER_START = { load_date: 'Load date typed ', loading: 'Loading day ', shipped: 'Shipped ' };
+// The records of one of the owner's own alerts as rows (own = { rule, group, items }).
+export function ownRows(own, today) {
+  var group = own.group; var point = OWN_SAYS[NOTS[own.rule.not].say] || ''; // the question of this list, for the top of the order page
+  return own.items.map(function (i) {
+    var since = etDateStr(new Date(i.late || i.by)); var order = String(i.url || '').match(/^\/\?order=([1-9][0-9]{0,9})$/); var bill = String(i.ref).match(/^b([0-9a-f-]{36})$/i);
+    return { id: i.ref, kind: group === 'bill' ? 'bill' : 'order', open: order ? order[1] : bill ? bill[1].toLowerCase() : '', point: POINTS[point] ? point : '', why: POINTS[point] ? POINTS[point].say.replace(/\.$/, '') : '', no: cut(String(i.label).replace(/^(Order|Bill) /, ''), 60),
+      what: group === 'bill' ? 'Entered ' + etWords(i.start) : i.early ? 'Load date was already in on ' + etWords(i.start) : ORDER_START[own.rule.when] + etWords(own.rule.when === 'shipped' ? i.start - 1000 : i.start), note: i.count > 0 ? i.count + (i.count === 1 ? ' box' : ' boxes') + ' still open' : '',
+      amount: '', group: '', mark: since >= today ? 'Late today' : agoWords(since, today) + ' late' };
+  });
+}
 // One list as this person may read it: { ok, list, today, title, under, rows } or { ok: false, why }. ctx = the person's rights, me = the
 // signed-in person: the list of messages is that person's own and nobody else's.
 export async function openListFor(db, ctx, list, nowMs, me) {
@@ -106,13 +116,7 @@ export async function openListFor(db, ctx, list, nowMs, me) {
   if (isOwnList(list)) {
     var own = await ownOpenNow(db, list, nowMs, function (rule) { return canGet(ownNeeds(rule), ctx); });
     if (!own.ok) { return no(own.why); }
-    var group = own.group; var point = OWN_SAYS[NOTS[own.rule.not].say] || ''; // the question of this list, for the top of the order page
-    return { ok: true, list: list, today: today, title: openTitle(list, own.items.length, { not: own.rule.not, group: group }), under: '', rows: own.items.map(function (i) {
-      var since = etDateStr(new Date(i.late || i.by)); var order = String(i.url || '').match(/^\/\?order=([1-9][0-9]{0,9})$/); var bill = String(i.ref).match(/^b([0-9a-f-]{36})$/i);
-      return { id: i.ref, kind: group === 'bill' ? 'bill' : 'order', open: order ? order[1] : bill ? bill[1].toLowerCase() : '', point: POINTS[point] ? point : '', why: POINTS[point] ? POINTS[point].say.replace(/\.$/, '') : '', no: cut(String(i.label).replace(/^(Order|Bill) /, ''), 60),
-        what: group === 'bill' ? 'Entered ' + etWords(i.start) : i.early ? 'Load date was already in on ' + etWords(i.start) : ORDER_START[own.rule.when] + etWords(own.rule.when === 'shipped' ? i.start - 1000 : i.start), note: i.count > 0 ? i.count + (i.count === 1 ? ' box' : ' boxes') + ' still open' : '',
-        amount: '', group: '', mark: since >= today ? 'Late today' : agoWords(since, today) + ' late' };
-    }) };
+    return { ok: true, list: list, today: today, title: openTitle(list, own.items.length, { not: own.rule.not, group: own.group }), under: '', rows: ownRows(own, today) };
   }
   if (list === MESSAGES_LIST) { return canGet('work', ctx) ? messagesListFor(db, me, nowMs) : no('not_yours'); }
   if (list === 'egypt') {

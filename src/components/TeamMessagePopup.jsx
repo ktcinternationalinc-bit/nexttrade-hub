@@ -19,8 +19,12 @@ import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
 import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
 import { useChats, replyToTeamMessage } from './HubChats';
-import { openTurn } from '../lib/now-open';
-import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALP: it waits while the person is in something they opened
+import { openTurn, popUp } from '../lib/now-open';
+import { useHeld, useWaits, useQuiet } from './WaitStrip'; // v55.83-ALP: it waits while the person is in something they opened
+
+// v55.83-ALX — OPEN beside a message to the team in the one list: that message comes now
+var wanted = { show: null, id: '', after: null }; // after = called once when it is acknowledged or put away
+export function showTeamMessage(id, after) { if (wanted.show) { wanted.id = id; wanted.after = after || null; wanted.show(id); } }
 
 var C = { bg: '#000000', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97' };
@@ -126,8 +130,14 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   // v55.83-ALP: the person opened something: it does not cover that. It is counted there, and NEXT brings it (asked) once: put off or closed, or
   // something else opened, it waits again and needs NEXT again. The one that was closed for now is not the next one until its time is up.
   var held = useHeld(); var [asked, setAsked] = useState(null); var [closed, setClosed] = useState(null);
-  var a = (held ? list.filter(function (m) { return !!asked && m.id === asked.id && asked.turn === openTurn(); })[0] : list[0]) || null;
-  var waits = list.filter(function (m) { return m !== a && !(closed && m.id === closed.id && closed.until > nowMs); }); var first = waits[0] || null;
+  // v55.83-ALX: a person with the one list finds it there; only an urgent one comes by itself, and the one they open there
+  var quiet = useQuiet(); var isAsked = function (m) { return !!asked && m.id === asked.id && asked.turn === openTurn(); }; var urgent = function (m) { return m.priority === 'urgent'; };
+  var a = (held || quiet ? list.filter(isAsked)[0] || (held ? null : list.filter(urgent)[0]) : list[0]) || null;
+  var waits = list.filter(function (m) { return m !== a && !(closed && m.id === closed.id && closed.until > nowMs) && (!quiet || urgent(m)); }); var first = waits[0] || null;
+  useEffect(function () {
+    var show = function (id) { setHiddenUntil(0); setClosed(null); setLater(function (prev) { var n = Object.assign({}, prev); delete n[id]; return n; }); setAsked({ id: id, turn: openTurn() }); };
+    wanted.show = show; return function () { if (wanted.show === show) { wanted.show = null; } };
+  }, []);
   var aId = a ? a.id : null;
   useWaits('team', waits.length, first ? (first.priority === 'urgent' ? 'URGENT message to the team: ' : 'Message to the team: ') + (first.title || '') : '', !!first && first.priority === 'urgent', function () { setHiddenUntil(0); setAsked({ id: first.id, turn: openTurn() }); });
   var [replyText, setReplyText] = useState('');
@@ -178,6 +188,10 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
     return function () { clearTimeout(t); };
   }, [nextLater]);
 
+  var fromList = showing && !!wanted.id && aId === wanted.id;
+  useEffect(function () { popUp('team', showing ? aId : ''); return function () { popUp('team', ''); }; }, [showing, aId]);
+  useEffect(function () { if (!fromList) { return undefined; } return function () { var after = wanted.after; wanted.id = ''; wanted.after = null; if (after) { after(); } }; }, [fromList]);
+
   // After "Close for now" it comes back by itself.
   useEffect(function () {
     if (!hiddenUntil) return undefined;
@@ -214,7 +228,7 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
 
   var card = (
     <div ref={hostRef} data-team-popup="host">
-      <TeamMessageCard message={a} count={list.length} acks={acks} teamUsers={teamUsers} myId={myId} fmtWhen={fmtWhen}
+      <TeamMessageCard message={a} count={quiet ? 1 : list.length} acks={acks} teamUsers={teamUsers} myId={myId} fmtWhen={fmtWhen}
         armed={armed} busy={busy} error={error} onAcknowledge={acknowledge} onCloseForNow={closeForNow}
         canReply={mayReply} replyText={replyText} onReplyText={write} onReply={reply} onRemindLater={remindLater} />
     </div>
