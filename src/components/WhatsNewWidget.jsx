@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ALW', date: '2026-12-28', label: 'Your messages that still wait now have a fixed place, in Messages and on Home', items: [
+    { type: 'new', text: 'Press MESSAGES. On top stands a new list, “Messages waiting for you”, in two parts: “Not opened”, and “Opened, no answer yet”. Each line says the subject, who wrote and since when, the oldest first. Press OPEN to read it and answer, or ACKNOWLEDGE.' },
+    { type: 'new', text: 'The same list stands on Home, at the top, in the box with your phone alerts. Everybody has it, and everybody sees only their own messages.' },
+    { type: 'new', text: 'A message stays on the list until you write back or press Acknowledge. Opening it is not enough any more. A message that needs no answer, for example a thank you, leaves as soon as you open it.' },
+    { type: 'new', text: 'An agreement that waits for your yes or no is on the list too, until you answer it.' },
+    'The number on the MESSAGES tab is now the number of lines on that list. So the tab also blinks for a message that you opened and did not answer yet.',
+    'On Home the same message no longer stands there twice: while it waits, its phone alert is not shown beside it.',
+  ] },
   { version: 'v55.83-ALV', date: '2026-12-28', label: 'The calendar on your phone, in Arabic, and with the days of the orders', items: [
     { type: 'new', text: 'The calendar speaks Arabic, from right to left: Calendar → عربي at the top. The numbers stay 1, 2, 3 and both clocks are named. The Hub remembers it for you. What a person typed stays as it was typed.' },
     { type: 'new', text: 'The e-mail about an invitation now carries a calendar file: open it on your phone and it stands in the calendar of your phone. When the entry is moved or called off, the next e-mail moves it or takes it out there too. Say yes or no in the Hub: an answer from the mail program does not reach anybody.' },

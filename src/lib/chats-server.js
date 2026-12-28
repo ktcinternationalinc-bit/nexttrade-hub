@@ -145,7 +145,8 @@ export async function ackLine(db, me, chatId, lineId) {
 // The boxes: one for every message of somebody else that I have neither opened nor acknowledged, the newest first. unread = { conversation
 // id: the numbers of those messages }, readAt = { conversation id: when I last read there }. A message of a conversation that is going
 // back and forth gets no box (inTalk): it is only counted in news, for the side that opens and blinks.
-// Answers { boxes, waiting, news: { conversation id: { n, top, asks } } } or null when it could not be read (the screen then keeps what it has).
+// Answers { boxes, waiting, news: { conversation id: { n, top, asks } }, unseen } or null when it could not be read (the screen then keeps what it has).
+// unseen (v55.83-ALW) = the messages news counts, for the list of what waits for me: { conversation id: [{ id, at, from, agreement }] }.
 // own (v55.83-AKF) = the agreements that wait for my answer, as the screen was given them: they have their own box. Null = not known now: no
 // box for any agreement this time. Every other line that asks for an agreement (I am not named in it) has a box like any line; one that was
 // undone never comes here (myChats).
@@ -153,22 +154,23 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   var has = own === null ? null : (own || []).filter(function (a) { return a && !a.ended; }).map(function (a) { return String(a.id).toLowerCase(); });
   var ownBox = function (l) { return !!l.agreement && (has === null || has.indexOf(String(l.agreement).toLowerCase()) !== -1); };
   var ids = Object.keys(unread).filter(function (k) { return unread[k].length; });
-  if (!ids.length) { return { boxes: [], waiting: 0, news: {} }; }
+  if (!ids.length) { return { boxes: [], waiting: 0, news: {}, unseen: {} }; }
   var marks = await marksOf(db, ids, [CHAT_ACKED, CHAT_OPENED], me);
   if (!marks) { return null; }
   var acked = {};
   var touches = {};
   marks.forEach(function (m) { if (m.kind === 'acked') { acked[m.line] = true; } (touches[m.chat_id] = touches[m.chat_id] || []).push(m.at); });
-  var open = []; var news = {};
+  var open = []; var news = {}; var unseen = {};
   ids.forEach(function (k) {
     var mine = (touches[k.toLowerCase()] || []).concat(readAt[k] ? [readAt[k]] : []);
     var here = unread[k].filter(function (l) { return !acked[l.id]; });
     if (!here.length) { return; }
+    unseen[k.toLowerCase()] = here;
     news[k] = { n: here.length, top: Math.max.apply(null, here.map(function (l) { return l.id; })) };
     var forMe = here.filter(ownBox).length; if (forMe) { news[k].asks = forMe; } // v55.83-ALD: that many of them ask for my answer to an agreement
     here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs) && !ownBox(l)) { open.push(l.id); } });
   });
-  if (!open.length) { return { boxes: [], waiting: 0, news: news }; }
+  if (!open.length) { return { boxes: [], waiting: 0, news: news, unseen: unseen }; }
   open.sort(function (a, b) { return b - a; });
   var r = await ask(db.from(CHAT_LINES).select(await lineCols(db)).in('id', open.slice(0, CHAT_BOXES)).order('id', { ascending: false }).limit(CHAT_BOXES));
   if (r.error) { return null; }
@@ -177,7 +179,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   // v55.83-AKO: is it about a problem that is not solved, and am I the one who is responsible? Read only when there is a box; not known now = not said
   var probs = (await problemsOf(db, (r.data || []).map(function (l) { return String(l.chat_id); }).filter(function (k, i, all) { return all.indexOf(k) === i; }))) || [];
   var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? '' : x.person === String(me).toLowerCase() ? 'mine' : 'open'; };
-  return { waiting: open.length, news: news, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
+  return { waiting: open.length, news: news, unseen: unseen, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
     return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
   }) };
@@ -241,7 +243,7 @@ export async function myChat(db, me, chatId) {
 // My conversations: the open ones and the newest closed ones, each with its newest line and how many lines I have not read.
 // v55.83-AJF: and the boxes (boxesFor); with fates, also what happened with my newest message in each open one (asked while the list shows).
 // Each row says how many of its new messages I have not even acknowledged, and the newest of them (news: the ones that blink).
-// Answers { ok, ready, list, boxes, waiting }; boxes null = could not be read this time.
+// Answers { ok, ready, list, boxes, waiting, unseen }; boxes and unseen null = could not be read this time.
 // asked (v55.83-AKF) = agreementsForMe, or its promise, when the screen knows agreements; an older page gets ordinary boxes for them.
 export async function myChats(db, me, fates, nowMs, asked) {
   if (!me) { return { ok: false, ready: true, list: [] }; }
@@ -257,7 +259,7 @@ export async function myChats(db, me, fates, nowMs, asked) {
     return tablesMissing(err) ? { ok: true, ready: false, list: [] } : { ok: false, ready: true, list: [] };
   }
   var chats = (both[0].data || []).concat(both[1].data || []).filter(function (c) { return c && isMember(c, me); });
-  if (!chats.length) { return { ok: true, ready: true, list: [], boxes: [], waiting: 0 }; }
+  if (!chats.length) { return { ok: true, ready: true, list: [], boxes: [], waiting: 0, unseen: {} }; }
   var ids = chats.map(function (c) { return c.id; });
   // Three small reads: how far I have read, the newest line each conversation names, and every line newer than that one. The third is
   // empty unless noting a line failed when it was written; the lines themselves decide, and what is behind is noted right on the way.
@@ -299,13 +301,13 @@ export async function myChats(db, me, fates, nowMs, asked) {
   if (behind.length) {
     var counted = behind.slice(0, CHAT_COUNTED);
     var counts = await Promise.all(counted.map(function (c) {
-      return ask(db.from(CHAT_LINES).select(full ? 'id, at, agreement_id' : 'id, at').eq('chat_id', c.id).eq('kind', 'text').neq('person_id', me).gt('id', readOf[String(c.id)] || 0).order('id', { ascending: false }).limit(CHAT_COUNT_MAX));
+      return ask(db.from(CHAT_LINES).select(full ? 'id, at, person_id, agreement_id' : 'id, at, person_id').eq('chat_id', c.id).eq('kind', 'text').neq('person_id', me).gt('id', readOf[String(c.id)] || 0).order('id', { ascending: false }).limit(CHAT_COUNT_MAX));
     }));
     if (counts.some(function (n) { return !!n.error; })) { return { ok: false, ready: true, list: [] }; }
     var asked9 = []; counts.forEach(function (n) { asked9 = asked9.concat(n.data || []); });
     var off9 = await undoneOf(db, asked9); if (!off9) { return { ok: false, ready: true, list: [] }; }
     counts = counts.map(function (n) { return { data: keptLines(n.data, off9) }; }); // what was undone is not new to anybody
-    counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, agreement: l.agreement_id || null }; }); });
+    counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, from: l.person_id, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
   var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats) : null, fates === true ? problemsOf(db, ids) : null]);
@@ -314,7 +316,7 @@ export async function myChats(db, me, fates, nowMs, asked) {
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
   if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved;
     r.solved = !p || !p.solved ? '' : p.solved.how === 'waiting' ? (p.by === String(me).toLowerCase() ? 'confirm' : '') : (Number(nowMs) || Date.now()) - Date.parse(p.solved.at) < 2 * 86400000 ? 'yes' : ''; }); } // v55.83-AKO; AKP: what waits for my yes, and what was solved in the last two days
-  return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0 };
+  return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null };
 }
 
 // Open one conversation: who is in it, how far each has read, its newest lines (or the ones before a line, for "earlier lines"),

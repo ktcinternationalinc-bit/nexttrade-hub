@@ -35,9 +35,10 @@ import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; /
 import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
-import { MESSAGES_TAB_CSS, tabState } from '../lib/side-tabs'; // v55.83-ALD
+import { MESSAGES_TAB_CSS, tabState, stillWaits } from '../lib/side-tabs'; // v55.83-ALD
 import { nowOpen, somethingOpen, forgetOpen } from '../lib/now-open'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
 import WaitStrip, { useHeld, useWaits } from './WaitStrip';
+import WaitingMessages from './WaitingMessages'; // v55.83-ALW: what still waits for me, on top of the list and on Home
 import { TicketForm, TicketCard } from './ChatTicket'; // a ticket made from a message (Max 27 Dec 2026)
 import { LineActs, EventForm, EventCard } from './ChatEvent'; // and a reminder or a meeting in the calendar
 import { eventsOf, eventWords, mayMakeEvent, firstPeople, FIRST_TIME } from '../lib/chat-events';
@@ -49,8 +50,9 @@ export { LineFates };
 function low(v) { return String(v || '').toLowerCase(); }
 
 // ── One small store for the whole page: the list is read once, not per screen, and any part of the Hub can open a conversation.
-var box = { call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
+var box = { who: null, call: null, ready: null, more: false, boss: false, list: null, at: 0, busy: null, again: false, seq: 0, listeners: [], panel: false, want: null, wantN: 0, fill: null, // fill (v55.83-AKM): a new conversation another screen asked for, see openNewMessage
   boxes: [], waiting: 0, showing: null, later: {}, done: {}, held: {}, off: null, front: null, typeIn: null, sideUp: 0, sideWas: 0, bySelf: false, typedAt: 0, liveAt: 0,
+  waits: null, waitsMark: '', waitsAt: 0, waitBusy: '', waitWrong: '', // v55.83-ALW: the list of what waits for me (null = not known), its mark, and the line whose Acknowledge is on its way
   asks: [], askLater: {}, askDone: {}, askFront: null, askUp: null, agreeN: 0 }; // v55.83-AKF: the agreements that wait for my answer, and mine that ended (ended) until I saw it; askUp = the one on the screen; agreeN goes up when one was made or answered here
 // // front (v55.83-AKC): the conversation whose alert was tapped // v55.83-AJF: the message boxes; showing = the conversation on the screen now, typeIn = the one opened from a box: its text box gets the keyboard; sideUp = the newest message the side was opened for; typedAt, liveAt = the last key anywhere, the last thing done in a conversation
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
@@ -63,9 +65,13 @@ export function loadMyChats(force) {
   if (box.busy) { if (force) { box.again = true; } return box.busy; }
   if (!force && box.list && Date.now() - box.at < 4000) { return Promise.resolve(box.list); }
   var mine = ++box.seq;
-  box.busy = Promise.resolve().then(function () { return c(box.panel ? { action: 'list', fates: true, asks: true } : { action: 'list', asks: true }); }).then(function (j) {
+  // waits (v55.83-ALW) = the mark of the list I have: the Hub looks it up again only when something changed. After anything I did (force; until it has answered), and every 5 minutes, it does so anyway
+  if (force) { box.waitsMark = ''; }
+  var ask = { action: 'list', asks: true, waits: box.waits && Date.now() - box.waitsAt < WAITS_KEEP_MS ? box.waitsMark : '' }; if (box.panel) { ask.fates = true; }
+  box.busy = Promise.resolve().then(function () { return c(ask); }).then(function (j) {
     if (box.call !== c || box.seq !== mine) { return null; } // somebody else is signed in now: this answer is not theirs
     if (j && j.ok && j.ready === false) { box.ready = false; box.list = []; box.at = Date.now(); tell(); return box.list; }
+    if (j && j.ok && Array.isArray(j.list) && j.waits && Array.isArray(j.waits.rows)) { box.waits = j.waits.rows; box.waitsMark = String(j.waits.mark || ''); box.waitsAt = Date.now(); }
     if (j && j.ok && Array.isArray(j.list)) { box.ready = true; box.more = j.more === true; box.boss = j.boss === true; box.list = j.list; if (Array.isArray(j.boxes)) { box.boxes = j.boxes; box.waiting = Number(j.waiting) || 0; if (box.off && box.off.upTo === null) { box.off.upTo = topBox(j.boxes); } } if (Array.isArray(j.asks)) { box.asks = keepShown(j.asks); } box.at = Date.now(); tell(); }
     return box.list;
   }).catch(function () { return box.call === c && box.seq === mine ? box.list : null; }).then(function (v) {
@@ -75,6 +81,21 @@ export function loadMyChats(force) {
     return v;
   });
   return box.busy;
+}
+// v55.83-ALW — what still waits for me: the list, or null when it is not known (yet). The same one in Messages, on Home and on the tab.
+var WAITS_KEEP_MS = 5 * 60 * 1000;
+export function waitingRows() { return box.ready ? stillWaits(box.waits, box.askDone) : null; }
+export function openWaiting(r) { box.waitWrong = ''; if (r.kind === 'agreement') { openAskHere(r.id, r.chat); } else { openChatHere(r.chat); } }
+// Acknowledge on a line: every message it stands for. The line leaves when the Hub has read the list again. One at a time.
+export function ackWaiting(r) {
+  var c = box.call; if (!c || box.waitBusy) { return; }
+  box.waitBusy = r.id; box.waitWrong = ''; box.liveAt = Date.now(); tell();
+  var end = function (wrong) { if (box.call === c) { box.waitBusy = ''; box.waitWrong = wrong; tell(); } };
+  Promise.resolve().then(function () { return c({ action: 'ack', id: r.chat, lines: r.ack }); }).then(function (j) {
+    if (!j || !j.ok) { end((j && j.error) || 'This could not be saved. Press Acknowledge again.'); return null; }
+    r.ack.forEach(function (n) { box.done[n] = true; }); // their boxes close too
+    return loadMyChats(true).then(function () { end(''); });
+  }).catch(function () { end('This could not be saved. Check the internet connection and press Acknowledge again.'); });
 }
 // Are conversations switched on? Only when the Hub itself said so.
 export function chatsAreReady() { return box.ready === true; }
@@ -169,7 +190,7 @@ export function replyToTeamMessage(messageId, text, key) {
   }).catch(function () { return { ok: false, error: 'Your reply could not be sent. Check the internet connection and try again.' }; });
 }
 // for the tests, and when the person signs out: start again with nothing known
-export function forgetChats() { forgetOpen(); box.bySelf = false; box.sideWas = 0; box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
+export function forgetChats() { forgetOpen(); box.waits = null; box.waitsMark = ''; box.waitsAt = 0; box.waitBusy = ''; box.waitWrong = ''; box.bySelf = false; box.sideWas = 0; box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
 // v55.83-AJF — put every message box off for 30 minutes. (Until v55.83-ALP this was done when an alert opened a record. Now they wait until the
 // person is finished there: lib/now-open.js. No screen calls it any more, only the tests.)
 // (The Hub has just opened and the messages are not here yet: the ones of its first answer count, see loadMyChats.)
@@ -186,7 +207,7 @@ export function useChats() {
     box.listeners.push(fn);
     return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
-  return { ready: box.ready === true, more: box.ready === true && box.more, boss: box.ready === true && box.boss, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN, waiting: box.waiting, at: box.at };
+  return { ready: box.ready === true, more: box.ready === true && box.more, boss: box.ready === true && box.boss, list: box.list || [], panel: box.panel, want: box.want, wantN: box.wantN, waiting: box.waiting, at: box.at, waits: waitingRows(), waitBusy: box.waitBusy, waitWrong: box.waitWrong };
 }
 
 // an iPhone or iPad (an iPad says it is a Mac, but it is touched)
@@ -269,10 +290,14 @@ function ListRow({ row, me, nameOf, fmtWhen, onOpen, onName }) {
 
 // The list: Open on top, Closed below.
 // v55.83-AKF: onName(id) = give that conversation a subject; naming = the one whose subject is being typed, nameBox = the box for it.
-export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, onName, naming, nameBox, onAll }) {
+// v55.83-ALW: waits = what still waits for me, on top (null = not known yet: the list as it was); a conversation that stands there does not stand below as well.
+export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, onName, naming, nameBox, onAll, waits, waitBusy, waitWrong, onWaitOpen, onWaitAck }) {
   var line = function (r) { return <React.Fragment key={r.id}><ListRow row={r} me={me} nameOf={nameOf} fmtWhen={fmtWhen} onOpen={onOpen} onName={onName} />{naming === r.id ? nameBox : null}</React.Fragment>; };
-  var open = (rows || []).filter(function (r) { return r.open; });
-  var closed = (rows || []).filter(function (r) { return !r.open; });
+  var top = {}; (waits || []).forEach(function (w) { if (w.kind === 'chat') { top[low(w.chat)] = true; } });
+  var by = {}; (rows || []).forEach(function (r) { by[low(r.id)] = r; });
+  var says = function (id) { var l = by[id] && by[id].last; return !l || l.kind !== 'text' || !l.person_id || l.person_id === me ? '' : (by[id].people.length > 2 ? (nameOf(l.person_id) || 'Someone') + ': ' : '') + l.text; };
+  var open = (rows || []).filter(function (r) { return r.open && !top[low(r.id)]; });
+  var closed = (rows || []).filter(function (r) { return !r.open && !top[low(r.id)]; });
   var head = function (label, n) { return <div style={Object.assign({}, LBL, { background: '#000000', color: C.gold, padding: '7px 14px', borderTop: '1px solid ' + C.line })}>{label} · {n}</div>; };
   return (
     <div data-hub-chats="list" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
@@ -281,9 +306,10 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
         {onAll ? <Btn mark="all-people" onClick={onAll} ar="رسائل الفريق" flex="1 1 auto">Team conversations</Btn> : null}
       </div>
       <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
-        {head('Open', open.length)}
+        {waits ? <WaitingMessages rows={waits} busy={waitBusy} wrong={waitWrong} onOpen={onWaitOpen} onAck={onWaitAck} sayOf={says} markOf={function (id) { var b = by[id]; return !b ? '' : b.problem ? 'Problem' : b.solved ? (b.solved === 'confirm' ? 'Confirm' : 'Solved') : ''; }} quiet={known} /> : null}
+        {head(waits && waits.length ? 'Other open conversations' : 'Open', open.length)}
         {open.length ? open.map(line)
-          : <div data-hub-chats="none-open" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>{known ? 'No open conversation. Press + New conversation to write to somebody.' : 'Reading your conversations…'}</div>}
+          : <div data-hub-chats="none-open" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>{!known ? 'Reading your conversations…' : waits && waits.length ? 'No other open conversation.' : 'No open conversation. Press + New conversation to write to somebody.'}</div>}
         {head('Closed', closed.length)}
         {closed.length ? closed.map(line)
           : <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>Nothing closed yet.</div>}
@@ -473,7 +499,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
     Promise.resolve().then(function () { return c({ action: 'ack', id: mine.chat, line: mine.id }); }).then(function (j) {
       working.current = false; setBusy(false);
       if (box.call !== c) { return; } // somebody else signed in meanwhile
-      if (j && j.ok) { box.done[mine.id] = true; asOne(mine); tell(); } else { setError((j && j.error) || failed); }
+      if (j && j.ok) { box.done[mine.id] = true; asOne(mine); tell(); loadMyChats(true); } else { setError((j && j.error) || failed); }
     }).catch(function () { working.current = false; setBusy(false); setError(failed); });
   };
   return (
@@ -681,8 +707,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   useEffect(function () {
     // signing out, and ANOTHER person signing in without the page being loaded again: nothing of the person before stays.
     // (The first sign-in keeps what was asked for meanwhile: a phone alert that opened the Hub at a conversation.)
-    var before = person.current;
-    person.current = signedIn && myId ? myId : null;
+    var before = person.current || box.who; // box.who (v55.83-ALW): also when Messages was taken off the page between the two
+    person.current = signedIn && myId ? myId : null; box.who = person.current;
     if (!signedIn || !myId || (before && before !== myId)) {
       stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();
       setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setSlot('new'); slotRef.current = 'new'; otherNew.current = {}; auto.current = {}; setAcking(false); setProb({ on: false, person: null }); setMarking(false); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false); setCopying(null);
@@ -1222,9 +1248,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   others = others.filter(function (r) { return !inHere || !chatsDue.some(function (b) { return b.chat === String(r.id).toLowerCase(); }); }); // those are on the strip
   // v55.83-ALD — the tab: it blinks while something waits for me, and pressing it opens what waits: my conversations, where the new ones
   // blink, or the agreement itself when nothing but an agreement waits
-  var edge = tabState(s.list, box.asks, box.askDone);
+  var edge = tabState(s.list, box.asks, box.askDone, s.waits); // v55.83-ALW: its number = the lines of the list of what waits
   var pressTab = function () {
-    if (edge.news && tab === 'agreements') { setTab('chats'); ag.close(); }
+    if ((edge.news || (edge.waits && !edge.ask)) && tab === 'agreements') { setTab('chats'); ag.close(); }
     openChatsPanel(); if (edge.ask) { openAgreement(edge.ask.id); }
   };
   var touch = typeof window !== 'undefined' && ('ontouchstart' in window);
@@ -1279,7 +1305,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       }
     } else {
       var listView = <ChatListView onAll={onAll ? function () { closeChatsPanel(); onAll(); } : null} rows={s.list} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} known={box.list !== null} onOpen={openChatHere}
-        onNew={openNew} onName={s.more ? setNaming : null} naming={naming} nameBox={naming ? nameBox(naming, '') : null} />;
+        onNew={openNew} onName={s.more ? setNaming : null} naming={naming} nameBox={naming ? nameBox(naming, '') : null} waits={s.waits} waitBusy={s.waitBusy} waitWrong={s.waitWrong} onWaitOpen={openWaiting} onWaitAck={ackWaiting} />;
       var found = finding && (side || find.view) ? <FoundView find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={function (v) { if (!side) { find.back(); } openChatHere(v); }} systemLine={systemLine} /> : null;
       var paper = agreeing && (side || ag.show) ? <AgreementPaper key={ag.show ? ag.show.id : 'none'} ag={ag} me={myId} boss={s.boss} nameOf={nameOf} call={doCall} wide={side} onInvoice={onInvoice} onBack={ag.close} onChat={openChatHere} onAnswer={askNow} onNew={newVersion} onChanged={agreeChanged} onMove={function (a) { moveAgreement(a, viewRef.current === 'list' && paperOf.current === a.id); }} onEdit={function (a) { editAgreement(a, function () { return viewRef.current === 'list' && paperOf.current === a.id; }); }} /> : null;
       if (agreeing) { found = null; }

@@ -48,7 +48,9 @@ export var PHONE_TAB_CSS = '[data-get-app="tab"]{bottom:calc(58% + 8px);padding:
 //   news   the ones where a message waits that is more than the agreement itself (r.news.asks = the messages that only ask for my answer)
 //   fresh  conversations with something I did not open yet (acknowledged ones too)
 //   ask    the agreement to open when nothing but agreements waits
-export function tabState(rows, asks, answered) {
+// v55.83-ALW — waiting = the list "Messages waiting for you" as it shows in Messages and on Home (null = not known yet): then waits is
+// exactly the number of its lines, so the tab blinks as well for a message that was opened and has no answer yet.
+export function tabState(rows, asks, answered, waiting) {
   var low = function (v) { return String(v || '').toLowerCase(); };
   var seen = {}; var news = 0; var fresh = 0; var asksIn = {};
   var open = (asks || []).filter(function (a) { return a && !a.ended && (answered || {})[a.id] !== true; });
@@ -58,5 +60,25 @@ export function tabState(rows, asks, answered) {
     if (r.fresh > 0) { fresh++; }
     if (r.news) { seen[low(r.id)] = true; if (!(asksIn[low(r.id)] && Number(r.news.asks) >= Number(r.news.n))) { news++; } }
   });
-  return { waits: Object.keys(seen).length, news: news, fresh: fresh, ask: !news && open.length ? open[0] : null };
+  var chats = waiting ? waiting.filter(function (r) { return r.kind !== 'agreement'; }).length : 0;
+  return { waits: waiting ? waiting.length : Object.keys(seen).length, news: news, fresh: fresh, ask: !news && !chats && open.length ? open[0] : null };
+}
+// The lines that still wait: without the agreement I just answered here. rows = null stays null (not known).
+export function stillWaits(rows, answered) { return rows ? rows.filter(function (r) { return r && !(r.kind === 'agreement' && (answered || {})[r.id] === true); }) : null; }
+export function waitParts(rows) {
+  var all = (rows || []).filter(Boolean);
+  return { fresh: all.filter(function (r) { return !r.opened; }), opened: all.filter(function (r) { return !!r.opened; }) };
+}
+// Home: a message stands there once. An alert about a message (or an agreement in that conversation) that is on the list is not shown beside it,
+// not as completed either: it was opened, but the message still waits. The alert of 8 AM is about the same list. The alert to a manager
+// about somebody else's message stays.
+export function alertsBeside(list, waiting) {
+  var rows = waiting || []; if (!rows.length) { return list || []; }
+  var on = {}; rows.forEach(function (r) { on[String(r.chat).toLowerCase()] = true; });
+  return (list || []).filter(function (a) {
+    if (!a) { return false; }
+    if (a.what === 'messages_wait') { return false; }
+    var m = a.what === 'chat_line' || a.what === 'answer_late' ? String(a.subject || '').match(/^[A-Z]{2,6}:([0-9a-f-]{36})(:[0-9]+)?(:team)?$/i) : null;
+    return !m || !!m[3] || on[m[1].toLowerCase()] !== true;
+  });
 }

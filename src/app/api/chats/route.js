@@ -3,6 +3,8 @@
 // Every call needs the sign-in token; the person is the verified signed-in person, never an id from the screen. A person reads and
 // writes only the conversations they are in.
 //   POST { action: 'list', fates }                  -> { ok, ready, list, boxes, waiting, now } my conversations: open ones, then the newest closed ones; boxes = the messages I have neither opened nor acknowledged (v55.83-AJF); fates = also what happened with my own newest messages
+//   v55.83-ALW: list also takes waits (the mark of the list the screen has, '' = none) and then answers waits: { mark, rows }, my messages that are not opened or not answered yet, when that
+//   changed; ack also takes lines, the messages of one line of that list
 //   POST { action: 'ack', id, line }                -> { ok, already }                          Acknowledge on the box of one message (it stays new in Messages)
 //   POST { action: 'open', id, before }             -> { ok, chat, members, lines, more, about } one conversation: its newest lines (or the ones before a line)
 //   POST { action: 'look', id, read, here, after }  -> { ok, chat, members, lines, more }       the lines after the one the screen has; read = I read up to this line, here = it is on my screen
@@ -46,6 +48,7 @@ import { startFile, takeFiles } from '../../../lib/chat-files-server';
 import { FILE_WORDS } from '../../../lib/chat-files';
 import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack, askAgreementChange } from '../../../lib/agreements-server';
 import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
+import { waitingNow, ackFromList } from '../../../lib/message-morning-server'; // v55.83-ALW: what waits for me, in Messages and on Home
 import { ticketFromMessage, messageOfTicket } from '../../../lib/chat-tickets-server';
 import { eventFromMessage, messageOfEvent } from '../../../lib/chat-events-server';
 
@@ -167,7 +170,13 @@ export async function POST(req) {
     var both = await Promise.all([myChats(db, me, body.fates === true, Date.now(), asked), asked]);
     var l = both[0];
     if (!l.ok) { return refused({ why: 'read' }); }
-    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], boss: boss, now: Date.now() });
+    var waits = null; // v55.83-ALW: only when the screen asks, and only when something changed since
+    if (typeof body.waits === 'string') { try { waits = await waitingNow(db, me, Date.now(), l, both[1], body.waits); } catch (eW) { waits = null; } }
+    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], waits: waits || undefined, boss: boss, now: Date.now() });
+  }
+  if (action === 'ack' && Array.isArray(body.lines)) { // v55.83-ALW: Acknowledge on a line of what waits: every message it stands for
+    var al = await ackFromList(db, me, body.id, body.lines);
+    return al.ok ? answer({ ok: true }) : refused({ why: al.why === 'not_mine' ? 'not_yours' : 'not_saved' });
   }
   if (action === 'ack') {
     var ak = await ackLine(db, me, body.id, body.line);

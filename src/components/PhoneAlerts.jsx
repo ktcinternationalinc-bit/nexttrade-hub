@@ -24,9 +24,11 @@ import { isEarlyReminder, startOfAlert, soonTitle } from '../lib/meeting-soon'; 
 import { alertPoint, boxWords } from '../lib/alert-point'; // v55.83-AKC: what an order alert asks for, and how to finish it
 import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'; // v55.83-AKG: the Hub on the phone, asked for on a computer until it is there
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
-import { useChats, showMessageBox, tappedMessageWaits } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
+import { useChats, showMessageBox, tappedMessageWaits, openWaiting, ackWaiting } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 import { useHeld, useWaits } from './WaitStrip'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
 import { nowOpen } from '../lib/now-open';
+import WaitingMessages from './WaitingMessages'; // v55.83-ALW: the messages that still wait stand in this box until they are answered
+import { alertsBeside, waitParts } from '../lib/side-tabs';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
@@ -509,9 +511,13 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
 // that's completed, it'll go up into a filter that's completed"): two views. Waiting for you = not completed yet (NEW until this
 // person opened it). Completed = answered, closed or acknowledged, with how. The drawing alone (no store, no browser calls), so
 // the tests can render it.
-export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, onGotIt, fmtWhen }) {
-  var parts = alertParts(list);
+// v55.83-ALW: waits = the messages that still wait for this person (null = not known), with waitBusy, waitWrong, onWaitOpen, onWaitAck. They stand
+// on top until they are answered or acknowledged, not only until they are read, and an alert about one of them is not shown beside it.
+export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, onGotIt, fmtWhen, waits, waitBusy, waitWrong, onWaitOpen, onWaitAck }) {
+  var letters = waits || [];
+  var parts = alertParts(alertsBeside(list, letters));
   var fresh = parts.waiting.filter(function (a) { return !a.opened_at && !a.slept_at; }); // v55.83-AJK: a sleeping alert is not new
+  var news = fresh.length + waitParts(letters).fresh.length;
   var v = view === 'done' ? 'done' : 'waiting';
   var pool = v === 'done' ? parts.done : parts.waiting;
   // everything that waits is shown; of the completed ones the newest five, "Show all" brings the rest
@@ -530,16 +536,18 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
     );
   };
   return (
-    <div data-phone-alerts="feed" role="region" aria-label="Phone alerts" style={{ background: C.bg, border: '1px solid ' + (fresh.length ? C.gold : C.line), borderRadius: 2, marginBottom: 12, fontFamily: SANS }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: fresh.length ? C.gold : '#0b0d10', borderBottom: '1px solid ' + (fresh.length ? C.gold : C.line) }}>
-        <span style={Object.assign({}, LBL, { color: fresh.length ? '#000000' : C.text })}>Phone alerts{fresh.length ? ' · ' + fresh.length + ' new' : ''}</span>
-        <span dir="rtl" lang="ar" style={{ font: '600 12px Tahoma, "Segoe UI", Arial, sans-serif', color: fresh.length ? '#000000' : C.sub }}>تنبيهات الهاتف</span>
+    <div data-phone-alerts="feed" role="region" aria-label="Phone alerts" style={{ background: C.bg, border: '1px solid ' + (news ? C.gold : C.line), borderRadius: 2, marginBottom: 12, fontFamily: SANS }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: news ? C.gold : '#0b0d10', borderBottom: '1px solid ' + (news ? C.gold : C.line) }}>
+        <span style={Object.assign({}, LBL, { color: news ? '#000000' : C.text })}>{waits ? 'Messages and alerts' : 'Phone alerts'}{news ? ' · ' + news + ' new' : ''}</span>
+        <span dir="rtl" lang="ar" style={{ font: '600 12px Tahoma, "Segoe UI", Arial, sans-serif', color: news ? '#000000' : C.sub }}>{waits ? 'الرسايل والتنبيهات' : 'تنبيهات الهاتف'}</span>
       </div>
       <div style={{ display: 'flex', borderBottom: '1px solid ' + C.line }}>
-        {tab('waiting', 'Waiting for you', parts.waiting.length)}
+        {tab('waiting', 'Waiting for you', parts.waiting.length + letters.length)}
         {tab('done', 'Completed', parts.done.length)}
       </div>
-      {!pool.length ? (
+      {v === 'waiting' && letters.length ? <WaitingMessages rows={letters} busy={waitBusy} wrong={waitWrong} onOpen={onWaitOpen} onAck={onWaitAck} /> : null}
+      {v === 'waiting' && letters.length && pool.length ? <div data-phone-alerts="feed-others" style={Object.assign({}, LBL, { fontSize: 12, color: C.gold, background: '#000000', padding: '8px 14px', borderTop: '1px solid ' + C.line })}>Other alerts · {pool.length}</div> : null}
+      {!pool.length ? v === 'waiting' && letters.length ? null : (
         <div data-phone-alerts="feed-empty" style={{ padding: '10px 12px', font: '500 13.5px/1.45 ' + SANS, color: C.sub }}>
           {v === 'done' ? 'Nothing completed in the last two weeks.' : 'Nothing is waiting for you. Every alert the Hub sends to your phone is also listed here.'}
         </div>
@@ -590,6 +598,7 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
 }
 // The same list, fed from the page's one store. It shows nothing until the Hub has answered (and nothing when signed out).
 export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
+  var chats = useChats(); // v55.83-ALW: what still waits for me, from the store of Messages (nothing more is read for it)
   var [, setTick] = useState(0);
   var [all, setAll] = useState(false);
   var [view, setView] = useState('waiting');
@@ -599,8 +608,8 @@ export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
     loadMyAlerts(false);
     return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
-  if (!alertsBox.list) { return null; }
-  return <PhoneAlertsList list={alertsBox.list} view={view} onView={function (k) { setView(k); setAll(false); }} all={all} fmtWhen={fmtWhen}
+  if (!alertsBox.list && !(chats.waits && chats.waits.length)) { return null; }
+  return <PhoneAlertsList list={alertsBox.list || []} waits={chats.waits} waitBusy={chats.waitBusy} waitWrong={chats.waitWrong} onWaitOpen={openWaiting} onWaitAck={ackWaiting} view={view} onView={function (k) { setView(k); setAll(false); }} all={all} fmtWhen={fmtWhen}
     onToggleAll={function () { setAll(function (x) { return !x; }); }}
     onGotIt={function (a) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); }}
     onOpen={function (a) { alertsBox.done[a.id] = true; cameFrom(a); markMyAlertOpened(a.id); if (onOpenLink && a.url) { onOpenLink(a.url); } }} />;

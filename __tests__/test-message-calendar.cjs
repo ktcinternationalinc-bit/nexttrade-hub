@@ -119,6 +119,6 @@ var keyN = 0; function key() { return 'press-' + ('0000000000000000' + (++keyN))
   var CH = lib('src/lib/chats.js'); check('the small line is never an answer and never an unanswered message', lib('src/components/HubChats.jsx').systemWords({ kind: 'meeting_made', body: '' }) === 'put a meeting in the calendar' && !/meeting_made/.test(rd('src/lib/chats.js') + rd('src/lib/chats-server.js')) && !!CH);
   check('what was typed is kept when somebody goes back; a lost answer never makes two', /ticketKept\.current\[planning\.chat/.test(HC) && /action: 'event_make'/.test(HC) && /keyForSend\(ticketTry\.current, JSON\.stringify\(body\)/.test(HC));
   var sql = rd('sql/message-calendar.sql'); check('the script deletes nothing and gives browsers nothing', !/\bDELETE\b|DROP TABLE|\bTRUNCATE\b|DROP COLUMN/.test(sql.replace(/--.*$/gm, '')) && /ENABLE ROW LEVEL SECURITY/.test(sql) && /GRANT SELECT, INSERT ON public\.hub_chat_events TO service_role/.test(sql));
-  check('What’s New tells it', /reminder or a meeting/i.test(rd('src/components/WhatsNewWidget.jsx').slice(0, 20000)));
+  check('What’s New tells it', /reminder or a meeting/i.test(rd('src/components/WhatsNewWidget.jsx')));
   console.log('\ntest-message-calendar: ' + pass + ' passed, ' + fail + ' failed'); process.exitCode = fail ? 1 : 0;
 })().catch(function (e) { console.log('CRASH', e); process.exitCode = 1; });

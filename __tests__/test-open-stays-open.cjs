@@ -193,7 +193,25 @@ var noTeam = function (h) { h.team = []; };
   await sign(noTeam); await click(one('data-phone-alerts', 'pop-open')); await click(one('data-do', 'menu-home')); await later(500); check('Home: finished with it, the boxes come', over() !== '' && screen() === 'home', over());
   await sign(function (h) { noTeam(h); h.alerts = [h.alerts[0]]; h.boxes = []; h.asks = []; }); await click(one('data-phone-alerts', 'pop-open')); check('nothing else waits: no strip', over() === '' && strip('page') === '', strip('page'));
 
-  console.log('\n7. The rule itself, and What\'s New');
+  // Max 28 Dec 2026 asked that the alerts still to do stay, and keep closing by themselves when the work is completed. The Hub's own history
+  // and its own closing rules (nothing pretended here): every kind waits, one is opened, all the others wait exactly as before.
+  console.log('\n7. Opening one closes no other one');
+  var L = require('../src/lib/phone-alerts.js'); var ME = hub.ME; var W1 = hub.C1, W2 = hub.C2, CH = hub.C3, TM = hub.AG;
+  var rang = [['wire_sign_1', 'WIRE:' + W1, '/?wire=' + W1], ['wire_sign_2', 'WIRE:' + W2, '/?wire=' + W2], ['preload_ask', 'ASK:1899', '/?ask=1899'], ['team_message', 'MSG:' + TM, ''], ['answer_late', 'LATE:' + CH + ':7', '/?chat=' + CH], ['setup_both', 'SETUP:' + ME, ''],
+    ['chat_line', 'CHAT:' + CH, '/?chat=' + CH], ['ticket_assigned', 'TKT:' + hub.TKT, '/?tkt=' + hub.TKT], ['bill_check', 'BILLS:1', '/?bills=check'], ['task_due_soon', 'TASK:o1899:a:rates', '/?order=1899'], ['task_late', 'TASK:o1899:a:papers', '/?order=1899'], ['tickets_late', 'TKTS:late:' + ME, '/?tickets=late']]
+    .map(function (x, i) { return { id: 100 + i, person_id: ME, subject: x[1], kind: 'rang', at: hub.ago(60 - i), data: { what: x[0], title: 'KTC Hub · ' + x[0], body: '', url: x[2], line: 7 } }; });
+  var facts = { asks: [], acks: [], wires: [{ id: W1, status: 'draft' }, { id: W2, status: 'draft', signoff1_at: hub.ago(90) }], wires_asked: [W1, W2], chats: [{ chat_id: CH, read_line_id: 0 }], places: { phone: true, computer: false }, answered: {}, meetings: {} };
+  var parts = function (rows, f) { var p = L.alertParts(L.settleAlerts(L.myAlertList(rows, ME), f || facts)); var k = function (a) { return a.what + ' ' + a.subject; }; return { waiting: p.waiting.map(k).sort(), done: p.done.map(k).sort(), opened: p.waiting.concat(p.done).filter(function (a) { return a.opened_at; }).map(k) }; };
+  var before = parts(rang); check('twelve kinds wait', before.waiting.length === 12 && before.done.length === 0 && before.opened.length === 0, before);
+  rang.forEach(function (r, i) {
+    var name = r.data.what + ' ' + r.subject; var after = parts(rang.concat([{ id: 500, person_id: ME, subject: r.subject, kind: 'opened', at: hub.ago(0), data: { via: 'hub', rang: r.id } }]));
+    var stays = L.alertCloses(r.data.what) !== 'open';
+    check(r.data.what + ' is opened: the other 11 wait as before, and it ' + (stays ? 'still waits too' : 'is completed, as today'), before.waiting.filter(function (k) { return k !== name; }).every(function (k) { return after.waiting.indexOf(k) >= 0; }) && after.waiting.length === (stays ? 12 : 11) && JSON.stringify(after.opened) === JSON.stringify([name]), after);
+  });
+  var signed = parts(rang, Object.assign({}, facts, { wires: [{ id: W1, status: 'draft', signoff1_at: hub.ago(0) }, facts.wires[1]] }));
+  check('the wire is signed: that alert closes by itself, and only that one', signed.waiting.length === 11 && JSON.stringify(signed.done) === JSON.stringify(['wire_sign_1 WIRE:' + W1]), signed.done);
+
+  console.log('\n8. The rule itself, and What\'s New');
   NO.forgetOpen(); NO.nowOpen('record', 'a'); NO.touched(clock);
   check('something is open: everything waits, but not the box that was tapped itself', NO.somethingOpen(clock) && NO.somethingOpen(clock, 'alert-box') && !NO.somethingOpen(clock, 'record'));
   NO.nowOpen('record', null); check('closed: nothing waits', !NO.somethingOpen(clock));

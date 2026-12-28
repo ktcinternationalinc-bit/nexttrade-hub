@@ -6109,11 +6109,13 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-ALV — newest build (the calendar in Arabic, a calendar file in the e-mails, a private link for the phone's own calendar, the days of orders). The badge reads BUILD_HISTORY[0]. */}
-              {/* v55.83-ALU — before it (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
-              {/* v55.83-ALT — before it (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
-              {/* v55.83-ALQ.2 — before it (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
-              {/* v55.83-ALQ — before it (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALW — newest build (the messages that still wait for a person stand on top of Messages and on Home until they are answered or acknowledged; on ALV). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALV — (the calendar in Arabic, a calendar file in the e-mails, a private link for the phone's own calendar, the days of orders). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALU — (meetings with a result: yes, no or another time, held or not held, decisions become tickets, meetings on the page of a customer). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALT — (the new calendar screen: week, day, month, list, one-line entry, who is free, hours and days off). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ.2 — (a stopped or old copy of the Hub opens the repaired one by itself; on ALQ.1). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ.1 — (the older Home drew a box with a list that was gone, and the whole Hub stopped; on ALQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ALQ — (the calendar repaired: series, postpone, everybody told, my calendar on Home, reminders 15 minutes before; on ALP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALP — (Open shows that one thing alone; the other alerts wait and are counted, with NEXT; on ALO). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALO — (one bill for several releases: the cents, one spelling of a release, shares that cannot be read, the wire check reads every bill; on ALK). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALK — (a ticket, a reminder or a meeting made of a message, tied both ways; an alert 15 minutes before a meeting; every calendar time on both clocks; on ALJ). The badge reads BUILD_HISTORY[0]. */}

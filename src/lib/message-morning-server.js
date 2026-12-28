@@ -18,6 +18,7 @@ import { MORNING_TO_HOUR, addDays, isSunday } from './ticket-reminders';
 import { MESSAGES_LIST, openMark, openPush, openTitle } from './open-lists';
 import { isActiveUser } from './active-users';
 import { dayStart } from './work-quality';
+import { createHash } from 'crypto';
 import { etDateStr, etHour } from './et-time';
 
 var DAY = 86400000;
@@ -27,6 +28,7 @@ export var ROUND_MS = 55 * 60000; // everybody is reminded in one round; an hour
 export var ACK_AT_ONCE = 40;
 async function ask(q) { try { var r = await q; return r && !r.error && Array.isArray(r.data) ? r.data : null; } catch (e) { return null; } }
 function low(v) { return String(v || '').toLowerCase(); }
+function oldestFirst(a, b) { return a.at - b.at || a.id.localeCompare(b.id); }
 
 // What waits for these people, from the conversations that are open: { person: [row] }, the oldest first, or null when it is not known.
 // A person who has a null instead of rows: what waits for that person is not known now.
@@ -67,7 +69,7 @@ export async function waitingFor(db, people, nowMs, before) {
       var at = Date.parse(a.at); if (!isFinite(at) || (before && at >= before)) { return; }
       out[p].push({ kind: 'agreement', chat: low(a.chat), id: low(a.id), subject: String(a.subject || ''), group: a.people.length > 2, from: [low(a.by)], at: at, last: at, lines: [] });
     });
-    out[p].sort(function (a, b) { return a.at - b.at || a.id.localeCompare(b.id); });
+    out[p].sort(oldestFirst);
   }));
   return out;
 }
@@ -104,21 +106,59 @@ export function sinceWords(at, nowMs) {
   var word = day >= today ? 'today' : day === addDays(today, -1) ? 'yesterday' : day > addDays(today, -7) ? as({ weekday: 'long' }) : as({ month: 'short', day: 'numeric' });
   return 'Since ' + word + ', ' + clock.format(new Date(at)).replace(/[\u202f\u00a0]/g, ' ');
 }
+// v55.83-ALW — the list that stands in Messages and on Home for everybody (waitingNow below): the rows above, and with them every message this
+// person has not opened yet, also one that needs no answer (a reply, a thank you). unseen, chats = what myChats just read. One line for a
+// conversation, one for an agreement that waits for a yes or a no.
+function withUnseen(rows, unseen, chats) {
+  var asks = {}; rows.forEach(function (r) { if (r.kind === 'agreement') { asks[r.id] = true; } });
+  var by = {}; rows.forEach(function (r) { if (r.kind === 'chat') { by[r.chat] = r; } });
+  Object.keys(unseen).forEach(function (k) {
+    var c = chats.filter(function (x) { return low(x.id) === low(k); })[0];
+    var lines = unseen[k].filter(function (l) { return isFinite(Date.parse(l.at)); });
+    lines.forEach(function (l) { if (asks[low(l.agreement)]) { rows.forEach(function (r) { if (r.id === low(l.agreement)) { r.fresh = true; } }); } });
+    lines = lines.filter(function (l) { return !asks[low(l.agreement)]; }); // the agreement has its own line
+    if (!c || !lines.length) { return; }
+    var r = by[low(k)];
+    if (!r) { r = by[low(k)] = { kind: 'chat', chat: low(k), id: low(k), subject: String(c.subject || ''), group: c.people.length > 2, from: [], at: Infinity, last: 0, lines: [] }; rows.push(r); }
+    r.fresh = true;
+    lines.forEach(function (l) {
+      var at = Date.parse(l.at); if (r.lines.indexOf(l.id) === -1) { r.lines.push(l.id); }
+      if (r.from.indexOf(low(l.from)) === -1) { r.from.push(low(l.from)); }
+      r.at = Math.min(r.at, at); r.last = Math.max(r.last, at);
+    });
+    r.lines.sort(function (a, b) { return a - b; });
+  });
+  return rows.sort(oldestFirst);
+}
+// What the screen has is still right when this did not change: nothing is looked up then. l = what myChats answered, asks = agreementsForMe
+function waitsMark(l, asks) {
+  return createHash('sha1').update(JSON.stringify([l.list.map(function (r) { return [r.id, r.open, r.subject, r.last_line_at, r.fresh, r.read_line_id, r.news && r.news.n, r.news && r.news.top]; }), asks.map(function (a) { return [a.id, a.ended]; })])).digest('hex').substring(0, 20);
+}
+// { mark, rows } for the signed-in person, or null: nothing changed since `had` (the mark the screen has), or it is not known now.
+export async function waitingNow(db, me, nowMs, l, asks, had) {
+  if (!me || !l || !l.ready || !l.unseen || !asks) { return null; }
+  var mark = waitsMark(l, asks); if (mark === had) { return null; }
+  var got = await messagesListFor(db, me, nowMs, l);
+  return got.ok ? { mark: mark, rows: got.rows.map(function (r) { return { id: r.id, kind: r.kind, chat: r.chat, no: r.no, what: r.what, opened: r.opened, ack: r.ack }; }) } : null;
+}
 // What waits for the signed-in person: { ok, list, today, title, under, rows } or { ok: false, why }.
-export async function messagesListFor(db, me, nowMs) {
+// here (v55.83-ALW) = { unseen, list } of myChats: then with what is not opened yet (withUnseen)
+export async function messagesListFor(db, me, nowMs, here) {
   if (!me) { return { ok: false, why: 'not_yours' }; }
   var got = await Promise.all([waitingFor(db, [me], nowMs, 0), ask(db.from('users').select('id, name').limit(500))]);
   var rows = got[0] && got[0][low(me)];
   if (!rows || !got[1]) { return { ok: false, why: 'read' }; }
+  if (here) { rows = withUnseen(rows, here.unseen, here.list); }
   var chats = rows.map(function (r) { return r.chat; }).filter(function (c, i, all) { return all.indexOf(c) === i; });
   var read = chats.length ? await ask(db.from(CHAT_MEMBERS).select('chat_id, read_at').eq('person_id', low(me)).in('chat_id', chats).limit(500)) : []; // not known: then it is not said
   var readAt = {}; (read || []).forEach(function (m) { readAt[low(m.chat_id)] = Date.parse(m.read_at); });
   var name = {}; got[1].forEach(function (u) { name[low(u.id)] = String(u.name || '').trim(); });
   var n = howMany(rows);
   return { ok: true, list: MESSAGES_LIST, today: etDateStr(new Date(nowMs)), title: openTitle(MESSAGES_LIST, n), under: n > rows.length ? 'In ' + rows.length + (rows.length === 1 ? ' conversation' : ' conversations') : '', rows: rows.map(function (r) {
+    var opened = !r.fresh && readAt[r.chat] >= r.last;
     var who = r.from.map(function (p) { return name[p] || 'Somebody'; }).join(', ');
     return { id: r.id, kind: r.kind, open: r.id, chat: r.chat, no: (r.kind === 'agreement' ? 'Agreement · ' : '') + (r.subject || 'Message from ' + who), what: who + (r.group ? ' (group)' : '') + ' · ' + sinceWords(r.at, nowMs) + (r.lines.length > 1 ? ' · ' + r.lines.length + ' messages' : ''),
-      note: readAt[r.chat] >= r.last ? 'You opened it, but did not answer' : '', ack: r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '' };
+      opened: opened, note: opened ? 'You opened it, but did not answer' : '', ack: r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '' };
   }) };
 }
 // Acknowledge on a line of the list: every message that line stands for, exactly as the Acknowledge of Messages does it (ackLine checks each
