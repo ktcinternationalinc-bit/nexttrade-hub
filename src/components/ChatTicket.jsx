@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, TONE, Block, Btn, MiniBtn, Wrong, Label, FIELD } from './chat-look';
 import { LineFiles } from './ChatFiles';
 import { TICKET_LEVELS, TICKET_TITLE_MAX, TICKET_TEXT_MAX, cleanTitle, dayFrom, dayWords, isDone, ticketBlock, ticketPeopleOf } from '../lib/chat-tickets';
+import { REMOVED_WORDS } from '../lib/chat-removed'; // v55.83-AMF
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function low(v) { return String(v || '').toLowerCase(); }
@@ -123,7 +124,7 @@ export function TicketFrom({ ticketId, call, me, nameOf, fmtWhen, onMessage }) {
           <span style={{ display: 'block', font: '700 14px/1.4 ' + SANS, color: C.gold }}>Made from a message <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>من رسالة</span></span>
           <span dir="auto" style={{ display: 'block', font: '400 13.5px/1.45 ' + SANS, color: C.body }}>Written by {name(t.by)}{when ? ' · ' + when : ''}</span>
         </span>
-        {t.chat && onMessage ? <Btn mark="ticket-message" gold onClick={function () { onMessage(t.chat, t.line); }} ar="افتح الرسالة">Open the message</Btn> : <span style={{ font: '400 13px/1.45 ' + SANS, color: C.sub }}>It opens for the people in that conversation.</span>}
+        {t.chat && onMessage ? <Btn mark="ticket-message" gold onClick={function () { onMessage(t.chat, t.line); }} ar="افتح الرسالة">Open the message</Btn> : t.removed ? <span data-hub-chats="ticket-message-gone" style={{ font: '600 13px/1.45 ' + SANS, color: C.sub }}>{REMOVED_WORDS.en} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{REMOVED_WORDS.ar}</span></span> : <span style={{ font: '400 13px/1.45 ' + SANS, color: C.sub }}>It opens for the people in that conversation.</span>}
       </div>
       <LineFiles line={t} />
     </div>

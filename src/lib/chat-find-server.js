@@ -5,7 +5,9 @@
 // them, to everybody since they joined, or by them, and agreements they are named in. Nothing here is written, nothing counts as read.
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_TABLE, CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
-import { offWhy, myChat, undoneOf, keptLines } from './chats-server';
+import { offWhy, myChat, notThere, undoneOf, linesToShow } from './chats-server';
+import { goneNow } from './chat-removed-server'; // v55.83-AMF: what a super admin deleted is never found
+import { chatGone, lineGone } from './chat-removed';
 import { agreementsById } from './agreements-server';
 import { withFiles } from './chat-files-server'; // v55.83-AKK
 import { FIND_PAGE, FIND_DEEP, FIND_MIN, findWords, findMarks, findSnippet } from './chat-find';
@@ -56,14 +58,16 @@ export async function findMessages(db, me, q) {
   var none = { ok: true, words: words, near: false, chats: [], agreements: [], messages: [], total: 0, more: false };
   if (!me || (!words.length && !person && !from && !to)) { return Object.assign(none, { idle: true }); }
   var skip = Math.min(lineNo(x.skip), FIND_DEEP);
-  var run = function (near) { return ask(db.rpc('hub_find_messages', { p_me: me, p_words: words, p_near: near, p_person: person, p_from: from, p_to: to, p_skip: skip, p_take: near ? NEAR_LOOKED : FIND_PAGE })); };
-  var r = await run(false);
+  var gone = await goneNow(db); if (!gone) { return { ok: false, why: 'read' }; }
+  var there = function (h) { return !!h && !(h.chat_id && chatGone(gone, h.chat_id)) && !(h.kind === 'line' && lineGone(gone, h.id)); };
+  var run = function (near, at, take) { return ask(db.rpc('hub_find_messages', { p_me: me, p_words: words, p_near: near, p_person: person, p_from: from, p_to: to, p_skip: at === undefined ? skip : at, p_take: take || (near ? NEAR_LOOKED : FIND_PAGE) })); };
+  var r = await (gone.any ? runKept(run, there, skip) : run(false));
   if (r.error || !Array.isArray(r.data)) { return { ok: false, why: 'read' }; }
   var rows = r.data; var near = false;
   if (!rows.length && !skip && words.some(function (w) { return w.length >= 4 && !/[0-9]/.test(w); })) {
     var n = await run(true);
     var u = n.error ? n : await ask(db.from('users').select('id, name, name_ar').limit(1000));
-    if (!n.error && Array.isArray(n.data) && !u.error) { near = true; rows = n.data.filter(function (h) { return closeEnough(h, words, u.data || [], me); }); }
+    if (!n.error && Array.isArray(n.data) && !u.error) { near = true; rows = n.data.filter(function (h) { return there(h) && closeEnough(h, words, u.data || [], me); }); }
   }
   var of = function (kind) { return rows.filter(function (h) { return h && h.kind === kind; }); };
   var found = rows.filter(function (h) { return h && (h.kind === 'line' || h.kind === 'team'); });
@@ -75,6 +79,21 @@ export async function findMessages(db, me, q) {
   var hit = function (h) { return hitOf(h, words, near, st); };
   return { ok: true, words: words, near: near && rows.length > 0, chats: of('chat').map(hit), agreements: agreed,
     messages: shown.map(hit), total: total, more: !near && skip + found.length < total && skip + FIND_PAGE <= FIND_DEEP };
+}
+// v55.83-AMF: the same page of results without what was deleted. The database counts it, so the page is put together from the first result on, 50 at
+// a time; total = without the deleted ones that were seen on the way. there(result) = it is not deleted.
+var AT_ONCE = 50;
+async function runKept(run, there, skip) {
+  var kept = []; var others = []; var total = 0; var cut = 0;
+  for (var at = 0; at <= FIND_DEEP * 2; at += AT_ONCE) {
+    var r = await run(false, at, AT_ONCE); if (r.error || !Array.isArray(r.data)) { return { error: r.error || { message: 'read' } }; }
+    var found = r.data.filter(function (h) { return h && (h.kind === 'line' || h.kind === 'team'); });
+    if (!at) { others = r.data.filter(function (h) { return found.indexOf(h) === -1 && there(h); }); }
+    if (found.length) { total = Number(found[0].total) || found.length; }
+    var fine = found.filter(there); cut += found.length - fine.length; kept = kept.concat(fine);
+    if (found.length < AT_ONCE || kept.length > skip + FIND_PAGE) { break; }
+  }
+  return { data: kept.slice(skip, skip + FIND_PAGE).map(function (h) { return Object.assign({}, h, { total: total - cut }); }).concat(skip ? [] : others) };
 }
 // the database is generous with "nearly": every word has to be really close to one in the text, the subject or a name
 function closeEnough(h, words, users, me) {
@@ -91,7 +110,7 @@ export async function linesAround(db, me, chatId, x) {
   var off = await offWhy(db); if (off) { return { ok: false, why: off }; }
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: 'read' }; }
-  if (!found.chat) { return { ok: false, why: 'not_yours' }; }
+  if (!found.chat) { return { ok: false, why: notThere(found) }; }
   var id = found.chat.id; var at = lineNo(x && x.line); var before = lineNo(x && x.before); var after = lineNo(x && x.after);
   if (!at && !before && !after) { return { ok: false, why: 'bad' }; }
   var read = function () { return db.from(CHAT_LINES).select(CHAT_LINE_COLS_MORE + ', send_key').eq('chat_id', id); };
@@ -103,9 +122,9 @@ export async function linesAround(db, me, chatId, x) {
   if (got[0].error || got[1].error) { return { ok: false, why: 'read' }; }
   var old = got[0].data || []; var next = got[1].data || [];
   if (at && (!old[0] || lineNo(old[0].id) !== at)) { return { ok: false, why: 'not_yours' }; }
-  var gone = await undoneOf(db, old.concat(next)); if (!gone) { return { ok: false, why: 'read' }; }
-  if (at && !keptLines([old[0]], gone).length) { return { ok: false, why: 'not_yours' }; }
-  return { ok: true, chat: found.chat, lines: await withFiles(db, id, keptLines(old.slice(0, FIND_AROUND).reverse().concat(next.slice(0, FIND_AROUND)), gone)), older: old.length > FIND_AROUND, newer: next.length > FIND_AROUND };
+  var gone = await undoneOf(db, old.concat(next), found.removed); if (!gone) { return { ok: false, why: 'read' }; }
+  if (at && !linesToShow([old[0]], gone).length) { return { ok: false, why: 'not_yours' }; }
+  return { ok: true, chat: found.chat, lines: await withFiles(db, id, linesToShow(old.slice(0, FIND_AROUND).reverse().concat(next.slice(0, FIND_AROUND)), gone)), older: old.length > FIND_AROUND, newer: next.length > FIND_AROUND };
 }
 
 // One team message that was found, to read it in full. The same rule as the search: sent to me, by me, or to everybody since I joined.

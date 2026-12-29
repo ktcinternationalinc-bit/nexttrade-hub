@@ -5,7 +5,7 @@
 // checks who may answer once more by itself).
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
 import { CHAT_TABLE, CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId, cleanKey, cleanOthers, cleanSubject, peopleSorted, chatPush } from './chats';
-import { offWhy, myChat, sayInChat, openTwin, ackLine, peopleKey, deleteLevel } from './chats-server';
+import { offWhy, myChat, notThere, sayInChat, openTwin, ackLine, peopleKey, deleteLevel } from './chats-server';
 import { ringPeople } from './phone-alerts-server';
 import { isActiveUser } from './active-users';
 import { attachedTo, seen, takeAttached, keepAttached, changesOf, keepChangeAsk, keepEdited } from './agreement-extras-server'; // v55.83-AKS
@@ -65,6 +65,12 @@ async function rowsOf(db, list) {
 
 // v55.83-AKL: one that was undone is on no list and cannot be opened, not by whoever wrote it either
 function stands(a) { return a.state !== 'withdrawn'; }
+// v55.83-AMF: the agreements that still stand in one conversation, the newest first, or null (chat-delete-server.js: they are deleted before it is)
+export async function agreementsIn(db, chatId) {
+  var r = await ask(db.from(AGREE_TABLE).select(ROW_COLS).eq('chat_id', low(chatId)).order('number', { ascending: false }).limit(200));
+  var list = r.error ? null : await rowsOf(db, r.data || []);
+  return list && list.filter(stands);
+}
 
 // My agreements, the newest first, or the ones older than a number: { ok, list, more }. A person sees only the ones they are named in.
 export async function myAgreements(db, me, before) {
@@ -171,7 +177,7 @@ export async function makeAgreement(db, me, f, env, nowMs) {
   var found = await myChat(db, me, x.chat);
   if (found.error) { return { ok: false, why: 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   if (others.some(function (p) { return !named(chat, p); })) { return { ok: false, why: 'agree_people' }; }
   var people = peopleSorted(others, me);
   var had = await ask(db.from(AGREE_TABLE).select('id, number, subject, chat_id').eq('made_by', me).eq('send_key', key).limit(1)); // this very send, already saved

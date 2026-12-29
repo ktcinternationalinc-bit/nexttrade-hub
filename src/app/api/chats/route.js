@@ -38,8 +38,14 @@
 // open / look then also say events and can_event, in the same way, and tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
 // say also takes quote (v55.83-AMD): the number of the message of this conversation that it answers. A line that is read then has quote: { id, from, kind,
 // text, photos, files, name, agreement }, read from that message now; { id, gone: true } when it was removed. The phone alert never has any of it.
+// v55.83-AMF (Max 29 Dec 2026: "i should as super admin have ability to delete a message or thread"): only for a super admin, looked up for every call.
+//   POST { action: 'remove_ask', chat, line | whole: true } -> { ok, agreements, problem, done }  what the question has to name (whole: the conversation itself)
+//   POST { action: 'remove', chat, line | whole, reason } -> { ok, already, problem }           delete it: gone for everybody, everywhere
+//   POST { action: 'removed' }                            -> { ok, list, more }                 what was deleted, the newest first
+//   POST { action: 'bring_back', chat, line | whole }     -> { ok, already, closed }            as it was before
+// A deleted message is then a line { kind: 'removed' } without a word; look also says removed: the numbers of all of them. A deleted conversation: why = 'chat_gone'.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
-// Nothing is ever deleted. The phone alert for a new line says who wrote and the subject, never what was written.
+// Nothing in the tables is ever changed or erased. The phone alert for a new line says who wrote and the subject, never what was written.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.
@@ -53,6 +59,9 @@ import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
 import { waitingNow, ackFromList } from '../../../lib/message-morning-server'; // v55.83-ALW: what waits for me, in Messages and on Home
 import { ticketFromMessage, messageOfTicket } from '../../../lib/chat-tickets-server';
 import { eventFromMessage, messageOfEvent, messagesAboutEvent } from '../../../lib/chat-events-server';
+import { askRemove, removeIt, bringBack, removedList } from '../../../lib/chat-delete-server'; // v55.83-AMF
+import { REMOVE_WHY } from '../../../lib/chat-removed';
+import { ownerCheck } from '../../../lib/alert-rules-server';
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -137,6 +146,7 @@ var WHY = {
   own: ['This is your own message.', 400],
   not_yours_message: ['That message was not sent to you.', 404],
   no_sender: ['The sender of that message cannot be reached in the Hub.', 400],
+  chat_gone: REMOVE_WHY.chat_gone, line_gone: REMOVE_WHY.line_gone, // v55.83-AMF
 };
 function refused(r, map) {
   var key = (map && map[r.why]) || r.why;
@@ -195,7 +205,7 @@ export async function POST(req) {
   if (action === 'look') {
     var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
     if (!k.ok) { return refused(k); }
-    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, tickets: k.tickets, can_ticket: k.can_ticket, events: k.events, can_event: k.can_event, now: Date.now() });
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, tickets: k.tickets, can_ticket: k.can_ticket, events: k.events, can_event: k.can_event, removed: k.removed, now: Date.now() });
   }
   if (action === 'leave') {
     var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());
@@ -302,6 +312,12 @@ export async function POST(req) {
     var sj = await nameChat(db, me, body.id, body.subject);
     if (!sj.ok) { return refused(sj); }
     return answer({ ok: true, subject: sj.subject });
+  }
+  if (action === 'remove_ask' || action === 'remove' || action === 'bring_back' || action === 'removed') { // v55.83-AMF
+    var may = { boss: boss, any: boss && (await ownerCheck(db, me)).ok === true }; // any = the owner: also what was deleted in a conversation the owner is not in
+    var rm = action === 'remove_ask' ? await askRemove(db, me, body, may) : action === 'remove' ? await removeIt(db, me, body, may, Date.now()) : action === 'removed' ? await removedList(db, me, may) : await bringBack(db, me, body, may);
+    var rw = REMOVE_WHY[rm.why] || REMOVE_WHY.read;
+    return rm.ok ? answer(rm) : answer({ ok: false, error: rw[0], why: rm.why }, rw[1]);
   }
   return answer({ ok: false, error: 'Unknown action.' }, 400);
 }

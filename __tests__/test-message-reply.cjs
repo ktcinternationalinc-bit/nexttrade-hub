@@ -229,7 +229,7 @@ function put(db, chat, who, kind, body, more) { var id = ++db.n; db.t.hub_chat_l
   db.failOn['hub_chat_lines:select'] = true; var ff = await door(db, DANA, { action: 'say', id: C1, text: 'x', key: key(50), quote: first.line.id }); db.failOn = {};
   check('the check of the quoted message cannot be made: nothing is sent, try again', ff.ok === false && ff.why === 'write' && /try again/i.test(ff.error), ff);
   db.failOn['hub_loop_events:select'] = true; var nf = await CS.withQuotes(db, C1, db.t.hub_chat_lines.filter(function (l) { return l.id === r2.line.id; })); db.failOn = {};
-  check('only the kind of file is not known: the words of the message still say its name', nf[0].quote && /Bill 9001\.pdf/.test(nf[0].quote.text), nf[0].quote);
+  check('what was deleted is not known now: no word of the quoted message is shown, it says that it could not be read', nf[0].quote && nf[0].quote.failed === true && !nf[0].quote.text, nf[0].quote);
   // an ordinary message: exactly as before
   var reads = 0; var count = { from: function (t) { reads++; return db.from(t); }, rpc: db.rpc }; var plain = [{ id: 1, kind: 'text', body: 'x', send_key: key(1) }];
   check('a conversation without a reply asks the database nothing extra', (await CS.withQuotes(count, C1, plain)) === plain && reads === 0);

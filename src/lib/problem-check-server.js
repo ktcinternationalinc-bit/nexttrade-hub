@@ -7,6 +7,8 @@
 import { createHash } from 'crypto';
 import { PROBLEM_KINDS, PROBLEM_SOLVED, problemNow, newestOf, peopleList } from './chat-problem';
 import { issuesIn, cleanCheck, checkState } from './problem-check';
+import { goneNow } from './chat-removed-server'; // v55.83-AMF
+import { lineGone } from './chat-removed';
 import { releasesOf } from './order-lifecycle';
 import { readAnswers, addInvoiceEstimates, markExtras } from './bill-extra-server'; // v55.83-AKR: a message written from a bill
 
@@ -31,7 +33,8 @@ export function problemLines(rows) {
 // The issue the newest message from the page of an order, or from a bill, is about. undefined = could not be read, null = this conversation has none.
 export async function issueOf(db, chatId) {
   var l = await ask(db.from('hub_chat_lines').select('id, body').eq('chat_id', chatId).eq('kind', 'text').ilike('body', '%/?%=%').order('id', { ascending: false }).limit(10));
-  if (!l) { return undefined; }
+  var gone = l && l.length ? await goneNow(db) : null; if (!l || (l.length && !gone)) { return undefined; }
+  l = l.filter(function (x) { return !lineGone(gone, x.id); }); // a message that was deleted is about nothing any more
   for (var i = 0; i < l.length; i++) { var c = issuesIn(l[i].body); if (c) { return Object.assign(c, { line: Number(l[i].id) }); } }
   return null;
 }

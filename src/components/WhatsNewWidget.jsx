@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMF', date: '2026-12-29', label: 'Messages: a small note where a message was removed', items: [
+    { type: 'new', text: 'When a message was removed, a small grey note stands in its place: “Message removed”. A reply to it says the same. Its photos and files do not open any more.' },
+    { type: 'new', text: 'When a whole conversation was removed, it is not in your list any more, and nothing of it waits for you. Open an old alert about it, and you read “This conversation was removed”.' },
+    'A ticket or a meeting that was made from a message stays as it is.',
+    'الرسائل: لو رسالة اتشالت، هتلاقي مكانها ملاحظة رمادي “الرسالة اتشالت”. ولو محادثة كاملة اتشالت، مش هتلاقيها في القايمة ومفيش حاجة منها مستنياك. أي تذكرة أو اجتماع اتعمل من رسالة بيفضل زي ما هو.',
+    { superAdminOnly: true, text: 'From Max, 29 Dec 2026: “i should as super admin have ability to delete a message or thread.” Messages → open the conversation → Delete under a message, or “Delete conversation” on top of it. One question, then Yes. Only a super admin has these buttons, and the Hub checks it again by itself.' },
+    { superAdminOnly: true, text: 'Nothing is erased. In Messages, at the end of the list, press “Removed”: every message and conversation that was deleted, who deleted it and when. “Bring back” puts it where it was.' },
+    { superAdminOnly: true, text: 'If there is an agreement in the conversation, the question names it and asks for a reason; it is deleted too and does not come back by itself. What was deleted counts for nobody in the grades. No SQL.' },
+  ] },
   { version: 'v55.83-AME', date: '2026-12-29', label: 'Several people can be responsible for one problem', items: [
     'A problem can have more than one responsible person now. The conversation says all the names on top, for example "You and Sam are responsible". The list of messages and the pop-up box say them too.',
     'One press on "It is solved" is enough for all of you. When it is confirmed, it ends for everybody.',

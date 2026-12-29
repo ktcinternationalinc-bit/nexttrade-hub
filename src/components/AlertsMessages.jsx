@@ -19,6 +19,8 @@ import { eventWords } from '../lib/chat-events'; // a meeting made of a message
 import { Attached } from './AgreementExtras'; // v55.83-AKS
 import { LineFiles } from './ChatFiles'; // v55.83-AKQ: photos and files, and agreements in full (Max 26 Dec 2026)
 import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
+import { RemoveAsk, BringBack } from './ChatDelete'; // v55.83-AMF
+import { REMOVED } from '../lib/chat-removed';
 import OwnAlerts from './OwnAlerts'; // v55.83-AIP
 import { OneListTeam } from './OneList'; // v55.83-ALX
 
@@ -27,6 +29,13 @@ import { OneListTeam } from './OneList'; // v55.83-ALX
 var toAll = { want: false, tell: null };
 export function showEveryMessage() { toAll.want = true; if (toAll.tell) { toAll.tell(); } }
 var TONE_ANSWER = { green: C.green, red: C.red, amber: C.amber, grey: C.grey };
+// v55.83-AMF — delete one message (line) or the whole conversation (line 0), with one question (Max 29 Dec 2026: "i should as super admin have ability
+// to delete a message or thread")
+export function DeleteHere({ chat, line, go, onDone }) {
+  var [ask, setAsk] = useState(false);
+  return ask ? <RemoveAsk target={{ chat: chat, line: line }} call={go} onDone={function () { setAsk(false); onDone(); }} onNo={function () { setAsk(false); }} />
+    : <Btn small mark={line ? 'line-delete' : 'chat-delete'} onClick={function () { setAsk(true); }}>{line ? 'Delete' : 'Delete conversation'}</Btn>;
+}
 // an agreement as it stands: its exact words, and each person with the answer and the time
 export function AgreementShown({ row, nameOf, go, onDone }) {
   var st = paperState(row); var [ask, setAsk] = useState(''); var [bad, setBad] = useState(''); var [reason, setReason] = useState('');
@@ -147,7 +156,8 @@ function Cell({ at, why, words, fmtWhen }) {
 }
 // One message in full. Read only.
 export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy, go }) {
-  var d = one.detail || {};
+  var byName = function (id) { var n = nameOf(id); return n === 'You' ? 'you' : n; }; // in the middle of a line
+  var d = one.detail || {}; var chat = one.kind === 'chat' ? String(one.key || '').replace(/^chat:/, '') : ''; var again = function () { onOpenKey(one.key); }; // v55.83-AMF
   var item = { kind: one.kind, from: one.from, to: one.to, title: one.title, detail: Object.assign({ lines: 0 }, d) };
   var top = one.kind === 'auto' ? one.title : nameOf(one.from) + ' → ' + toWords(item, nameOf);
   var under = one.kind === 'chat' ? 'Conversation · started ' + fmtWhen(one.at) + (one.closed_at ? ' · closed ' + fmtWhen(one.closed_at) + ' by ' + nameOf(one.closed_by) : ' · open')
@@ -164,16 +174,19 @@ export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy, 
       <div dir="auto" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginBottom: 10 }}>{under}</div>
       {one.title && (one.kind === 'team' || one.kind === 'chat') ? <div dir="auto" data-am="one-title" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, marginBottom: 6, overflowWrap: 'anywhere' }}>{one.title}</div> : null}
       {one.about ? <div data-am="one-about" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 10px', marginBottom: 10 }}><div style={Object.assign({}, LBL, { color: C.gold })}>It answers this message from {nameOf(one.about.by)}</div><div dir="auto" style={{ font: '700 14px/1.4 ' + SANS, color: C.text, marginTop: 4, overflowWrap: 'anywhere' }}>{one.about.title}</div><div dir="auto" style={{ font: '400 13.5px/1.5 ' + SANS, color: C.body, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{one.about.text}</div></div> : null}
+      {one.removed ? <div data-am="one-removed" style={{ border: '1px solid ' + C.red, borderRadius: 2, padding: '10px 12px', marginBottom: 10, font: '600 13.5px/1.5 ' + SANS, color: C.text }}>This conversation was removed by {byName(one.removed.by)} · {fmtWhen(one.removed.at)}{one.removed.reason ? <span dir="auto" style={{ display: 'block', fontWeight: 400, color: C.body, overflowWrap: 'anywhere' }}>Reason: {one.removed.reason}</span> : null}{go ? <div style={{ marginTop: 8 }}><BringBack target={{ chat: chat, line: 0 }} call={go} onDone={again} /></div> : null}</div>
+        : chat && go ? <div style={{ marginBottom: 10 }}><DeleteHere key={chat} chat={chat} line={0} go={go} onDone={again} /></div> : null}
       {one.more ? <div style={{ marginBottom: 8 }}><Btn small mark="earlier" disabled={busy} onClick={onEarlier}>Show earlier lines</Btn></div> : null}
       <div data-am="one-lines" style={{ maxHeight: 420, overflowY: 'auto' }}>
         {(one.lines || []).map(function (l) {
+          if (l.kind === REMOVED) { return <div key={l.id} data-am="one-gone" style={{ font: '600 12.5px/1.6 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>Message removed by {byName(l.removed && l.removed.by)} · {fmtWhen(l.removed && l.removed.at)} {go ? <BringBack target={{ chat: chat, line: l.id }} call={go} onDone={again} /> : null}</div>; }
           if (l.kind !== 'text') { return <div key={l.id} data-am="one-mark" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.sub, padding: '4px 2px 8px' }}>{l.kind === 'withdrawn' ? removedLine(l.text, nameOf(l.by)) : nameOf(l.by)} {l.kind === 'closed' ? 'closed the conversation' : l.kind === 'reopened' ? 'opened it again' : l.kind === 'subject' ? 'set the subject' + (l.text ? ': ' + l.text : '') : l.kind === 'agreed' ? 'agreed. ' + (l.text || '') : l.kind === 'not_agreed' ? 'did not agree. ' + (l.text || '') : l.kind === 'withdrawn' ? '' : ticketWords(l.kind, l.text) || eventWords(l.kind) || 'changed something here'} · {fmtWhen(l.at)}</div>; }
           return (
             <div key={l.id} data-am="one-line" style={{ background: C.panel2, border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 11px', marginBottom: 8 }}>
               <div style={{ font: '700 13px/1.4 ' + SANS, color: C.text }}>{l.by ? nameOf(l.by) : 'The Hub'} <span style={{ fontWeight: 400, color: C.sub }}>{fmtWhen(l.at)}</span></div>
               <div dir="auto" style={{ font: '400 14px/1.5 ' + SANS, color: C.body, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{l.files || l.files_failed ? wordsOfLine({ body: l.text, files: l.files, files_failed: l.files_failed }) : l.text}</div>
               <LineFiles line={l} />
-              {l.agreement ? <AgreementShown row={l.agreement} nameOf={nameOf} go={go} onDone={function () { onOpenKey(one.key); }} /> : null}
+              {l.agreement ? <AgreementShown row={l.agreement} nameOf={nameOf} go={go} onDone={function () { onOpenKey(one.key); }} /> : chat && go ? <div style={{ marginTop: 6 }}><DeleteHere chat={chat} line={l.id} go={go} onDone={again} /></div> : null}
             </div>
           );
         })}
@@ -335,8 +348,8 @@ export default function AlertsMessages({ call, fmtWhen, listCall }) {
 
       <section ref={partRef} data-am="messages" style={BOX}>
         <h2 style={H2}>3 · Every message sent in the Hub</h2>
-        <p style={SUB}>Team messages, conversations, Ask Max and automatic alerts, in one list. You read them here; nobody is told and nothing changes.</p>
-        <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>كل الرسائل اللي اتبعتت في الهَب، للقراية بس: محدش بيعرف إنك قريتها.</p>
+        <p style={SUB}>Team messages, conversations, Ask Max and automatic alerts, in one list. Nobody is told that you read them here. “Delete” takes a message or a conversation away for everybody.</p>
+        <p dir="rtl" lang="ar" style={Object.assign({}, ARL, { textAlign: 'left' })}>كل الرسائل اللي اتبعتت في الهَب: محدش بيعرف إنك قريتها. “Delete” بتشيل الرسالة أو المحادثة من عند الكل.</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>
           {[['', 'All'], ['chat', 'Conversations'], ['team', 'Team messages'], ['ask', 'Ask Max'], ['auto', 'Automatic alerts']].map(function (k) {
             return <Btn key={k[0] || 'all'} mark={'filter-' + (k[0] || 'all')} on={q.kind === k[0]} onClick={function () { setQ(Object.assign({}, q, { kind: k[0] })); }}>{k[1]}</Btn>;

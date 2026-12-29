@@ -29,7 +29,7 @@ function database(tables,{fail=[],rpc={}}={}) {
       return {data:single ? rows[0]??null : structuredClone(rows),error:null};
     };
     const q={select(){return q},insert(row){adding=row;return q},update(row){changing=row;return q},not(k,_,v){const p=v.replace(/%/g,'');tests.push(r=>!String(get(r,k)).startsWith(p));return q},
-      eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},neq(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))!==String(v));return q},lte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))<=String(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
+      eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},neq(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))!==String(v));return q},lte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))<=String(v));return q},gt(k,v){tests.push(r=>Number(get(r,k))>Number(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
       in(k,list){tests.push(r=>list.includes(get(r,k)));return q},or(){tests.push(r=>r.voided!==true);return q},
       order(k,o){sorts.push([k,o?.ascending!==false]);return q},range(a,b){range=[a,b];return q},limit(n){top=n;return q},maybeSingle(){single=true;return q},
       then(ok,no){return Promise.resolve().then(run).then(ok,no)}};

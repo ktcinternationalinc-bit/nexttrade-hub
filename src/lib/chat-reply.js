@@ -60,6 +60,7 @@ export function quoteNow(q, lines) {
   var all = lines || [];
   if (q.gone || (q.agreement && q.kind !== 'withdrawn' && all.some(function (l) { return !!l && l.kind === 'withdrawn' && low(l.agreement_id) === low(q.agreement); }))) { return { id: q.id, gone: true }; }
   var here = all.filter(function (l) { return !!l && Number(l.id) === Number(q.id); })[0];
+  if (here && here.kind === 'removed') { return { id: q.id, gone: true }; } // v55.83-AMF: it was deleted
   return here ? quoteOf(here) : q;
 }
 // "Photo", "3 photos", "File", "Photo and 2 files", with the Arabic beside it. Null = no file went with it.

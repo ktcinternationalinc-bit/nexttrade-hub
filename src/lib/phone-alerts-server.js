@@ -4,8 +4,10 @@
 // that caused it. Nothing is deleted: a phone that is gone is marked off with the reason.
 // SWC-safe: var + string concatenation only.
 import { randomBytes } from 'crypto';
-import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, placesOn } from './phone-alerts';
-import { CHAT_MEMBERS, CHAT_TABLE, CHAT_LINK, isMember, shownSubject } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
+import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts, alertSleeps, maySleepAlerts, SLEPT, SLEPT_DONE, ALERT_DONE, placesOn } from './phone-alerts';
+import { goneNow } from './chat-removed-server'; // v55.83-AMF
+import { CHAT_GONE_WORDS, chatGone, lineGone } from './chat-removed';
+import { CHAT_MEMBERS, CHAT_LINES, CHAT_TABLE, CHAT_LINK, isMember, shownSubject } from './chats'; // v55.83-AIH: an alert about a conversation is completed when the person has read that far
 import { answeredNow } from './answer-waiting'; // v55.83-AKO
 import { isCalendarAlert, startOfAlert, soonOver, earlyOver } from './meeting-soon'; // v55.83-ALK
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
@@ -136,11 +138,34 @@ export async function alertFacts(db, userId, list) {
   return facts;
 }
 
+// v55.83-AMF — the alerts about what a super admin deleted in Messages are finished. Of a deleted conversation the alert says no word any more, also
+// not its subject; pressing it says that the conversation was removed. An alert about a deleted message is finished when nothing else in that
+// conversation waits to be read by this person. Read only when there is an alert about a conversation. Not known now = the alerts stay as they are.
+var CHAT_IN = /^(?:CHAT|ANSW):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+export async function withoutGone(db, userId, list) {
+  var chatOf = function (a) { var m = String((a && a.subject) || '').match(CHAT_IN) || String((a && a.url) || '').match(CHAT_LINK); return m ? m[1].toLowerCase() : ''; };
+  if (!(list || []).some(chatOf)) { return list; }
+  var gone = await goneNow(db); if (!gone || !gone.any) { return list; }
+  var out = list.map(function (a) { return !chatGone(gone, chatOf(a)) ? a : Object.assign({}, a, { topic: '', body: CHAT_GONE_WORDS.en }, a.done_at ? {} : { done_at: a.at, done_how: ALERT_DONE.chat_gone }); });
+  var of = function (a) { return a && !a.done_at && alertCloses(a.what) === 'read' && lineGone(gone, a.line) ? chatOf(a) : ''; };
+  var ids = out.map(of).filter(function (id, i, all) { return id && all.indexOf(id) === i; });
+  if (!ids.length || !userId) { return out; }
+  try {
+    var m = await db.from(CHAT_MEMBERS).select('chat_id, read_line_id').eq('person_id', userId).in('chat_id', ids).limit(300);
+    if (!m || m.error) { return out; }
+    var read = {}; ids.forEach(function (id) { read[id] = 0; }); (m.data || []).forEach(function (x) { read[String(x.chat_id).toLowerCase()] = Number(x.read_line_id) || 0; });
+    var l = await db.from(CHAT_LINES).select('id, chat_id').in('chat_id', ids).eq('kind', 'text').neq('person_id', userId).gt('id', Math.min.apply(null, ids.map(function (id) { return read[id]; }))).order('id', { ascending: false }).limit(1000);
+    if (!l || l.error) { return out; }
+    var waits = {}; (l.data || []).forEach(function (x) { var id = String(x.chat_id).toLowerCase(); if (Number(x.id) > read[id] && !lineGone(gone, x.id)) { waits[id] = true; } });
+    return out.map(function (a) { var id = of(a); return id && !waits[id] ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.msg_gone }) : a; });
+  } catch (e) { return out; }
+}
+
 // v55.83-ALH — an alert about a conversation that was written down without a subject (before this version, or the conversation had none then)
 // shows the one it has now. One small read by number, and only when there is such an alert; only of a conversation this person is in.
 // Could not be read = the alert stays as it is.
 export async function withTopics(db, userId, list) {
-  var chatOf = function (a) { var m = a && !a.topic ? String(a.url || '').match(CHAT_LINK) : null; return m ? m[1].toLowerCase() : ''; };
+  var chatOf = function (a) { var m = a && !a.topic && a.body !== CHAT_GONE_WORDS.en ? String(a.url || '').match(CHAT_LINK) : null; return m ? m[1].toLowerCase() : ''; };
   var ids = []; (list || []).forEach(function (a) { var id = chatOf(a); if (id && ids.indexOf(id) === -1) { ids.push(id); } });
   if (!ids.length) { return list; }
   try {
@@ -158,7 +183,7 @@ export async function myAlerts(db, userId, nowMs) {
     var since = new Date((Number(nowMs) || Date.now()) - ALERTS_DAYS * 24 * 60 * 60 * 1000).toISOString();
     var r = await db.from(ALERT_LOG).select(ALERT_LOG_COLS).eq('person_id', userId).in('kind', ['rang', 'opened', SLEPT, SLEPT_DONE]).gte('at', since).order('id', { ascending: false }).limit(500);
     if (!r || r.error) { return { ok: false, list: [] }; }
-    var list = myAlertList(r.data || [], userId);
+    var list = await withoutGone(db, userId, myAlertList(r.data || [], userId));
     var two = await Promise.all([alertFacts(db, userId, list), withTopics(db, userId, list)]);
     return { ok: true, list: settleAlerts(two[1], two[0]) };
   } catch (err) { return { ok: false, list: [] }; }

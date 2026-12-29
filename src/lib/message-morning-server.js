@@ -132,7 +132,7 @@ function withUnseen(rows, unseen, chats) {
 }
 // What the screen has is still right when this did not change: nothing is looked up then. l = what myChats answered, asks = agreementsForMe
 function waitsMark(l, asks) {
-  return createHash('sha1').update(JSON.stringify([l.list.map(function (r) { return [r.id, r.open, r.subject, r.last_line_at, r.fresh, r.read_line_id, r.news && r.news.n, r.news && r.news.top]; }), asks.map(function (a) { return [a.id, a.ended]; })])).digest('hex').substring(0, 20);
+  return createHash('sha1').update(JSON.stringify([l.list.map(function (r) { return [r.id, r.open, r.subject, r.last_line_at, r.fresh, r.read_line_id, r.news && r.news.n, r.news && r.news.top]; }), asks.map(function (a) { return [a.id, a.ended]; }), l.gone || 0])).digest('hex').substring(0, 20);
 }
 // { mark, rows } for the signed-in person, or null: nothing changed since `had` (the mark the screen has), or it is not known now.
 export async function waitingNow(db, me, nowMs, l, asks, had) {
@@ -169,7 +169,7 @@ export async function ackFromList(db, me, chat, lines) {
   var wrong = '';
   for (var i = 0; i < ids.length && !wrong; i += 10) {
     var did = await Promise.all(ids.slice(i, i + 10).map(function (id) { return ackLine(db, me, chat, id); }));
-    did.forEach(function (d) { if (!d.ok && !wrong) { wrong = d.why; } });
+    did.forEach(function (d) { if (!d.ok && !wrong) { wrong = d.why; } }); // deleted meanwhile (v55.83-AMF): ackLine says ok, nothing is left to acknowledge
   }
   return wrong ? { ok: false, why: wrong === 'not_yours' ? 'not_mine' : 'not_saved' } : { ok: true };
 }

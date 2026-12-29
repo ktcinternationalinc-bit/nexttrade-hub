@@ -9,6 +9,7 @@ import { Pick } from './ChatTicket';
 import { dayFrom } from '../lib/chat-tickets';
 import { EVENT_TITLE_MAX, EVENT_TEXT_MAX, EVENT_PLACE_MAX, eventBlock, eventMissing, eventState, eventWhen, kindWord } from '../lib/chat-events';
 import { CLOCKS, dayWords, otherTime } from '../lib/meeting-clock';
+import { REMOVED_WORDS } from '../lib/chat-removed'; // v55.83-AMF
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function low(v) { return String(v || '').toLowerCase(); }
@@ -147,7 +148,7 @@ export function EventFrom({ eventId, call, me, nameOf, fmtWhen, onMessage, word 
         <span style={{ display: 'block', font: '700 14px/1.4 ' + SANS, color: C.gold }}>Made from a message <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>من رسالة</span></span>
         <span dir="auto" style={{ display: 'block', font: '400 13.5px/1.45 ' + SANS, color: C.body }}>{say.text('Written by ' + (t.by === low(me) ? 'you' : nameOf(t.by) || 'Someone') + (when ? ' · ' + when : ''))}</span>
       </span>
-      {onMessage ? <Btn mark="event-message" gold onClick={function () { onMessage(t.chat, t.line); }} ar="افتح الرسالة">Open the message</Btn> : null}
+      {t.removed ? <span data-hub-chats="event-message-gone" style={{ font: '600 13px/1.45 ' + SANS, color: C.sub }}>{REMOVED_WORDS.en} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{REMOVED_WORDS.ar}</span></span> : onMessage ? <Btn mark="event-message" gold onClick={function () { onMessage(t.chat, t.line); }} ar="افتح الرسالة">Open the message</Btn> : null}
     </div> : null}
     {about.length ? <div data-hub-chats="event-about" style={{ background: C.panel, border: '1px solid ' + C.line, borderRadius: 2, padding: '10px 12px', margin: '14px 0 0', fontFamily: SANS }}>
       <div style={{ font: '700 14px/1.4 ' + SANS, color: C.gold }}>{'Messages about this ' + (word || 'meeting')} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>رسايل عن ده</span></div>

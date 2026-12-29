@@ -20,10 +20,13 @@ import { keepFiles, withFiles, filesNamed } from './chat-files-server';
 import { keyWithQuote, quotedIn, quoteOf, mayAnswer } from './chat-reply'; // v55.83-AMD: a message that answers one message of the conversation
 import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_CONFIRMED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson, peopleList, samePeople, isResponsible, responsibleIds } from './chat-problem'; // v55.83-AKO
 import { problemOnce, problemRow, problemLines, issueOf, checkOnPress } from './problem-check-server'; // v55.83-AKP
+import { goneNow } from './chat-removed-server'; // v55.83-AMF: what a super admin deleted is gone for everybody
+import { REMOVED, noteInPlace, chatGone, lineGone, goneLinesOf } from './chat-removed';
 import { ticketsOfChat } from './chat-tickets-server'; // the tickets made of its messages (Max 27 Dec 2026)
 import { eventsOfChat } from './chat-events-server'; // and the calendar entries made of them
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
+var GONE_ROOM = 40;           // deleted conversations are closed ones: that many more closed ones are read, so that they never push others off the list
 export var CHAT_RING_WAIT_MS = 4000; // the phones are rung while the writer waits, at most this long: a slow phone service never holds a line back
 
 function lineNo(v) { var n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : 0; }
@@ -74,24 +77,39 @@ export async function openTwin(db, peopleKeyIs, aboutId, subject) {
   if (full === null) { return { error: { message: 'not known now' }, chat: null, all: [] }; }
   var q = db.from(CHAT_TABLE).select(full ? CHAT_COLS_MORE : CHAT_COLS).eq('people_key', peopleKeyIs).is('closed_at', null);
   q = aboutId ? q.eq('about_message', aboutId) : q.is('about_message', null);
-  var r = await ask(q.limit(full ? 500 : 1));
-  if (r.error) { return { error: r.error, chat: null, all: [] }; }
+  var two = await Promise.all([ask(q.limit(full ? 500 : 1)), goneNow(db)]); var r = two[0]; var gone = two[1];
+  if (r.error || !gone) { return { error: r.error || { message: 'not known now' }, chat: null, all: [] }; }
+  // v55.83-AMF: a deleted conversation is nobody's open one. Should one still stand open, it is closed now, so that these people can start another
+  var over = (r.data || []).filter(function (c) { return c && chatGone(gone, c.id); });
+  if (over.length) { r = { data: r.data.filter(function (c) { return over.indexOf(c) === -1; }) }; await ask(db.from(CHAT_TABLE).update({ closed_at: new Date().toISOString() }).in('id', over.map(function (c) { return c.id; })).is('closed_at', null)); }
   return { error: null, all: (r.data || []).filter(Boolean), chat: (r.data || []).filter(function (c) { return c && (!full || !!aboutId || sameSubject(c.subject, subject)); })[0] || null };
 }
 
 // v55.83-AKL (Max 26 Dec 2026: "Should be totally removed. Only by the creator.") — the agreements of these lines that were undone, as
 // { id: true }. Whoever shows lines leaves them out (keptLines). Null = could not be read: then the lines are not shown either.
-export async function undoneOf(db, lines) {
+// v55.83-AMF: and what a super admin deleted, as { 'line:<number>': true, 'chat:<conversation>': true }. removed = goneNow, when it was read already.
+export async function undoneOf(db, lines, removed) {
   var ids = []; (lines || []).forEach(function (l) { var v = l && l.agreement_id ? String(l.agreement_id).toLowerCase() : ''; if (v && ids.indexOf(v) === -1) { ids.push(v); } });
   var gone = {}; var parts = [];
+  var known = removed || !(lines || []).length ? removed || null : goneNow(db);
   for (var i = 0; i < ids.length; i += 100) { parts.push(ask(db.from(AGREE_ANSWERS).select('agreement_id').in('agreement_id', ids.slice(i, i + 100)).eq('answer', 'withdrawn').limit(100))); }
   var got = await Promise.all(parts);
   if (got.some(function (r) { return !!r.error; })) { return null; }
+  known = await known; if ((lines || []).length && !known) { return null; }
   got.forEach(function (r) { (r.data || []).forEach(function (a) { gone[String(a.agreement_id).toLowerCase()] = true; }); });
+  (lines || []).forEach(function (l) { if (l && lineGone(known, l.id)) { gone['line:' + lineNo(l.id)] = true; } if (l && l.chat_id && chatGone(known, l.chat_id)) { gone['chat:' + String(l.chat_id).toLowerCase()] = true; } });
   return gone;
 }
 // the lines without those; the line 'withdrawn' stays: the note in the conversation that it was removed, by whom and when
-export function keptLines(lines, gone) { return (lines || []).filter(function (l) { return !l || !l.agreement_id || gone[String(l.agreement_id).toLowerCase()] !== true || l.kind === 'withdrawn'; }); }
+export function keptLines(lines, gone) {
+  return (lines || []).filter(function (l) {
+    if (!l || l.kind === REMOVED) { return true; } // the note in place of a deleted message (linesToShow)
+    if (gone['line:' + lineNo(l.id)] === true || (l.chat_id && gone['chat:' + String(l.chat_id).toLowerCase()] === true)) { return false; }
+    return !l.agreement_id || gone[String(l.agreement_id).toLowerCase()] !== true || l.kind === 'withdrawn';
+  });
+}
+// v55.83-AMF: the lines as a conversation shows them: where a deleted message was stands the note "Message removed", with no word of it
+export function linesToShow(lines, gone) { return keptLines((lines || []).map(function (l) { return l && gone['line:' + lineNo(l.id)] === true ? noteInPlace(l) : l; }), gone); }
 
 // v55.83-AMD — these lines of ONE conversation (read with their send_key): a line that answers another one gets quote = who wrote that one and its first
 // words, read now, and only from this very conversation. Removed, or not in this conversation: { id, gone: true }, no word of it. Not readable right
@@ -117,7 +135,7 @@ export function peopleKey(people) {
 }
 
 // ---- v55.83-AJF — what each person did with a message, kept in the Hub's add-only alert record (nothing new in the database) ----
-var ALERT_RECORD = 'hub_loop_events';
+export var ALERT_RECORD = 'hub_loop_events';
 var MARKS_MAX = 500;
 // one mark per person and message: the database refuses the same one twice (two tabs, two presses)
 function markOnce(kind, chatId, lineId, personId) { return createHash('sha256').update('chat-mark|' + kind + '|' + String(chatId).toLowerCase() + '|' + lineId + '|' + String(personId).toLowerCase()).digest('hex'); }
@@ -127,7 +145,7 @@ function markRow(kind, chatId, me, lineId, from) {
   return { subject: 'CHAT:' + String(chatId).toLowerCase(), kind: kind, actor_id: me, person_id: me, token_hash: markOnce(kind, chatId, lineId, me), data: data };
 }
 // v55.83-AKO — the lines of the record about a problem in these conversations (null = not known now).
-async function problemsOf(db, chatIds) {
+export async function problemsOf(db, chatIds) {
   if (!chatIds.length) { return []; }
   var r = await ask(db.from(ALERT_RECORD).select('id, subject, kind, person_id, data, at').in('subject', chatIds.map(function (id) { return 'CHAT:' + String(id).toLowerCase(); })).in('kind', PROBLEM_KINDS).order('id', { ascending: false }).limit(MARKS_MAX));
   return r.error ? null : problemLines(r.data);
@@ -150,6 +168,7 @@ export async function ackLine(db, me, chatId, lineId) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
+  if (found.gone || lineGone(found.removed, lineId)) { return { ok: true, already: true }; } // v55.83-AMF: deleted a moment ago: nothing to acknowledge, its box closes
   if (!chat || !lineNo(lineId)) { return { ok: false, why: 'not_yours' }; }
   var l = await ask(db.from(CHAT_LINES).select('id, chat_id, person_id, kind').eq('chat_id', chat.id).eq('id', lineNo(lineId)).limit(1));
   if (l.error) { return { ok: false, why: 'read' }; }
@@ -207,7 +226,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
-async function fatesFor(db, me, chats) {
+async function fatesFor(db, me, chats, removed) {
   var ids = chats.filter(function (c) { return !c.closed_at && lineNo(c.last_line_id) > 0; }).map(function (c) { return c.id; });
   if (!ids.length) { return {}; }
   var got = await Promise.all([
@@ -216,7 +235,7 @@ async function fatesFor(db, me, chats) {
     marksOf(db, ids, [CHAT_ACKED]),
   ]);
   if (got[0].error || got[1].error || !got[2]) { return {}; }
-  var gone = await undoneOf(db, got[0].data); if (!gone) { return {}; }
+  var gone = await undoneOf(db, got[0].data, removed); if (!gone) { return {}; }
   got[0].data = keptLines(got[0].data, gone);
   var out = {};
   ids.forEach(function (id) {
@@ -254,13 +273,19 @@ async function membersOf(db, chat) {
   return rows;
 }
 // One conversation, only when this person is in it. Answers the conversation or null (not there, or not theirs: the same answer).
+// v55.83-AMF: gone = it was deleted (said only to somebody who was in it); removed = goneNow, for whoever reads its lines next.
 export async function myChat(db, me, chatId) {
   if (!me || !isChatId(chatId)) { return { chat: null, error: null }; }
-  var c = await ask(db.from(CHAT_TABLE).select(await chatCols(db)).eq('id', String(chatId).toLowerCase()).limit(1));
-  if (c.error) { return { chat: null, error: c.error }; }
+  var cols = await chatCols(db);
+  var two = await Promise.all([ask(db.from(CHAT_TABLE).select(cols).eq('id', String(chatId).toLowerCase()).limit(1)), goneNow(db)]);
+  var c = two[0];
+  if (c.error || !two[1]) { return { chat: null, error: c.error || { message: 'not known now' } }; }
   var chat = (c.data || [])[0] || null;
-  return { chat: chat && isMember(chat, me) ? chat : null, error: null };
+  if (!chat || !isMember(chat, me)) { return { chat: null, error: null }; }
+  return chatGone(two[1], chat.id) ? { chat: null, error: null, gone: true } : { chat: chat, error: null, removed: two[1] };
 }
+// why there is no conversation: 'chat_gone' = it was deleted
+export function notThere(found) { return found && found.gone ? 'chat_gone' : 'not_yours'; }
 
 // My conversations: the open ones and the newest closed ones, each with its newest line and how many lines I have not read.
 // v55.83-AJF: and the boxes (boxesFor); with fates, also what happened with my newest message in each open one (asked while the list shows).
@@ -274,13 +299,16 @@ export async function myChats(db, me, fates, nowMs, asked) {
   var cols = await chatCols(db); var lcols = await lineCols(db);
   var both = await Promise.all([
     ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).is('closed_at', null).order('last_line_at', { ascending: false }).limit(CHAT_OPEN_SHOWN)),
-    ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).not('closed_at', 'is', null).order('closed_at', { ascending: false }).limit(CHAT_CLOSED_SHOWN)),
+    ask(db.from(CHAT_TABLE).select(cols).contains('people', [me]).not('closed_at', 'is', null).order('closed_at', { ascending: false }).limit(CHAT_CLOSED_SHOWN + GONE_ROOM)),
+    goneNow(db),
   ]);
   if (both[0].error || both[1].error) {
     var err = both[0].error || both[1].error;
     return tablesMissing(err) ? { ok: true, ready: false, list: [] } : { ok: false, ready: true, list: [] };
   }
-  var chats = (both[0].data || []).concat(both[1].data || []).filter(function (c) { return c && isMember(c, me); });
+  var removed = both[2]; if (!removed) { return { ok: false, ready: true, list: [] }; }
+  var there = function (r) { return (r.data || []).filter(function (c) { return c && isMember(c, me) && !chatGone(removed, c.id); }); }; // v55.83-AMF: a deleted conversation is in nobody's list
+  var chats = there(both[0]).concat(there(both[1]).slice(0, CHAT_CLOSED_SHOWN));
   if (!chats.length) { return { ok: true, ready: true, list: [], boxes: [], waiting: 0, unseen: {} }; }
   var ids = chats.map(function (c) { return c.id; });
   // Three small reads: how far I have read, the newest line each conversation names, and every line newer than that one. The third is
@@ -300,14 +328,14 @@ export async function myChats(db, me, fates, nowMs, asked) {
   var newer = []; got.slice(2).forEach(function (r) { newer = newer.concat(r.data || []); }); // could not be read: as the conversations say
   if (newer.length) { chats = await Promise.all(chats.map(function (c) { return healNewest(db, c, newer.filter(function (l) { return l && String(l.chat_id) === String(c.id); })); })); }
   var lastLines = (got[1].data || []).concat(newer);
-  var gone = await undoneOf(db, lastLines); if (!gone) { return { ok: false, ready: true, list: [] }; }
+  var gone = await undoneOf(db, lastLines, removed); if (!gone) { return { ok: false, ready: true, list: [] }; }
   var kept = keptLines(lastLines, gone);
-  if (kept.length < lastLines.length) { // a conversation whose newest line was an agreement that is gone shows the line before it
+  if (kept.length < lastLines.length) { // a conversation whose newest line was an agreement or a message that is gone shows the line before it
     var bare = chats.filter(function (c) { var here = function (l) { return String(l.chat_id) === String(c.id); }; return lastLines.some(here) && !kept.some(here); });
     var prev = await Promise.all(bare.map(function (c) { return ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', c.id).eq('kind', 'text').order('id', { ascending: false }).limit(CHAT_TAIL)); }));
     if (prev.some(function (r) { return !!r.error; })) { return { ok: false, ready: true, list: [] }; }
     var older = []; prev.forEach(function (r) { older = older.concat(r.data || []); });
-    var too = await undoneOf(db, older); if (!too) { return { ok: false, ready: true, list: [] }; }
+    var too = await undoneOf(db, older, removed); if (!too) { return { ok: false, ready: true, list: [] }; }
     lastLines = kept.concat(keptLines(older, too));
   }
   var mine = got[0].data || [];
@@ -327,18 +355,19 @@ export async function myChats(db, me, fates, nowMs, asked) {
     }));
     if (counts.some(function (n) { return !!n.error; })) { return { ok: false, ready: true, list: [] }; }
     var asked9 = []; counts.forEach(function (n) { asked9 = asked9.concat(n.data || []); });
-    var off9 = await undoneOf(db, asked9); if (!off9) { return { ok: false, ready: true, list: [] }; }
+    var off9 = await undoneOf(db, asked9, removed); if (!off9) { return { ok: false, ready: true, list: [] }; }
     counts = counts.map(function (n) { return { data: keptLines(n.data, off9) }; }); // what was undone is not new to anybody
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, from: l.person_id, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats) : null, fates === true ? problemsOf(db, ids) : null]);
+  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats, removed) : null, fates === true ? problemsOf(db, ids) : null]);
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
   if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; r.resp = r.problem ? responsibleIds(p) : [];
     r.solved = !p || !p.solved ? '' : p.solved.how === 'waiting' ? (p.by === String(me).toLowerCase() ? 'confirm' : '') : (Number(nowMs) || Date.now()) - Date.parse(p.solved.at) < 2 * 86400000 ? 'yes' : ''; }); } // v55.83-AKO; AKP: what waits for my yes, and what was solved in the last two days
-  return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null };
+  // gone (v55.83-AMF) = the number of the newest line of the record about anything deleted or brought back: then what waits is looked up again
+  return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null, gone: Object.keys(removed.last).reduce(function (t, k) { return Math.max(t, removed.last[k]); }, 0) };
 }
 
 // Open one conversation: who is in it, how far each has read, its newest lines (or the ones before a line, for "earlier lines"),
@@ -348,14 +377,14 @@ export async function openChat(db, me, chatId, before) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files and what it answers (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id]), ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
-  var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
+  var gone = await undoneOf(db, got[1].data, found.removed); if (!gone) { return { ok: false, why: 'read' }; }
   chat = await healNewest(db, chat, got[1].data || []);
-  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, keptLines((got[1].data || []).slice().reverse(), gone)));
+  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, linesToShow((got[1].data || []).slice().reverse(), gone)));
   var about = null;
   if (chat.about_message) {
     var mid = String(chat.about_message);
@@ -374,7 +403,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   var from = lineNo(after);
   var lcols = (await lineCols(db)) + ', send_key';
   var tail = from > 0
@@ -383,10 +412,10 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null, here === true ? problemsOf(db, [chat.id]) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
-  var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
+  var gone = await undoneOf(db, got[1].data, found.removed); if (!gone) { return { ok: false, why: 'read' }; }
   var more = from > 0 && (got[1].data || []).length === CHAT_PAGE;
   chat = await healNewest(db, chat, got[1].data || []);
-  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, keptLines(from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse(), gone)));
+  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, linesToShow(from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse(), gone)));
   var newest = lineNo(chat.last_line_id);
   lines.forEach(function (l) { if (lineNo(l.id) > newest) { newest = lineNo(l.id); } });
   var mine = members.filter(function (m) { return m && m.person_id === me; })[0] || null;
@@ -401,7 +430,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
     var s = await ask(db.from(CHAT_MEMBERS).update({ seen_at: nowIso }).eq('chat_id', chat.id).eq('person_id', me));
     if (!s.error) { members = members.map(function (m) { return m === mine ? Object.assign({}, m, { seen_at: nowIso }) : m; }); }
   }
-  var out = { ok: true, chat: chat, members: members, lines: lines, more: more };
+  var out = { ok: true, chat: chat, members: members, lines: lines, more: more, removed: goneLinesOf(found.removed, chat.id) }; // removed (v55.83-AMF): the numbers of its deleted messages, for the lines that are on the screen already
   if (got[2]) { out.marks = got[2]; }
   // solved and not solved write a line, so with a new line the strip on top changes at once, not only at the next "on my screen"
   var pr = got[3] || (from > 0 && lines.length ? await problemsOf(db, [chat.id]) : null);
@@ -530,11 +559,11 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   if (quote) { // v55.83-AMD: the message it answers is looked up in THIS conversation, never taken from the screen
     var qt = await ask(db.from(CHAT_LINES).select('id, kind').eq('chat_id', chat.id).eq('id', quote).limit(1));
     if (qt.error) { return { ok: false, why: 'write' }; }
-    if (!mayAnswer((qt.data || [])[0])) { return { ok: false, why: 'quote_gone' }; }
+    if (!mayAnswer((qt.data || [])[0]) || lineGone(found.removed, quote)) { return { ok: false, why: 'quote_gone' }; }
     key = keyWithQuote(key, quote); if (!key) { return { ok: false, why: 'bad' }; }
   }
   var two = await Promise.all([membersOf(db, chat), teamOf(db, chat.people || [])]);
@@ -676,7 +705,7 @@ export async function leaveChat(db, me, chatId, read, env, nowMs) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   var w = await ask(db.from(CHAT_MEMBERS).update({ seen_at: null }).eq('chat_id', chat.id).eq('person_id', me));
   if (w.error) { return { ok: false, why: 'write' }; }
   var nothing = { ok: true, rang: { people: 0, devices: 0, delivered: 0, ready: false } };
@@ -690,8 +719,8 @@ export async function leaveChat(db, me, chatId, read, env, nowMs) {
     if (!r.error) { await noteOpened(db, chat.id, me, have, upTo); have = upTo; }
   }
   var l = await ask(db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', have).order('id', { ascending: false }).limit(5));
-  var gone = l.error ? null : await undoneOf(db, l.data);
-  var line = gone && keptLines(l.data, gone)[0]; // nobody's phone rings for an agreement that was undone
+  var gone = l.error ? null : await undoneOf(db, l.data, found.removed);
+  var line = gone && keptLines(l.data, gone)[0]; // nobody's phone rings for an agreement that was undone, or a message that was deleted
   if (!line || !line.person_id) { return nothing; }
   var rang = await ringCapped(db, line.person_id, chat, [Object.assign({}, mine, { seen_at: null, read_line_id: have })], line, env, nowMs, {});
   return { ok: true, rang: rang };
@@ -703,7 +732,7 @@ export async function closeChat(db, me, chatId, nowMs, boss) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   if (chat.closed_at) { return { ok: true, already: true }; }
   // v55.83-AKO: a problem ends with "It is solved", not with closing the conversation. The super admin, or the manager who wrote it, closing it means it is solved.
   var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
@@ -738,7 +767,7 @@ export async function markProblem(db, me, boss, chatId, what, person, env, nowMs
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   var who = what === 'on' ? peopleList(person) : null; var mine = String(me).toLowerCase();
   if (what === 'on' && !who.length) { return { ok: false, why: 'problem_who' }; }
   var got = await Promise.all([problemsOf(db, [chat.id]), what === 'on' ? issueOf(db, chat.id) : null]);
@@ -795,7 +824,7 @@ export async function nameChat(db, me, chatId, subject) {
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: 'read' }; }
   var chat = found.chat;
-  if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (!chat) { return { ok: false, why: notThere(found) }; }
   if (String(chat.subject || '') === words) { return { ok: true, subject: words, already: true }; }
   var u = await ask(db.from(CHAT_TABLE).update({ subject: words }).eq('id', chat.id).select('id, people_key'));
   if (u.error) {

@@ -8,6 +8,8 @@ import { qualityRows } from './work-grade-server';
 import { BONUS, DAY, MEETINGS, MOST_OFF, attendanceDay, dayOffPoints, extraHours, productivityDay } from './grade5-rules';
 import { DUTIES, OLD_TICKETS, disputedOn, disputesOf, excuseKey, nameOf, quoteNeeds } from './grade5-jobs';
 import { gradeTeam, lengthOf, union } from './grade5-people';
+import { goneNow } from './chat-removed-server';
+import { chatGone, lineGone } from './chat-removed';
 
 const time=value=>{ const ms=Date.parse(value||''); return Number.isFinite(ms) ? ms : null; };
 const iso=ms=>new Date(ms).toISOString();
@@ -194,7 +196,12 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     keep('acts',()=>Promise.all([
       readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',[...Object.keys(HUB),...Object.keys(HUB_OWN)]).gte('at',since).order('at').order('id')),
       readAll(()=>db.from('audit_log').select('id,created_at,changed_by,table_name,action,record_id').in('table_name',[...new Set(Object.keys(RECORDS).map(k=>k.split(':')[0]))]).in('action',['create','update']).gte('created_at',since).order('created_at').order('id'))])),
-    keep('loops',()=>readAll(()=>db.from('hub_loop_events').select('id,subject,kind,person_id,at,line:data->>line,from:data->>from').in('kind',['rang','opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked']).gte('at',since).order('at').order('id'))),
+    keep('loops',()=>readAll(()=>db.from('hub_loop_events').select('id,subject,kind,person_id,at,line:data->>line,from:data->>from').in('kind',['rang','opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked']).gte('at',since).order('at').order('id')).then(async list=>{
+      // v55.83-AMF: an alert about a message or a conversation that a super admin deleted counts for nobody
+      const gone=await goneNow(db);
+      if(!gone) throw Error('What was deleted in Messages could not be read');
+      return !gone.any ? list : list.filter(e=>{ const m=/^(?:CHAT|ANSW):([0-9a-f-]{36})(?::(\d+))?/i.exec(e.subject); return !m || !(chatGone(gone,m[1]) || lineGone(gone,m[2])); });
+    })),
     readExcused(db),readNotes(db)
   ]);
   if(!quality) throw Error('The Quality tables are not there');

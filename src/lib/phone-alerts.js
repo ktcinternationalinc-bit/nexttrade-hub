@@ -670,7 +670,9 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   // v55.83-AKN
   both_on: 'Done: your phone and your computer both get alerts',
   // v55.83-AKO
-  answered: 'Done: it no longer waits for an answer' };
+  answered: 'Done: it no longer waits for an answer',
+  // v55.83-AMF
+  chat_gone: 'Closed: this conversation was removed', msg_gone: 'Closed: this message was removed' };
 
 // v55.83-AJK — Sleep. Max 24 Dec 2026: "if I'm getting something as a super admin ... I can sleep, like a sleep button, so it doesn't
 // come up again ... it remains on the open until the other person closes it. That's only for the super admin. So if I get a pop-up, I

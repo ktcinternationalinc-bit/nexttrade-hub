@@ -8,7 +8,9 @@ import { alertFacts } from './phone-alerts-server';
 import { ALERT_LOG, settleAlerts } from './phone-alerts';
 import { ASK_TABLE, DRAFT_TABLE } from './preload-ask';
 import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_COLS_MORE, CHAT_LINE_COLS, CHAT_LINE_COLS_MORE } from './chats';
-import { tablesMissing, hasMore, undoneOf, keptLines } from './chats-server'; // v55.83-AKF: hasMore = conversations have a subject
+import { goneNow } from './chat-removed-server'; // v55.83-AMF: what he deleted, and by whom
+import { chatGone, lineGone } from './chat-removed';
+import { tablesMissing, hasMore, undoneOf, linesToShow } from './chats-server'; // v55.83-AKF: hasMore = conversations have a subject
 import { withFiles } from './chat-files-server'; // v55.83-AKQ: the photos and files of a message
 import { readAgreements } from './agreements-server'; // v55.83-AKQ: the words of an agreement, who agreed and when
 import { RULES_TABLE } from './alert-rules';
@@ -69,13 +71,20 @@ async function step(db, kinds, place, users) {
     asks.length ? rows(db.from(DRAFT_TABLE).select('order_id, invoice_number, release_number, status').in('order_id', inList(asks.map(function (a) { return Number(a.order_id); }))).limit(100)) : [],
     subjects.length ? rows(db.from(ALERT_LOG).select(EVENT_COLS).in('subject', subjects).in('kind', asks.length ? ['rang', 'opened'] : ['opened']).order('id', { ascending: false }).limit(1000)) : [],
     asks.length ? askSwitch(db) : null,
+    cids.length ? goneNow(db) : null,
   ]);
+  var gone = more[6]; if (cids.length && !gone) { throw new Unread(); }
+  more[1] = more[1].filter(function (l) { return !lineGone(gone, l.id); });
+  var chat1 = function (c) { // v55.83-AMF: a deleted conversation waits for nobody
+    var it = Number(c.last_line_id) > 0 ? chatItem(c, more[0].filter(function (m) { return m.chat_id === c.id; }), more[1].filter(function (l) { return l.chat_id === c.id; }), more[1].length >= 1000) : null;
+    return it && chatGone(gone, c.id) ? Object.assign(it, { status: { word: 'Removed', tone: 'grey', since: null }, waiting: false }) : it;
+  };
   var draftOf = {}; more[3].forEach(function (d) { draftOf[String(Number(d.order_id))] = d; });
   var wires = groups.map(function (g) { return { subject: g[0].subject, what: String((g[0].data || {}).what || ''), at: g[0].at, done_at: null }; });
   var settled = settleAlerts(wires, await alertFacts(db, null, wires.filter(function (w) { return /^WIRE:/.test(w.subject); })));
   var placed = function (kind, r, it) { return { it: it, pos: { at: r[SOURCES[kind].col], id: r.id } }; };
   return {
-    chat: { full: full.chat, list: chats.map(function (c) { return placed('chat', c, Number(c.last_line_id) > 0 ? chatItem(c, more[0].filter(function (m) { return m.chat_id === c.id; }), more[1].filter(function (l) { return l.chat_id === c.id; }), more[1].length >= 1000) : null); }) }, // null = nothing was written in it: not shown
+    chat: { full: full.chat, list: chats.map(function (c) { return placed('chat', c, chat1(c)); }) }, // null = nothing was written in it: not shown
     team: { full: full.team, list: anns.map(function (a) { return placed('team', a, teamItem(a, more[2], users)); }) },
     ask: { full: full.ask, list: asks.map(function (a) { return placed('ask', a, askItem(a, draftOf[String(Number(a.order_id))], more[4], { on: askWasOn(more[5], a.asked_at) })); }) },
     auto: { full: full.auto, list: groups.map(function (g, i) { return placed('auto', g[0], autoItem(g, more[4], settled[i])); }) }, // g[0] = the oldest line of that ring
@@ -132,14 +141,19 @@ async function oneChat(db, id, beforeLine, users) {
     rows(db.from(ALERT_LOG).select(EVENT_COLS).eq('subject', 'CHAT:' + id).eq('kind', 'rang').order('id', { ascending: true }).limit(500)),
     rows(db.from(CHAT_LINES).select('id, person_id, at').eq('chat_id', id).eq('kind', 'text').neq('person_id', c.started_by).order('id', { ascending: true }).limit(300)),
     c.about_message ? rows(db.from('announcements').select('id, title, body, posted_by, created_at').eq('id', String(c.about_message)).limit(1)) : [],
+    goneNow(db),
   ]);
-  var gone = await undoneOf(db, got[0]); if (!gone) { throw new Unread(); } // v55.83-AKL: an agreement that was undone is removed here too
-  var shown = await withFiles(db, id, keptLines(got[0], gone).reverse());
+  if (!got[5]) { throw new Unread(); }
+  var off = got[5].chats[String(id).toLowerCase()] || null; // v55.83-AMF: the whole conversation was deleted: who did it and when, and none of its lines until it is brought back
+  if (off) { got[0] = []; } got[3] = got[3].filter(function (l) { return !lineGone(got[5], l.id); });
+  var gone = await undoneOf(db, got[0], got[5]); if (!gone) { throw new Unread(); } // v55.83-AKL: an agreement that was undone is removed here too
+  var shown = await withFiles(db, id, linesToShow(got[0], gone).reverse());
   var agrees = await readAgreements(db, inList(shown.map(function (l) { return l.kind === 'text' && l.agreement_id ? String(l.agreement_id).toLowerCase() : null; }))); if (!agrees) { throw new Unread(); }
   var to = (c.people || []).filter(function (p) { return p !== c.started_by; });
   var about = got[4][0];
   return { kind: 'chat', from: c.started_by, to: to, at: c.started_at, title: String(c.subject || ''), closed_at: c.closed_at || null, closed_by: c.closed_by || null, last_line_id: Number(c.last_line_id) || 0,
-    lines: shown.map(function (l) { return { id: Number(l.id), by: l.person_id, at: l.at, kind: l.kind, text: String(l.body || ''), files: l.files, files_failed: l.files_failed, agreement: (l.kind === 'text' && l.agreement_id && agrees[String(l.agreement_id).toLowerCase()]) || undefined }; }), more: got[0].length === DETAIL_LINES,
+    removed: off ? { by: off.actor_id || null, at: off.at, reason: String(off.note || '') } : null,
+    lines: shown.map(function (l) { return { id: Number(l.id), by: l.person_id, at: l.at, kind: l.kind, removed: l.kind === 'removed' ? { by: got[5].lines[Number(l.id)].actor_id || null, at: got[5].lines[Number(l.id)].at } : undefined, text: String(l.body || ''), files: l.files, files_failed: l.files_failed, agreement: (l.kind === 'text' && l.agreement_id && agrees[String(l.agreement_id).toLowerCase()]) || undefined }; }), more: got[0].length === DETAIL_LINES,
     about: about ? { by: about.posted_by, at: about.created_at, title: String(about.title || ''), text: String(about.body || '') } : null,
     table: to.map(function (p) {
       var m = got[1].filter(function (x) { return x.person_id === p; })[0] || {};

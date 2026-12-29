@@ -45,10 +45,10 @@ export function Btn({ mark, onClick, disabled, gold, red, green, redLine, childr
   );
 }
 // a small button beside a title
-export function MiniBtn({ mark, onClick, disabled, gold, children }) {
+export function MiniBtn({ mark, onClick, disabled, gold, red, children }) {
   return (
     <button type="button" data-hub-chats={mark} disabled={!!disabled} onClick={onClick}
-      style={{ flex: '0 0 auto', background: '#000000', color: gold ? C.gold : C.text, border: '1px solid ' + (gold ? C.gold : C.sub), borderRadius: 2, padding: '6px 10px', minHeight: 36, font: '700 12.5px ' + SANS, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1, whiteSpace: 'nowrap' }}>{children}</button>
+      style={{ flex: '0 0 auto', background: '#000000', color: gold ? C.gold : red ? C.red : C.text, border: '1px solid ' + (gold ? C.gold : red ? C.red : C.sub), borderRadius: 2, padding: '6px 10px', minHeight: 36, font: '700 12.5px ' + SANS, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1, whiteSpace: 'nowrap' }}>{children}</button>
   );
 }
 // red words when something did not work

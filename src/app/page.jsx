@@ -6147,7 +6147,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AME — newest build (several people can be responsible for one problem; on AMD.1). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMF — newest build (a message or a conversation can be deleted; on AME). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMD.1 — (a bill's history shows every word; on AMD). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMD — (Reply on one message of a conversation; on AMC.2). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMC.2 — (Messages: Close window beside Close conversation; on AMC.1). The badge reads BUILD_HISTORY[0]. */}

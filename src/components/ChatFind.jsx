@@ -9,6 +9,8 @@ import { newestLine, mergeLines } from '../lib/chats';
 import { wordsOfLine, linksEnding } from '../lib/chat-files'; // v55.83-AKK
 import { LineFiles } from './ChatFiles';
 import { C, SANS, AR, LBL, Block, Btn, MiniBtn, Wrong, FIELD, peopleWords } from './chat-look';
+import { RemovedNote } from './ChatDelete'; // v55.83-AMF
+import { REMOVED, CHAT_GONE_WORDS } from '../lib/chat-removed';
 
 export var FIND_WIDE_PX = 1000; // from this width on, results and the message stand side by side
 function isWide() { return typeof window !== 'undefined' && Number(window.innerWidth) >= FIND_WIDE_PX; }
@@ -72,7 +74,7 @@ export function useFind(callRef, myId) {
     Promise.resolve().then(function () { return callRef.current(ask); }).then(function (j) {
       if (look.current !== mine) { return; }
       if (j && j.ok) { setView(m.kind === 'team' ? { m: m, key: k, team: j.message } : { m: m, key: k, chat: j.chat, lines: j.lines || [], older: !!j.older, newer: !!j.newer }); }
-      else { setView({ m: m, key: k, failed: true, gone: !!j && /^not_yours/.test(String(j.why || '')) }); }
+      else { setView({ m: m, key: k, failed: true, gone: !!j && /^(not_yours|chat_gone)/.test(String(j.why || '')), removed: !!j && j.why === 'chat_gone' }); }
     }).catch(function () { if (look.current === mine) { setView({ m: m, key: k, failed: true }); } });
   }
   // the links of its files stop working after two hours: then it is read again (looked at once a minute, only while it has files)
@@ -239,7 +241,7 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemLine }) {
   var names = chat ? peopleWords(chat.people.filter(function (p) { return String(p).toLowerCase() !== String(me).toLowerCase(); }), me, nameOf) : '';
   var body;
   if (v.busy) { body = <div style={{ padding: 16, font: '500 14px/1.5 ' + SANS, color: C.sub }}>Reading…</div>; }
-  else if (v.failed) { body = <div style={{ padding: 16 }}><Wrong mark="found-failed">{v.gone ? 'This message cannot be opened.' : 'This could not be read right now.'}</Wrong>{v.gone ? null : <Btn mark="found-again" onClick={function () { find.show(m); }} ar="حاول تاني">Try again</Btn>}</div>; }
+  else if (v.failed) { body = <div style={{ padding: 16 }}><Wrong mark="found-failed">{v.removed ? CHAT_GONE_WORDS.en + ' ' + CHAT_GONE_WORDS.ar : v.gone ? 'This message cannot be opened.' : 'This could not be read right now.'}</Wrong>{v.gone ? null : <Btn mark="found-again" onClick={function () { find.show(m); }} ar="حاول تاني">Try again</Btn>}</div>; }
   else if (v.team) {
     body = (
       <div ref={hit} data-hub-chats="found-team" style={{ margin: 16, border: '1px solid ' + C.gold, borderRadius: 2, padding: '12px 14px' }}>
@@ -255,6 +257,7 @@ export function FoundView({ find, me, nameOf, fmtWhen, onChat, systemLine }) {
         {v.older ? <div style={{ textAlign: 'center', marginBottom: 10 }}><MiniBtn mark="found-earlier" gold disabled={v.reading} onClick={function () { find.further(true); }}>Earlier messages</MiniBtn></div> : null}
         {v.lines.map(function (l) {
           var mine = String(l.person_id).toLowerCase() === String(me).toLowerCase(); var who = mine ? 'You' : nameOf(l.person_id) || 'Someone'; var here = m && String(l.id) === String(m.id);
+          if (l.kind === REMOVED) { return <RemovedNote key={l.id} at={l.at} fmtWhen={fmtWhen} />; } // v55.83-AMF
           if (l.kind !== 'text') { return <div key={l.id} data-hub-chats="system-line" dir="auto" style={{ textAlign: 'center', font: '600 11.5px/1.4 ' + SANS, color: C.amber, margin: '10px 0' }}>{systemLine(l, who)} · {whenOf(fmtWhen, l.at)}</div>; }
           return (
             <div key={l.id} ref={here ? hit : undefined} data-hub-chats={here ? 'found-here' : 'found-line'} style={{ maxWidth: '86%', marginLeft: mine ? 'auto' : 0, marginBottom: 10, background: mine ? C.mine : C.theirs, border: here ? '3px solid ' + C.gold : '1px solid ' + (mine ? C.gold : C.line2), borderRadius: 2, padding: '8px 11px' }}>

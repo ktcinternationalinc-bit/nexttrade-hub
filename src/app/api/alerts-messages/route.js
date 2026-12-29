@@ -14,12 +14,15 @@
 //   POST { action: 'own_changes' }                              -> { ok, list }                  who changed what, and when
 //   POST { action: 'list', kind, person, waiting, before }      -> { ok, list, next, names }     every message, newest first, 20 at a time
 //   POST { action: 'one', key, earlier }                        -> { ok, one, names }            one message in full, and how far it got with each person
-// Reading marks nothing as read and tells nobody: list and one only read. Nothing can be edited or deleted here.
+//   v55.83-AMF: { action: 'remove_ask' | 'remove' | 'bring_back', chat, line | whole: true, reason } -> { ok, ... }  delete a message (line) or a whole conversation of anybody, and bring it back
+// Reading marks nothing as read and tells nobody: list and one only read. Nothing can be edited here, and what is deleted can be brought back.
 // Tables: sql/v55-83-AIJ-alert-rules.sql. Until it is run, and until one person is named in hub_owner, nobody sees the screen.
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
 import { ownerCheck, rulesView, saveRule, ruleChanges } from '../../../lib/alert-rules-server';
 import { takeAgreementBack } from '../../../lib/agreements-server';
+import { askRemove, removeIt, bringBack } from '../../../lib/chat-delete-server'; // v55.83-AMF
+import { REMOVE_WHY } from '../../../lib/chat-removed';
 import { listMessages, oneMessage } from '../../../lib/all-messages-server';
 import { ownView, saveOwn, tryOwn, ownChanges } from '../../../lib/own-alerts-server'; // v55.83-AIP
 
@@ -96,6 +99,12 @@ export async function POST(req) {
   if (action === 'agree_back') { // v55.83-AKQ: an agreement that everybody agreed to is deleted by the owner; its conversation keeps the note
     var ab = await takeAgreementBack(db, me, body.id, false, true, body.reason);
     return ab.ok ? answer({ ok: true }) : answer({ ok: false, error: ab.why === 'agree_done' || ab.why === 'not_yours' ? 'This one cannot be deleted here.' : ab.why === 'agree_replaced' ? 'A newer agreement took its place already.' : ab.why === 'agree_reason' ? 'Write the reason why it is deleted.' : ab.why === 'agree_note' ? 'The reason is too long: at most 1,000 letters.' : SORRY }, ab.why === 'read' || ab.why === 'write' ? 503 : 409);
+  }
+  if (action === 'remove_ask' || action === 'remove' || action === 'bring_back') { // v55.83-AMF: only the owner is here (ownerCheck above), so any conversation
+    var may = { boss: true, any: true };
+    var g = action === 'remove_ask' ? await askRemove(db, me, body, may) : action === 'remove' ? await removeIt(db, me, body, may, Date.now()) : await bringBack(db, me, body, may);
+    var w = REMOVE_WHY[g.why] || [SORRY, 503];
+    return g.ok ? answer(g) : answer({ ok: false, error: w[0] }, w[1]);
   }
   return answer({ ok: false, error: 'Unknown action.' }, 400);
 }

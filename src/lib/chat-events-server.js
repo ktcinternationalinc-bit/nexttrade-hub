@@ -13,6 +13,8 @@ import { computeReminderTimes } from './recurrence';
 import { loadUserPermissions } from './server-permissions';
 import { canUseModule } from './assistant-guard';
 import { isActiveUser } from './active-users';
+import { goneNow, goneWhy } from './chat-removed-server'; // v55.83-AMF
+import { chatGone, lineGone } from './chat-removed';
 
 export var CHAT_EVENTS = 'hub_chat_events';
 var LINK_COLS = 'id, chat_id, line_id, event_id, what, made_by';
@@ -93,6 +95,7 @@ export async function eventFromMessage(db, me, b, nowMs) {
   if (!canUseModule(got[0], 'Calendar')) { return { ok: false, why: 'event_off' }; }
   var fine = (got[1].data || []).filter(function (u) { return isActiveUser(u) && OUTSIDE.indexOf(low(u.role)) === -1; });
   if (fine.length !== people.length) { return { ok: false, why: 'event_people' }; }
+  var no = await goneWhy(db, me, b.id, line); if (no) { return { ok: false, why: no }; } // v55.83-AMF: of a deleted message nothing is made
   var r = await ask(db.rpc('hub_event_from_message', { p_me: me, p_chat: low(b.id), p_line: line, p_what: what, p_title: title, p_text: text, p_date: b.date, p_time: b.time, p_zone: b.clock, p_people: people, p_place: where.place, p_link: where.link, p_key: key }));
   if (r.error) {
     var m = String(r.error.message || '');
@@ -119,6 +122,8 @@ export async function messageOfEvent(db, me, eventId) {
   if (two[0].error || two[1].error) { return { ok: false, why: 'read' }; }
   var chat = (two[0].data || [])[0]; var line = (two[1].data || [])[0];
   if (!chat || !line || !isMember(chat, me)) { return { ok: true, from: null }; }
+  var gone = await goneNow(db); if (!gone) { return { ok: false, why: 'read' }; }
+  if (chatGone(gone, link.chat_id) || lineGone(gone, link.line_id)) { return { ok: true, from: { by: low(line.person_id), at: line.at, removed: true } }; } // v55.83-AMF: the entry stays, the way to the message is gone
   return { ok: true, from: { chat: low(link.chat_id), line: Number(link.line_id), by: low(line.person_id), at: line.at } };
 }
 
@@ -128,6 +133,8 @@ export async function messagesAboutEvent(db, me, eventId) {
   if (!me || !isChatId(eventId)) { return []; }
   var r = await ask(db.from(CHAT_LINES).select('id, chat_id, person_id, at').ilike('body', '%/?meet=' + low(eventId) + '%').order('id', { ascending: false }).limit(100));
   if (r.error || !(r.data || []).length) { return []; }
+  var gone = await goneNow(db); if (!gone) { return []; }
+  r.data = r.data.filter(function (l) { return !lineGone(gone, l.id) && !chatGone(gone, l.chat_id); }); if (!r.data.length) { return []; }
   var newest = {}; var ids = []; r.data.forEach(function (l) { var c = low(l.chat_id); if (!newest[c]) { newest[c] = l; ids.push(c); } });
   var c = await ask(db.from(CHAT_TABLE).select('*').in('id', ids)); if (c.error) { return []; }
   var mine = {}; (c.data || []).forEach(function (x) { if (isMember(x, me)) { mine[low(x.id)] = x; } });

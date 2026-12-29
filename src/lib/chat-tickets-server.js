@@ -11,6 +11,8 @@ import { canSeeTicket, canUseModule, isSuperCtx, ticketAssignees } from './assis
 import { isActiveUser } from './active-users';
 import { withFiles } from './chat-files-server';
 import { ringTicketEvent } from './record-alerts-server';
+import { goneNow, goneWhy } from './chat-removed-server'; // v55.83-AMF
+import { chatGone, lineGone } from './chat-removed';
 
 export var CHAT_TICKETS = 'hub_chat_tickets';
 var LINK_COLS = 'id, chat_id, line_id, ticket_id, ticket_number, made_by, with_files, done, done_by, done_at';
@@ -115,7 +117,7 @@ export async function ticketFromMessage(db, me, b, env, nowMs) {
   if (!isChatId(who) || !all.every(isChatId) || all.length > TICKET_PEOPLE_MAX) { return { ok: false, why: 'ticket_who' }; }
   if (b.due && !cleanDay(b.due)) { return { ok: false, why: 'ticket_day' }; }
   if (!TICKET_LEVELS.some(function (l) { return l[0] === level; })) { return { ok: false, why: 'bad' }; }
-  var bad = await mayGive(db, me, all); if (bad) { return { ok: false, why: bad }; }
+  var bad = await mayGive(db, me, all) || await goneWhy(db, me, b.id, line); if (bad) { return { ok: false, why: bad }; }
   var r = await ask(db.rpc('hub_ticket_from_message', { p_me: me, p_chat: low(b.id), p_line: line, p_title: title, p_text: text, p_who: who, p_due: cleanDay(b.due), p_level: level, p_only: b.only === true, p_files: b.files === true, p_key: key }));
   if (r.error) {
     var m = String(r.error.message || '');
@@ -148,6 +150,8 @@ export async function messageOfTicket(db, me, ticketId) {
   var two = await Promise.all([ask(db.from(CHAT_LINES).select(CHAT_LINE_COLS + ', send_key').eq('id', link.line_id).limit(1)), ask(db.from(CHAT_TABLE).select('id, people').eq('id', link.chat_id).limit(1))]);
   var l = (two[0].data || [])[0]; var chat = (two[1].data || [])[0];
   if (two[0].error || two[1].error || !l || !chat) { return { ok: false, why: 'read' }; }
+  var gone = await goneNow(db); if (!gone) { return { ok: false, why: 'read' }; }
+  if (chatGone(gone, link.chat_id) || lineGone(gone, link.line_id)) { return { ok: true, from: { by: low(l.person_id), at: l.at, removed: true } }; } // v55.83-AMF: the ticket stays; its message, the files of it and the way to it are gone
   var from = { by: low(l.person_id), at: l.at };
   if (link.with_files === true) {
     var f = (await withFiles(db, link.chat_id, [l]))[0] || {};

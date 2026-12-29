@@ -146,7 +146,8 @@ function makeDb() {
   db.fail['hub_loop_events:insert'] = true;
   check('it could not be saved: it says so, nothing is pretended', same(await CS.ackLine(db, SAM, C1, a2), { ok: false, why: 'not_saved' })); db.fail = {};
   db.fail['hub_loop_events:select'] = true; m = await CS.myChats(db, SAM);
-  check('the marks cannot be read: the list still comes, and the screen keeps the boxes it has (no guess)', m.ok && m.list.length === 2 && m.boxes === null); db.fail = {};
+  // v55.83-AMF: the same record also says what was deleted: when it cannot be read there is no list either, never a deleted message by mistake
+  check('the marks cannot be read: no list and no boxes, the screen keeps what it has (no guess)', m.ok === false && m.ready === true && !m.list.length && !m.boxes); db.fail = {};
   var d = await CS.myChats(db, DANA, true);
   check('Dana sees in her list: No answer to the newest one (Sam acknowledged only the first)', same(d.list[0].fate, { state: 'none', n: 1, of: 1 }), d.list[0]);
   await CS.ackLine(db, SAM, C1, a2);
@@ -179,7 +180,7 @@ function makeDb() {
   var many = makeDb(); many.chat(C1, [DANA, SAM]); for (var i = 0; i < 26; i++) { many.say(C1, DANA, 'line ' + i); }
   m = await CS.myChats(many, SAM); check('26 messages: the newest 20 come as boxes, the number says 26', m.boxes.length === 20 && m.waiting === 26 && m.boxes[0].start === 'line 25');
   var quiet = makeDb(); quiet.chat(C1, [DANA, SAM]); await CS.myChats(quiet, SAM);
-  check('nothing new: not one more question to the database than before', quiet.calls.indexOf('hub_loop_events:select') < 0);
+  check('nothing new: the record is asked once, only what was deleted (v55.83-AMF)', quiet.calls.filter(function (c) { return c === 'hub_loop_events:select'; }).length === 1);
   var route = rd('src/app/api/chats/route.js');
   check('the door: Acknowledge is for the signed-in person only', route.indexOf('ackLine(db, me, body.id, body.line)') > 0 && route.indexOf('var me = who.userId;') > 0 && /not_saved: \[/.test(route) && rd('src/lib/chats-server.js').indexOf("db.from(ALERT_RECORD).update") < 0);
 

@@ -20,7 +20,7 @@ function database(people,lines,more={}) { // people = { chat: [ids] }
   const t={users:users(),hub_chats:Object.keys(people).map(id=>({id,closed_at:null,last_line_at:lines.filter(l=>l.chat_id===id).map(l=>l.at).sort().at(-1)||iso(mon,'09:00')})),
     hub_chat_members:Object.entries(people).flatMap(([chat_id,l])=>l.map(person_id=>({chat_id,person_id}))),hub_chat_lines:lines,hub_loop_events:[],hub_agreement_answers:[],hub_alert_marks:[],...more};
   const db={t,broken:'',reads:0,wrote:0,from(name){ const f=[]; let lim=1e9, a=0, b=1e9; const w=x=>{f.push(x);return q;}; const q={select:()=>q,order:()=>q,limit:n=>{lim=n;return q;},range:(x,y)=>{a=x;b=y;return q;},
-    eq:(k,v)=>w(r=>r[k]===v),is:(k,v)=>w(r=>(r[k]??null)===v),in:(k,l)=>w(r=>l.includes(r[k])),gte:(k,v)=>w(r=>r[k]===undefined || Date.parse(r[k])>=Date.parse(v)),like:(k,v)=>w(r=>String(r[k]).startsWith(v.replace(/%$/,''))),
+    eq:(k,v)=>w(r=>r[k]===v),is:(k,v)=>w(r=>(r[k]??null)===v),in:(k,l)=>w(r=>l.includes(r[k])),gt:(k,v)=>w(r=>Number(r[k])>v),gte:(k,v)=>w(r=>r[k]===undefined || Date.parse(r[k])>=Date.parse(v)),like:(k,v)=>w(r=>String(r[k]).startsWith(v.replace(/%$/,''))),
     insert(){db.wrote++;return q;},update(){db.wrote++;return q;},delete(){db.wrote++;return q;},
     then(ok,bad){ db.reads++; return Promise.resolve(db.broken===name ? {data:null,error:{message:'pretend fault'}} : {data:(t[name]||[]).filter(r=>f.every(x=>x(r))).slice(a,b+1).slice(0,lim),error:null}).then(ok,bad); }}; return q; }};
   return db; }

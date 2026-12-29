@@ -4,6 +4,8 @@
 // SWC-safe: var + string concatenation only.
 import { answersOwed, asksSomething, onlyThanks } from './work-responses';
 import { managesPerson } from './chat-problem';
+import { goneNow } from './chat-removed-server'; // v55.83-AMF
+import { chatGone, lineGone } from './chat-removed';
 
 var PAGE = 1000;
 var MOST = 10; // pages; more than that is not read, and then it is not known
@@ -36,6 +38,9 @@ async function inParts(ids, make) {
 export async function answersWaiting(db, chatIds, since) {
   if (!chatIds.length) { return []; }
   var from = new Date(since).toISOString();
+  // v55.83-AMF: a message that was deleted asks nobody any more, and neither does a deleted conversation. Whoever answered somebody with a message that
+  // was deleted since did answer: such a line still counts as that, like a plain thank you.
+  var gone9 = await goneNow(db); if (!gone9) { return null; }
   var got = await Promise.all([
     inParts(chatIds, function (part) { return db.from('hub_chat_lines').select('id, chat_id, person_id, kind, at, agreement_id, body').in('chat_id', part).gte('at', from).order('id'); }),
     inParts(chatIds, function (part) { return db.from('hub_chat_members').select('chat_id, person_id').in('chat_id', part).order('chat_id').order('person_id'); }),
@@ -48,7 +53,8 @@ export async function answersWaiting(db, chatIds, since) {
   var undone = {}; gone.forEach(function (a) { undone[a.agreement_id] = true; }); // an agreement that was taken back asks nobody
   return chatIds.map(function (chat) {
     var people = got[1].filter(function (m) { return low(m.chat_id) === low(chat); }).map(function (m) { return m.person_id; });
-    var lines = got[0].filter(function (l) { return low(l.chat_id) === low(chat) && !undone[l.agreement_id]; }).map(function (l) {
+    var lines = got[0].filter(function (l) { return low(l.chat_id) === low(chat) && !undone[l.agreement_id] && !chatGone(gone9, chat); }).map(function (l) {
+      if (lineGone(gone9, l.id)) { return { id: l.id, person_id: l.person_id, kind: l.kind, at: l.at, agreement_id: null, asks: false, small: true }; }
       return { id: l.id, person_id: l.person_id, kind: l.kind, at: l.at, agreement_id: l.agreement_id, asks: asksSomething(l.body), small: onlyThanks(l.body) };
     });
     var acks = got[2].filter(function (e) { return low(e.subject) === 'chat:' + low(chat); });

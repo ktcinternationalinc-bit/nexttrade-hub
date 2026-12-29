@@ -18,6 +18,8 @@ import { myTickets, listsStillOpen } from './ticket-reminders-server';
 import { isDone, listSubject as listTicketsOf } from './ticket-reminders';
 import { agreementsForMe } from './agreements-server';
 import { problemLines } from './problem-check-server';
+import { goneNow } from './chat-removed-server'; // v55.83-AMF
+import { chatGone } from './chat-removed';
 import { PROBLEM_ON, PROBLEM_KINDS, problemNow, isResponsible, responsibleIds } from './chat-problem';
 import { CHAT_TABLE, isMember } from './chats';
 import { isActiveUser } from './active-users';
@@ -150,6 +152,8 @@ export async function myProblems(db, me) {
     ask(db.from('users').select('id, name').limit(500))
   ]);
   if (got.some(function (g) { return g.error || !Array.isArray(g.data); })) { return null; }
+  var gone = await goneNow(db); if (!gone) { return null; }
+  got[1].data = got[1].data.filter(function (c) { return !chatGone(gone, c.id); }); // a conversation that was deleted is nobody's problem
   var name = {}; got[2].data.forEach(function (u) { name[low(u.id)] = String(u.name || '').trim(); });
   var lines = problemLines(got[0].data); var out = {};
   got[1].data.forEach(function (c) {

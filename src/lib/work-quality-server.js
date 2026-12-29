@@ -1,12 +1,14 @@
 // Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 14, 2026.
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
-import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, ticketDay, isSunday, dayEnd, startWords, isDayPoints } from './work-quality';
+import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, ticketDay, isSunday, dayEnd, startWords, isDayPoints, answersStart } from './work-quality';
 import { startingHistory, taskList, ruleOn, checkRule, newTaskKey, warehouseKind } from './work-tasks';
 import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
 import { PROBLEM_KINDS } from './chat-problem';
+import { goneNow } from './chat-removed-server';
+import { chatGone, lineGone } from './chat-removed';
 import { responseFacts, problemFacts, asksSomething, onlyThanks } from './work-responses';
 
 const ordersSince='2026-12-01';
@@ -139,7 +141,7 @@ async function ticketFacts(db,works,today,{later=null,rests=null}={}) {
 // The words of a message are looked at right here for two questions, does it ask something and is it only a thank you, and dropped.
 async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
-  const [events,every,asks,messages,users]=await Promise.all([
+  const [marks,every,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
       .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from,person:data->>person,people:data->people,hub:data->>hub,boss:data->>boss').in('kind',['chat_opened','chat_acked',...PROBLEM_KINDS]).gte('at',since).order('id')),
     readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id,body').gte('at',since).order('id')),
@@ -149,7 +151,13 @@ async function readResponses(db) {
   ]);
   // v55.83-AKL: an agreement that was undone is no message any more: nobody loses or earns points for it
   const undone=new Set((await readIn(new Set(every.map(l=>l.agreement_id).filter(Boolean)),part=>db.from('hub_agreement_answers').select('agreement_id').eq('answer','withdrawn').in('agreement_id',part).order('id'))).map(a=>a.agreement_id));
-  const lines=every.filter(l=>!undone.has(l.agreement_id)).map(({body,...l})=>({...l,asks:asksSomething(body),small:onlyThanks(body)}));
+  // v55.83-AMF: what a super admin deleted counts for nobody: a deleted conversation is not there at all, with its problem; a deleted message asks nobody.
+  // Whoever answered somebody with it did answer, so from answersStart on it stays as a line that needs no answer. Before that day only opening counted.
+  const gone=await goneNow(db);
+  if(!gone) throw Error('What was deleted in Messages could not be read');
+  const events=marks.filter(e=>!chatGone(gone,String(e.subject).replace(/^CHAT:/i,'')));
+  const lines=every.filter(l=>!undone.has(l.agreement_id) && !chatGone(gone,l.chat_id) && !(lineGone(gone,l.id) && etDay(Date.parse(l.at))<answersStart))
+    .map(({body,...l})=>lineGone(gone,l.id) ? {...l,agreement_id:null,asks:false,small:true} : {...l,asks:asksSomething(body),small:onlyThanks(body)});
   const [members,acks]=await Promise.all([
     readIn(new Set(lines.map(l=>l.chat_id)),part=>db.from('hub_chat_members').select('chat_id,person_id,read_at,read_line_id').in('chat_id',part).order('chat_id').order('person_id')),
     readIn(new Set(messages.map(m=>m.id)),part=>db.from('announcement_acks').select('announcement_id,user_id,acked_at').in('announcement_id',part).order('id'))

@@ -491,7 +491,7 @@ function makeDb(o) {
     db.calls.every(function (x) { return x.op !== 'delete' && !(x.table === 'hub_chat_lines' && x.op === 'update'); }));
   var src = rd('src/lib/chats-server.js');
   check('the server code has no delete at all, and never updates a line', src.indexOf('.delete(') < 0 && !/from\(CHAT_LINES\)\.update/.test(src) && !/from\(CHAT_LINES\)\.upsert/.test(src));
-  check('every call first checks the Hub\'s own record that this person is in the conversation', (src.match(/await myChat\(db, me, chatId\)/g) || []).length === 8 && /return \{ chat: chat && isMember\(chat, me\) \? chat : null, error: null \};/.test(src));
+  check('every call first checks the Hub\'s own record that this person is in the conversation', (src.match(/await myChat\(db, me, chatId\)/g) || []).length === 8 && /if \(!chat \|\| !isMember\(chat, me\)\) \{ return \{ chat: null, error: null \}; \}/.test(src));
 
   // written without having seen what came before it (found by the second developer's review, 23 Dec): it is not called read
   var un = makeDb(); r = await CS.startChat(un, DANA, [SAM], 'first', null, ENV, T0); var uc = r.id;
@@ -543,7 +543,7 @@ function makeDb(o) {
   lb = await CS.myChats(busy, SAM);
   check('260 lines written in another conversation since: the quiet one still says 2 new, with its newest line', lb.list.length === 2 && lb.list.some(function (x) { return x.id === quiet && x.fresh === 2 && x.last.text === 'quiet 2'; }), lb.list);
   behind.calls = []; await CS.myChats(behind, SAM);
-  check('nothing is written by a list when nothing is behind, and it stays a handful of small reads', behind.calls.every(function (c) { return c.op === 'select'; }) && behind.calls.length <= 9 && behind.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length <= 2, behind.calls.map(function (c) { return c.table + ':' + c.op; }));
+  check('nothing is written by a list when nothing is behind, and it stays a handful of small reads', behind.calls.every(function (c) { return c.op === 'select'; }) && behind.calls.length <= 10 && behind.calls.filter(function (c) { return c.table === 'hub_loop_events'; }).length <= 3, behind.calls.map(function (c) { return c.table + ':' + c.op; }));
   // the same send again, after it was read: no second ring
   var ag = makeDb(); ag.failOn['hub_chats:update'] = true; await CS.startChat(ag, DANA, [SAM], 'once', null, ENV, T0, { key: 'aaaaaaaaaaaaaaaa' }); delete ag.failOn['hub_chats:update'];
   var agId = ag.tables.hub_chats[0].id; await CS.lookChat(ag, SAM, agId, ag.tables.hub_chat_lines[0].id, false, T0 + 60000, 0); var before2 = ag.rings(SAM).length;
@@ -778,7 +778,7 @@ function makeDb(o) {
   var listHtml = draw(React.createElement(HC.ChatListView, { rows: rows, me: DANA, nameOf: nameOf, fmtWhen: fmt, known: true }));
   check('the list: Open and Closed parts with their counts, the new-conversation button', listHtml.indexOf('Open · 2') > 0 && listHtml.indexOf('Closed · 2') > 0 && listHtml.indexOf('+ New conversation') > 0);
   check('a line with something new says how many; an open one says Open; a closed one Closed', listHtml.indexOf('data-hub-chats="row-new"') > 0 && listHtml.indexOf('2 new') > 0 && (listHtml.match(/data-hub-chats="row-open"/g) || []).length === 1 && (listHtml.match(/data-hub-chats="row-closed"/g) || []).length === 2);
-  check('it says nothing is deleted', listHtml.indexOf('Nothing is deleted.') > 0);
+  check('it says what Closed means; what was deleted (v55.83-AMF) is only offered to a super admin', listHtml.indexOf('writing in it opens it again') > 0 && !/deleted|kept|Removed/.test(listHtml));
   var emptyHtml = draw(React.createElement(HC.ChatListView, { rows: [], me: DANA, nameOf: nameOf, known: true }));
   check('an empty list says what to do', emptyHtml.indexOf('No open conversation. Press + New conversation to write to somebody.') > 0);
   var newHtml = draw(React.createElement(HC.ChatNewView, { people: [{ id: SAM, name: 'Sam' }, { id: LEE, name: 'Lee' }], picked: {}, text: '' }));

@@ -21,7 +21,7 @@ put('src/lib/server-permissions.js', { loadUserPermissions: async function (db, 
 var AG = lib('src/lib/assistant-guard.js'); put('src/lib/assistant-guard.js', Object.assign({}, AG, { canUseModule: function (ctx, m) { return !!ctx && !(m === 'Calendar' && ctx.closed); } }));
 
 function makeDb() {
-  var db = { failOn: {}, n: 0, asked: null, t: { hub_chat_events: [], hub_alert_rules_now: [], calendar_events: [], scheduled_reminders: [], audit_log: [], daily_log: [], hub_chats: [{ id: CHAT, people: [DANA, SAM, LEE], subject: 'Count' }],
+  var db = { failOn: {}, n: 0, asked: null, t: { hub_chat_events: [], hub_loop_events: [], hub_alert_rules_now: [], calendar_events: [], scheduled_reminders: [], audit_log: [], daily_log: [], hub_chats: [{ id: CHAT, people: [DANA, SAM, LEE], subject: 'Count' }],
     hub_chat_lines: [{ id: 11, chat_id: CHAT, person_id: SAM, kind: 'text', body: '12 pallets are missing.', at: '2026-12-28T14:00:00Z' }, { id: 12, chat_id: CHAT, person_id: DANA, kind: 'text', body: 'We talk.', at: '2026-12-28T14:05:00Z' }],
     users: [[DANA, 'sales'], [SAM, 'sales'], [LEE, 'sales'], [KIM, 'sales'], [BOOKS, 'accountant']].map(function (u) { return { id: u[0], role: u[1], active: true }; }).concat([{ id: LEFT, role: 'sales', active: false }]) } };
   db.from = function (table) {
@@ -29,7 +29,7 @@ function makeDb() {
     var run = function () { if (db.failOn[table]) { return { data: null, error: db.failOn[table] === true ? { message: 'pretend fault' } : db.failOn[table] }; } if (q.op === 'insert') { [].concat(q.p).forEach(function (r) { db.t[table].push(r); }); return { data: null, error: null }; }
       return { data: db.t[table].filter(function (r) { return q.f.every(function (g) { return g(r); }); }).slice(0, q.lim).map(function (r) { return Object.assign({}, r); }), error: null }; };
     var api = { then: function (a, b) { return Promise.resolve().then(run).then(a, b); }, select: function () { return api; }, order: function () { return api; }, limit: function (n) { q.lim = n; return api; }, insert: function (p) { q.op = 'insert'; q.p = p; return api; },
-      eq: function (c, v) { q.f.push(function (r) { return String(r[c]) === String(v); }); return api; }, in: function (c, v) { q.f.push(function (r) { return v.map(String).indexOf(String(r[c])) >= 0; }); return api; } };
+      eq: function (c, v) { q.f.push(function (r) { return String(r[c]) === String(v); }); return api; }, gt: function (c, v) { q.f.push(function (r) { return Number(r[c]) > v; }); return api; }, in: function (c, v) { q.f.push(function (r) { return v.map(String).indexOf(String(r[c])) >= 0; }); return api; } };
     return api;
   };
   // what the script does, in short (the real one is proven by sql-message-calendar.mjs)

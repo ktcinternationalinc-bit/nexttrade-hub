@@ -28,7 +28,7 @@ function database(chats,lines,more={}) {
         let rows=(t[name]||[]).filter(r=>f.every(x=>x(r))); for(const [k,up] of [...sorts].reverse()) rows=[...rows].sort((x,y)=>(x[k]>y[k] ? 1 : x[k]<y[k] ? -1 : 0)*(up ? 1 : -1));
         rows=rows.slice(a,b+1).slice(0,Math.min(lim,1000)); if(/line:data->>line/.test(cols)) rows=rows.map(r=>({...r,line:String(r.data?.line)})); return {data:structuredClone(rows),error:null}; };
       const q={select:c=>{cols=c||'';return q;},order:(k,o)=>{sorts.push([k,o?.ascending!==false]);return q;},limit:n=>{lim=n;return q;},range:(x,y)=>{a=x;b=y;return q;},abortSignal:()=>q,
-        eq:(k,v)=>w(r=>at(r,k)===v),is:(k,v)=>w(r=>at(r,k)===v),in:(k,l)=>w(r=>l.includes(at(r,k))),gte:(k,v)=>w(r=>Date.parse(r[k])>=Date.parse(v)),like:(k,v)=>w(r=>String(r[k]).startsWith(v.replace(/%$/,''))),contains:(k,v)=>w(r=>v.every(x=>(r[k]||[]).includes(x))),
+        eq:(k,v)=>w(r=>at(r,k)===v),is:(k,v)=>w(r=>at(r,k)===v),in:(k,l)=>w(r=>l.includes(at(r,k))),gt:(k,v)=>w(r=>Number(r[k])>v),gte:(k,v)=>w(r=>Date.parse(r[k])>=Date.parse(v)),like:(k,v)=>w(r=>String(r[k]).startsWith(v.replace(/%$/,''))),contains:(k,v)=>w(r=>v.every(x=>(r[k]||[]).includes(x))),
         insert(x){add=x;return q;},update(){db.wrote.push([name,'changed']);return q;},delete(){db.wrote.push([name,'deleted']);return q;},then(ok,bad){return Promise.resolve().then(run).then(ok,bad);}}; return q; }};
   return db; }
 
