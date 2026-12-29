@@ -72,10 +72,10 @@ export function EventLine({ ev, me, nameOf, customerOf, zone, now, clash, onOpen
 
 // ---- how long ----
 // The length is what is saved; the end is shown and can be typed too, on the clock of the entry. value = minutes, 0 = nobody said it.
-export function LengthPick({ value, date, time, zone: said, type, disabled, onChange }) {
+export function LengthPick({ value, date, time, zone: said, type, customer, disabled, onChange }) {
   var zone = cleanClock(said) || 'Africa/Cairo'; // an old entry says no clock until somebody chooses one
   var from = momentOf(date, time, zone); var to = value && isFinite(from) ? from + value * MIN : NaN; var list = LENGTHS.indexOf(value) === -1 && value ? LENGTHS.concat([value]).sort(function (a, b) { return a - b; }) : LENGTHS;
-  var counts = busyMinutes({ event_type: type, event_time: time || '09:00', event_date: date }); var say = useSay();
+  var counts = busyMinutes({ event_type: type, event_time: time || '09:00', event_date: date, customer_id: customer }); var say = useSay();
   return say(
     <div data-calendar="length" style={{ marginTop: 12 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMM', date: '2026-12-29', label: 'Check in: the box starts with the length of the meeting', items: [
+    { type: 'improvement', text: 'Calendar, “Check in” and “I am here”: the minutes now start with the length of the entry. If nobody set one, a visit to a customer starts with 3 hours, another visit with 1 hour 30 minutes and a meeting with 1 hour. You can still change the number before you press.' },
+    { type: 'improvement', text: 'A visit to a customer with no end now takes 3 hours when the Hub looks who is free, and in the week.' },
+    { superAdminOnly: true, text: 'Work grades: everybody who checked in at a meeting gets its time as signed in and active, also when the meeting belongs to somebody else and they were signed out. One meeting counts once. Nobody gets a minus for the meeting of somebody else.' },
+    { superAdminOnly: true, text: 'Work grades: a visit to a customer counts as 3 hours of active time, unless another length was set. It has to be a “Visit” with the customer chosen, checked in on the day. A “Meeting” counts 1 hour.' },
+    { superAdminOnly: true, text: 'Work grades: extra credit for active work outside the normal hours: +10 for the day per hour, at most 3 hours, on workdays. An hour that is also above 8 counts once. The normal hours are 3:00 PM to 12:00 AM Egypt time for everybody. For somebody with other hours: Calendar → “Hours and days off” → choose the person → from and to → “Save the hours”.' },
+    { superAdminOnly: true, text: 'Work grades: being on time is now measured from 3:00 PM Egypt time, the start of the normal hours. Until now it was 9:00 AM New York, which is 4:00 PM in Egypt. The older grade and the Attendance report keep 9 to 5 New York.' },
+  ] },
   { version: 'v55.83-AML', date: '2026-12-29', label: 'Work grades: the 4 customer updates count from December 20', items: [
     { superAdminOnly: true, text: 'The 4 customer updates every workday now count from December 20, 2026 instead of December 30. The 20th is a Sunday, so Monday, December 21 is the first day.' },
     { superAdminOnly: true, text: 'Settings, “4 customer updates every workday”: when you tick or untick somebody in December, it counts from the next day. The days before stay as they are, so nobody gets a 0 for days when nobody had asked for updates.' },

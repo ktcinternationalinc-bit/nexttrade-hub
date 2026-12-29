@@ -66,6 +66,9 @@ export const ABSENT=10;                                            // a missed d
 export const SHORT=2;
 export const ATT={signed:45,active:40,onTime:15};
 export const BONUS=10;                                  // an extra hour: 10 points of that day, at most 3 hours a day, 8 on the day off
+// The owner, 29 December 2026: "extra credit given to those actively working outside their normal hours". An active hour outside them is an extra hour too.
+// "normal hours are 3pm to 12 am egypt hours", and the same for all. They hold for everybody who saved no own hours in the calendar, always on the clock of Cairo.
+export const NORMAL={time_zone:'Africa/Cairo',from_time:'15:00',to_time:'00:00'};
 export const MOST=3;
 export const MOST_OFF=8;
 const inside=d=>d.signed+(d.away||0);
@@ -80,8 +83,10 @@ export function dayHours(d) {
 export const gone=d=>d.missed ? 1 : Math.max(0,1-inside(d)/SHORT);
 export const pace=(hours,active,f=FULL)=>active==null ? 1 : hours>0 ? Math.min(1,active/hours/(f.worked/f.signed)) : 0;
 // extraActive = the active hours after the full day, when the Hub measured them. Without them the pace of the whole day is used.
-export function extraHours(d) {
-  if(d.missed || d.worked==null) return 0;                                  // activity not measured: nobody knows whether the extra hours were work
+// beyond = the active hours outside the own normal hours; apart = those of them in the first 8 hours of the day. The others are
+// hours above 8 as well and count once. Activity not measured: nobody knows whether the hours were work.
+export const extraHours=d=>d.missed || d.worked==null ? 0 : Math.min(MOST,Math.max(longDay(d)+(d.apart||0),d.beyond||0));
+function longDay(d) {
   const f=fullOf(d), raw=inside(d), more=Math.max(0,raw-f.signed);
   if(d.extraActive!=null) return Math.min(MOST,more,d.extraActive/(f.worked/f.signed));
   return Math.min(MOST,more*pace(raw,Math.min(raw,Math.min(d.worked,d.signed)+(d.awayActive??d.away??0)),f));
@@ -205,7 +210,7 @@ export const shown=grade=>grade<=0 ? 0 : Math.min(10,Math.max(1,Math.round(grade
 export const WORDS=[[10,'Far above standards'],[8,'Above standards'],[6,'Meets standards'],[5,'Below standards'],[0,'Far below standards']];
 export const word=grade=>WORDS.find(([from])=>shown(grade)>=from)[1];
 
-// days = the scheduled days: {missed,part,signed,worked,away,awayActive,extraActive,onTime,counts,hours,log,planned,fast}.
+// days = the scheduled days: {missed,part,signed,worked,away,awayActive,extraActive,beyond,apart,onTime,counts,hours,log,planned,fast}.
 // f = {jobs,updates,tickets,answers,good,cost,mistakes,problems,unopened,unanswered,over,more,meetings,meetingPlus,ignored,own,workdays,months}.
 // over, more = the extra attendance and the extra productivity of days off, shared over the scheduled days. They only add.
 // own = the owner's day scores, workdays = all workdays of the calendar month, so one day weighs the same on the 5th and on the 30th.

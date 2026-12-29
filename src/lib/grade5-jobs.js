@@ -7,7 +7,7 @@
 import { stageRank } from './order-lifecycle';
 import { etDay, dayStart, dayEnd, addHours, qualityStart, isSunday } from './work-quality';
 import { onClock, momentOf, startOf, CAIRO, NEW_YORK } from './meeting-clock';
-import { NOTE_OUT } from './calendar-rules';
+import { NOTE_OUT, cleanLength, countedMinutes } from './calendar-rules';
 import { shift } from './supervisor-time';
 import { DAY, HOUR_MS, JOB, VISIT, HALF, UPDATES, jobPoints } from './grade5-rules';
 
@@ -300,20 +300,33 @@ const owner=e=>e.assigned_to||e.created_by, off=e=>!!e.cancelled_at || /^cancell
 // The calendar of one person: what they had to check in, and in which state. enteredOn = the day a moment falls on, in New York or in Cairo.
 const onDay=(stamp,date)=>!!stamp && [etDay(Date.parse(stamp)),onClock(Date.parse(stamp),CAIRO).date].includes(date);
 // Entered on its day = checked in that day, or marked as held or written about that day. noted = the entries with a note of that day.
-export const LENGTH={visit:90,call:15,meeting:60};                         // minutes, when nobody said how long it took
-export function calendarOf(events,person,noted=new Set()) {
+// came = [{event_id,person,checked_at,ends_at}]: every person checks in for himself, and says there how long it is. ends_at = then, or when "I left" was pressed.
+// The time of an entry (span): from its planned hour, without one from the check-in. How long: until "I left", else the length in the calendar, else what
+// was said at the check-in, else countedMinutes. Whoever checked in at the entry of somebody else (guest) gets that time and nothing else: no plus and no
+// minus, those belong to the person the entry is for. Whoever did not check in, while somebody else did, gets no time.
+export function calendarOf(events,person,noted=new Set(),came=[]) {
+  const own=new Map(came.filter(c=>c.person===person).map(c=>[c.event_id,c])), here=e=>{ const c=own.get(e.id); return onDay(c?.checked_at,e.event_date) ? c : null; };
+  const timeOf=(e,kind,entered)=>{
+    const c=here(e), planned=startOf(e), at=Date.parse(c?.checked_at||entered), said=c?.ends_at ? Date.parse(c.ends_at)-at : 0, left=said%60000!==0, from=Number.isFinite(planned) ? planned : at;
+    const old=kind==='visit' && e.event_date<'2027-01-01' && said===HOUR_MS;  // the box at the check-in began with 60 minutes for every visit until v55.83-AMM
+    return {span:[from,from+(left ? said : cleanLength(e.length_min)*60000||(old ? 0 : said)||countedMinutes(e,kind)*60000)],...(said>0 ? {here:[at,at+said]} : {})};
+  };
   // A repeating meeting also puts its call on the calendar: one entry, not two.
   const twin=e=>e.series_id && typeOf(e)==='call' && events.some(m=>m.event_date===e.event_date && typeOf(m)==='meeting' && m.series_id && owner(m)===owner(e));
   const list=events.filter(e=>kindOf(e) && owner(e)===person && !off(e) && !twin(e)).map(e=>{
-    const day=e.event_date, kind=kindOf(e), made=etDay(Date.parse(e.created_at)), seen=onDay(e.checked_in_at,day) || (!!e.completed && !e.checked_in_at && (noted.has(e.id) || onDay(e.updated_at,day)));
-    const planned=startOf(e), from=Number.isFinite(planned) ? planned : Date.parse(e.checked_in_at||e.updated_at);
-    return {id:e.id,date:day,kind,title:String(e.title||'').trim().slice(0,60),repeats:!!e.series_id,...(byTitle(e) ? {named:typeOf(e)??'task'} : {}),time:e.event_time||'',made,written:Date.parse(e.created_at),seen,at:seen ? Date.parse(e.checked_in_at||e.updated_at) : null,span:seen ? [from,from+(e.length_min||LENGTH[kind])*60000] : null,
+    const day=e.event_date, kind=kindOf(e), made=etDay(Date.parse(e.created_at)), seen=!!here(e) || onDay(e.checked_in_at,day) || (!!e.completed && !e.checked_in_at && (noted.has(e.id) || onDay(e.updated_at,day)));
+    const other=!here(e) && !!e.checked_in_at && !!e.checked_in_by && e.checked_in_by!==person;
+    return {id:e.id,date:day,kind,title:String(e.title||'').trim().slice(0,60),repeats:!!e.series_id,...(byTitle(e) ? {named:typeOf(e)??'task'} : {}),time:e.event_time||'',made,written:Date.parse(e.created_at),seen,at:seen ? Date.parse(e.checked_in_at||e.updated_at) : null,span:null,...(seen && !other ? timeOf(e,kind,e.checked_in_at||e.updated_at) : {}),
       state:made>day ? 'new' : seen ? (made===day ? 'today' : 'on') : e.checked_in_at || e.completed ? 'late' : 'never'};
   }).sort((a,b)=>a.date<b.date ? -1 : a.date>b.date ? 1 : 0);
   // One meeting that stands on the calendar twice, once as a follow-up, counts once: the best of the two.
   const best=e=>['on','today','late','new','never'].indexOf(e.state);
   const twice=(e,o)=>e.time && e.time===o.time && e.date===o.date && e.kind!=='call' && o.kind!=='call' && (e.named || o.named);
-  return list.filter((e,i)=>!list.some((o,n)=>n!==i && twice(e,o) && (best(o)-best(e) || !!o.named-!!e.named || n-i)<0));
+  const guest=events.filter(e=>kindOf(e) && owner(e)!==person && !off(e) && !e.declined_by?.includes(person)).flatMap(e=>{
+    const at=here(e)?.checked_at||(e.checked_in_by===person && onDay(e.checked_in_at,e.event_date) ? e.checked_in_at : null);
+    return at ? [{id:e.id,date:e.event_date,kind:kindOf(e),title:String(e.title||'').trim().slice(0,60),guest:true,written:Date.parse(e.created_at),...timeOf(e,kindOf(e),at)}] : [];
+  });
+  return [...list.filter((e,i)=>!list.some((o,n)=>n!==i && twice(e,o) && (best(o)-best(e) || !!o.named-!!e.named || n-i)<0)),...guest];
 }
 // A planned meeting, visit or call as a job. Added to the calendar after its day: no line at all.
 export function calendarLine(e,k,missed) {

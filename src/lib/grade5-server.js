@@ -8,6 +8,7 @@ import { qualityRows } from './work-grade-server';
 import { BONUS, DAY, MEETINGS, MOST_OFF, attendanceDay, dayOffPoints, extraHours, productivityDay } from './grade5-rules';
 import { DUTIES, OLD_TICKETS, disputedOn, disputesOf, excuseKey, nameOf, quoteNeeds, updatesOf } from './grade5-jobs';
 import { gradeTeam, lengthOf, union } from './grade5-people';
+import { hoursWords } from './calendar-time';
 import { goneNow } from './chat-removed-server';
 import { chatGone, lineGone } from './chat-removed';
 
@@ -195,7 +196,11 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
         return list.map(f=>({...f,customer:names.get(f.customer_id)||''}));
       }),
       readAll(()=>db.from('daily_log').select('id,user_id,log_date,created_at,auto_generated,entry_text').gte('log_date',back).order('id')).then(list=>list.map(({entry_text,...l})=>({...l,long:String(entry_text||'').trim().length>=20}))),
-      readAll(()=>db.from('calendar_hours').select('person_id,time_zone,from_time,to_time,is_set').eq('is_set',true).order('person_id')).catch(()=>[])])),
+      savedHours(db),
+      // who checked in at a meeting or a visit, and until when it was set there: the function has no number of the entry, the moment of the check-in is the same
+      Promise.all([readAll(()=>db.from('meeting_checkins_21').select('event_id,person,checked_at').gte('checked_at',since).order('checked_at').order('event_id').order('person')),
+        db.rpc('meeting_audit_31',{p_from:back,p_to:today,p_reporter:null}).then(({data,error})=>{ if(error || !Array.isArray(data)) throw error||Error('The check-ins could not be read'); return data; })])
+        .then(([list,ends])=>list.map(c=>({...c,ends_at:ends.find(e=>e.user_id===c.person && time(e.checked_at)===time(c.checked_at))?.ends_at??null})))])),
     keep('acts',()=>Promise.all([
       readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',[...Object.keys(HUB),...Object.keys(HUB_OWN)]).gte('at',since).order('at').order('id')),
       readAll(()=>db.from('audit_log').select('id,created_at,changed_by,table_name,action,record_id').in('table_name',[...new Set(Object.keys(RECORDS).map(k=>k.split(':')[0]))]).in('action',['create','update']).gte('created_at',since).order('created_at').order('id'))])),
@@ -211,7 +216,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     readExcused(db),readNotes(db)
   ]);
   if(!quality) throw Error('The Quality tables are not there');
-  const [rows,history,terms]=shipping, orders=ordersOf(rows,history,terms,order.facts,order.since), [sales,treasury,bank,receipts,receiptLines]=egypt, [events,remarks,follow,logs,hours]=calendar;
+  const [rows,history,terms]=shipping, orders=ordersOf(rows,history,terms,order.facts,order.since), [sales,treasury,bank,receipts,receiptLines]=egypt, [events,remarks,follow,logs,hours,came]=calendar;
   const owner=k=>set.duties.at(-1).of[k]||[], done=[];
   for(const a of acts[0]) if(team.has(a.actor_id)) done.push({who:a.actor_id,at:time(a.at),kind:HUB[a.action]??HUB_OWN[a.action],ref:a.entity_id,own:!!HUB_OWN[a.action]});
   for(const a of acts[1]) if(team.has(a.changed_by)) for(const kind of RECORDS[a.table_name+':'+a.action]||[]) done.push({who:a.changed_by,at:time(a.created_at),kind,ref:a.table_name+a.record_id});
@@ -232,7 +237,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
   for(const a of wires[1]) { const c=a.action==='wire_date_changed' ? a.details : a.details?.changes?.wire_date; if(c) { if(!moves.has(a.entity_id)) moves.set(a.entity_id,[]); moves.get(a.entity_id).push({at:time(a.at),from:c.from||null,to:c.to||null}); } }
   const waiting=new Map();
   for(const n of notes.filter(n=>n.kind==='waiting')) { const end=notes.find(e=>e.kind==='ended' && e.answers===n.id); if(!waiting.has(n.line)) waiting.set(n.line,[]); waiting.get(n.line).push([time(n.created_at),end ? time(end.created_at) : null]); }
-  return {people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,noted,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,waiting,notes,
+  return {people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,noted,came,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,waiting,notes,
     hours:Object.fromEntries(hours.map(h=>[h.person_id,h])),seen:order.look,firstLook:order.since,orderById:new Map(order.orders.map(o=>[o.id,o])),excused:new Set(excused.filter(e=>!e.counts).map(e=>e.line)),
     wires:wires[0].filter(w=>!w.cancelled_at && !w.reversed_at && w.after_the_fact!==true && time(w.signoff1_at)>=dayStart(qualityStart)).map(w=>({ref:'w'+w.id,label:'Wire WP-'+String(w.seq||0).padStart(4,'0'),url:'/?wire='+w.id,signed:time(w.signoff1_at),done:time(w.signoff2_at),day:wireDay(w,moves.get(String(w.id))||[])})),
     egypt:{sales:sales.map(s=>({id:s.id,date:s.invoice_date||etDay(time(s.created_at)),at:time(s.created_at)})),
@@ -240,6 +245,9 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
       statement:statementsOf(bank,months.filter(m=>m<monthOf(today)).reverse()),
       stock:stockOf(rows.filter(r=>/egypt/i.test(r.country||'') && set.stock.some(name=>String(r.customer_name||'').toLowerCase().startsWith(name.toLowerCase())) && r.arrival_date>=qualityStart && r.arrival_date<=today),receipts,receiptLines)}};
 }
+
+// Own normal hours saved in the calendar ("Hours and days off"). Nobody has to: NORMAL holds for everybody else.
+const savedHours=db=>readAll(()=>db.from('calendar_hours').select('person_id,time_zone,from_time,to_time,is_set').eq('is_set',true).order('person_id')).catch(()=>[]);
 
 // ── notes: "This is not right" and "Waiting for somebody else" ──
 export async function readNotes(db) {
@@ -255,12 +263,12 @@ const updateDay=u=>({date:u.date,line:u.line,n:u.list.length,score:u.score,...(u
 // One person, small enough to send: every minus with the order or bill behind it. What was done in time is only counted.
 export function pack(p,{name,blind}) {
   const g=p.grade, n=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='number' ? tenth(v) : v]));
-  return {id:p.id,name,shown:p.shown,word:p.word,total:tenth(p.total),own:tenth(g.total),team:p.team==null ? undefined : tenth(p.team),final:g.final && !blind,waiting:blind ? 'warehouse' : undefined,
+  return {id:p.id,name,hours:hoursWords(p.hours),shown:p.shown,word:p.word,total:tenth(p.total),own:tenth(g.total),team:p.team==null ? undefined : tenth(p.team),final:g.final && !blind,waiting:blind ? 'warehouse' : undefined,
     numbers:n(Object.fromEntries(NUMBERS.map(k=>[k,g[k]]))),parts:n(g.parts),quality:{...n(g.q.parts),base:tenth(g.q.base),there:Math.round(g.q.there*100),extra:tenth(g.q.extra),lost:tenth(g.q.lost),good:p.f.good,cost:p.f.cost,free:tenth(g.q.free),share:tenth(100*g.q.share)},
     ...(p.updates.length || p.updatesToday ? {updates:{days:p.updates.map(updateDay),today:p.updatesToday ? updateDay(p.updatesToday) : null}} : {}),
     duties:g.q.own.map(o=>({k:o.k,name:nameOf(o.k),w:o.w,n:o.n,plus:o.plus,score:tenth(o.score),lines:p.lines.filter(l=>l.k===o.k && l.p<=0).map(l=>({...jobOf(l),p:l.p}))})),
     groups:p.groups,days:[...p.days.filter(d=>d.date),...p.extra].sort((a,b)=>a.date<b.date ? -1 : 1).map(d=>({date:d.date,...(d.off ? {off:true} : {}),...(d.vacation ? {vacation:true} : {}),...(d.part ? {part:true} : {}),missed:!!d.missed,signed:tenth(d.signed),worked:tenth(d.worked),away:tenth(d.away),first:d.first??null,onTime:d.missed ? null : Math.round((d.onTime??1)*100),
-      a:tenth(d.off ? dayOffPoints(Math.min(MOST_OFF,d.signed+d.away),(d.worked||0)+d.awayActive) : attendanceDay(d)),bonus:tenth(d.off ? 0 : BONUS*extraHours(d)),p:tenth(productivityDay(d)),kept:tenth(d.kept),blocks:d.blocks??0,counts:d.counts,log:!!d.log,planned:!!d.planned,fast:d.fast??null,slots:(d.slots||[]).map(s=>({at:s.at,raw:tenth(s.raw),kept:tenth(s.kept),what:s.what}))})),
+      a:tenth(d.off ? dayOffPoints(Math.min(MOST_OFF,d.signed+d.away),(d.worked||0)+d.awayActive) : attendanceDay(d)),bonus:tenth(d.off ? 0 : BONUS*extraHours(d)),...(d.beyond>0 ? {beyond:tenth(d.beyond)} : {}),p:tenth(productivityDay(d)),kept:tenth(d.kept),blocks:d.blocks??0,counts:d.counts,log:!!d.log,planned:!!d.planned,fast:d.fast??null,slots:(d.slots||[]).map(s=>({at:s.at,raw:tenth(s.raw),kept:tenth(s.kept),what:s.what}))})),
     owed:p.days.filter(d=>!d.date).length,free:p.free,over:tenth(p.f.over),more:tenth(p.f.more),
     ignored:{points:tenth(p.ignored.points),waiting:tenth(p.ignored.waiting),weeks:p.ignored.lines.map(l=>({k:l.k,name:nameOf(l.k),week:l.week,bad:tenth(l.bad),n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)})),
       soon:(p.ignored.wait||[]).map(l=>({k:l.k,name:nameOf(l.k),week:l.week,n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)}))},
@@ -335,7 +343,8 @@ export async function gradesFor(db,{id,owner},{month,self=false,now=Date.now(),.
   return {status:200,ready:true,sees:true,month,months,from:result.from,to:result.to,last:result.last,official:result.official,close:result.close,closed:closed ? {at:closed.created_at,version:closed.version,note:closed.note} : null,
     seen:result.seen,complete:result.complete,today,me:id,owner,people,notes,
     ...(owner && !alone ? {late:result.late,excused:(await readExcused(db)).filter(e=>!e.counts).map(({line,name,note})=>({line,name,note})),names:users.filter(u=>u.role!=='accountant').map(u=>({id:u.id,name:u.name.trim()})),
-      settings:{version:kept.version,show:set.show,switched:set.switched,manager:set.manager,team:set.team,managed:set.managed,weekly:set.weekly,duties:set.duties.at(-1).of,since:set.duties.at(-1).from,next:nextStart(today),nextUpdates:nextUpdates(today)}} : {})};
+      settings:{version:kept.version,show:set.show,switched:set.switched,manager:set.manager,team:set.team,managed:set.managed,weekly:set.weekly,duties:set.duties.at(-1).of,since:set.duties.at(-1).from,next:nextStart(today),nextUpdates:nextUpdates(today),
+        hours:Object.fromEntries((await savedHours(db)).map(h=>[h.person_id,hoursWords(h)]))}} : {})};
 }
 
 // ── saves ── every save adds a line and changes none

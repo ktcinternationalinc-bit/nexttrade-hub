@@ -1,11 +1,11 @@
 // v55.83-ALT — how long an entry takes, who has something at the same time, and when everybody is free (Max 28 Dec 2026, calendar step 2).
 // calendar_events.length_min = minutes (sql/calendar-screen.sql); empty = nobody said how long it takes. A meeting or a visit without a length
-// counts as one hour and a call as half an hour when the Hub looks who is busy, and the screen says so. A task, a reminder and a deadline
+// counts as one hour, a visit to a customer as three (v55.83-AMM) and a call as half an hour when the Hub looks who is busy, and the screen says so. A task, a reminder and a deadline
 // make nobody busy, unless they have a length.
 // Working hours are what a person typed (nobody has to), days off are the marks of Attendance. Without them nothing is shown as off.
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
 import { CLOCKS, NEW_YORK, CAIRO, bothTimes, cleanClock, clockName, clockTime, dayWords, hasTime, momentOf, onClock, otherClock, startOf } from './meeting-clock';
-import { cleanLength, hasLength, isCalledOff, isPostponed, lengthWords, peopleOf, saidNo } from './calendar-rules';
+import { CUSTOMER_VISIT, cleanLength, hasLength, isCalledOff, isPostponed, lengthWords, peopleOf, saidNo } from './calendar-rules';
 import { addDays } from './recurrence';
 
 export { cleanLength, hasLength, lengthWords };
@@ -17,7 +17,7 @@ export var DAY_FROM = '07:00'; export var DAY_TO = '22:00'; // the part of a day
 
 export function lengthOf(ev) { return ev && hasTime(ev) ? cleanLength(ev.length_min) : 0; }
 // the minutes it counts for when the Hub looks who is busy
-export function busyMinutes(ev) { return !hasTime(ev) || ev.event_type === 'reminder' || ev.event_type === 'deadline' ? 0 : lengthOf(ev) || ASSUMED[ev.event_type] || 0; }
+export function busyMinutes(ev) { return !hasTime(ev) || ev.event_type === 'reminder' || ev.event_type === 'deadline' ? 0 : lengthOf(ev) || (ev.event_type === 'visit' && ev.customer_id ? CUSTOMER_VISIT : ASSUMED[ev.event_type]) || 0; }
 export function endOf(ev) { return lengthOf(ev) ? startOf(ev) + lengthOf(ev) * MIN : NaN; }
 // the length between two times on the same clock, over midnight too: "23:00", "01:00" → 120
 export function lengthBetween(from, to) {

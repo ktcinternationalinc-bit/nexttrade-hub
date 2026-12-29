@@ -21,6 +21,13 @@ export function lengthWords(n) {
   var h = Math.floor(m / 60); var r = m % 60;
   return (h ? h + (h === 1 ? ' hour' : ' hours') : '') + (h && r ? ' ' : '') + (r ? r + ' minutes' : '');
 }
+// v55.83-AMM — the minutes a checked-in entry counts for when nobody said how long it takes (Max 29 Dec 2026: "we give 1 hour active time for
+// meetings by default or whatever meeting time is set", "visit to customer counts as 3 hours of active time"). The work grade counts with them and
+// the box "Check in" starts with them, so both say the same. A visit with a customer on it is a visit to a customer. kind = when it is not its type.
+export var CUSTOMER_VISIT = 180; export var COUNTS = { meeting: 60, visit: 90, call: 15 };
+export function countedMinutes(ev, kind) { return cleanLength(ev && ev.length_min) || ((kind || (ev && ev.event_type)) === 'visit' && ev.customer_id ? CUSTOMER_VISIT : COUNTS[kind || (ev && ev.event_type)] || 60); }
+// what the box starts with: the server takes 1 to 480
+export function checkInMinutes(ev) { return Math.min(480, countedMinutes(ev)); }
 // v55.83-ALV — the name a repeating entry has in the phones, when it is the one of the entry it was cut from (calendar_events.phone_uid, sql/calendar-links.sql)
 export function hasPhoneName(ev) { return !!ev && Object.prototype.hasOwnProperty.call(ev, 'phone_uid'); }
 // ", 1 hour" after the time in what people are told; nothing when nobody said it

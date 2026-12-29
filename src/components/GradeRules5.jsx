@@ -1,8 +1,10 @@
 'use client';
 
 // The rules of the new work grade in plain words. The numbers come from grade5-rules.js, so this text cannot say something else than the calculation.
-import { WEIGHTS, QUALITY, UPDATES, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
+import { WEIGHTS, QUALITY, UPDATES, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, NORMAL, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
 import { DUTIES, OLD_TICKETS, TITLES_UNTIL } from '../lib/grade5-jobs';
+import { countedMinutes, lengthWords } from '../lib/calendar-rules';
+import { clockTime } from '../lib/meeting-clock';
 import { problemBack, problemCost, problemsStart } from '../lib/work-quality';
 
 const line='1px solid #303a46', sub='#c9d2dc';
@@ -10,6 +12,8 @@ const cell={padding:'6px 8px',borderBottom:line,textAlign:'left',verticalAlign:'
 const number={...cell,textAlign:'right',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums',fontWeight:700};
 const when=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});
 const minus=n=>(n<0 ? '−' : '+')+Math.abs(n);
+export const teamHours=clockTime(NORMAL.from_time)+' to '+clockTime(NORMAL.to_time)+' Egypt time';
+const long=(type,customer)=>lengthWords(countedMinutes({event_type:type,customer_id:customer}));
 const Table=({rows,long})=><table style={{width:'100%',maxWidth:620,borderCollapse:'collapse',margin:'6px 0 10px'}}><tbody>{rows.map(([a,b])=><tr key={a}><td style={cell}>{a}</td><td style={long ? {...number,whiteSpace:'normal',width:'55%'} : number}>{b}</td></tr>)}</tbody></table>;
 const Part=({name,children})=><section><h5 style={{fontSize:15,fontWeight:750,margin:'14px 0 4px'}}>{name}</h5>{children}</section>;
 const P=({children})=><p style={{margin:'0 0 6px',color:sub,maxWidth:760}}>{children}</p>;
@@ -20,9 +24,10 @@ export default function Rules5() {
     <Table rows={WORDS.map(([from,word],i)=>[word,i===0 ? '10' : i===WORDS.length-1 ? 'under '+WORDS[i-1][0] : from===5 ? '5.0 to 5.9' : from+'.0 to '+(WORDS[i-1][0]-.1).toFixed(1)])}/>
     <Part name="Attendance">
       <P>A full day is {FULL.signed} hours signed in and {FULL.worked} of them active, 6 days a week, {FULL.signed*6} hours. The hours signed in give up to {ATT.signed} points, the active hours up to {ATT.active}, being on time {ATT.onTime}. Fewer hours give fewer points, evenly.</P>
-      <P>5 minutes late cost nothing. After that the on-time points go down evenly and are gone at 1 hour and 5 minutes. Late is always better than not coming.</P>
+      <P>Normal hours: {teamHours}, unless somebody saved own hours in the calendar under “Hours and days off”. Being on time is measured from the first of them. 5 minutes late cost nothing. After that the on-time points go down evenly and are gone at 1 hour and 5 minutes. Late is always better than not coming.</P>
       <P>Every extra hour above {FULL.signed} gives {BONUS} points of that day, at most {MOST} hours a day. On a day off every hour counts as extra, up to {MOST_OFF}. Short days do not eat them up.</P>
-      <P>Visits, meetings and calls that are checked in count as signed in and active.</P>
+      <P>Active work outside your normal hours, early, late or after midnight: +{BONUS} for the day per hour, at most {MOST}. An hour that is also above {FULL.signed} counts once. Only active time and checked-in meetings count, never being signed in alone. The normal hours count as at least {FULL.signed} hours long.</P>
+      <P>Whoever checks in at a meeting, a visit or a call counts as signed in and active for its time, also away from the computer. Its time is the one set in the calendar or at the check-in. When nobody set one: {long('visit',1)} for a visit to a customer, {long('visit')} for another visit, {long('meeting')} for a meeting, {long('call')} for a call. One meeting counts once. Whoever checked in at somebody else’s meeting gets the time too. The points for planning and entering it stay with the person it belongs to.</P>
       <P>A missed day without an excuse takes {ABSENT} points straight off the month, every time. A day under {SHORT} hours counts partly as missed. Vacation, sick days and holidays leave the calculation.</P>
       <P>Whoever works 7 days a month: {PART.signed} hours each day, at least one day in every full week. A missing one weighs as much as its share of those 7 days.</P>
     </Part>

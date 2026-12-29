@@ -4,7 +4,7 @@ import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, logActivity } from '../lib/supabase';
 import { addDays, addMonthsClamp } from '../lib/recurrence';
 import { changeCalendar, savedWords, readHours } from '../lib/calendar-change'; // v55.83-ALQ: every change goes through one door on the server
-import { ASKED_KINDS, checksIn, isNotHeld, canBeOn, isHiddenDay, isCalledOff, isPostponed, isOn, mayChange, peopleOf } from '../lib/calendar-rules';
+import { ASKED_KINDS, checkInMinutes, checksIn, isNotHeld, canBeOn, isHiddenDay, isCalledOff, isPostponed, isOn, mayChange, peopleOf } from '../lib/calendar-rules';
 import CalendarEdit from './CalendarEdit';
 // v55.83-ALT — the new screen (Max 28 Dec 2026, calendar step 2): week, day, month and list, an entry from one line, who is free, search
 import CalendarNew from './CalendarNew';
@@ -365,7 +365,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     }
   };
   useEffect(()=>{
-    setMeetingMinutes('60');
+    setMeetingMinutes(String(checkInMinutes(notesEvent))); // v55.83-AMM: the length of the entry, 3 hours for a visit to a customer, 1 hour for a meeting
     if(eligibleMeeting(notesEvent)) meetingRequest(notesEvent.id,'status').catch(()=>{});
   },[notesEvent?.id,myId]);
 

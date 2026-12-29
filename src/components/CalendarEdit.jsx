@@ -63,7 +63,7 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
   var text = { font: '400 15px/1.5 ' + SANS, color: C.body, overflowWrap: 'anywhere' }; var small = { font: '400 13px/1.45 ' + SANS, color: C.sub }; var gap = { marginTop: 14 };
   var field = function (k, more) { return Object.assign({ value: f[k], onChange: function (e) { set(k, e.target.value); }, 'data-calendar': 'f-' + k, disabled: busy, style: FIELD }, more || {}); };
   // who is on it and has something else then: said, never a block. In the form only those who are not free, where a new day is chosen everybody.
-  var from = f.event_time && !f.all_day ? momentOf(f.event_date, f.event_time, f.time_zone || 'Africa/Cairo') : NaN; var takes = busyMinutes({ event_type: f.event_type, event_date: f.event_date, event_time: f.event_time, length_min: f.length_min });
+  var from = f.event_time && !f.all_day ? momentOf(f.event_date, f.event_time, f.time_zone || 'Africa/Cairo') : NaN; var takes = busyMinutes({ event_type: f.event_type, event_date: f.event_date, event_time: f.event_time, length_min: f.length_min, customer_id: f.customer_id });
   var free = around && isFinite(from) && takes && from + takes * MIN > Date.now() ? <AreTheyFree around={around} people={f.people.filter(function (p) { return !saidNo(ev, p) || (stage === 'postpone' && p !== ev.created_by); })} from={from} minutes={takes} sure={!!f.length_min} me={me} nameOf={nameOf} not={ev} now={Date.now()} clock={f.time_zone || 'Africa/Cairo'} brief={stage !== 'postpone'}
     onTake={function (ms) { var z = f.time_zone || hereClock(); var w = onClock(ms, z); setWrong(''); setF(function (o) { return Object.assign({}, o, { event_date: w.date, event_time: w.time, time_zone: z, all_day: false }); }); }} /> : null;
   var when = (
@@ -75,7 +75,7 @@ export default function CalendarEdit({ event, start, me, role, users, customers,
       {f.event_time && !f.all_day ? <ClockPick dark value={f.time_zone} date={f.event_date} time={f.event_time} onChange={function (z) { set('time_zone', z); }} /> : null}
       {f.event_time && !f.all_day && ringWords(f.event_type, f.event_time) ? <div data-calendar="rings" style={Object.assign({}, small, { marginTop: 6 })}>{ringWords(f.event_type, f.event_time)}</div> : null}
       <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, marginTop: 6, font: '600 14px/1.3 ' + SANS, color: C.body }}><input type="checkbox" checked={f.all_day} disabled={busy} data-calendar="f-all_day" onChange={function (e) { var on = e.target.checked; setF(function (o) { return Object.assign({}, o, { all_day: on, event_time: on ? '' : o.event_time }); }); }} style={{ width: 20, height: 20 }} />All day</label>
-      {hasLength(ev) && !f.all_day ? <LengthPick value={f.length_min || 0} date={f.event_date} time={f.event_time} zone={f.time_zone} type={f.event_type} disabled={busy} onChange={function (n) { set('length_min', n); }} /> : null}
+      {hasLength(ev) && !f.all_day ? <LengthPick value={f.length_min || 0} date={f.event_date} time={f.event_time} zone={f.time_zone} type={f.event_type} customer={f.customer_id} disabled={busy} onChange={function (n) { set('length_min', n); }} /> : null}
       {free}
     </div>
   );

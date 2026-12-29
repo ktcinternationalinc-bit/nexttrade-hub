@@ -17,6 +17,7 @@ import MeetingAnswer, { NotHeld, ResultAsk, WhoSaid } from './MeetingAnswer';
 import { todayET } from '../lib/et-time';
 import { WaitLine } from './WaitStrip'; // v55.83-ALP: how many wait behind it
 import { hubFetch } from '../lib/hub-fetch';
+import { checkInMinutes } from '../lib/calendar-rules';
 import { meetingWord } from '../lib/meeting-message';
 import { supabase } from '../lib/supabase';
 
@@ -25,7 +26,7 @@ function safeLink(u) { return /^https?:\/\//i.test(String(u || '')) ? u : ''; }
 // onWrite(ev) = a message about it (v55.83-ALY). extra = something more to show under the meeting (the way back to a message). onCalendar(ev, 'postpone') = in the calendar, where a new day is chosen.
 export default function MeetingBox({ id, me, role, users, onClose, onCalendar, onSaid, extra, onWrite }) {
   var [ev, setEv] = useState(null); var [wrong, setWrong] = useState(''); var [busy, setBusy] = useState(false);
-  var [came, setCame] = useState(null); var [minutes, setMinutes] = useState('60'); var [mounted, setMounted] = useState(false); var [, tick] = useState(0);
+  var [came, setCame] = useState(null); var [minutes, setMinutes] = useState(''); var [mounted, setMounted] = useState(false); var [, tick] = useState(0);
   var seen = useSeen(); var box = useRef(null); var now = useRef(id); now.current = id;
   var nameOf = function (p) { var u = (users || []).filter(function (x) { return x && x.id === p; })[0]; return u ? u.name : 'Someone'; };
   var read = function () {
@@ -33,7 +34,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, o
       if (now.current !== id) { return; }
       if (r.error) { setWrong('This meeting could not be opened. Please try again.'); return; }
       if (!r.data) { setWrong('This meeting is no longer in the calendar.'); return; }
-      setWrong(''); setEv(r.data);
+      setWrong(''); setEv(r.data); setMinutes(function (m) { return m || String(checkInMinutes(r.data)); }); // v55.83-AMM: the length of the entry; what somebody typed stays
     }, function () { setWrong('This meeting could not be opened. Please try again.'); });
   };
   var ask = function (action) {
@@ -52,7 +53,7 @@ export default function MeetingBox({ id, me, role, users, onClose, onCalendar, o
     changeCalendar({ id: id, action: 'done' }).then(function (r) { if (now.current !== id) { return; } setBusy(false); if (!r.ok && !r.same) { setWrong(r.error); return; } read(); });
   };
   useEffect(function () {
-    setMounted(true); setEv(null); setCame(null); setWrong(''); setMinutes('60'); read(); ask('status');
+    setMounted(true); setEv(null); setCame(null); setWrong(''); setMinutes(''); read(); ask('status');
     var t = setInterval(function () { tick(function (n) { return n + 1; }); }, 20000);
     var esc = function (e) { if (e.key === 'Escape') { onClose(); } };
     window.addEventListener('keydown', esc);
