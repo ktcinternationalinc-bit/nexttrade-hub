@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AML', date: '2026-12-29', label: 'Work grades: the 4 customer updates count from December 20', items: [
+    { superAdminOnly: true, text: 'The 4 customer updates every workday now count from December 20, 2026 instead of December 30. The 20th is a Sunday, so Monday, December 21 is the first day.' },
+    { superAdminOnly: true, text: 'Settings, “4 customer updates every workday”: when you tick or untick somebody in December, it counts from the next day. The days before stay as they are, so nobody gets a 0 for days when nobody had asked for updates.' },
+  ] },
   { version: 'v55.83-AMK', date: '2026-12-29', label: 'Work grades: 4 customer updates every workday', items: [
     { superAdminOnly: true, text: 'The new work grade has a new part of Quality: 4 customer updates every workday, for whoever answers for customers in sales. One update is 25 points, four are 100, a day without one is 0. The average of all workdays counts. It begins on December 30, and nothing before that day changes.' },
     { superAdminOnly: true, text: 'The updates are 40% of that person’s Quality. The other 60% are shared by the own jobs, tickets, messages and work done right. For everybody else Quality stays as it was. You said “a big part” without a number: 40 is our proposal, say so if it should be more or less.' },

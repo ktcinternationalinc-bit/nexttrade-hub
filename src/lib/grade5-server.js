@@ -335,7 +335,7 @@ export async function gradesFor(db,{id,owner},{month,self=false,now=Date.now(),.
   return {status:200,ready:true,sees:true,month,months,from:result.from,to:result.to,last:result.last,official:result.official,close:result.close,closed:closed ? {at:closed.created_at,version:closed.version,note:closed.note} : null,
     seen:result.seen,complete:result.complete,today,me:id,owner,people,notes,
     ...(owner && !alone ? {late:result.late,excused:(await readExcused(db)).filter(e=>!e.counts).map(({line,name,note})=>({line,name,note})),names:users.filter(u=>u.role!=='accountant').map(u=>({id:u.id,name:u.name.trim()})),
-      settings:{version:kept.version,show:set.show,switched:set.switched,manager:set.manager,team:set.team,managed:set.managed,weekly:set.weekly,duties:set.duties.at(-1).of,since:set.duties.at(-1).from,next:nextStart(today)}} : {})};
+      settings:{version:kept.version,show:set.show,switched:set.switched,manager:set.manager,team:set.team,managed:set.managed,weekly:set.weekly,duties:set.duties.at(-1).of,since:set.duties.at(-1).from,next:nextStart(today),nextUpdates:nextUpdates(today)}} : {})};
 }
 
 // ── saves ── every save adds a line and changes none
@@ -345,6 +345,13 @@ const isMonth=m=>typeof m==='string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m>=
 const shut=async (db,month)=>await readClosed(db,month) ? refuse(409,'This month is closed.') : null;
 // Rules stay the same for a whole month: a change counts from the first of the next one. December 2026 is practice, there it counts from the start.
 export const nextStart=today=>monthOf(today)<FIRST_OFFICIAL ? qualityStart : shift(monthOf(today)+'-28',7).slice(0,8)+'01';
+// Who owes customer updates: from tomorrow in December. Nobody gets a 0 for days when nobody had asked them, and whoever owed them keeps those days.
+export const nextUpdates=today=>monthOf(today)<FIRST_OFFICIAL ? shift(today,1) : nextStart(today);
+// One responsibility goes to other people from a day on. What was agreed for a later day keeps its day.
+export function handOver(duties,duty,people,from) {
+  const give=of=>({...of,[duty]:people}), at=duties.findLast(v=>v.from<=from)||duties[0], before=duties.filter(v=>v.from<from);
+  return [...before,{from,of:give(at.of)},...duties.filter(v=>v.from>from).map(v=>({...v,of:give(v.of)}))];
+}
 
 export async function saveScore5(db,owner,body,now=Date.now()) {
   if(words(body.note,500).length<3) return refuse(400,'Write the reason in a few words.');
@@ -409,8 +416,7 @@ export async function saveSet5(db,owner,body,now=Date.now()) {
   if(body.weekly!==undefined) { if(!Number.isSafeInteger(body.weekly) || body.weekly<0 || body.weekly>10) return refuse(400,'Choose 0 to 10 meetings a week.'); next.weekly=body.weekly; }
   if(body.duty!==undefined) {
     if(!Object.hasOwn(DUTIES,body.duty) || !list(body.people)) return refuse(400,'Choose a responsibility and a person.');
-    const from=nextStart(today), old=set.duties.filter(v=>v.from<from), of={...set.duties.at(-1).of,[body.duty]:body.people};
-    next.duties=[...(old.length || from===qualityStart ? old : set.duties.slice(0,1)),{from,of}];
+    next.duties=handOver(set.duties,body.duty,body.people,body.duty==='crm' ? nextUpdates(today) : nextStart(today));
   }
   return await addLine(db,'work_grade5_settings',{version:kept.version+1,settings:next,changed_by:owner},busy) ?? {status:200,version:kept.version+1};
 }

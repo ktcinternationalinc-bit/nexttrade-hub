@@ -14,7 +14,8 @@ export const WEIGHTS={quality:40,productivity:30,attendance:30};
 export const QUALITY={jobs:60,tickets:15,answers:15,correct:10};
 // Max, 29 December 2026: 4 customer updates a day for whoever answers for them, 25 points each, none = 0. A big part of that person's Quality.
 // share = that part, of 100. Max gave no number, 40 is a proposal: the four parts above then share the other 60. words = letters an update needs.
-export const UPDATES={day:4,share:40,from:'2026-12-30',words:20};
+// from: Max, 29 December: "start from dec 20". That is a Sunday, so Monday the 21st is the first day that counts.
+export const UPDATES={day:4,share:40,from:'2026-12-20',words:20};
 export const updatesScore=n=>Math.min(100,n*100/UPDATES.day);
 // Extra credit on top of Quality, never a loss: the daily log, something planned before its day, jobs done in the first half of their time.
 export const EXTRA={log:4,planned:3,fast:3};

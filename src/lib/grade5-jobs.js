@@ -27,7 +27,7 @@ export const DUTIES={
   calendar:{name:'Visits, meetings and calls checked in',limit:'The same day',w:HALF},
   calls:{name:'Calls on the calendar',limit:'Entered the same day',w:HALF},
   meetings:{name:'Meetings and visits, every week',limit:'The same day',apart:true},   // straight on and off the grade, not in Quality
-  crm:{name:'Customer updates every workday',limit:UPDATES.day+' customers every workday, from '+said(UPDATES.from)},
+  crm:{name:'Customer updates every workday',limit:UPDATES.day+' customers every workday, from '+said(UPDATES.from)+'. Before that, one a day was enough'},
   status_before:{name:'Order statuses up to Shipped',limit:'Before the load time, and on the loading day'},
   status_after:{name:'Order statuses after shipping',limit:'7 days, then 10 days after arrival'},
   quotes:{name:'Quotes',limit:'Before loading, every order that is not EXW'},

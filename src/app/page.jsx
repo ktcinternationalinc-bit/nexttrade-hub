@@ -6146,7 +6146,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMK — newest build (work grades: 4 customer updates every workday; on AMJ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AML — newest build (work grades: the 4 customer updates count from December 20; on AMK). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMK — (work grades: 4 customer updates every workday; on AMJ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMJ — (the Hub says why a phone or a computer gets no alerts, and the way out for a blocked Android phone; on AMI). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMI — (the messages can be read on a small screen, and the Hub is called KTC LIVE HUB; on AMH). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMH — (a bill says why it was accepted, and the order and the bill show the same extra; on AMG). The badge reads BUILD_HISTORY[0]. */}
