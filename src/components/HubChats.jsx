@@ -1322,10 +1322,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       var paper = agreeing && (side || ag.show) ? <AgreementPaper key={ag.show ? ag.show.id : 'none'} ag={ag} me={myId} boss={s.boss} nameOf={nameOf} call={doCall} wide={side} onInvoice={onInvoice} onBack={ag.close} onChat={openChatHere} onAnswer={askNow} onNew={newVersion} onChanged={agreeChanged} onMove={function (a) { moveAgreement(a, viewRef.current === 'list' && paperOf.current === a.id); }} onEdit={function (a) { editAgreement(a, function () { return viewRef.current === 'list' && paperOf.current === a.id; }); }} /> : null;
       if (agreeing) { found = null; }
       var res = find.res; var gotN = finding && res;
+      // v55.83-AMB: what the list knows about a conversation now: open, closed, or nothing when it is not in the list
+      var openNow = {}; s.list.forEach(function (r) { if (r && r.id) { openNow[String(r.id).toLowerCase()] = r.open === true; } });
+      var openOf = function (id) { return openNow[String(id || '').toLowerCase()]; };
       var tabs = finding ? [['chats', 'Messages', gotN ? res.total : null], ['agreements', 'Agreements', gotN ? (res.agreements || []).length : null]] : [['chats', 'Conversations', null], ['agreements', 'Agreements', null, askWaits ? askWaits + (askWaits === 1 ? ' waits' : ' wait') : '']];
       var list = agreeing
-        ? (finding && !res ? <FindResults find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={openChatHere} /> : <AgreementList ag={ag} rows={finding ? res.agreements || [] : null} words={finding ? res.words : null} near={finding && res.near} me={myId} nameOf={nameOf} compact={!side} nowMs={Date.now()} filter={agreeSet} onFilter={setAgreeSet} onOpen={ag.open} onNew={function () { setCopying(null); setView('agree-pick'); }} />)
-        : <FindResults find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={openChatHere} />;
+        ? (finding && !res ? <FindResults find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={openChatHere} openOf={openOf} /> : <AgreementList ag={ag} rows={finding ? res.agreements || [] : null} words={finding ? res.words : null} near={finding && res.near} me={myId} nameOf={nameOf} compact={!side} nowMs={Date.now()} filter={agreeSet} onFilter={setAgreeSet} onOpen={ag.open} onNew={function () { setCopying(null); setView('agree-pick'); }} />)
+        : <FindResults find={find} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} onChat={openChatHere} openOf={openOf} />;
       bodyView = !s.more ? listView : (found || paper) && !side ? found || paper : (
         <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
           <div data-hub-chats="find-side" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, flex: side ? (agreeing ? '0 0 min(640px, 56%)' : '0 0 460px') : '1 1 auto', borderRight: side ? '1px solid ' + C.line : 0 }}>

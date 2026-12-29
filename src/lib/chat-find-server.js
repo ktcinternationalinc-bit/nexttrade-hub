@@ -4,7 +4,7 @@
 // the verified signed-in person and answers only what that person may already read: conversations they are in, team messages sent to
 // them, to everybody since they joined, or by them, and agreements they are named in. Nothing here is written, nothing counts as read.
 // Every function answers { ok, why, ... } and never throws. Server only. SWC-safe: var + string concatenation only.
-import { CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
+import { CHAT_TABLE, CHAT_LINES, CHAT_LINE_COLS_MORE, isChatId } from './chats';
 import { offWhy, myChat, undoneOf, keptLines } from './chats-server';
 import { agreementsById } from './agreements-server';
 import { withFiles } from './chat-files-server'; // v55.83-AKK
@@ -18,10 +18,29 @@ async function ask(q) { try { var r = await q; return r || { error: { message: '
 function moment(v) { var t = typeof v === 'string' && v ? Date.parse(v) : NaN; return isFinite(t) ? new Date(t).toISOString() : null; }
 function same(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
 
-function hitOf(r, words, near) {
-  if (r.kind === 'chat') { return { kind: 'chat', chat: String(r.chat_id), at: r.at, people: r.people || [], subject: r.subject || '' }; }
+// st = where the results stand (standing): closed: true = its conversation is closed, off: true = a team message that was archived
+function hitOf(r, words, near, st) {
+  var shut = !!st && r.kind !== 'team' && st.closed[String(r.chat_id).toLowerCase()] === true;
+  if (r.kind === 'chat') { var c = { kind: 'chat', chat: String(r.chat_id), at: r.at, people: r.people || [], subject: r.subject || '' }; if (shut) { c.closed = true; } return c; }
   var out = { kind: r.kind, id: String(r.id), at: r.at, from: r.from_id || null, subject: r.subject || '', text: findSnippet(r.body, words, near) };
-  if (r.kind === 'team') { out.to = r.to_id || null; } else { out.chat = String(r.chat_id); out.people = r.people || []; }
+  if (r.kind === 'team') { out.to = r.to_id || null; if (st && st.off[String(r.id).toLowerCase()] === true) { out.off = true; } } else { out.chat = String(r.chat_id); out.people = r.people || []; if (shut) { out.closed = true; } }
+  return out;
+}
+// v55.83-AMB (Max 28 Dec 2026: "should be greyed out if closed"): where the results stand now. Only what the search already found for this
+// person is looked at, and only whether it is closed: { closed: { conversation: true }, off: { team message: true } }, or null when it
+// could not be read (then the search says that it did not work, so nothing closed is ever shown as open).
+async function standing(db, rows) {
+  var ids = function (list) { var had = {}; return list.map(function (v) { return String(v || '').toLowerCase(); }).filter(function (v) { if (!v || had[v]) { return false; } had[v] = true; return true; }); };
+  var chats = ids(rows.filter(function (h) { return h.kind !== 'team'; }).map(function (h) { return h.chat_id; }));
+  var teams = ids(rows.filter(function (h) { return h.kind === 'team'; }).map(function (h) { return h.id; }));
+  var got = await Promise.all([
+    chats.length ? ask(db.from(CHAT_TABLE).select('id, closed_at').in('id', chats).limit(200)) : { data: [] },
+    teams.length ? ask(db.from('announcements').select('id, active').in('id', teams).limit(200)) : { data: [] },
+  ]);
+  if (got[0].error || got[1].error) { return null; }
+  var out = { closed: {}, off: {} };
+  (got[0].data || []).forEach(function (c) { if (c && c.closed_at) { out.closed[String(c.id).toLowerCase()] = true; } });
+  (got[1].data || []).forEach(function (a) { if (a && a.active === false) { out.off[String(a.id).toLowerCase()] = true; } });
   return out;
 }
 
@@ -49,11 +68,13 @@ export async function findMessages(db, me, q) {
   var of = function (kind) { return rows.filter(function (h) { return h && h.kind === kind; }); };
   var found = rows.filter(function (h) { return h && (h.kind === 'line' || h.kind === 'team'); });
   var total = near ? Math.min(found.length, FIND_PAGE) : found.length ? Number(found[0].total) || found.length : 0;
-  var hit = function (h) { return hitOf(h, words, near); };
-  var agreed = await agreementsById(db, me, of('agreement').map(function (h) { return String(h.id); })); // with where each one stands
-  if (!agreed) { return { ok: false, why: 'read' }; }
+  var shown = found.slice(0, FIND_PAGE);
+  var two = await Promise.all([agreementsById(db, me, of('agreement').map(function (h) { return String(h.id); })), standing(db, shown.concat(of('chat')))]); // with where each one stands
+  var agreed = two[0]; var st = two[1];
+  if (!agreed || !st) { return { ok: false, why: 'read' }; }
+  var hit = function (h) { return hitOf(h, words, near, st); };
   return { ok: true, words: words, near: near && rows.length > 0, chats: of('chat').map(hit), agreements: agreed,
-    messages: found.slice(0, FIND_PAGE).map(hit), total: total, more: !near && skip + found.length < total && skip + FIND_PAGE <= FIND_DEEP };
+    messages: shown.map(hit), total: total, more: !near && skip + found.length < total && skip + FIND_PAGE <= FIND_DEEP };
 }
 // the database is generous with "nearly": every word has to be really close to one in the text, the subject or a name
 function closeEnough(h, words, users, me) {

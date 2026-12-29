@@ -153,6 +153,9 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   var now = Date.parse('2026-12-25T02:00:00Z'); // still 24 December in New York
   check('days are days in New York, in winter and in summer', eq(CF.findDates('today', '', '', now), { from: '2026-12-24T05:00:00.000Z', to: null }) && eq(CF.findDates('days', '2026-07-01', '2026-07-01', now), { from: '2026-07-01T04:00:00.000Z', to: '2026-07-02T04:00:00.000Z' }));
   check('the last 7 days, this year, two days the other way round, a day that does not exist', CF.findDates('7', '', '', now).from === '2026-12-18T05:00:00.000Z' && CF.findDates('year', '', '', now).from === '2026-01-01T05:00:00.000Z' && eq(CF.findDates('days', '2026-12-10', '2026-12-01', now), CF.findDates('days', '2026-12-01', '2026-12-10', now)) && CF.findDates('days', '2026-02-31', '', now).from === null);
+  // v55.83-AMB (Max 28 Dec 2026: "should be greyed out if closed or agreements all signed")
+  check('AMB: a result is done when its conversation is closed, or a team message was archived; otherwise it is not', CF.findDone({ kind: 'line', closed: true }) === 'Closed' && CF.findDone({ kind: 'line' }) === '' && CF.findDone({ kind: 'chat', closed: true }) === 'Closed' && CF.findDone({ kind: 'team', off: true }) === 'Archived' && CF.findDone({ kind: 'team' }) === '' && CF.findDone(null) === '');
+  check('AMB: what the list on the screen knows now counts before what the search said, both ways', CF.findDone({ kind: 'line', closed: true }, true) === '' && CF.findDone({ kind: 'line' }, false) === 'Closed' && CF.findDone({ kind: 'line', closed: true }, undefined) === 'Closed' && CF.findDone({ kind: 'team', off: true }, true) === 'Archived');
 
   console.log('\n2. The server');
   CS.forgetMore(); var off = makeDb(false);
@@ -173,6 +176,17 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   check('a number is never guessed', db.rpcs.filter(function (x) { return x[0] === 'hub_find_messages'; }).length === 1);
   db.find = function () { return null; };
   check('a failed search says so', (await FS.findMessages(db, DANA, { text: 'price' })).why === 'read');
+  // v55.83-AMB: where each result stands
+  var cl = makeDb(true); cl.t.hub_chats[0].closed_at = '2026-12-23T10:00:00Z'; // C1 was closed, C2 is open; M2 was archived, M1 was not
+  cl.find = function () { return [row({ id: '5', total: 4 }), row({ id: '6', chat_id: C2, subject: '', total: 4 }), row({ kind: 'team', id: M2, chat_id: null, subject: 'For Sam', body: 'price', total: 4 }), row({ kind: 'team', id: M1, chat_id: null, subject: 'New price list', body: 'price', total: 4 }), row({ kind: 'chat', id: null, body: null }), row({ kind: 'chat', id: null, body: null, chat_id: C2 })]; };
+  var st = await FS.findMessages(cl, DANA, { text: 'price' });
+  check('AMB: the answer says which conversation is closed and which team message was archived, and nothing about the others', st.ok && st.messages.length === 4 && st.messages[0].closed === true && !('closed' in st.messages[1]) && st.messages[2].off === true && !('off' in st.messages[3]) && !('closed' in st.messages[2]) && st.chats.length === 2 && st.chats[0].closed === true && !('closed' in st.chats[1]), st);
+  check('AMB: for that only "closed" and "archived" are read, of what was found, and nothing is written', cl.asked.indexOf('hub_chats id, closed_at') !== -1 && cl.asked.indexOf('announcements id, active') !== -1 && !cl.writes.length, cl.asked);
+  cl.asked = []; cl.find = function () { return []; }; await FS.findMessages(cl, DANA, { text: '9001' });
+  check('AMB: nothing found, nothing more is read', cl.asked.indexOf('hub_chats id, closed_at') === -1 && cl.asked.indexOf('announcements id, active') === -1, cl.asked);
+  var bad = makeDb(true); bad.t.hub_chats[0].closed_at = '2026-12-23T10:00:00Z'; bad.find = function () { return [row({ id: '5' })]; }; var realFrom = bad.from;
+  bad.from = function (t) { var q = realFrom(t); var sel = q.select; q.select = function (c) { if (t === 'hub_chats' && c === 'id, closed_at') { var no = { in: function () { return no; }, limit: function () { return no; }, then: function (a, b) { return Promise.resolve({ data: null, error: { message: 'fault' } }).then(a, b); } }; return no; } return sel(c); }; return q; };
+  check('AMB: when that cannot be read the search says it did not work: a closed one is never shown as open', (await FS.findMessages(bad, DANA, { text: 'price' })).why === 'read');
   var a = await FS.linesAround(db, DANA, C1, { line: 51 });
   check('a message opens with what was said before and after it', a.ok && a.lines.some(function (l) { return l.id === 51; }) && a.lines[0].id === 1 && a.lines[a.lines.length - 1].id === 99 && a.lines.every(function (l) { return l.chat_id === C1; }), { n: a.lines && a.lines.length });
   var many = makeDb(true); for (var i = 101; i <= 300; i++) { many.t.hub_chat_lines.push({ id: i, chat_id: C1, person_id: SAM, kind: 'text', body: 'x', at: '2026-12-24T10:00:00Z' }); }
@@ -241,6 +255,19 @@ var finds = function () { return calls.filter(function (c) { return c.action ===
   await fresh(); await type('find-text', 'price'); await later(600); await type('find-text', 'price of'); await press('find-row', 1); var mid = all('found').length === 1; await later(600);
   check('a result that is opened while newer results are on their way: what shows and what opens stay the same message', mid && (function () { var seen2 = calls.filter(function (c) { return c.action === 'around'; }); return seen2.length === 1 && (!all('found').length || String(seen2[0].line) === '48'); }()), calls.slice(-3));
   await fresh(); await type('find-text', 'price'); await later(600); await type('find-text', 'price of'); var asked2 = finds().length; await press('find-more'); check('"Show more" of the older results does nothing while the new ones are on their way', finds().length === asked2);
+
+  // v55.83-AMB (Max 28 Dec 2026, to the results of one person: "should be greyed out if closed ... so i can see where we are if i am looking at each person inedvidually")
+  var C9 = '44444444-4444-4444-8444-444444444444'; // a conversation that is not in the list on the screen
+  await fresh(function () { hub.rows[1].open = false; hub.found = function () { return { ok: true, words: ['price'], near: false, chats: [{ kind: 'chat', chat: C9, at: '2026-12-22T15:00:00Z', people: [DANA, KIM], subject: 'Old prices', closed: true }], agreements: [],
+    messages: [Object.assign({}, HITS[0], { closed: true }), Object.assign({}, HITS[1], { chat: C2 }), Object.assign({}, HITS[2], { chat: C9, closed: true }), { kind: 'team', id: M2, at: '2026-12-10T10:00:00Z', from: LEE, to: SAM, subject: 'For Sam', text: 'price', off: true }, { kind: 'team', id: M1, at: '2026-12-10T10:00:00Z', from: LEE, to: null, subject: 'New price list', text: 'price' }], total: 5, more: false }; }; });
+  await type('find-person', SAM); await later(400);
+  var dn = function () { return all('find-row').map(function (x) { return x.props['data-done'] || ''; }); }; var ink = function (i) { return all('find-row')[i].props.style.color; };
+  check('AMB: a result is grey and says Closed when its conversation is closed, Archived for a team message; the others stay bright', eq(dn(), ['', 'Closed', 'Closed', 'Archived', '']) && ink(0) === LK.C.text && ink(1) === LK.C.mute && ink(2) === LK.C.mute && ink(3) === LK.C.mute && ink(4) === LK.C.text && eq(all('find-done', all('find-row')).map(words), ['Closed', 'Closed', 'Archived']), [dn(), all('find-done').map(words)]);
+  check('AMB: a closed conversation found by its name is grey too', all('find-chat')[0].props['data-done'] === 'Closed' && all('find-chat')[0].props.style.color === LK.C.mute && eq(all('find-done', all('find-chat')).map(words), ['Closed']), say('find-chat'));
+  check('AMB: one that was opened again since the search is bright, one that was closed since is grey', dn()[0] === '' && dn()[1] === 'Closed');
+  var askedFinds = finds().length; hub.rows[0].open = false; hub.rows[1].open = true; await later(31000);
+  check('AMB: closed and opened again while the results show: the rows follow by themselves, both ways, without a new search', eq(dn(), ['Closed', '', 'Closed', 'Archived', '']) && finds().length === askedFinds, [dn(), finds().length, askedFinds]);
+  await press('find-row', 0); check('AMB: a grey result still opens where it was written', calls.filter(function (c) { return c.action === 'around'; }).length === 1 && all('found').length === 1);
 
   console.log('\n4. The subject');
   await fresh();

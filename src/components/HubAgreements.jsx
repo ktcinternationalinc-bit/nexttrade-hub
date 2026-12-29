@@ -5,7 +5,7 @@
 // Everything is decided by the Hub server (/api/chats, src/lib/agreements-server.js); here it is only shown.
 import React, { useEffect, useRef, useState } from 'react';
 import { keyForSend, chatTitle, CHAT_KEPT_KEY_MS, CHAT_BOX_ARM_MS } from '../lib/chats';
-import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, canUndo, canMove, needsReason, canEdit, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState, agreementLine, lineName } from '../lib/agreements';
+import { AGREE_SUBJECT_MAX, AGREE_WORDS_MAX, AGREE_BELONGS_MAX, AGREE_NOTE_MAX, cleanWords, stateWords, waitsForMe, waitsForOthers, agreementDone, canUndo, canMove, needsReason, canEdit, peopleIn, answerRows, nameIn, agreementTime, agreementDay, agreementPage, paperState, agreementLine, lineName } from '../lib/agreements';
 import { mayAskChange } from '../lib/agreement-extras'; // v55.83-AKS
 import { Attached, AttachFields, ChangesAsked, AskChange } from './AgreementExtras';
 import { markParts } from '../lib/chat-find';
@@ -94,16 +94,19 @@ export function AgreementList({ ag, rows, me, nameOf, compact, nowMs, filter, on
       {!rows && onNew ? <div style={{ padding: '12px 14px 0', display: 'flex' }}><Btn mark="agree-start" gold flex="1 1 auto" onClick={onNew} ar="اتفاق جديد">+ New agreement</Btn></div> : null}
       {!rows ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '12px 14px' }}>{pick('all', 'All')}{pick('me', 'Waiting for me')}{pick('others', 'Waiting for others')}</div> : null}
       {!shown.length ? <Lead>{rows ? 'No agreement has this.' : on === 'me' ? 'No agreement waits for you.' : on === 'others' ? 'No agreement waits for others.' : onNew ? 'No agreement yet. Press + New agreement.' : 'No agreement yet. Open a conversation and press + Agreement.'}</Lead> : null}
-      {shown.map(function (a) {
+      {shown.map(function (found) {
+        // v55.83-AMB (Max 28 Dec 2026: "should be greyed out if ... agreements all signed"): one that everybody agreed to is grey. What the search
+        // found may be older than what was read since (somebody signed meanwhile): the newer one counts.
+        var a = (rows && ag.by[low(found.id)]) || found; var done = agreementDone(a);
         var st = stateWords(a, me, nameOf); var is = ag.show && low(ag.show.id) === low(a.id);
-        var block = <Block color={TONE[st.tone]} mark="agree-state" wrap>{st.label}</Block>; var day = <span style={{ font: '500 13px ' + SANS, color: C.sub, whiteSpace: 'nowrap' }}>{agreementDay(a.at, nowMs)}</span>;
+        var block = <Block color={done ? C.mute : TONE[st.tone]} mark="agree-state" wrap>{st.label}</Block>; var day = <span style={{ font: '500 13px ' + SANS, color: done ? C.mute : C.sub, whiteSpace: 'nowrap' }}>{agreementDay(a.at, nowMs)}</span>;
         return (
-          <button key={a.id} type="button" data-hub-chats="agree-row" data-id={a.id} aria-current={is ? 'true' : undefined} onClick={function () { onOpen(a.id); }}
-            style={{ display: 'grid', gridTemplateColumns: compact ? '34px minmax(0,1fr) fit-content(44%)' : '44px minmax(0,1fr) 190px 62px', columnGap: 10, alignItems: 'center', width: '100%', textAlign: 'left', background: is ? '#1e1803' : 'transparent', color: C.text, border: 0, borderTop: '1px solid ' + C.line, borderLeft: '4px solid ' + (is ? C.gold : 'transparent'), borderRadius: 0, padding: '11px 14px 11px 10px', cursor: 'pointer', fontFamily: SANS }}>
-            <span style={{ font: '700 14px ' + SANS, color: C.gold }}>{a.number}</span>
+          <button key={a.id} type="button" data-hub-chats="agree-row" data-id={a.id} data-done={done ? 'Agreed' : undefined} aria-current={is ? 'true' : undefined} onClick={function () { onOpen(a.id); }}
+            style={{ display: 'grid', gridTemplateColumns: compact ? '34px minmax(0,1fr) fit-content(44%)' : '44px minmax(0,1fr) 190px 62px', columnGap: 10, alignItems: 'center', width: '100%', textAlign: 'left', background: is ? '#1e1803' : done ? C.bg : 'transparent', color: done ? C.mute : C.text, border: 0, borderTop: '1px solid ' + C.line, borderLeft: '4px solid ' + (is ? C.gold : 'transparent'), borderRadius: 0, padding: '11px 14px 11px 10px', cursor: 'pointer', fontFamily: SANS }}>
+            <span style={{ font: '700 14px ' + SANS, color: done ? C.mute : C.gold }}>{a.number}</span>
             <span style={{ minWidth: 0 }}>
-              <span dir="auto" style={{ display: 'block', font: '700 15px/1.35 ' + SANS, overflowWrap: 'anywhere' }}>{mark(a.subject)}</span>
-              <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, overflowWrap: 'anywhere' }}>{peopleIn(a, me, nameOf)}{a.belongs ? <> · {mark(a.belongs)}</> : null}</span>
+              <span dir="auto" style={{ display: 'block', font: (done ? '600' : '700') + ' 15px/1.35 ' + SANS, overflowWrap: 'anywhere' }}>{mark(a.subject)}</span>
+              <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: done ? C.mute : C.sub, overflowWrap: 'anywhere' }}>{peopleIn(a, me, nameOf)}{a.belongs ? <> · {mark(a.belongs)}</> : null}</span>
             </span>
             {compact ? <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>{block}{day}</span> : <><span style={{ minWidth: 0 }}>{block}</span><span style={{ textAlign: 'right' }}>{day}</span></>}
           </button>

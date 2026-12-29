@@ -101,6 +101,8 @@ export function needsReason(row, me) { return !!row && (row.state === 'agreed' |
 export function canEdit(row, me) { return !!row && (row.state === 'waiting' || row.state === 'not_agreed') && low(row.by) === low(me) && (row.approved === 0 || (row.changes || []).length > 0); }
 export function waitsForMe(row, me) { return !!row && row.state === 'waiting' && has(row.waiting, me); }
 export function waitsForOthers(row, me) { return !!row && row.state === 'waiting' && !has(row.waiting, me); }
+// v55.83-AMB: nothing more to do in it: everybody agreed (also when a newer version took its place since). One that somebody did not agree to is not done.
+export function agreementDone(row) { return !!row && (row.state === 'agreed' || row.state === 'replaced'); }
 
 // Each person in an agreement and what they did: [{ id, name, what, tone, at, note }], the writer first. left = who cannot sign in any more.
 export function answerRows(row, me, nameOf) {

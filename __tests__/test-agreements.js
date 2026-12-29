@@ -136,7 +136,7 @@ function answer(b) {
   if (b.action === 'agree_back') { hub.list = hub.list.filter(function (a) { return a.id !== b.id; }); var note = { id: 90 + one.number, chat_id: one.chat, person_id: one.by, kind: 'withdrawn', body: 'Agreement - ' + one.subject, agreement_id: one.id, at: '2026-12-22T15:40:00Z' }; hub.lines = hub.lines.filter(function (l) { return l.agreement_id !== b.id; }).concat([note]); return { ok: true, line: note }; }
   if (b.action === 'agree_seen') { hub.asks = hub.asks.filter(function (a) { return a.id !== b.id; }); return { ok: true }; }
   if (b.action === 'open' || b.action === 'look') { return { ok: true, chat: { id: b.id, people: [DANA, SAM, LEE, KIM], subject: b.id === C1 ? 'Prices' : 'News', closed_at: b.id === C1 && hub.closed ? hub.closed : null }, members: [], lines: b.after ? [] : hub.lines, more: false, marks: [] }; }
-  if (b.action === 'find') { return { ok: true, words: ['container'], near: false, chats: [], agreements: [hub.list[2]], messages: [], total: 0, more: false }; }
+  if (b.action === 'find') { return { ok: true, words: ['container'], near: false, chats: [], agreements: hub.foundAgr || [hub.list[2]], messages: [], total: 0, more: false }; }
   return { ok: true };
 }
 function call(b) { calls.push(b); if (hold && hold.action === b.action && !hold.ok) { var h = hold; return new Promise(function (ok) { h.ok = ok; }); } return Promise.resolve(JSON.parse(JSON.stringify(answer(b)))); }
@@ -247,6 +247,15 @@ var sent = function (a) { return calls.filter(function (c) { return c.action ===
   check('in the conversation: a card with where it stands; one I am not named in is only its line', /Agreement - Container priceAgreed/.test(say('agree-line')) && say('agree-line-plain') === 'Agreement - Between them' && /Lee agreed\. Agreement - Container price/.test(say('system-line')), [say('agree-line'), say('system-line')]);
   await press('agree-line-open'); check('Read it opens the paper', /Exact words of 2/.test(say('agree-paper') || ''), say('agree-paper'));
   await fresh(); await type('find-text', 'container'); await later(600); await press('tab-agreements'); check('the search shows agreements in their own tab, with the found word marked', all('agree-row').length === 1 && /Agreements 1/.test(say('tab-agreements')) && !all('agree-all').length, say('tab-agreements'));
+  // v55.83-AMB (Max 28 Dec 2026: "should be greyed out if closed or agreements all signed")
+  var MUTE = '#9aa6b4', WHITE = '#ffffff'; var dnA = function () { return all('agree-row').map(function (x) { return x.props['data-done'] || ''; }); }; var inkA = function () { return all('agree-row').map(function (x) { return x.props.style.color; }); };
+  check('AMB: done = everybody agreed, also when a newer version took its place; waiting, not agreed and undone are not', AG.agreementDone({ state: 'agreed' }) && AG.agreementDone({ state: 'replaced' }) && !AG.agreementDone({ state: 'waiting' }) && !AG.agreementDone({ state: 'not_agreed' }) && !AG.agreementDone({ state: 'withdrawn' }) && !AG.agreementDone(null));
+  check('AMB: the one the search found, that everybody agreed to, is grey', eq(dnA(), ['Agreed']) && eq(inkA(), [MUTE]), [dnA(), inkA()]);
+  await fresh(); await press('tab-agreements');
+  check('AMB: in the list of all agreements the ones everybody signed are grey, the ones that wait are bright', eq(dnA(), ['', '', 'Agreed', 'Agreed']) && eq(inkA(), [WHITE, WHITE, MUTE, MUTE]) && /9001AgreedDec 22$/.test(words(all('agree-row')[2])), [dnA(), inkA()]);
+  await press('agree-row', 2); check('AMB: a grey one still opens its paper', /Exact words of 2/.test(say('agree-paper') || ''));
+  await fresh(function () { hub.foundAgr = [Object.assign({}, hub.list[2], { state: 'waiting', waiting: [LEE] }), agr(6, SAM, [SAM, DANA], 'Container deposit', 'agreed'), agr(5, SAM, [SAM, DANA], 'Container rent', 'not_agreed')]; }); await type('find-text', 'container'); await later(600); await press('tab-agreements'); await later(600);
+  check('AMB: the last person signed after the search: the row is grey without a new search; one that somebody did not agree to stays bright', eq(dnA(), ['Agreed', 'Agreed', '']) && eq(inkA(), [MUTE, MUTE, WHITE]) && /9001AgreedDec 22$/.test(words(all('agree-row')[0])) && !/Waiting/.test(words(all('agree-row')[0])) && sent('find').length === 1, [dnA(), all('agree-row').map(words), sent('find').length]);
 
   console.log('\n5. Into an open conversation that exists (v55.83-AKL)');
   var C3 = '33333333-3333-4333-8333-333333333333'; var ALL4 = [DANA, SAM, LEE, KIM]; var shut = '2026-12-25T09:00:00Z';

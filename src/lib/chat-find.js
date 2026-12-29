@@ -145,3 +145,13 @@ export function findDates(pick, first, last, nowMs) {
   }
   return { from: null, to: null };
 }
+
+// v55.83-AMB (Max 28 Dec 2026, to the results of one person: "should be greyed out if closed or agreements all signed ... so i can see where we
+// are if i am looking at each person inedvidually"): where a result stands. '' = still open; 'Closed' = its conversation is closed;
+// 'Archived' = a team message that was archived. open = what the list on the screen knows about that conversation right now (true or false;
+// it may have been closed or opened again since the search), or nothing: then what the search said counts.
+export function findDone(m, open) {
+  if (!m) { return ''; }
+  if (m.kind === 'team') { return m.off === true ? 'Archived' : ''; }
+  return (open === true || open === false ? !open : m.closed === true) ? 'Closed' : '';
+}

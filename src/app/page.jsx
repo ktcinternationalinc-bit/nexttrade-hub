@@ -6138,7 +6138,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMA — newest build (an Android phone with "Desktop site" on is a phone, not a computer; on ALY). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMB — newest build (Messages: a result whose conversation is closed, and an agreement that everybody signed, are grey; on AMA). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMA — (an Android phone with "Desktop site" on is a phone, not a computer; on ALY). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALY — (a message about a meeting, right from the meeting; several people on a ticket from a message; on ALX). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALX — (a trial, off for everybody: one list of what waits instead of the boxes; on ALW). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALW — (the messages that still wait for a person stand on top of Messages and on Home until they are answered or acknowledged; on ALV). The badge reads BUILD_HISTORY[0]. */}

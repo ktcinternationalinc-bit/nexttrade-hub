@@ -4,7 +4,7 @@
 // One box on top of Messages, a Person button and a Date button. The found word is marked; pressing a result opens the conversation AT that
 // message. It only reads: nothing counts as opened there. The Hub server decides what a person may find (/api/chats, action find).
 import React, { useEffect, useRef, useState } from 'react';
-import { FIND_WAIT_MS, FIND_DATES, canFind, findDates, markParts } from '../lib/chat-find';
+import { FIND_WAIT_MS, FIND_DATES, canFind, findDates, markParts, findDone } from '../lib/chat-find';
 import { newestLine, mergeLines } from '../lib/chats';
 import { wordsOfLine, linksEnding } from '../lib/chat-files'; // v55.83-AKK
 import { LineFiles } from './ChatFiles';
@@ -159,15 +159,17 @@ export function FindTabs({ tabs, tab, onTab }) {
   );
 }
 
-function Row({ mark, on, onClick, title, noTitle, under, block, children, data }) {
+// done (v55.83-AMB) = 'Closed' or 'Archived': nothing more to do there. The whole row is grey, on a darker ground, and says so; it still opens.
+function Row({ mark, on, onClick, title, noTitle, under, block, children, data, done }) {
   return (
-    <button type="button" data-hub-chats={mark} data-id={data} aria-current={on ? 'true' : undefined} onClick={onClick}
-      style={{ display: 'block', width: '100%', textAlign: 'left', background: on ? '#1e1803' : C.panel, color: C.text, border: 0, borderTop: '1px solid ' + C.line, borderLeft: '4px solid ' + (on ? C.gold : 'transparent'), borderRadius: 0, padding: '11px 14px 11px 10px', cursor: 'pointer', fontFamily: SANS }}>
+    <button type="button" data-hub-chats={mark} data-id={data} data-done={done || undefined} aria-current={on ? 'true' : undefined} onClick={onClick}
+      style={{ display: 'block', width: '100%', textAlign: 'left', background: on ? '#1e1803' : done ? C.bg : C.panel, color: done ? C.mute : C.text, border: 0, borderTop: '1px solid ' + C.line, borderLeft: '4px solid ' + (on ? C.gold : 'transparent'), borderRadius: 0, padding: '11px 14px 11px 10px', cursor: 'pointer', fontFamily: SANS }}>
       <span style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-        <span dir="auto" style={{ font: '700 15px/1.35 ' + SANS, color: noTitle ? C.sub : C.text, overflowWrap: 'anywhere', minWidth: 0 }}>{title}</span>{block}
+        <span dir="auto" style={{ font: (done ? '600' : '700') + ' 15px/1.35 ' + SANS, color: done ? C.mute : noTitle ? C.sub : C.text, overflowWrap: 'anywhere', minWidth: 0 }}>{title}</span>
+        {block || done ? <span style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>{block}{done ? <Block color={C.mute} mark="find-done">{done}</Block> : null}</span> : null}
       </span>
-      <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2, overflowWrap: 'anywhere' }}>{under}</span>
-      {children ? <span dir="auto" style={{ display: 'block', font: '400 14.5px/1.5 ' + SANS, color: C.body, marginTop: 4, overflowWrap: 'anywhere' }}>{children}</span> : null}
+      <span dir="auto" style={{ display: 'block', font: '400 13px/1.45 ' + SANS, color: done ? C.mute : C.sub, marginTop: 2, overflowWrap: 'anywhere' }}>{under}</span>
+      {children ? <span dir="auto" style={{ display: 'block', font: '400 14.5px/1.5 ' + SANS, color: done ? C.mute : C.body, marginTop: 4, overflowWrap: 'anywhere' }}>{children}</span> : null}
     </button>
   );
 }
@@ -182,7 +184,10 @@ export function fromTo(m, me, nameOf) {
 }
 
 // What was found: conversations by subject or name first, then the messages, the newest first.
-export function FindResults({ find, me, nameOf, fmtWhen, onChat }) {
+// openOf(conversation id) (v55.83-AMB) = true or false when the list on the screen knows that conversation now, otherwise nothing: a result
+// whose conversation is closed is grey, also when it was closed after the search, and bright again when somebody wrote in it since.
+export function FindResults({ find, me, nameOf, fmtWhen, onChat, openOf }) {
+  var done = function (m) { return findDone(m, m && m.chat && openOf ? openOf(m.chat) : undefined); };
   var res = find.res; var typed = find.q.text.trim();
   if (!res) {
     return find.state === 'failed'
@@ -206,15 +211,15 @@ export function FindResults({ find, me, nameOf, fmtWhen, onChat }) {
         {!res.near ? <Strip mark="find-chats">{chats.length === 1 ? '1 conversation' : chats.length + ' conversations'} with this subject or name</Strip> : null}
         {chats.map(function (c) {
           var who = peopleWords(c.people.filter(function (p) { return String(p).toLowerCase() !== String(me).toLowerCase(); }), me, nameOf);
-          return <Row key={c.chat} mark="find-chat" data={c.chat} onClick={function () { onChat(c.chat); }} title={c.subject ? <Marked text={c.subject} words={res.words} near={res.near} /> : <Marked text={who} words={res.words} near={res.near} />} under={(c.subject ? who + ' · ' : '') + whenOf(fmtWhen, c.at)} block={<Block color={C.green}>Conversation</Block>} />;
+          return <Row key={c.chat} mark="find-chat" data={c.chat} onClick={function () { onChat(c.chat); }} title={c.subject ? <Marked text={c.subject} words={res.words} near={res.near} /> : <Marked text={who} words={res.words} near={res.near} />} under={(c.subject ? who + ' · ' : '') + whenOf(fmtWhen, c.at)} done={done(c)} block={<Block color={done(c) ? C.mute : C.green}>Conversation</Block>} />;
         })}
       </> : null}
       {list.length && !res.near ? <Strip mark="find-count">{res.total} {res.total === 1 ? 'message' : 'messages'} found · newest first</Strip> : null}
       {list.map(function (m, i) {
         return (
-          <Row key={m.kind + m.id} mark="find-row" data={m.id} on={find.sel === i} onClick={function () { find.show(m); }} noTitle={!m.subject}
+          <Row key={m.kind + m.id} mark="find-row" data={m.id} on={find.sel === i} onClick={function () { find.show(m); }} noTitle={!m.subject} done={done(m)}
             title={m.subject ? <Marked text={m.subject} words={res.words} near={res.near} /> : 'No subject'} under={fromTo(m, me, nameOf) + ' · ' + whenOf(fmtWhen, m.at)}
-            block={m.kind === 'team' ? <Block color={C.blue} mark="find-team">Team message</Block> : null}>
+            block={m.kind === 'team' ? <Block color={done(m) ? C.mute : C.blue} mark="find-team">Team message</Block> : null}>
             <Marked text={m.text} words={res.words} near={res.near} />
           </Row>
         );

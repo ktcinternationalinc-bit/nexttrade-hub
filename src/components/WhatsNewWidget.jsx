@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMB', date: '2026-12-28', label: 'Messages: what is finished is grey, so you see what is still open with each person', items: [
+    { type: 'new', text: 'In Messages, choose a person in the search on top. Every message you and that person wrote shows in one list. A message whose conversation is closed is now grey and says “Closed”. What is still open stays bright.' },
+    { type: 'new', text: 'The same in the tab Agreements: an agreement that everybody signed is grey. One that still waits for somebody, or that somebody did not agree to, stays bright.' },
+    { type: 'new', text: 'It follows by itself. When a conversation is closed, or opened again because somebody wrote in it, the row turns grey or bright without a new search.' },
+    'A grey row still opens when you press it. Nothing is deleted or hidden.',
+    'A team message that was archived is grey too, and says “Archived”.',
+    'الرسائل: اختار اسم شخص في البحث فوق. الرسالة اللي محادثتها اتقفلت بقت رمادي ومكتوب عليها “Closed”، واللي لسه مفتوح بيفضل منوّر. وفي Agreements الاتفاق اللي الكل وافق عليه بقى رمادي. الصف الرمادي لسه بيفتح لما تضغط عليه.',
+    { superAdminOnly: true, text: 'Max 28 Dec 2026, to the list of one person: “should be greyed out if closed or agreements all signed ... so i can see where we are if i am looking at each person individually”. No SQL. The list of conversations itself is unchanged: there the closed ones already stand under “Closed”.' },
+  ]},
   { version: 'v55.83-AMA', date: '2026-12-28', label: 'An Android phone that opens “Desktop site” is a phone again', items: [
     { type: 'fix', text: 'On an Android phone, Chrome can be set to “Desktop site”. The Hub then took the phone for a computer: it asked you to turn on alerts “on this computer”, and it reminded you every day to set up your phone, also when you had done it. Now it knows that this is a phone.' },
     { type: 'fix', text: 'Alerts are on already on that phone? Open the Hub there once, and the phone counts. If they are not on yet, press Turn on in the bar at the bottom of the screen.' },
