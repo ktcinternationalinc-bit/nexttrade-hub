@@ -12,6 +12,7 @@ import { answeredNow } from './answer-waiting'; // v55.83-AKO
 import { isCalendarAlert, startOfAlert, soonOver, earlyOver } from './meeting-soon'; // v55.83-ALK
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
+import { reasonsFor } from './device-reason-server'; // v55.83-AMJ: why a device is not on
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
 
 export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active, device_label'; // v55.83-AIC.1: + what kind of device it is (an iPhone gets the link it opens by itself)
@@ -303,7 +304,7 @@ export async function ringPeople(db, userIds, payload, env, opts) {
 
 // Who can be reached (the owner's list): every active person with the devices that ring for them. Never the device address or its keys.
 export var REACH_COLS = 'id, user_id, device_label, active, last_seen_at, last_ok_at, last_error_at, ended_at, ended_reason';
-export async function reachOverview(db) {
+export async function reachOverview(db, nowMs) {
   try {
     var u = await db.from('users').select('id, name, active').limit(500);
     if (!u || u.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
@@ -312,7 +313,9 @@ export async function reachOverview(db) {
     if (!s || s.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
     var e = await db.from(PUSH_TABLE).select(REACH_COLS).eq('active', false).order('ended_at', { ascending: false }).limit(1000);
     if (!e || e.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
-    var list = reachList(u.data || [], (s.data || []).concat(e.data || []));
+    var subs = (s.data || []).concat(e.data || []); var list = reachList(u.data || [], subs);
+    var why = await reasonsFor(db, list.filter(function (p) { return p.missing.length; }).map(function (p) { return p.id; }), nowMs || Date.now());
+    if (why) { list = reachList(u.data || [], subs, why); }
     return { ok: true, list: list, counts: reachCounts(list) };
   } catch (err) { return { ok: false, list: [], counts: reachCounts([]) }; }
 }

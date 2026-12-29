@@ -18,6 +18,8 @@
 //   POST { action: 'ticket_event', id, what, to }  -> { ok, people, devices, delivered }         I just assigned ('assigned') or answered ('reply') that ticket
 // v55.83-AJA — ticks for the sender (Max 20 Dec: "The sender cannot see whether a message reached the phone or was open."):
 //   POST { action: 'ticks', about: ['MSG:<id>'] }  -> { ok, ticks }                              how far MY alerts about that message, ticket or draft got, per person
+// v55.83-AMJ — why a device is not on (Max 29 Dec 2026):
+//   POST { action: 'device_state', place, state, why } -> { ok }                                 MY device says in fixed words why it gets no alerts; the owner reads it in 'people'
 // The alert says only who sent the message. Nothing is ever deleted: a device that is gone is marked off with the reason.
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).
 // SWC-safe: var + string concatenation only.
@@ -25,6 +27,7 @@ import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guar
 import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff, isCarried } from '../../../lib/phone-alerts';
 import { ringTicketEvent } from '../../../lib/record-alerts-server'; // v55.83-AIG: a ticket assigned or answered rings too
 import { ticksAbout } from '../../../lib/alert-receipts-server'; // v55.83-AJA
+import { noteDevice } from '../../../lib/device-reason-server'; // v55.83-AMJ
 import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, ringPeople, myAlerts, markAlertOpened, sleepAlert } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
@@ -95,6 +98,13 @@ export async function POST(req) {
     var te = await ringTicketEvent(db, who.userId, body.id, String(body.what || ''), process.env, Date.now(), Array.isArray(body.to) ? body.to : null);
     if (!te.ok) { return answer({ ok: false, error: te.note === 'bad' ? 'That is not a ticket alert.' : 'The ticket could not be read, so nobody was alerted.' }, te.note === 'bad' ? 400 : 503); }
     return answer({ ok: true, people: te.people, devices: te.devices, delivered: te.delivered, note: te.note });
+  }
+
+  // v55.83-AMJ — this device says why it is not on: fixed words only, about the signed-in person only. The screen never waits for it.
+  if (action === 'device_state') {
+    var ds = await noteDevice(db, who.userId, body, deviceLabel(String(req.headers.get('user-agent') || '').substring(0, 300), body.place === 'phone'), Date.now());
+    if (!ds.ok) { return answer({ ok: false, error: ds.why === 'bad' ? 'That is not a state of a device.' : 'This could not be saved right now.' }, ds.why === 'bad' ? 400 : 503); }
+    return answer({ ok: true });
   }
 
   // v55.83-AIC — the person pressed Sign out on this device: it stops ringing for them (the line is kept, marked signed out).

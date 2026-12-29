@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMJ', date: '2026-12-29', label: 'Alerts on an Android phone: what to do when it says blocked', items: [
+    { type: 'fix', text: 'Your phone settings show every switch on, and the Hub still says that alerts are blocked? Then Chrome kept an old “no”. The Hub now shows the way out: close the KTC Hub completely and open it from its icon. Still blocked: remove it, install it again from hub.ktcus.com/phone, sign in, press Turn on, then Allow.' },
+    { type: 'new', text: 'When you allow alerts in the settings of your phone while the Hub is open, the Hub sees it at once.' },
+    'لو كل الإشعارات مفتوحة في إعدادات الموبايل ولسه الهاب بيقول محظور: اقفل KTC Hub خالص وافتحه من الأيقونة. لو لسه، امسحه ونزّله تاني من hub.ktcus.com/phone، وسجّل دخول، واضغط Turn on وبعدين Allow.',
+    { superAdminOnly: true, text: 'Home → Also here → “Who gets alerts · phone and computer”: under each name it now says why the phone or the computer is missing, when it was seen, and what to do. A reason appears after that person has opened the Hub there once with this version. Max 29 Dec: “Yes, build it”.' },
+  ] },
   { version: 'v55.83-AMI', date: '2026-12-29', label: 'Messages: the red problem box no longer hides the messages', items: [
     { type: 'fix', text: 'On a small screen the box “Problem not solved” took the whole window, and the messages under it could not be read. Now it is short there: what it is and who is responsible. Press “More” for the rest and “Less” to fold it again.' },
     { type: 'fix', text: 'You do not have to press “It is solved” to read the messages. Press it only when the problem is really solved. If you are not the responsible person, the button stands under “More”.' },

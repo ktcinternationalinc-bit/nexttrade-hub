@@ -6146,7 +6146,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMI — newest build (the messages can be read on a small screen, and the Hub is called KTC LIVE HUB; on AMH). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMJ — newest build (the Hub says why a phone or a computer gets no alerts, and the way out for a blocked Android phone; on AMI). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMI — (the messages can be read on a small screen, and the Hub is called KTC LIVE HUB; on AMH). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMH — (a bill says why it was accepted, and the order and the bill show the same extra; on AMG). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMG — (an urgent message must be answered; on AMF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMF — (a message or a conversation can be deleted; on AME). The badge reads BUILD_HISTORY[0]. */}
@@ -10999,6 +11000,7 @@ function HubApp() {
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
               nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AHZ
+              if (isSuperAdmin) nhAlso.push({ label: 'Who gets alerts · phone and computer', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AMJ: the same box, the list stands under this device
               nhAlso.push({ label: 'Get the phone app', onClick: openGetPhone }); // v55.83-AKH: always there, also for a new or a second phone
               if (chatsAreReady()) nhAlso.push({ label: 'Messages', onClick: function () { openChatsPanel(); } }); // v55.83-AIH
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });

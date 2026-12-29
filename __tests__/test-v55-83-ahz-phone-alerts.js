@@ -308,7 +308,7 @@ async function rest() {
   var hIos = render({ state: 'ios_install', device: { isIos: true } });
   check('iPhone not on the Home Screen: the five steps, and no button that cannot work', hIos.indexOf('Add to Home Screen first') > 0 && hIos.indexOf('Tap the Share button') > 0 && hIos.indexOf('Add to Home Screen, then Add') > 0 && hIos.indexOf('iOS 16.4') > 0 && hIos.indexOf('data-phone-alerts="turn-on"') < 0);
   var hBlocked = render({ state: 'blocked' });
-  check('blocked: where to allow it on Android, iPhone and a computer', hBlocked.indexOf('Blocked on this device') > 0 && hBlocked.indexOf('Android: Settings') > 0 && hBlocked.indexOf('iPhone: Settings') > 0 && hBlocked.indexOf('data-phone-alerts="turn-on"') < 0);
+  check('blocked: where to allow it on Android, iPhone and a computer', hBlocked.indexOf('Blocked on this device') > 0 && /Computer: click the lock/.test(hBlocked) && /Apps → KTC Hub → Notifications/.test(render({ state: 'blocked', device: { isAndroid: true } })) && /iPhone: Settings/.test(render({ state: 'blocked', device: { isIos: true } })) && hBlocked.indexOf('data-phone-alerts="turn-on"') < 0);
   var hNo = render({ state: 'unsupported' });
   check('a browser that cannot: says which browser to use', hNo.indexOf('Not possible in this browser') > 0 && hNo.indexOf('On an Android phone use Chrome') > 0);
   var hNot = render({ state: 'not_ready', device: { isAndroid: true } });

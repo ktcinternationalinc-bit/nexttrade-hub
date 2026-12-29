@@ -3,6 +3,7 @@
 // SWC-safe: var + string concatenation only.
 import { filterActiveUsers } from './active-users';
 import { saysLinuxComputer } from './desktop-mode'; // v55.83-AMA
+import { missingReasons } from './device-reason'; // v55.83-AMJ
 import { CHAT_LINK, shownSubject, withTopic } from './chats'; // v55.83-AIH — <hub>/?chat=<conversation id> opens that conversation
 
 export var PUSH_TABLE = 'hub_push_subscriptions';
@@ -289,7 +290,7 @@ export function answerLatePush(x) {
 // Who can be reached. One line per active person, problems first:
 //   reach 'none' (no device rings) → 'computer_only' (rings only on a desk) → 'phone' (a phone or tablet rings)
 // devices = the lines that are on (never the address or the keys); lastEnded = the newest switched-off line, to say why nobody is reached.
-export function reachList(users, subs) {
+export function reachList(users, subs, more) { // more (v55.83-AMJ) = { reports, opened, nowMs }: what the devices said, and the sign-ins, both by person
   var byUser = {};
   (subs || []).forEach(function (s) {
     if (!s || !s.user_id) { return; }
@@ -303,7 +304,7 @@ export function reachList(users, subs) {
     var ended = lines.filter(function (s) { return s.active !== true && s.ended_at; })
       .sort(function (a, b) { return String(b.ended_at).localeCompare(String(a.ended_at)); })[0] || null;
     var carried = on.some(function (s) { return isCarried(s.device_label); });
-    return {
+    var row = {
       id: u.id, name: String(u.name || '').trim() || 'No name',
       reach: !on.length ? 'none' : (carried ? 'phone' : 'computer_only'),
       missing: (carried ? [] : ['phone']).concat(placesOn(on).computer ? [] : ['computer']), // v55.83-AKN: reminded every day until both are on
@@ -312,6 +313,12 @@ export function reachList(users, subs) {
       }).sort(function (a, b) { return String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')); }),
       lastEnded: ended ? { label: ended.device_label || 'Device', reason: ended.ended_reason || '', at: ended.ended_at } : null,
     };
+    if (more) {
+      row.reasons = missingReasons(row.missing, (more.reports || {})[String(u.id).toLowerCase()], lines.filter(function (s) { return s.active !== true && s.ended_at; }).map(function (s) {
+        return { label: s.device_label || '', reason: s.ended_reason || '', at: s.ended_at, carried: isCarried(s.device_label) };
+      }), (more.opened || {})[String(u.id).toLowerCase()], more.nowMs);
+    }
+    return row;
   });
   out.sort(function (a, b) { return (rank[a.reach] - rank[b.reach]) || a.name.localeCompare(b.name); });
   return out;

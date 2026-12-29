@@ -17,6 +17,7 @@ import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, 
   alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue,
   alertSleeps, ALERT_SLEEP_WORDS, deskGateState, DESK_SLOW_MS } from '../lib/phone-alerts';
 import { isPhoneInDesktopMode } from '../lib/desktop-mode'; // v55.83-AMA: an Android phone with "Desktop site" on is a phone
+import { deviceReport, reportKey, whyOf } from '../lib/device-reason'; // v55.83-AMJ: why this device is not on, for the owner's list
 import { TicketListPop } from './TicketLists'; // v55.83-AJG: the four daily ticket lists pop up as the list itself
 import { listLink } from '../lib/ticket-reminders';
 import { OpenListPop } from './OpenLists'; // v55.83-AKZ: the daily lists of work that is still open pop up as the list itself
@@ -345,6 +346,11 @@ export function dayWords(iso) {
   if (!d || isNaN(d.getTime())) { return ''; }
   return d.getDate() + ' ' + MONTHS[d.getMonth()];
 }
+// v55.83-AMJ: the day and the time in New York
+export function momentWords(iso) {
+  var d = iso ? new Date(iso) : null; if (!d || isNaN(d.getTime())) { return ''; }
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
 export function ReachList({ reach, armed, onRemoveDevice }) {
   var r = reach || {};
   var list = r.list || [];
@@ -353,7 +359,7 @@ export function ReachList({ reach, armed, onRemoveDevice }) {
     <div data-phone-alerts="people" style={{ marginTop: 18, borderTop: '1px solid ' + C.line, paddingTop: 14 }}>
       <div style={Object.assign({}, LBL, { color: C.gold })}>Who can be reached</div>
       <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 }}>
-        Only you see this. A person is reached when a phone they carry has alerts on.
+        Only you see this. A person is reached when a phone they carry has alerts on. For a device that is missing it says why.
       </div>
       {c ? (
         <div data-phone-alerts="people-counts" style={{ font: '700 13.5px/1.5 ' + SANS, color: C.text, marginTop: 8 }}>
@@ -387,7 +393,16 @@ export function ReachList({ reach, armed, onRemoveDevice }) {
                 );
               })}
               {(p.missing || []).length ? <div data-phone-alerts="person-missing" style={{ font: '600 13px/1.4 ' + SANS, color: C.amber, marginTop: 6 }}>Not set up yet: {p.missing.join(' and ')}. The Hub reminds this person every day.</div> : null}
-              {!(p.devices || []).length ? (
+              {(p.missing || []).filter(function (w) { return p.reasons && p.reasons[w]; }).map(function (w) {
+                var why = p.reasons[w];
+                return (
+                  <div key={w} data-phone-alerts="person-why" data-place={w} style={{ marginTop: 6, borderLeft: '3px solid ' + C.amber, paddingLeft: 9, font: '500 13px/1.45 ' + SANS, color: C.text }}>
+                    <b>{w === 'phone' ? 'Phone' : 'Computer'}:</b> {why.says}{why.at ? <span style={{ color: C.sub }}> {why.label ? why.label + ', ' : ''}{momentWords(why.at)}.</span> : null}
+                    {why.todo ? <div style={{ color: C.sub }}>{why.known ? 'What to do: ' : ''}{why.todo}</div> : null}
+                  </div>
+                );
+              })}
+              {!(p.devices || []).length && !p.reasons ? (
                 <div data-phone-alerts="no-device" style={{ font: '500 13px/1.4 ' + SANS, color: C.sub, marginTop: 6 }}>
                   No device rings for this person.{p.lastEnded ? ' Last one: ' + p.lastEnded.label + ', ' + (ENDED_WORDS[p.lastEnded.reason] || 'switched off') + ' ' + dayWords(p.lastEnded.at) + '.' : ' Alerts were never turned on.'}
                 </div>
@@ -458,9 +473,15 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
           {state === 'blocked' && (
             <div data-phone-alerts="blocked-text" style={{ marginTop: 12 }}>
               <div style={{ font: '600 14px/1.5 ' + SANS, color: C.red }}>Alerts from the Hub are blocked on this device, so the Hub cannot ask again. Allow them in the settings:</div>
-              <Step n="A">Android: Settings → Apps → Chrome (or KTC Hub) → Notifications → allow.</Step>
-              <Step n="B">iPhone: Settings → Notifications → KTC Hub → Allow Notifications.</Step>
-              <Step n="C">Computer: click the lock at the left of the address bar → Notifications → Allow.</Step>
+              {d.isAndroid ? ( // v55.83-AMJ: the switch can be on already, see ANDROID_WAY_OUT in device-reason.js
+                <>
+                  <Step n="A">Phone settings → Apps → KTC Hub → Notifications → on. The same for Chrome.</Step>
+                  <Step n="B">Is it on already? Then Chrome kept an old “no”. Close the KTC Hub completely (swipe it away) and open it from its icon.</Step>
+                  <Step n="C">Still blocked? Hold the KTC Hub icon → Uninstall. Open hub.ktcus.com/phone in Chrome, install it again, sign in, press Turn on, then Allow.</Step>
+                  <div dir="rtl" lang="ar" data-phone-alerts="blocked-ar" style={{ font: '400 14px/1.7 ' + SANS, color: C.body, marginTop: 10 }}>لو الإشعارات مفتوحة ولسه مكتوب محظور: اقفل KTC Hub خالص وافتحه من الأيقونة. لو لسه، امسح التطبيق، ونزّله تاني من hub.ktcus.com/phone، وسجّل دخول، واضغط Turn on وبعدين Allow.</div>
+                </>
+              ) : d.isIos ? <Step n="A">iPhone: Settings → Notifications → KTC Hub → Allow Notifications.</Step>
+                : <Step n="A">Computer: click the lock at the left of the address bar → Notifications → Allow.</Step>}
               <div style={{ font: '400 12.5px/1.5 ' + SANS, color: C.mute, marginTop: 10 }}>Then close this box and open it again.</div>
             </div>
           )}
@@ -962,6 +983,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [getBox, setGetBox] = useState(''); // v55.83-AKG: the message "Get the KTC Hub on your phone": '' | 'ask' | 'done' (the phone rings since then)
   var [reach, setReach] = useState({ loading: false, list: null, counts: null, error: '' });
   var [armed, setArmed] = useState(''); // the device whose Remove was pressed once (a second press removes it)
+  var [trouble, setTrouble] = useState(null); // v55.83-AMJ: { why } of the last try on this device that failed, or null
   var [offReason, setOffReason] = useState(''); // why the Hub keeps this device off: '' | 'turned_off' | 'removed_by_owner'
   var installEvent = useRef(null);
   var refreshed = useRef(false);
@@ -1082,7 +1104,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       setComputerOn(j && typeof j.mineComputers === 'number' ? j.mineComputers > 0 : null);
       if (!ready || !key || !d.hasSW || !d.hasPush || d.permission !== 'granted') { return currentSub().then(function (sub) { setSubscribed(!!sub); }); }
       return ensureSub(key).then(function (sub) {
-        if (!sub) { setSubscribed(false); return null; }
+        if (!sub) { setSubscribed(false); setTrouble({ why: 'no_address' }); return null; }
         return Promise.resolve(c({ action: 'subscribe', subscription: sub.toJSON(), quiet: true, touch: !!(d.isIos || d.isAndroid) })).then(function (r) {
           if (r && typeof r.mine === 'number') { setMine(r.mine); }
           // the Hub's record decides. Not saved (no room, the Hub cannot be reached) = not on. Switched off or removed by the
@@ -1090,10 +1112,11 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
           var on = !!(r && r.ok && !r.off);
           setSubscribed(on);
           setUnsure(!(r && r.ok)); // v55.83-AJK: the Hub did not answer: the computer box waits for the next check
+          setTrouble(on || !r ? null : r.ok ? null : { why: 'not_saved' }); // v55.83-AMJ
           setOffReason(r && r.ok && r.off ? String(r.reason || '') : '');
           return null;
         });
-      }, function () { setSubscribed(false); return null; });
+      }, function (e) { setSubscribed(false); setTrouble({ why: whyOf(e) }); return null; }); // v55.83-AMJ: this reason used to be lost here
     }, function () { setServerReady(false); }).catch(function () { /* quiet: the box shows the real state when opened */ }).then(function () { setSettled(true); });
   };
 
@@ -1115,6 +1138,15 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   }, []);
 
   useEffect(function () { setMounted(true); }, []);
+
+  // v55.83-AMJ — the answer of the phone changed (alerts allowed or taken back in its settings): this device is read again at once, not only at the
+  // next opening. Allowed again, it gets its address without another press.
+  useEffect(function () {
+    if (!signedIn || typeof navigator === 'undefined' || !navigator.permissions || !navigator.permissions.query) { return undefined; }
+    var st = null; var gone = false; var changed = function () { if (signedInRef.current && checkRef.current) { checkRef.current(); } };
+    try { navigator.permissions.query({ name: 'notifications' }).then(function (s) { if (gone || !s || !s.addEventListener) { return; } st = s; s.addEventListener('change', changed); }).catch(function () { /* an older browser: the next opening reads it */ }); } catch (e) { /* the same */ }
+    return function () { gone = true; if (st) { st.removeEventListener('change', changed); } };
+  }, [signedIn]);
 
   // Android / computer: Chrome says when the Hub can be installed as an app
   useEffect(function () {
@@ -1176,19 +1208,21 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     setBusy('on'); setError(''); setNote('');
     var ask;
     try { ask = Notification.requestPermission(); } catch (e) { ask = Promise.reject(e); } // first thing inside the tap: Apple requires it
+    var step = 'closed'; // v55.83-AMJ: how far it came, for the owner's list
     Promise.resolve(ask).then(function (perm) {
       var p = perm || Notification.permission;
       if (p !== 'granted') { throw new Error(p === 'denied' ? 'Alerts were not allowed on this device.' : 'The question was closed without allowing alerts.'); }
-      return ensureSub(publicKey);
+      step = 'address'; return ensureSub(publicKey);
     }).then(function (sub) {
+      step = 'not_saved';
       return callRef.current({ action: 'subscribe', subscription: sub.toJSON(), touch: !!(device && (device.isIos || device.isAndroid)) });
     }).then(function (j) {
       if (!j || !j.ok) { throw new Error((j && j.error) || 'This device could not be saved.'); }
-      setOffReason(''); setUnsure(false);
+      setOffReason(''); setUnsure(false); setTrouble(null);
       setSubscribed(true); setMine(typeof j.mine === 'number' ? j.mine : null); setNote(deskAsk.current ? '' : 'Alerts are on for this device. Send yourself a test alert to see it.');
       if (deskAsk.current) { setDeskDone(true); } // v55.83-AJK: the computer box goes on to the phone steps
       if (isOwner && open) { peopleRef.current(); }
-    }).catch(fail).then(function () { deskAsk.current = false; finish(); });
+    }).catch(function (e) { setTrouble({ why: step === 'address' ? whyOf(e) : step }); fail(e); }).then(function () { deskAsk.current = false; finish(); });
   };
 
   // the owner only (the Hub side refuses everyone else): switch THIS device off. Only the Hub's line is marked.
@@ -1233,6 +1267,14 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var known = device !== null && serverReady !== null;
   var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn, computerOn: computerOn });
   var state = known ? alertState(facts) : 'checking';
+  // v55.83-AMJ — not on: the Hub writes down why, once for each reason, so the owner's list can say it. Nobody waits for it and nothing shows.
+  var told = useRef('');
+  var report = signedIn && known && settled && !busy && serverReady ? deviceReport(facts, state, trouble, offReason) : null; var reportIs = reportKey(report);
+  useEffect(function () {
+    if (!reportIs || told.current === reportIs || !callRef.current) { return; }
+    told.current = reportIs; var p = reportIs.split('|');
+    try { Promise.resolve(callRef.current({ action: 'device_state', place: p[0], state: p[1], why: p[2] })).catch(function () { /* the next opening says it again */ }); } catch (e) { /* quiet */ }
+  }, [reportIs]);
   var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
   var showBar = gate !== 'none' && mounted;
   // v55.83-AJK — the same demand on a computer; once switched on there, the box stays for the phone steps until it is closed
