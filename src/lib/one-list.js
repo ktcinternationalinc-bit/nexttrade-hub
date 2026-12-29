@@ -100,7 +100,7 @@ export function thingsOf(facts, nowMs) {
   if (!f.problems) { miss('problems'); }
   Object.keys(f.problems || {}).forEach(function (chat) {
     var p = f.problems[chat];
-    put('chat:' + chat, { kind: 'problem', title: p.subject || 'A problem', sub: p.by ? 'From ' + p.by : '', at: ms(p.at), open: { to: 'chat', id: chat } });
+    put('chat:' + chat, { kind: 'problem', title: p.subject || 'A problem', sub: [p.by ? 'From ' + p.by : '', p.with && p.with.length ? 'You and ' + (p.with.length > 1 ? p.with.slice(0, -1).join(', ') + ' and ' : '') + p.with[p.with.length - 1] + ' are responsible' : ''].filter(Boolean).join(' · '), at: ms(p.at), open: { to: 'chat', id: chat } });
   });
   (f.messages || []).forEach(function (r) {
     if (r.kind === 'agreement') { put('agree:' + r.id, { kind: 'agree', title: String(r.no || '').replace(/^Agreement · /, ''), sub: r.what, at: ms(r.at), open: { to: 'agreement', id: r.id, chat: r.chat } }); return; }

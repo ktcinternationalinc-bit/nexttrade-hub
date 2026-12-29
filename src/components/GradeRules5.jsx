@@ -3,6 +3,7 @@
 // The rules of the new work grade in plain words. The numbers come from grade5-rules.js, so this text cannot say something else than the calculation.
 import { WEIGHTS, QUALITY, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
 import { DUTIES, OLD_TICKETS, TITLES_UNTIL } from '../lib/grade5-jobs';
+import { problemBack, problemCost, problemsStart } from '../lib/work-quality';
 
 const line='1px solid #303a46', sub='#c9d2dc';
 const cell={padding:'6px 8px',borderBottom:line,textAlign:'left',verticalAlign:'top'};
@@ -34,6 +35,7 @@ export default function Rules5() {
       <P>Own jobs done in time {QUALITY.jobs}%, tickets {QUALITY.tickets}%, messages and alerts {QUALITY.answers}%, work done right {QUALITY.correct}%. Every responsibility has its own score. Quality is never more than {MARGIN} above Productivity: whoever does very little cannot have a high Quality.</P>
       <Table rows={[['Done in time',minus(JOB.on)],['Up to a day late',minus(JOB.day)],['Up to a week late',minus(JOB.week)],['Up to 30 days late',minus(JOB.month)],['Later than that',minus(JOB.old)],['An order stage that was skipped',minus(JOB.skipped)],['A visit, meeting or call entered on a later day',minus(VISIT.late)],['Never entered',minus(VISIT.never)]]}/>
       <P>An order stage that is late starts at {minus(JOB.week)}. Messages and alerts: 100 when answered within 1 hour of work time, then evenly down to 0 after a full workday. A message nobody opened for a full workday costs {STRIKE.unopened} points of that day, an opened one without an answer {STRIKE.unanswered}, a problem the owner has to write about {STRIKE.problem}. It goes on every workday until it is solved.</P>
+      <P>Problems count from {when(problemsStart)}, for everybody. A problem can have several people who are responsible. Each of them loses the full points, from the time that person was added. When it is solved quickly, a part of the first day comes back for each of them: {problemBack.map(([hours,points])=>points+' of the '+problemCost+' within '+hours+' work hours').join(', ')}. After that nothing comes back, and every further workday it is still open costs {problemCost} again, for each of them. It is never more than what was taken. It counts as solved when the one who wrote about it confirms it, or when the Hub sees it. The manager of these people loses a quarter, once for the problem and not once per person.</P>
       <P>A ticket that was due before {when(OLD_TICKETS.before)} gets the date {when(OLD_TICKETS.due)} here and counts from then. A ticket about a disputed bill does not count until the dispute is settled. The tickets themselves stay as they are.</P>
       <P>Extra credit, never a minus: the daily log {minus(EXTRA.log)}, something planned before its day {minus(EXTRA.planned)}, jobs finished in the first half of their time up to {minus(EXTRA.fast)}.</P>
     </Part>

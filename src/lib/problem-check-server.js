@@ -5,7 +5,7 @@
 // v55.83-AKR: a bill is read in the Hub itself, so it is always seen as it is now. No Warehouse is asked for it.
 // It only reads, and adds a line to the add-only record when the issue is gone. SWC-safe: var + string concatenation only.
 import { createHash } from 'crypto';
-import { PROBLEM_KINDS, PROBLEM_SOLVED, problemNow, newestOf } from './chat-problem';
+import { PROBLEM_KINDS, PROBLEM_SOLVED, problemNow, newestOf, peopleList } from './chat-problem';
 import { issuesIn, cleanCheck, checkState } from './problem-check';
 import { releasesOf } from './order-lifecycle';
 import { readAnswers, addInvoiceEstimates, markExtras } from './bill-extra-server'; // v55.83-AKR: a message written from a bill
@@ -18,13 +18,15 @@ function low(v) { return String(v || '').toLowerCase(); }
 
 // one step per state: the same press twice, or two people pressing the same thing at once, is written down once
 export function problemOnce(kind, chatId, person, last) { return createHash('sha256').update('chat-problem|' + kind + '|' + low(chatId) + '|' + low(person) + '|' + last).digest('hex'); }
+// person = one, or a list when several are responsible (v55.83-AME): then the record keeps people, and person = the first of them
 // more = what else is kept: { check } with 'on', { hub: true } when the Hub saw that it is solved, { boss: true } when a super admin said so
 export function problemRow(kind, chatId, me, person, last, more) {
-  return { subject: 'CHAT:' + low(chatId), kind: kind, actor_id: me, person_id: me, token_hash: problemOnce(kind, chatId, person, last), data: Object.assign(person ? { person: low(person) } : {}, more || {}) };
+  var who = peopleList(person);
+  return { subject: 'CHAT:' + low(chatId), kind: kind, actor_id: me, person_id: me, token_hash: problemOnce(kind, chatId, who.slice().sort().join(','), last), data: Object.assign(who.length ? { person: who[0] } : {}, who.length > 1 ? { people: who } : {}, more || {}) };
 }
 // the lines of the record as chat-problem.js wants them
 export function problemLines(rows) {
-  return (rows || []).filter(function (r) { return r && PROBLEM_KINDS.indexOf(r.kind) !== -1; }).map(function (r) { var d = r.data || {}; return { id: r.id, subject: r.subject, kind: r.kind, person_id: r.person_id, at: r.at, person: d.person, check: cleanCheck(d.check), hub: d.hub === true, boss: d.boss === true }; });
+  return (rows || []).filter(function (r) { return r && PROBLEM_KINDS.indexOf(r.kind) !== -1; }).map(function (r) { var d = r.data || {}; return { id: r.id, subject: r.subject, kind: r.kind, person_id: r.person_id, at: r.at, person: d.person, people: Array.isArray(d.people) ? d.people : null, check: cleanCheck(d.check), hub: d.hub === true, boss: d.boss === true }; });
 }
 // The issue the newest message from the page of an order, or from a bill, is about. undefined = could not be read, null = this conversation has none.
 export async function issueOf(db, chatId) {

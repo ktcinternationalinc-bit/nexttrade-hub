@@ -1,6 +1,6 @@
 // Grade only dated evidence. The client receives minutes and generic labels, never message content or counterparties.
-import { qualityStart, answersStart, answerLateHours, answerManager, problemsStart, problemCost, problemManager, dayStart, etDay } from './work-quality';
-import { problemsIn, managesPerson } from './chat-problem';
+import { qualityStart, answersStart, answerLateHours, answerManager, problemsStart, problemCost, problemManager, pointsBack, dayStart, etDay } from './work-quality';
+import { problemsIn, managesPerson, isResponsible, PROBLEM_KINDS } from './chat-problem';
 import { shift } from './supervisor-time';
 import { teamMessageRecipients } from './phone-alerts';
 
@@ -103,7 +103,8 @@ export function answersOwed(lines,people,acks,emit) {
 
 // One problem the owner or a manager had to write about, day by day: the day it was sent (or the next workday), and each workday on which it was still not
 // solved after a full workday of eight work hours, 9 AM to 5 PM Eastern. A day in which nobody could work on it costs nothing.
-export function problemDays(person,start,solved,now,works) {
+// v55.83-AME: sure = it was confirmed, or the Hub saw it. Solved within the work hours of problemBack, a part of the first day's points comes back.
+export function problemDays(person,start,solved,now,works,sure=false) {
   if(!(start>=dayStart(problemsStart) && start<=now)) return [];
   const end=Math.min(solved??now,now), rows=[];
   let elapsed=0;
@@ -114,23 +115,35 @@ export function problemDays(person,start,solved,now,works) {
     elapsed+=Math.max(0,Math.min(end,midnight+17*3600000)-Math.max(start,midnight+9*3600000))/60000;
     if(!rows.length || elapsed>480) rows.push({date,cost:problemCost,first:!rows.length});
   }
+  const back=sure && solved!=null && rows.length ? pointsBack(elapsed) : null;
+  if(back) { const points=Math.min(back[1],rows[0].cost); Object.assign(rows[0],{cost:rows[0].cost-points,back:points,within:back[0]}); }
   return rows;
 }
 // events = the lines of the Hub's record about conversations. Answers a Map: person -> the days they lose points. Nothing of a message is read.
 export function problemFacts({events,users=[]},{now,works,counts}) {
   const out=new Map(), add=(person,row)=>{ if(!out.has(person)) out.set(person,[]); out.get(person).push(row); };
-  for(const list of grouped(events.filter(e=>/^chat_(problem|solved|not_solved)/.test(e.kind)),e=>e.subject).values()) {
+  for(const list of grouped(events.filter(e=>PROBLEM_KINDS.includes(e.kind)),e=>e.subject).values()) {
     for(const p of problemsIn(list)) {
-      const line='problem|'+p.id, start=Date.parse(p.from), solved=p.solved ? Date.parse(p.solved.at) : null;
-      if(!counts(line)) continue;
-      // The manager of that person pays a part of it: never the owner, and never the one who wrote about it.
-      const person=users.find(u=>u.id===p.person)??{id:p.person}, writer=users.find(u=>u.id===p.by);
-      const managers=users.filter(u=>u.role!=='super_admin' && u.id!==p.by && managesPerson(u,person)).map(u=>u.id);
-      const by=writer && writer.role!=='super_admin' ? 'The manager' : 'The owner';
-      for(const d of problemDays(p.person,start,solved,now,works)) {
-        const what=d.first ? by+' had to write about a problem' : 'That problem was still not solved';
-        add(p.person,{line,date:d.date,cost:d.cost,label:what,solved:solved!=null});
-        for(const m of managers) if(works(m,d.date)) add(m,{line,date:d.date,cost:d.cost*problemManager,label:what+' (as the manager)',solved:solved!=null});
+      const solved=p.solved ? Date.parse(p.solved.at) : null, waits=p.solved?.how==='waiting', state={solved:solved!=null,...(waits ? {waits} : {})};
+      const writer=users.find(u=>u.id===p.by), by=writer && writer.role!=='super_admin' ? 'The manager' : 'The owner';
+      const what=d=>d.first ? by+' had to write about a problem' : 'That problem was still not solved', back=(d,part)=>d.back ? {back:d.back*part,within:d.within} : {};
+      const shares=new Map();                                                // manager -> day -> the line of the person who loses most that day
+      // Everybody who is responsible loses the full points, from the time that person was added.
+      for(const r of p.people) {
+        if(!counts(r.line)) continue;
+        const days=problemDays(r.person,Date.parse(r.from),solved,now,works,solved!=null && !waits);
+        for(const d of days) add(r.person,{line:r.line,date:d.date,cost:d.cost,label:what(d),...state,...back(d,1)});
+        // The manager of these people pays a part of it, once a day and not once per person: never the owner, never the one who wrote about it,
+        // and not when that manager is responsible too.
+        for(const m of users.filter(u=>u.role!=='super_admin' && u.id!==p.by && !isResponsible(p,u.id) && managesPerson(u,users.find(x=>x.id===r.person)??{id:r.person}))) {
+          if(!shares.has(m.id)) shares.set(m.id,new Map());
+          for(const d of days) if(!(shares.get(m.id).get(d.date)?.cost>=d.cost)) shares.get(m.id).set(d.date,d);
+        }
+      }
+      for(const [m,days] of shares) {
+        // one person responsible: one line for both, as before. Several: the manager has an own line, so that it can be taken off by itself (and stays off)
+        const own='problem|'+p.id+'|'+m, line=p.people.length>1 ? own : p.people[0].line;
+        if(counts(line) && counts(own)) for(const d of [...days.values()].sort((a,b)=>a.date<b.date ? -1 : 1)) if(works(m,d.date)) add(m,{line,date:d.date,cost:d.cost*problemManager,label:what(d)+' (as the manager)',...state,...back(d,problemManager)});
       }
     }
   }

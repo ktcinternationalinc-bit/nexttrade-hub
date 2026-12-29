@@ -29,8 +29,8 @@
 // start also takes subject.
 //   POST { action: 'file', name, size }                   -> { ok, bucket, path, token }        v55.83-AKK: a place to upload one file to
 // say / start also take files: [{ path, name }], the ones that were uploaded there by this person. A line that is read then has files.
-//   POST { action: 'problem', id, what, person }          -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', person = who is responsible), it is not ('off'), 'solved', 'not_solved', 'confirm' (AKP)
-// start also takes problem: the person who is responsible (a super admin, or that person's manager). open / look then say problem, list says it per row, and boss.
+//   POST { action: 'problem', id, what, people, was }     -> { ok, already, problem, line }     v55.83-AKO: this conversation is about a problem ('on', people = everybody who is responsible from now on (AME; person = one, as before), was = the ones the screen showed), it is not ('off'), 'solved', 'not_solved', 'confirm' (AKP)
+// start also takes problem: who is responsible, one person or a list (a super admin, or their manager). In a conversation that already had an open problem they are added to it. open / look then say problem, list says it per row, and boss.
 //   POST { action: 'ticket_make', id, line, title, text, who, more, due, level, only, files, key } -> { ok, ticket, number, already, alone }  a ticket made of one message (sql/message-tickets.sql); more = who else does it (v55.83-ALY); alone = made, but the others could not be added; already = somebody made one of it before
 //   POST { action: 'ticket_from', ticket }                -> { ok, from }                      on a ticket: the message it was made of (null = none); the way to the conversation only for the people in it
 //   POST { action: 'event_make', id, line, what, title, text, date, time, clock, people, place, key } -> { ok, event, already }  a reminder or a meeting in the calendar, made of one message (sql/message-calendar.sql)
@@ -107,7 +107,8 @@ var WHY = {
   agree_change_line: ['Your request could not be sent right now. Press the button again: it is never sent twice.', 503],
   agree_link: [EXTRA_WORDS.agree_link, 400], agree_links: [EXTRA_WORDS.agree_links, 400], agree_invoice: [EXTRA_WORDS.agree_invoice, 404], agree_invoices: [EXTRA_WORDS.agree_invoices, 400],
   problem_boss: ['Only the owner, or the manager of that person, can do that.', 403],
-  problem_who: ['Pick the person who is responsible: somebody else in this conversation who is active in the Hub.', 400],
+  problem_who: ['Pick who is responsible: somebody else in this conversation who is active in the Hub, and not the one who wrote about the problem.', 400],
+  problem_changed: ['Somebody changed who is responsible a moment ago, so nothing was saved. Look at it again, then change it.', 409], // v55.83-AME
   problem_still: ['The Hub checked now, and it is not solved yet.', 409], // v55.83-AKP, with what is still wrong
   problem_later: ['The Hub could not check it now, so nothing was changed. Press the button again in a few minutes. / السيستم ماقدرش يراجع دلوقتي. اضغط تاني بعد كام دقيقة.', 409],
   problem_none: ['This conversation is not about a problem any more.', 409],
@@ -219,7 +220,7 @@ export async function POST(req) {
   if (action === 'start') {
     var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files });
     if (!st.ok) { return refused(st); }
-    var pr = body.problem ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now()) : null; // the message is sent either way
+    var pr = body.problem ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now(), { add: true }) : null; // the message is sent either way
     return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang, problem_failed: !!pr && !pr.ok });
   }
   if (action === 'reply') {
@@ -233,7 +234,7 @@ export async function POST(req) {
     return answer({ ok: true, already: c.already === true });
   }
   if (action === 'problem') {
-    var pb = await markProblem(db, me, boss, body.id, body.what, body.person, process.env, Date.now(), { seen: body.seen, look: lookAtOrders });
+    var pb = await markProblem(db, me, boss, body.id, body.what, Array.isArray(body.people) ? body.people : body.person, process.env, Date.now(), { seen: body.seen, look: lookAtOrders, was: body.was, one: !Array.isArray(body.people) });
     if (!pb.ok) { return refused(pb); }
     return answer({ ok: true, already: pb.already, problem: pb.problem || null, line: pb.line });
   }

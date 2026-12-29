@@ -31,7 +31,7 @@ import { useChatFiles, AddFiles, FileTray, LineFiles, pastedFiles } from './Chat
 import { useAgreements, AgreementList, AgreementPaper, AgreementForm, AgreementPick, AgreementBox, AgreementEnded, AgreementSigned, AgreementLine } from './HubAgreements';
 import { noSubjectWords } from '../lib/chats'; // v55.83-ALH — a box about a conversation without a subject says who is in it
 import { removedLine, lineName, waitsForMe } from '../lib/agreements';
-import { ProblemChoice, ProblemStrip, whoIsResponsible } from './ChatProblem'; // v55.83-AKO
+import { ProblemChoice, ProblemStrip, whoIsResponsible, responsibleWords, BoxResponsible } from './ChatProblem'; // v55.83-AKO
 import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
@@ -284,6 +284,7 @@ function ListRow({ row, me, nameOf, fmtWhen, onOpen, onName }) {
           <span dir="auto" data-hub-chats={top ? 'row-subject' : 'row-who'} style={Object.assign({}, cutLine, { font: (top ? '700 15px/1.3 ' : '700 14px/1.3 ') + SANS, color: top && !row.subject ? C.sub : C.text })}>{top ? row.subject || 'No subject' : people}</span>
           {top ? <span dir="auto" data-hub-chats="row-people" style={Object.assign({}, cutLine, { font: '600 13px/1.4 ' + SANS, color: C.sub, marginTop: 1 })}>{people}</span> : null}
           <span dir="auto" style={Object.assign({}, cutLine, { font: '400 12.5px/1.4 ' + SANS, color: C.sub, marginTop: 2 })}>{preview}{when ? ' · ' + when : ''}</span>
+          {row.problem && row.resp && row.resp.length ? <span dir="auto" data-hub-chats="row-resp" style={{ display: 'block', font: '600 12.5px/1.4 ' + SANS, color: C.body, marginTop: 2, overflowWrap: 'anywhere' }}>{responsibleWords(row.resp, me, nameOf)}</span> : null}
         </span>
         {row.problem ? <Block color={C.red} mark="row-problem">Problem</Block> : row.solved ? <Block color={row.solved === 'confirm' ? C.amber : C.green} mark="row-solved">{row.solved === 'confirm' ? 'Confirm' : 'Solved'}</Block> : null}
         {row.fresh > 0 ? <Block color={C.red} mark="row-new" blink={!!row.news}>{row.fresh > 99 ? '99+' : row.fresh} new</Block> : row.open && fate ? <Block color={TONE[fate.tone]} mark="row-fate">{fate.label}</Block> : row.open ? <Block color={C.green} mark="row-open">Open</Block> : <Block color={top ? C.mute : C.line2} mark="row-closed">Closed</Block>}
@@ -345,7 +346,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
   var ticked = Object.keys(picked || {}).filter(function (k) { return picked[k]; }); var n = ticked.length;
   // v55.83-AKO: "This is about a problem" is for the owner, and for a manager once somebody of that manager is ticked (mayMark). It is not shown to others
   var about = onProblem ? ticked.filter(function (id) { return !mayMark || mayMark(id); }) : []; var asksProblem = !!onProblem && (!!owner || about.length > 0);
-  var can = n > 0 && (!!cleanLine(text) || !!tail || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || !!whoIsResponsible(about, problem.person)); // a problem has somebody who is responsible
+  var can = n > 0 && (!!cleanLine(text) || !!tail || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || whoIsResponsible(about, problem.who).length > 0); // a problem has somebody who is responsible
   return (
     <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px 6px' }}><span style={Object.assign({}, LBL, { color: C.gold })}>Who is it for? Tick one person or several</span>
@@ -378,7 +379,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
           <div style={{ font: '700 12.5px/1.4 ' + SANS, color: C.gold }}>This goes with your message <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>بيتبعت مع رسالتك</span></div>
           {linkParts(tail).map(function (x, i) { return x.text ? <div key={i} dir="auto" style={{ font: '400 13.5px/1.45 ' + SANS, color: C.text, whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: 84, overflowY: 'auto' }}>{x.text.trim()}</div> : <div key={i} style={{ font: '400 13px/1.45 ' + SANS, color: C.sub }}>and a button that opens the {x.word}</div>; })}</div> : null}
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
-        {asksProblem ? <ProblemChoice check={issuesIn(text)} on={problem.on} person={problem.person} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
+        {asksProblem ? <ProblemChoice check={issuesIn(text)} on={problem.on} who={problem.who} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
@@ -422,7 +423,7 @@ export function MessageBoxesView({ front, behind, waiting, me, nameOf, fmtWhen, 
         <div data-hub-chats="box-front" data-line={front.id} style={{ position: 'relative', background: C.bg, border: '1px solid ' + C.gold, borderRadius: 2, boxShadow: '0 24px 80px rgba(0,0,0,0.9)', color: C.text }}>
           <div style={Object.assign({}, bar, { background: C.gold, color: '#000000' })}>{head(front)}</div>
           <div style={{ padding: '16px 16px 14px' }}>
-            {front.problem ? <div data-hub-chats="box-problem" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}><Block color={C.red}>Problem</Block>{front.problem === 'mine' ? <span style={{ font: '700 13.5px/1.4 ' + SANS, color: C.text }}>You are responsible <span dir="rtl" lang="ar" style={{ font: '600 13px ' + AR }}>إنت المسؤول</span></span> : null}</div> : null}
+            {front.problem ? <div data-hub-chats="box-problem" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}><Block color={C.red}>Problem</Block><BoxResponsible box={front} me={me} nameOf={nameOf} /></div> : null}
             {front.subject || front.people ? <div data-hub-chats="box-subject" style={{ font: '700 15px/1.4 ' + SANS, color: C.gold, marginBottom: 6, overflowWrap: 'anywhere' }}>{front.subject ? <>SUBJECT: <bdi>{front.subject}</bdi></> : noSubjectWords(whoOf(front), front.people.map(nameOf), front.people.length)}</div> : null}
             {front.quote && !front.quote.failed ? <div data-hub-chats="box-quote" style={{ borderLeft: '4px solid ' + C.gold, padding: '2px 0 2px 10px', marginBottom: 8, font: '400 13px/1.4 ' + SANS, color: C.body }}><span style={{ fontWeight: 700, color: C.sub }}>Reply to{front.quote.gone ? ': ' : ' ' + (low(front.quote.from) === low(me) ? 'your message' : low(front.quote.from) === low(front.from) ? 'their own message' : nameOf(front.quote.from) || 'someone') + ': '}</span><QuoteWords q={front.quote} noteWords={noteIn(nameOf(front.quote.from) || 'Someone')} /></div> : null}
             <div id="chat-box-title" data-hub-chats="box-start" dir="auto" style={{ font: '700 19px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{front.start}</div>
@@ -660,10 +661,10 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var [slot, setSlot] = useState('new');
   var slotRef = useRef('new'); var otherNew = useRef({}); var auto = useRef({});
   var [acking, setAcking] = useState(false);
-  var [prob, setProb] = useState({ on: false, person: null }); var [marking, setMarking] = useState(false); // v55.83-AKO: is the new conversation about a problem, and who is responsible
+  var [prob, setProb] = useState({ on: false, who: [] }); var [marking, setMarking] = useState(false); // v55.83-AKO: is the new conversation about a problem, and who is responsible
   function goSlot(next, fill) {
     var here = { picked: picked, text: newText, subject: newSubject, prob: prob };
-    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: box.boss && /^(order|bill):/.test(next), person: null } }; // the owner about an order or a bill: a problem, until it is unticked
+    var kept = next === slotRef.current ? here : otherNew.current[next] || { picked: {}, text: '', subject: '', prob: { on: box.boss && /^(order|bill):/.test(next), who: [] } }; // the owner about an order or a bill: a problem, until it is unticked
     if (next !== slotRef.current) { otherNew.current[slotRef.current] = here; delete otherNew.current[next]; }
     if (fill) {
       var was = auto.current[next] || { text: '', subject: '' };
@@ -1166,7 +1167,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var subject = s.more ? cleanSubject(newSubject) : '';
     if (!ids.length || !with_ || (!body && !with_.length) || busy || (s.more && !subject) || working.current) { return; }
     var mark = ids.filter(mayMark); var isProblem = prob.on && (s.boss || mark.length > 0); // v55.83-AKO
-    var resp = isProblem ? whoIsResponsible(mark, prob.person) : null; if (isProblem && !resp) { return; }
+    var resp = isProblem ? whoIsResponsible(mark, prob.who) : null; if (isProblem && !resp.length) { return; }
     working.current = true;
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
@@ -1237,11 +1238,11 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     }).catch(function () { failed('The ticket could not be saved. Check the internet connection and press Create ticket again.'); });
   };
   // v55.83-AKO — it is a problem, it is solved, it is not: the Hub writes it down and the strip on top follows
-  var markProblem = function (what, person) {
+  var markProblem = function (what, who, was) { // v55.83-AME: who = everybody who is responsible, was = the ones the screen showed
     var at = live.current.id; if (!at || marking) { return; }
     setMarking(true); setError('');
     var failed = function (why) { setMarking(false); if (live.current.id === at) { setError(why || 'This could not be saved. Check the internet connection and press it again.'); } };
-    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'problem', id: at, what: what, seen: seenUpTo() }, person ? { person: person } : {})); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'problem', id: at, what: what, seen: seenUpTo() }, who ? { people: who, person: who[0], was: was || [] } : {})); }).then(function (j) {
       if (!j || !j.ok) { failed(j && j.error); return; }
       setMarking(false);
       setThread(function (old) { return old && old.id === at ? Object.assign({}, old, { problem: j.problem }, j.line ? { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, { closed_at: null, closed_by: null }) : old.chat } : {}) : old; });
@@ -1369,7 +1370,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         );
       } else {
         var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }) && mayMark(u.id); });
-        bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
+        bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} owner={s.boss} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onReply={replyHere} replyTo={answers[thread.id] || null} onReplyOff={function () { answerTo(thread.id, null); }} pendingTo={pendingTo} onQuote={goToLine} flash={flash}
           onText={setText} onSend={send} onClose={closeIt} onWindow={closeChatsPanel} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}

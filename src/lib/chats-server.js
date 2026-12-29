@@ -18,7 +18,7 @@ import { AGREE_ANSWERS } from './agreements';
 import { bodyWithFiles } from './chat-files'; // v55.83-AKK
 import { keepFiles, withFiles, filesNamed } from './chat-files-server';
 import { keyWithQuote, quotedIn, quoteOf, mayAnswer } from './chat-reply'; // v55.83-AMD: a message that answers one message of the conversation
-import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_CONFIRMED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson } from './chat-problem'; // v55.83-AKO
+import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_CONFIRMED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson, peopleList, samePeople, isResponsible, responsibleIds } from './chat-problem'; // v55.83-AKO
 import { problemOnce, problemRow, problemLines, issueOf, checkOnPress } from './problem-check-server'; // v55.83-AKP
 import { ticketsOfChat } from './chat-tickets-server'; // the tickets made of its messages (Max 27 Dec 2026)
 import { eventsOfChat } from './chat-events-server'; // and the calendar entries made of them
@@ -200,10 +200,10 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   chats.forEach(function (c) { by[String(c.id)] = c; });
   // v55.83-AKO: is it about a problem that is not solved, and am I the one who is responsible? Read only when there is a box; not known now = not said
   var probs = (await problemsOf(db, (r.data || []).map(function (l) { return String(l.chat_id); }).filter(function (k, i, all) { return all.indexOf(k) === i; }))) || [];
-  var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? '' : x.person === String(me).toLowerCase() ? 'mine' : 'open'; };
+  var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? { is: '', who: [] } : { is: isResponsible(x, me) ? 'mine' : 'open', who: responsibleIds(x) }; }; // who: v55.83-AME, everybody who is responsible
   return { waiting: open.length, news: news, unseen: unseen, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
-    var s = lineStart(l.body);
-    return { quote: quotes[l.id], id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
+    var s = lineStart(l.body); var pr = probOf(String(l.chat_id));
+    return { quote: quotes[l.id], id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: pr.is, resp: pr.who, subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -336,7 +336,7 @@ export async function myChats(db, me, fates, nowMs, asked) {
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
-  if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved;
+  if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; r.resp = r.problem ? responsibleIds(p) : [];
     r.solved = !p || !p.solved ? '' : p.solved.how === 'waiting' ? (p.by === String(me).toLowerCase() ? 'confirm' : '') : (Number(nowMs) || Date.now()) - Date.parse(p.solved.at) < 2 * 86400000 ? 'yes' : ''; }); } // v55.83-AKO; AKP: what waits for my yes, and what was solved in the last two days
   return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null };
 }
@@ -724,11 +724,14 @@ export async function closeChat(db, me, chatId, nowMs, boss) {
 }
 
 // ---- v55.83-AKO — a conversation about a problem (chat-problem.js) ----
-// what = 'on' (person is responsible for it), 'off' (it is no problem after all), 'not_solved': the super admin (boss), or the
+// what = 'on' (who is responsible for it: one person or a list, always everybody who is from now on), 'off' (it is no problem after all), 'not_solved': the super admin (boss), or the
 // manager of the person responsible, who then handles only what that manager wrote (never one the super admin wrote). 'solved': anybody
 // in the conversation. Solved and not solved also write a line, so the others hear about it. Answers { ok, why, already, problem, line }.
 // v55.83-AKP: a message written from a check is solved when the Hub sees it (f.look reads the Warehouse now); then why = 'problem_still' with
 // still = what is still wrong, or 'problem_later'. 'confirm': the one who wrote it says yes to "It is solved".
+// v55.83-AME, 'on': only who is added or taken off is looked up; who stays, stays with the own start. f.was = the people the screen showed as
+// responsible (then somebody's change of a moment ago is never undone without a word: 'problem_changed'); f.one = a screen from before this build, which
+// knows one person only: it cannot take several off; f.add = add these, take nobody off.
 export async function markProblem(db, me, boss, chatId, what, person, env, nowMs, f) {
   var kind = { on: PROBLEM_ON, off: PROBLEM_OFF, solved: PROBLEM_SOLVED, not_solved: PROBLEM_NOT_SOLVED, confirm: PROBLEM_CONFIRMED }[what];
   if (!kind) { return { ok: false, why: 'bad' }; }
@@ -736,24 +739,32 @@ export async function markProblem(db, me, boss, chatId, what, person, env, nowMs
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
-  var who = what === 'on' ? String(person || '').toLowerCase() : null;
-  if (what === 'on') {
-    if (!isMember(chat, who) || who === String(me).toLowerCase()) { return { ok: false, why: 'problem_who' }; }
-    var u = await ask(db.from('users').select('id, name, role, active, reports_to').in('id', [String(me).toLowerCase(), who]).limit(10));
-    if (u.error || !Array.isArray(u.data)) { return { ok: false, why: 'read' }; }
-    var row = function (id) { return u.data.filter(function (x) { return x && String(x.id).toLowerCase() === id; })[0]; };
-    if (!row(who) || !isActiveUser(row(who))) { return { ok: false, why: 'problem_who' }; }
-    if (!boss && !managesPerson(row(String(me).toLowerCase()), row(who))) { return { ok: false, why: 'problem_boss' }; }
-  }
+  var who = what === 'on' ? peopleList(person) : null; var mine = String(me).toLowerCase();
+  if (what === 'on' && !who.length) { return { ok: false, why: 'problem_who' }; }
   var got = await Promise.all([problemsOf(db, [chat.id]), what === 'on' ? issueOf(db, chat.id) : null]);
   var evs = got[0]; var check = got[1]; if (!evs || check === undefined) { return { ok: false, why: 'read' }; }
   var now = problemNow(evs); var last = newestOf(evs);
-  var own = !!now && now.by === String(me).toLowerCase();
+  var own = !!now && now.by === mine;
   if (!boss && what !== 'solved' && !own && !(what === 'on' && (!now || now.solved))) { return { ok: false, why: 'problem_boss' }; }
+  var had = now && !now.solved ? responsibleIds(now) : [];
+  if (what === 'on') {
+    var stay = had.filter(function (id) { return (f && f.add) || who.indexOf(id) !== -1; }); var added = who.filter(function (id) { return had.indexOf(id) === -1; }); var gone = had.filter(function (id) { return stay.indexOf(id) === -1; });
+    // never yourself, and never the one who wrote about it beside the others: that person says whether it is solved
+    if (added.some(function (id) { return !isMember(chat, id) || id === mine || (stay.length > 0 && id === now.by); })) { return { ok: false, why: 'problem_who' }; }
+    if (added.length || gone.length) {
+      var u = await ask(db.from('users').select('id, name, role, active, reports_to').in('id', [mine].concat(added, gone)).limit(200));
+      if (u.error || !Array.isArray(u.data)) { return { ok: false, why: 'read' }; }
+      var row = function (id) { return u.data.filter(function (x) { return x && String(x.id).toLowerCase() === id; })[0]; };
+      if (added.some(function (id) { return !row(id) || !isActiveUser(row(id)); })) { return { ok: false, why: 'problem_who' }; }
+      if (!boss && added.concat(gone).some(function (id) { return !managesPerson(row(mine), row(id)); })) { return { ok: false, why: 'problem_boss' }; }
+    }
+    who = stay.concat(added);
+  }
   if (what !== 'on' && what !== 'off' && !now) { return { ok: false, why: 'problem_none' }; }
   if (what === 'confirm' && !now.solved) { return { ok: false, why: 'problem_none' }; }
   var newer = !!check && !!now && !!now.check && check.line > now.check.line; // another issue was written about since
-  var already = what === 'on' ? !!now && !now.solved && now.person === who && !newer : what === 'off' ? !now : what === 'solved' ? !!now.solved : what === 'confirm' ? now.solved.how !== 'waiting' : !now.solved;
+  var already = what === 'on' ? had.length > 0 && samePeople(had, who) && !newer : what === 'off' ? !now : what === 'solved' ? !!now.solved : what === 'confirm' ? now.solved.how !== 'waiting' : !now.solved;
+  if (what === 'on' && !already && f && (Array.isArray(f.was) ? !samePeople(f.was, had) : f.one && had.length > 1)) { return { ok: false, why: 'problem_changed' }; }
   var more = what === 'on' && check ? { check: check } : what === 'solved' && boss ? { boss: true } : {}; var saw = null;
   if (what === 'solved' && !already && !boss && !own && now.check) {
     saw = await checkOnPress(db, now, f && f.look, Number(nowMs) || Date.now());

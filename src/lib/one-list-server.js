@@ -18,7 +18,7 @@ import { myTickets, listsStillOpen } from './ticket-reminders-server';
 import { isDone, listSubject as listTicketsOf } from './ticket-reminders';
 import { agreementsForMe } from './agreements-server';
 import { problemLines } from './problem-check-server';
-import { PROBLEM_ON, PROBLEM_KINDS, problemNow } from './chat-problem';
+import { PROBLEM_ON, PROBLEM_KINDS, problemNow, isResponsible, responsibleIds } from './chat-problem';
 import { CHAT_TABLE, isMember } from './chats';
 import { isActiveUser } from './active-users';
 import { etDateStr } from './et-time';
@@ -139,9 +139,10 @@ async function ticketsOf(db, ids) {
 }
 // The problems this person is responsible for and that are not solved: { conversation: { subject, by, at } }, or null.
 export async function myProblems(db, me) {
-  var on = await ask(db.from(ALERT_LOG).select('subject').eq('kind', PROBLEM_ON).eq('data->>person', me).order('id', { ascending: false }).limit(200));
-  if (on.error || !Array.isArray(on.data)) { return null; }
-  var ids = []; on.data.forEach(function (e) { if (ids.indexOf(e.subject) === -1) { ids.push(e.subject); } });
+  var mine = function () { return db.from(ALERT_LOG).select('subject').eq('kind', PROBLEM_ON); };
+  var on = await Promise.all([ask(mine().eq('data->>person', me).order('id', { ascending: false }).limit(200)), ask(mine().contains('data', { people: [me] }).order('id', { ascending: false }).limit(200))]); // v55.83-AME: one of several
+  if (on.some(function (r) { return r.error || !Array.isArray(r.data); })) { return null; }
+  var ids = []; on[0].data.concat(on[1].data).forEach(function (e) { if (ids.indexOf(e.subject) === -1) { ids.push(e.subject); } });
   if (!ids.length) { return {}; }
   var got = await Promise.all([
     ask(db.from(ALERT_LOG).select('id, subject, kind, person_id, data, at').in('subject', ids).in('kind', PROBLEM_KINDS).order('id', { ascending: false }).limit(1000)),
@@ -153,7 +154,7 @@ export async function myProblems(db, me) {
   var lines = problemLines(got[0].data); var out = {};
   got[1].data.forEach(function (c) {
     var id = low(c.id); var p = problemNow(lines.filter(function (e) { return low(e.subject) === 'chat:' + id; }));
-    if (p && !p.solved && p.person === low(me) && !c.closed_at && isMember(c, me)) { out[id] = { subject: String(c.subject || ''), by: name[p.by] || '', at: p.from }; }
+    if (p && !p.solved && isResponsible(p, me) && !c.closed_at && isMember(c, me)) { out[id] = { subject: String(c.subject || ''), by: name[p.by] || '', at: p.people.filter(function (x) { return x.person === low(me); })[0].from, with: responsibleIds(p).filter(function (x) { return x !== low(me); }).map(function (x) { return name[x] || 'Someone'; }) }; }
   });
   return out;
 }

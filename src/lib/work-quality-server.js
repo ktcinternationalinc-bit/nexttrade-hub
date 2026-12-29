@@ -141,7 +141,7 @@ async function readResponses(db) {
   const since=new Date(dayStart(qualityStart)).toISOString();
   const [events,every,asks,messages,users]=await Promise.all([
     readAll(()=>db.from('hub_loop_events')
-      .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from,person:data->>person').in('kind',['chat_opened','chat_acked',...PROBLEM_KINDS]).gte('at',since).order('id')),
+      .select('id,subject,kind,person_id,at,line:data->>line,from_line:data->>from,person:data->>person,people:data->people,hub:data->>hub,boss:data->>boss').in('kind',['chat_opened','chat_acked',...PROBLEM_KINDS]).gte('at',since).order('id')),
     readAll(()=>db.from('hub_chat_lines').select('id,chat_id,person_id,kind,at,agreement_id,body').gte('at',since).order('id')),
     readAll(()=>db.from('preload_invoice_asks_1').select('id,asked_by,asked_at,answered_by,answered_at,closed_at').gte('asked_at',since).order('id')),
     readAll(()=>db.from('announcements').select('id,posted_by,target_user,active,created_at').gte('created_at',since).order('created_at').order('id')),

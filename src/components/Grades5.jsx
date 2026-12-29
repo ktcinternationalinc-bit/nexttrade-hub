@@ -6,6 +6,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { WEIGHTS, WORDS, DAY_SCORE, oldDayScore } from '../lib/grade5-rules';
 import { DUTIES, said, monthDays } from '../lib/grade5-jobs';
 import { labels } from '../lib/work-grades';
+import { problemState } from '../lib/work-quality'; // v55.83-AME: how much of a problem came back
 import Rules5 from './GradeRules5';
 
 const C={text:'#fff',sub:'#c9d2dc',line:'#303a46',gold:'#f5b800',red:'#ff5d5d',amber:'#ffb020',green:'#3ddc97',blue:'#6cb8ff',grey:'#9aa6b4'};
@@ -165,7 +166,7 @@ function Tickets({p,ctx}) {
 }
 const dayLine={bill:/^bill (.+)$/};
 function Right({p,ctx}) {
-  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about',cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',cost:{bill_reopened:5,invoice_reopened:10}[b.kind]??5,url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
+  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',cost:{bill_reopened:5,invoice_reopened:10}[b.kind]??5,url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
     .map((b,i)=><Line key={b.line+i} l={b} right={'−'+Math.round(b.cost)} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
 }
 function Days({p}) {

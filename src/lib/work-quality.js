@@ -21,9 +21,17 @@ export const answerManager=0.25;
 // Max, 26 December 2026: "if I have to send a message because of issue with order or bill or whatever, it is a negative to the owner and
 // slightly affects the manager". Points off Quality on the day of the message, and again on each further workday once a full workday of eight
 // work hours has passed, until it is solved. The manager loses his share of the same points.
-export const problemsStart='2026-12-28';
+// Max, 29 December 2026, asked whether the problems of 27 December cost points too: "from dec 27th for all". (Messages keep their own first day.)
+export const problemsStart='2026-12-27';
 export const problemCost=50;
 export const problemManager=0.25;
+// Max, 29 December 2026: "i should be able to add more than 1 person to a problem ... they all should be penalized or rewarded for fixing". Everybody who is
+// responsible loses the full points. Solved quickly, a part of the first day's points comes back, for each of them: [work hours, points]. The numbers are
+// here and nowhere else. They stay below problemCost, so having a problem never pays.
+export const problemBack=[[2,40],[8,25]];
+export const pointsBack=minutes=>problemBack.find(([hours])=>minutes<=hours*60) ?? null;
+// what the grade pages say behind the points of such a day
+export const problemState=r=>r.back ? 'solved within '+r.within+' work hours: '+Math.round(r.back*100)/100+' of '+Math.round((r.cost+r.back)*100)/100+' points came back' : !r.solved ? 'still open' : r.waits ? 'waiting to be confirmed' : 'solved';
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.
 export const okayScore=85;

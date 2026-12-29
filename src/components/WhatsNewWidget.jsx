@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AME', date: '2026-12-29', label: 'Several people can be responsible for one problem', items: [
+    'A problem can have more than one responsible person now. The conversation says all the names on top, for example "You and Sam are responsible". The list of messages and the pop-up box say them too.',
+    'One press on "It is solved" is enough for all of you. When it is confirmed, it ends for everybody.',
+    'المشكلة ممكن يكون ليها أكتر من مسؤول. الأسماء كلها مكتوبة فوق المحادثة، وفي قايمة الرسايل، وفي الصندوق اللي بيظهر. ولما حد منكم يضغط "It is solved" ويتأكد إنها اتحلت، بتخلص عند الكل.',
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “i should be able to add more than 1 person to a problem ... they all should be penalized or rewarded for fixing”. New message: tick the people → “This is about a problem” → tick one or more who are responsible → Start. A conversation that is open already: “This is a problem”, or “Add or take off people” when it is one. A manager can do the same, with the own people only.' },
+    { superAdminOnly: true, text: 'Points: each responsible person loses the full 50 points of that day’s Quality, and 50 again on every further workday after eight work hours. The manager of these people loses a quarter once, not once per person, and nothing extra when the manager is responsible too. New: solved within 2 work hours, 40 of the 50 come back. Within 8 work hours, 25 come back. After that nothing, and every late day costs 50 again (“every late day after that is negative points”). The same for each of them, and never more than what was taken. It comes back when you confirm it, or when the Hub sees it. “Not solved” takes it away again.' },
+    { superAdminOnly: true, text: 'Somebody you add later starts at that moment. The Hub sends no alert for it, so write a line in the conversation too. Somebody you take off loses nothing. “Does not count” is per person now when a problem has several. This also counts for the problems of before: the ones that were solved quickly and confirmed get points back. Problems count from December 27 for everybody now, not from December 28 (“from dec 27th for all”). December 27 was a Sunday, so those cost from Monday. No script.' },
+  ] },
   { version: 'v55.83-AMD.1', date: '2026-12-29', label: 'The history of a bill shows every word', items: [
     { type: 'fix', text: 'Open a bill and look at “History”. A long note was cut after 150 letters, and with only a few lines there was no button to read the rest. Now every line shows its whole text.' },
     'With more than five lines, “Show all” brings the older ones, as before.',

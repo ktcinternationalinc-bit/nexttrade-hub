@@ -8,6 +8,10 @@
 // v55.83-AKP — solved is said by the one who knows. A message written from a check: the Hub, which found the issue, looks again
 // (problem-check-server.js). Any other: the one who wrote it confirms. solved.how = 'hub' | 'writer' | 'waiting' (somebody pressed it, not
 // confirmed yet; meanwhile no time runs, and "Not solved" makes it as if it was never pressed).
+// v55.83-AME — several people can be responsible for one problem (Max 29 Dec 2026: "i should be able to add more than 1 person to a problem ...
+// they all should be penalized or rewarded"). One line of the record says all of them from then on (people; person = the first of them, for the
+// lines of before and for an older copy of the Hub). Each has an own start: who was in it already keeps it, who is added later starts then, who
+// is taken off loses nothing. "It is solved" ends it for all of them.
 // It is kept in the Hub's add-only record (hub_loop_events, CHAT:<conversation>): nothing new in the database, nothing changed or deleted.
 // Pure. SWC-safe: var + string concatenation only.
 export var PROBLEM_ON = 'chat_problem';
@@ -30,17 +34,34 @@ export function managesPerson(boss, person) {
   if (p.reports_to) { return low(p.reports_to) === low(b.id); }
   return b.role === 'admin' && p.role !== 'admin';
 }
-// Every problem of one conversation, the oldest first: { id, person, by, from, check, solved: { at, by, how } | null, last }. events = its lines
-// of the record: { id, kind, person_id, at, person, check, hub, boss } (person = who is responsible, check = the issue the Hub can look at). Taken back = not in the list. last = the newest line seen.
+// a list of people as the record keeps it: small letters, each once
+export function peopleList(v) {
+  var out = []; [].concat(v || []).forEach(function (x) { var id = typeof x === 'string' ? low(x).trim() : ''; if (id && out.indexOf(id) === -1) { out.push(id); } });
+  return out;
+}
+export function samePeople(a, b) { return peopleList(a).sort().join() === peopleList(b).sort().join(); }
+// is this person one of the responsible ones of this problem?
+export function responsible(problem) { return !problem ? [] : problem.people || (problem.person ? [{ person: low(problem.person), from: problem.from }] : []); } // one person only: an answer of the copy of before
+export function responsibleIds(problem) { return responsible(problem).map(function (x) { return x.person; }); }
+export function isResponsible(problem, id) { return responsibleIds(problem).indexOf(low(id)) !== -1; }
+
+// Every problem of one conversation, the oldest first: { id, people, person, by, from, check, solved: { at, by, how } | null, last }. events = its lines
+// of the record: { id, kind, person_id, at, person, people, check, hub, boss } (person or people = who is responsible, check = the issue the Hub can look at). Taken back = not in the list. last = the newest line seen.
+// people of a problem = [{ person, from, line }]: since when, and the name of that person's line in the grade ("Does not count" is per line). person = the first.
 export function problemsIn(events) {
   var done = []; var now = null; var last = 0;
   (events || []).filter(function (e) { return e && PROBLEM_KINDS.indexOf(e.kind) !== -1; }).sort(function (a, b) { return Number(a.id) - Number(b.id); }).forEach(function (e) {
     last = Number(e.id);
-    if (e.kind === PROBLEM_ON && e.person) {
+    var set = e.kind === PROBLEM_ON ? peopleList(e.people && e.people.length ? e.people : e.person) : [];
+    if (set.length) {
       if (now && now.solved) { done.push(now); now = null; }
-      // somebody else is responsible after all: the time starts for that person, and the first one loses nothing
-      if (!now || low(now.person) !== low(e.person)) { now = { id: Number(e.id), person: low(e.person), by: low(e.person_id), from: e.at, check: e.check || null, solved: null }; }
+      var stay = now ? now.people.filter(function (x) { return set.indexOf(x.person) !== -1; }) : [];
+      // nobody of before is left: somebody else is responsible after all. The time starts now, and the ones of before lose nothing
+      if (!stay.length) { now = { id: Number(e.id), people: [], person: null, by: low(e.person_id), from: e.at, check: e.check || null, solved: null }; }
       else if (e.check) { now.check = e.check; } // a newer message from a check in the same conversation: that issue
+      var more = set.filter(function (id) { return !stay.some(function (x) { return x.person === id; }); });
+      now.people = stay.concat(more.map(function (id) { return { person: id, from: e.at, line: 'problem|' + Number(e.id) + (more.length > 1 ? '|' + id : '') }; }));
+      now.person = now.people[0].person;
     } else if (e.kind === PROBLEM_OFF) { now = null; }
     else if (e.kind === PROBLEM_SOLVED) { if (now && !now.solved) { var by = low(e.person_id); now.solved = { at: e.at, by: by, how: e.hub ? 'hub' : e.boss || by === now.by ? 'writer' : 'waiting' }; } }
     else if (e.kind === PROBLEM_CONFIRMED) { if (now && now.solved && now.solved.how === 'waiting') { now.solved.how = 'writer'; } }

@@ -1,7 +1,7 @@
 // One person's report card for a month or a quarter: the grade, what helped, what lowered it with every example, and what each one cost.
 // Pure: no database, no current time. The numbers are the ones of the grade screen. Nothing here calculates a second grade.
 import { grade, names, rounded, weights } from './work-grades';
-import { dueShown, freeTicket, mistakeCost, qualityParts, qualityStart } from './work-quality';
+import { dueShown, freeTicket, mistakeCost, problemState, qualityParts, qualityStart } from './work-quality';
 import { minuteET, shift } from './supervisor-time';
 import { gradeWhy } from './grade-why';
 
@@ -70,7 +70,7 @@ function dayLines(p,key,cost) {
 
 const problemArea='Problems the owner or the manager had to write about';
 const problemLines=(q,cost)=>({area:problemArea,note:'On the day of the message, and every workday it was still not solved',cost,
-  examples:q.problems.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label,cost:cost*r.cost/q.problems.reduce((sum,x)=>sum+x.cost,0)}))});
+  examples:q.problems.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label+(r.back || r.waits ? ' · '+problemState(r) : ''),cost:cost*r.cost/q.problems.reduce((sum,x)=>sum+x.cost,0)}))});
 function qualityLines(q,cost,missedDays) {
   const out=[], part=key=>cost*((q.shares||qualityParts)[key]/q.weight)*(100-q.parts[key])/(100-q.score);
   for(const key of ['alerts','messages']) if(q.parts[key]!=null) {
