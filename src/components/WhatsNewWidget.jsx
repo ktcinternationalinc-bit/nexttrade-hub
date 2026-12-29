@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMC.1', date: '2026-12-29', label: 'Admin & HR uses the whole window, with scroll bars you can see', items: [
+    { type: 'fix', text: 'Admin & HR: the page is as wide as your window now. Before, the tables were cut off on the right beside an empty black strip.' },
+    { type: 'fix', text: 'When a table is still wider than the window, there is a clear scroll bar above it and one below it. The names on the left stay where they are while you move to the right.' },
+    { type: 'fix', text: 'صفحة Admin & HR بقت بعرض الشاشة كلها. ولو الجدول لسه أعرض من الشاشة، هتلاقي شريط تمرير واضح فوقه وتحته، والأسماء بتفضل ثابتة وانت بتتحرك.' },
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “i need a scroll bar to see the rest of screen and or increase the screen”. Left menu → Set-up → Admin & HR → Logins. No script.' },
+  ] },
   { version: 'v55.83-AMC', date: '2026-12-28', label: 'A follow-up with a customer asks what it is: a call, a visit or a meeting', items: [
     { type: 'fix', text: 'Open a customer and press “+ Follow-up”: choose what it is, a call, a visit or a meeting. Until now it was saved as a call by itself, also when it was a meeting. Without a choice it is not saved.' },
     { type: 'fix', text: 'لما تفتح عميل وتضيف متابعة، النظام دلوقتي بيسألك نوعها إيه: مكالمة أو زيارة أو اجتماع. قبل كده كانت بتتسجل مكالمة لوحدها حتى لو كانت اجتماع. لازم تختار عشان تتحفظ.' },

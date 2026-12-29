@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import WideTable from './WideTable';
 import { comparison, comparisonLines, teamDays } from '../lib/attendance-comparison';
 import { attendanceCsv } from '../lib/individual-attendance';
 
@@ -63,7 +64,7 @@ export default function AttendanceComparison({members,workRows,today,from,to,onS
     {stale && <p role="alert">Work grades use the last available update.</p>}
     {rows.some(r=>r.steps==null) && <p style={{color:'#fcd34d'}}>Work data is incomplete. Team steps include only members with complete records.</p>}
     {total.measured<total.logins && <p style={{color:'#fcd34d'}}>Active and idle hours cover {total.measured} of {total.logins} login days. ≈ includes estimated login time.</p>}
-    <div style={{overflow:'auto',maxHeight:440,borderRadius:6,border:'1px solid #31465e'}}>
+    <WideTable label={daily?'Team daily attendance':'Team period comparison'} maxHeight={440} style={{borderRadius:6,border:'1px solid #31465e'}}>
       <table aria-label={daily?'Team daily attendance':'Team period comparison'} style={{width:'100%',borderCollapse:'separate',borderSpacing:0}}>
         <thead style={{position:'sticky',top:0,zIndex:2,background:'#203650'}}><tr>
           {headers.map((title,i)=><th scope="col" style={i?cell:pin} key={title}>{title}</th>)}
@@ -90,7 +91,7 @@ export default function AttendanceComparison({members,workRows,today,from,to,onS
             </tr>)}
         </tbody>
       </table>
-    </div>
+    </WideTable>
     {daily && !days.length && <p>No dates in this period after tracking began.</p>}
     {daily && days.length>pageSize && <div style={{marginTop:8}}>
       <button type="button" style={button} disabled={!offset} onClick={()=>setPage(offset/pageSize-1)}>Previous</button>

@@ -7,6 +7,8 @@ export var WIDE_VIEW_KEY = 'hub.profitability.wide';
 export var WIDE_VIEW_EVENT = 'hub-wide-view';
 // Accounting screens that may use the whole width (the old Profitability and the merged try-out)
 export var WIDE_VIEW_SUBS = ['profitability', 'profitability_merged'];
+// v55.83-AMC: Admin & HR always uses the whole window. Its tables (attendance, idle time, grades) were cut off on the right beside an empty strip.
+export var ALWAYS_WIDE = ['admin'];
 
 function store(storage) {
   if (storage) { return storage; }
@@ -23,7 +25,7 @@ export function writeWideView(on, storage) {
   try { if (typeof window !== 'undefined') { window.dispatchEvent(new CustomEvent(WIDE_VIEW_EVENT, { detail: !!on })); } } catch (e2) { /* no window */ }
 }
 
-// The page frame drops its width cap only on a Profitability screen and only while Wide view is on
+// The page frame drops its width cap on Admin & HR, and on a Profitability screen while Wide view is on
 export function pageIsWide(tab, acctSub, wideOn) {
-  return !!wideOn && tab === 'accounting' && WIDE_VIEW_SUBS.indexOf(acctSub) >= 0;
+  return ALWAYS_WIDE.indexOf(tab) >= 0 || !!wideOn && tab === 'accounting' && WIDE_VIEW_SUBS.indexOf(acctSub) >= 0;
 }

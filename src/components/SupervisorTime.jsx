@@ -1,6 +1,7 @@
 'use client';
 
 import WorkGrades from './WorkGrades';
+import WideTable from './WideTable';
 import Grades5 from './Grades5';
 import AttendanceComparison, { saveAttendance } from './AttendanceComparison';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
@@ -31,6 +32,7 @@ function label(date) {
 
 const th = { textAlign: 'right', padding: '10px 12px', fontSize: 12, whiteSpace: 'nowrap' };
 const td = { ...th, fontSize: 13, borderTop: '1px solid #324154', fontVariantNumeric: 'tabular-nums' };
+const pinned = { position: 'sticky', left: 0, zIndex: 1 }; // the name stays while the table moves sideways
 const small = { fontSize: 11, fontWeight: 400, color: '#b7c6d9', marginTop: 3 };
 const table = { width: '100%', borderCollapse: 'collapse' };
 const button = { background: '#1c293c', color: '#e2e8f0', border: '1px solid #46556b', padding: '7px 11px', borderRadius: 5, fontSize: 13, fontWeight: 650, cursor: 'pointer' };
@@ -198,7 +200,7 @@ function WeeklyCalendar({report,canEdit,refresh,initial}) {
     </div>
     {canEdit && <p style={{fontSize:13}}>Choose a day off from the list. Select a workday to mark vacation, or select Vacation to remove it. Changes save immediately.</p>}
     <div role="status" style={{color:'#fcd34d',fontSize:13}}>{saving?'Saving…':message}</div>
-    <div style={{overflowX:'auto'}}><table style={table}><thead><tr>
+    <WideTable label="Days off and vacation"><table style={table}><thead><tr>
       <th style={{...th,textAlign:'left'}}>Employee</th><th style={th}>Day off</th>
       {dates.map((d,i)=><th style={th} key={d}>{weekdays[i].slice(0,3)} {Number(d.slice(-2))}</th>)}
     </tr></thead><tbody>{report.map(p=>{
@@ -216,7 +218,7 @@ function WeeklyCalendar({report,canEdit,refresh,initial}) {
               onClick={()=>change(p,'vacation',day,!vacation)}>{title}</button>:title}</td>;
         })}
       </tr>;
-    })}</tbody></table></div>
+    })}</tbody></table></WideTable>
   </details>;
 }
 
@@ -290,7 +292,7 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
       <div style={{...small,fontSize:12,marginBottom:8}}>Select a row for recorded times and calculations. Scroll right for all columns. Durations use hours, minutes and seconds. Grades use available evidence. Today and unverified times are provisional. Daily personal grades exclude management adjustments.</div>
       {!work?.complete && <div style={{color:'#fcd34d'}}>Work data is incomplete. Attendance is shown separately.</div>}
       {!lines.length ? 'No dates in this period after tracking began.' :
-        <div style={{maxHeight:455,overflow:'auto',border:'1px solid #324154',borderRadius:6}}>
+        <WideTable label="Daily attendance and performance" maxHeight={455} style={{border:'1px solid #324154',borderRadius:6}}>
           <table style={table} aria-label="Daily attendance and performance">
             <thead style={{position:'sticky',top:0,zIndex:2,background:'#203650'}}><tr>
               {headers.map((h,i)=><th key={h} style={{...th,...(!i?{position:'sticky',left:0,background:'#203650'}:{})}}>{h}</th>)}
@@ -316,13 +318,12 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
               </tbody>;
             })}
           </table>
-        </div>}
+        </WideTable>}
     </>}
   </section>;
 }
 
 export default function SupervisorTime({ snapshot, onOpenLink }) {
-  const [newGrade,setNewGrade] = useState(false); // the new grade, 0 to 10, is what people see now: the older one is folded away
   const [period,setPeriod] = useState('today');
   const [open,setOpen] = useState(null);
   const [retry,setRetry] = useState(0);
@@ -334,6 +335,7 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
   const result = useReport(to?'report=1&from='+(from||'2000-01-01')+'&to='+to:'report=1',live,retry);
   const work = useReport('work=1',false,retry);
   const [selected,setSelected]=useState('');
+  const [newGrade,setNewGrade] = useState(false); // the new grade, 0 to 10, is what people see now: the older one is folded away
   const report = result?.members, failed = result?.failed;
   // A manager sees only their own reports. The days somebody in the company was tracked come from the server, so both see the same grade.
   const coverage = new Set([...trackedDates(report || []),...(work?.tracked || [])]);
@@ -390,17 +392,17 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
       <p>Attendance counts scheduled days with a login. Target hours count up to 8 hours per scheduled day. Active and idle percentages divide the measured login time, including activity on days off. Estimated login time is excluded from these two percentages. This measures Hub and Warehouse activity. Calls and offline work without a meeting check-in can appear idle.</p>
     </details>
     {failed ? <p role="alert">Supervisor report unavailable. Check your access or press Refresh.</p> : !report ? <p role="status">Loading attendance…</p> :
-      <div style={{ overflowX:'auto' }}><table style={table}>
+      <WideTable label="Attendance and activity"><table style={table}>
         <thead style={{ background:'#1d2b3d',color:'#c5d6ec' }}><tr>
           {['Team member',...(single?['First login','Last activity','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>
-            <th key={title} scope="col" style={{ ...th, textAlign:i?'right':'left' }}>{title}</th>)}
+            <th key={title} scope="col" style={{ ...th, textAlign:i?'right':'left', ...(i?{}:{...pinned,background:'#1d2b3d'}) }}>{title}</th>)}
         </tr></thead>
         {members.map(p => {
           const status = snapshot?.find(m=>m.id===p.id)?.status;
           const approx = p.estimated ? '≈ ' : '';
           return <tbody key={p.id}>
             <tr title="View daily attendance details" onClick={()=>setOpen(open===p.id?null:p.id)} style={{cursor:'pointer',background:open===p.id?'#21334b':undefined}}>
-              <th scope="row" style={{ ...td, textAlign:'left' }}>
+              <th scope="row" style={{ ...td, textAlign:'left', ...pinned, background:open===p.id?'#21334b':'#101d30' }}>
                 <button type="button" aria-expanded={open===p.id} style={{ color:'#f8fafc', cursor:'pointer', fontWeight:700 }}
                   title="View daily attendance details">{open===p.id?'−':'+'} {p.name}</button>
                 {single && p.days[0]?.excused && <div style={{...small,color:'#fcd34d'}}>{p.days[0].excused}</div>}
@@ -431,7 +433,7 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
             {open===p.id && <tr><td colSpan={single?14:11}><Days key={String(from)+to} person={p}/></td></tr>}
           </tbody>;
         })}
-      </table></div>}
+      </table></WideTable>}
     <p style={{ ...small, fontSize:12, marginTop:12 }}>Total idle includes all measured time. Idle time already reduces active hours. It is counted only once under the current rules. ≈ includes estimated login time from earlier records. A dash means time was unavailable. Login averages use days with recorded duration. Active and idle figures only cover measured days. Idle time starts after 5 minutes without movement or input. The first 5 minutes are excluded from idle time. Automatic logout occurs 45 minutes after the last activity. Earlier records retain the original 10-minute rule.</p></>}
   </section>;
 }

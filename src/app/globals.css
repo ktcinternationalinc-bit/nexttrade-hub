@@ -63,6 +63,13 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+/* v55.83-AMC — Admin & HR and every WideTable: a bar you can see and catch (Max 29 Dec 2026). A finger needs no thick bar. */
+.clear-bars ::-webkit-scrollbar { width: 14px; height: 14px; }
+.clear-bars ::-webkit-scrollbar-track { background: #262626; }
+.clear-bars ::-webkit-scrollbar-thumb { background: #a3a3a3; border: 3px solid #262626; border-radius: 0; }
+.clear-bars ::-webkit-scrollbar-thumb:hover { background: #fbbf24; }
+@media (pointer: coarse) { .clear-bars ::-webkit-scrollbar { width: 8px; height: 8px; } .clear-bars ::-webkit-scrollbar-thumb { border-width: 1px; } }
+@supports not selector(::-webkit-scrollbar) { .clear-bars * { scrollbar-color: #a3a3a3 #262626; } }
 
 /* ===== GLOBAL TEXT SIZE ===== */
 .text-xs { font-size: 0.82rem !important; line-height: 1.4 !important; }

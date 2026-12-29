@@ -429,7 +429,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
   const filteredSessions = useMemo(() => { let arr = sessions; if (selUser !== 'all') arr = arr.filter(s => s.user_id === selUser); return arr; }, [sessions, selUser]);
   const selUserName = selUser !== 'all' ? getUserName(selUser) : 'All Team';
 
-  return (<div>
+  return (<div className="clear-bars">
     <h2 className="text-xl font-extrabold mb-3">Admin Dashboard / لوحة الإدارة</h2>
 
     {/* v55.80 (Phase B / Section 1 — ET disclosure)

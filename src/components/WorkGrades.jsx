@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import ManagementGrade from './ManagementGrade';
+import WideTable from './WideTable';
 import { addManagement } from '../lib/work-management';
 import ActivityDifficulty from './ActivityDifficulty';
 import WorkTasks, { saveWork } from './WorkTasks';
@@ -253,7 +254,7 @@ export default function WorkGrades({rate=true,data:fresh,report,members,from,to,
       {data.historyReady===false && <p role="alert" style={{color:'#ffda7d'}}>Peer comparisons are temporarily unavailable. Other available grades still count.</p>}
       {!!teamSteps && <p style={{fontSize:13,lineHeight:1.6,marginBottom:8}}><b>{teamSteps} recorded steps</b> · {data.fullTeam?'Whole team':'Your reports'}{available.length<rows.length?' with complete sources':''} · Productivity uses completed work (50%), usual workload (35%) and similar coworkers (15%).</p>}
       {!data.warehouse && data.hub!==false && <p role="alert" style={{color:'#ffda7d'}}>Warehouse totals unavailable. Verified Hub work still earns provisional credit.</p>}
-      <div style={{overflowX:'auto'}}><table style={table}><thead style={{background:'#192d44'}}><tr>
+      <WideTable label="Work grades"><table style={table}><thead style={{background:'#192d44'}}><tr>
         <th style={left}>Team member</th><th style={cell}>Combined</th><th style={cell}>Work steps</th>
         {keys.map(k=><th key={k} style={{...cell,whiteSpace:'normal'}}>{nameOf(rows[0],k)}<div style={secondary}>{shares[k]}%</div></th>)}
       </tr></thead>
@@ -275,7 +276,7 @@ export default function WorkGrades({rate=true,data:fresh,report,members,from,to,
       {open==='attendance-'+p.id && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}>{attendanceDetail?.(p.id)}</td></tr>}
       {current && open==='quality-'+p.id && <tr><td colSpan={3+keys.length}><QualityGrade p={p} excuse={excuse}/></td></tr>}
       {p.id===open && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}><Breakdown p={p} excuse={excuse}/></td></tr>}</tbody>)}
-      </table></div></>}
+      </table></WideTable></>}
     <details style={{marginTop:10,fontSize:13,lineHeight:1.65}}>
       <summary style={link}>How work grades are calculated</summary>
       <p>A step is a recorded action such as entering a bill, validating it, signing off a wire or changing an order stage. A saved order change counts even if the stage stays the same. One save can change multiple fields. A recorded Work Feed completion counts once, including when the underlying action resolves it. A claim or a task disappearing on refresh alone earns no credit. Separate people get credit for separate steps. Counts are tied to recorded actions. File imports by one person and reconciliations by one person on one account count as a single run when successive items are within two minutes on the same day. A scan-out can cover many pallets. A wire confirmation records who confirmed it in the Hub.</p>
