@@ -6,7 +6,7 @@ import { etDay, dayStart, dayEnd, qualityStart } from './work-quality';
 import { qualityFacts, orderFacts, readAll, readIn, readExcused, once, wireRecords, wireDay, saveRating, addLine, refuse } from './work-quality-server';
 import { qualityRows } from './work-grade-server';
 import { BONUS, DAY, MEETINGS, MOST_OFF, attendanceDay, dayOffPoints, extraHours, productivityDay } from './grade5-rules';
-import { DUTIES, OLD_TICKETS, disputedOn, disputesOf, excuseKey, nameOf, quoteNeeds } from './grade5-jobs';
+import { DUTIES, OLD_TICKETS, disputedOn, disputesOf, excuseKey, nameOf, quoteNeeds, updatesOf } from './grade5-jobs';
 import { gradeTeam, lengthOf, union } from './grade5-people';
 import { goneNow } from './chat-removed-server';
 import { chatGone, lineGone } from './chat-removed';
@@ -130,6 +130,9 @@ export function billsOf({bills,lines,packages,payments,credits}) {
     wired:wired.get(b.id)??null,paidAt:paid.get(b.id)??null,full:number(b.total_amount)-(sum.get(b.id)||0)<=.5,disputed:b.disputed===true}));
 }
 
+// The names of customers, without the restricted ones.
+const customerNames=async (db,ids)=>new Map((await readIn(new Set(ids.filter(Boolean)),part=>db.from('customers').select('id,name,name_en,restricted').in('id',part).order('id')).catch(()=>[])).map(c=>[c.id,c.restricted ? '' : String(c.name_en||c.name||'').trim().slice(0,50)]));
+
 // ── everything the grade of one month needs ──
 export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=fetch}) {
   const team=new Set([...set.team,set.manager].filter(Boolean)), ids=[...team], today=etDay(now), back=shift(from,-8), since=iso(dayStart(back)), start=iso(dayStart(qualityStart)), keep=(name,read)=>once('grade5 '+name+' '+back,read);
@@ -163,7 +166,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     const n=on(id,Math.max(a,dayStart(date)),Math.min(b,dayEnd(date)))/60000, limit=a+7*DAY;
     return n || (date===etDay(limit) && b>=limit && !on(id,a,limit) ? 480 : 0);
   };
-  const [quality,shipping,bills,wires,egypt,calendar,acts,loops,excused,notes]=await Promise.all([
+  const [quality,shipping,bills,wires,egypt,calendar,acts,customers,loops,excused,notes]=await Promise.all([
     qualityFacts(db,people,counted.rows,now,counted.blind,{here,clock,tickets:{later:OLD_TICKETS,rests:(number,date)=>disputedOn(disputes.get(number),date)}}),
     keep('shipping',()=>Promise.all([
       readAll(()=>db.from('pl_warehouse_shipping').select('id,order_id,release_number,status,country,customer_name,shipped_date,load_date,arrival_date,freight_estimate,freight_kind,trucking_estimate,trucking_kind,invoice_matches,detail')
@@ -186,9 +189,9 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
       readAll(()=>db.from('inventory_stock_receipts').select('id,receipt_number,created_at').is('cancelled_at',null).gte('created_at','2026-10-01').order('id'))])),
     keep('calendar',()=>Promise.all([
       readAll(()=>db.from('calendar_events').select('*').gte('event_date',back).lte('event_date',today).order('id')),
-      readAll(()=>db.from('meeting_notes').select('id,event_id,author_id,created_at').gte('created_at',since).order('id')),
+      readAll(()=>db.from('meeting_notes').select('id,event_id,author_id,created_at,note_text').gte('created_at',since).order('id')),
       readAll(()=>db.from('follow_ups').select('id,due_date,assigned_to,customer_id,completed,completed_at,created_at').gte('due_date','2026-11-25').lte('due_date',today).order('id')).then(async list=>{
-        const names=new Map((await readIn(new Set(list.filter(f=>team.has(f.assigned_to) && f.customer_id).map(f=>f.customer_id)),part=>db.from('customers').select('id,name,name_en,restricted').in('id',part).order('id')).catch(()=>[])).map(c=>[c.id,c.restricted ? '' : String(c.name_en||c.name||'').trim().slice(0,50)]));
+        const names=await customerNames(db,list.filter(f=>team.has(f.assigned_to)).map(f=>f.customer_id));
         return list.map(f=>({...f,customer:names.get(f.customer_id)||''}));
       }),
       readAll(()=>db.from('daily_log').select('id,user_id,log_date,created_at,auto_generated,entry_text').gte('log_date',back).order('id')).then(list=>list.map(({entry_text,...l})=>({...l,long:String(entry_text||'').trim().length>=20}))),
@@ -196,6 +199,9 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     keep('acts',()=>Promise.all([
       readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',[...Object.keys(HUB),...Object.keys(HUB_OWN)]).gte('at',since).order('at').order('id')),
       readAll(()=>db.from('audit_log').select('id,created_at,changed_by,table_name,action,record_id').in('table_name',[...new Set(Object.keys(RECORDS).map(k=>k.split(':')[0]))]).in('action',['create','update']).gte('created_at',since).order('created_at').order('id'))])),
+    keep('customers',()=>Promise.all([
+      readAll(()=>db.from('client_notes').select('id,customer_id,created_by,created_at,note_text').gte('created_at',since).order('id')),
+      readAll(()=>db.from('contact_log').select('id,customer_id,contacted_by,created_at,notes').gte('created_at',since).order('id'))])),
     keep('loops',()=>readAll(()=>db.from('hub_loop_events').select('id,subject,kind,person_id,at,line:data->>line,from:data->>from').in('kind',['rang','opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked']).gte('at',since).order('at').order('id')).then(async list=>{
       // v55.83-AMF: an alert about a message or a conversation that a super admin deleted counts for nobody
       const gone=await goneNow(db);
@@ -216,6 +222,9 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
   }
   const both=stamp=>[etDay(time(stamp)),onClock(time(stamp),CAIRO).date], dayOf=new Map(events.map(e=>[e.id,e.event_date])), noted=new Set(), noteDays=remarks.filter(n=>!dayOf.has(n.event_id) || both(n.created_at).includes(dayOf.get(n.event_id)));
   for(const n of noteDays) { noted.add(n.event_id); if(team.has(n.author_id)) done.push({who:n.author_id,at:time(n.created_at),kind:'meeting_note',ref:n.id}); }
+  // Who wrote about which customer. Until 24 December 2026 a note did not say who wrote it, the record of changes does.
+  const writers=new Map(acts[1].filter(a=>a.table_name==='client_notes' && a.action==='create').map(a=>[a.record_id,a.changed_by]));
+  const told=updatesOf({notes:customers[0],contacts:customers[1],remarks,events},writers).filter(u=>team.has(u.who)), called=await customerNames(db,told.map(u=>u.customer));
   const written={}, mine={}, months=monthsSince(today);
   for(const l of logs) if(!l.auto_generated && l.long && both(l.created_at).includes(l.log_date)) (written[l.user_id]??=[]).push(l.log_date);
   for(const e of loops) if(team.has(e.person_id)) (mine[e.person_id]??=[]).push({...e,at:time(e.at)});
@@ -223,7 +232,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
   for(const a of wires[1]) { const c=a.action==='wire_date_changed' ? a.details : a.details?.changes?.wire_date; if(c) { if(!moves.has(a.entity_id)) moves.set(a.entity_id,[]); moves.get(a.entity_id).push({at:time(a.at),from:c.from||null,to:c.to||null}); } }
   const waiting=new Map();
   for(const n of notes.filter(n=>n.kind==='waiting')) { const end=notes.find(e=>e.kind==='ended' && e.answers===n.id); if(!waiting.has(n.line)) waiting.set(n.line,[]); waiting.get(n.line).push([time(n.created_at),end ? time(end.created_at) : null]); }
-  return {people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,noted,follow,logs:written,loops:mine,waiting,notes,
+  return {people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,noted,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,waiting,notes,
     hours:Object.fromEntries(hours.map(h=>[h.person_id,h])),seen:order.look,firstLook:order.since,orderById:new Map(order.orders.map(o=>[o.id,o])),excused:new Set(excused.filter(e=>!e.counts).map(e=>e.line)),
     wires:wires[0].filter(w=>!w.cancelled_at && !w.reversed_at && w.after_the_fact!==true && time(w.signoff1_at)>=dayStart(qualityStart)).map(w=>({ref:'w'+w.id,label:'Wire WP-'+String(w.seq||0).padStart(4,'0'),url:'/?wire='+w.id,signed:time(w.signoff1_at),done:time(w.signoff2_at),day:wireDay(w,moves.get(String(w.id))||[])})),
     egypt:{sales:sales.map(s=>({id:s.id,date:s.invoice_date||etDay(time(s.created_at)),at:time(s.created_at)})),
@@ -242,16 +251,18 @@ export async function readNotes(db) {
 const tenth=x=>x==null || !Number.isFinite(x) ? null : Math.round(x*10)/10;
 const NUMBERS=['total','earned','minus','stays','up','down','missed','missedDays','dayWorth','below','meetings','meetingPlus','ignored','hidden'];
 const jobOf=l=>({line:excuseKey(l.line),label:l.label,url:l.url,due:l.due,done:l.done??null,...(l.half!=null ? {half:true} : {}),...(l.skip ? {skip:true} : {})});
+const updateDay=u=>({date:u.date,line:u.line,n:u.list.length,score:u.score,...(u.missed ? {missed:true} : {}),list:u.list.map(c=>c.name ? {name:c.name,at:c.at,url:'/?crm='+c.customer} : {name:'',at:c.at})});
 // One person, small enough to send: every minus with the order or bill behind it. What was done in time is only counted.
 export function pack(p,{name,blind}) {
   const g=p.grade, n=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='number' ? tenth(v) : v]));
   return {id:p.id,name,shown:p.shown,word:p.word,total:tenth(p.total),own:tenth(g.total),team:p.team==null ? undefined : tenth(p.team),final:g.final && !blind,waiting:blind ? 'warehouse' : undefined,
-    numbers:n(Object.fromEntries(NUMBERS.map(k=>[k,g[k]]))),parts:n(g.parts),quality:{...n(g.q.parts),base:tenth(g.q.base),there:Math.round(g.q.there*100),extra:tenth(g.q.extra),lost:tenth(g.q.lost),good:p.f.good,cost:p.f.cost,free:tenth(g.q.free)},
+    numbers:n(Object.fromEntries(NUMBERS.map(k=>[k,g[k]]))),parts:n(g.parts),quality:{...n(g.q.parts),base:tenth(g.q.base),there:Math.round(g.q.there*100),extra:tenth(g.q.extra),lost:tenth(g.q.lost),good:p.f.good,cost:p.f.cost,free:tenth(g.q.free),share:tenth(100*g.q.share)},
+    ...(p.updates.length || p.updatesToday ? {updates:{days:p.updates.map(updateDay),today:p.updatesToday ? updateDay(p.updatesToday) : null}} : {}),
     duties:g.q.own.map(o=>({k:o.k,name:nameOf(o.k),w:o.w,n:o.n,plus:o.plus,score:tenth(o.score),lines:p.lines.filter(l=>l.k===o.k && l.p<=0).map(l=>({...jobOf(l),p:l.p}))})),
     groups:p.groups,days:[...p.days.filter(d=>d.date),...p.extra].sort((a,b)=>a.date<b.date ? -1 : 1).map(d=>({date:d.date,...(d.off ? {off:true} : {}),...(d.vacation ? {vacation:true} : {}),...(d.part ? {part:true} : {}),missed:!!d.missed,signed:tenth(d.signed),worked:tenth(d.worked),away:tenth(d.away),first:d.first??null,onTime:d.missed ? null : Math.round((d.onTime??1)*100),
       a:tenth(d.off ? dayOffPoints(Math.min(MOST_OFF,d.signed+d.away),(d.worked||0)+d.awayActive) : attendanceDay(d)),bonus:tenth(d.off ? 0 : BONUS*extraHours(d)),p:tenth(productivityDay(d)),kept:tenth(d.kept),blocks:d.blocks??0,counts:d.counts,log:!!d.log,planned:!!d.planned,fast:d.fast??null,slots:(d.slots||[]).map(s=>({at:s.at,raw:tenth(s.raw),kept:tenth(s.kept),what:s.what}))})),
     owed:p.days.filter(d=>!d.date).length,free:p.free,over:tenth(p.f.over),more:tenth(p.f.more),
-    ignored:{points:tenth(p.ignored.points),waiting:tenth(p.ignored.waiting),weeks:p.ignored.lines.map(l=>({k:l.k,name:nameOf(l.k),week:l.week,bad:l.bad,n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)})),
+    ignored:{points:tenth(p.ignored.points),waiting:tenth(p.ignored.waiting),weeks:p.ignored.lines.map(l=>({k:l.k,name:nameOf(l.k),week:l.week,bad:tenth(l.bad),n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)})),
       soon:(p.ignored.wait||[]).map(l=>({k:l.k,name:nameOf(l.k),week:l.week,n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)}))},
     weeks:p.weeks,tickets:p.tickets.map(t=>({...t,score:Math.round(t.score)})),messages:p.messages.filter(m=>m.score<100).map(m=>({...m,score:Math.round(m.score)})),answered:p.messages.length,strikes:{problems:p.f.problems,unopened:p.f.unopened,unanswered:p.f.unanswered},
     bad:p.bad,problems:p.problems,ratings:p.ratings.map(({score,worth,date,note,version,later,open})=>({date,score,note:note||'',version,worth:tenth(worth),...(later ? {later:true} : {}),...(open ? {open:true} : {})}))};

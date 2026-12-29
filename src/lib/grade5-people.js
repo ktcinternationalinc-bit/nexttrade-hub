@@ -3,8 +3,8 @@
 import { etDay, dayStart, dayEnd, isSunday, qualityStart, freeTicket, deadlineScore, average } from './work-quality';
 import { dayOff, monday, shift, rolloutDate, dailyScore } from './supervisor-time';
 import { momentOf, CAIRO, NEW_YORK } from './meeting-clock';
-import { HOUR_MS, HOUR, MOST_OFF, MEETINGS, POINTS, STRIKE, DAY_SCORE, OKAY, clamp, onTime, dayOffPoints, productivityDay, owedDays, weeksOf, meetingWeek, ignored, grade, oldDayScore, shown, word } from './grade5-rules';
-import { DUTIES, said, excuseKey, weightOf, groupOf, nameOf, linePoints, inPeriod, paused, orderLines, billLines, wireLine, egyptLines, liveLines, followLine, calendarOf, calendarLine, monthDays } from './grade5-jobs';
+import { HOUR_MS, HOUR, MOST_OFF, MEETINGS, POINTS, STRIKE, DAY_SCORE, OKAY, UPDATES, updatesScore, gone, clamp, onTime, dayOffPoints, productivityDay, owedDays, weeksOf, meetingWeek, ignored, grade, oldDayScore, shown, word } from './grade5-rules';
+import { DUTIES, said, excuseKey, weightOf, groupOf, nameOf, linePoints, inPeriod, paused, orderLines, billLines, wireLine, egyptLines, liveLines, followLine, calendarOf, calendarLine, updateKey, updateLine, monthDays } from './grade5-jobs';
 
 const MINUTE=60000, total=list=>list.reduce((a,b)=>a+b,0);
 const datesOf=(from,to)=>{ const out=[]; for(let d=from;d<=to;d=shift(d,1)) out.push(d); return out; };
@@ -211,11 +211,16 @@ export function gradePerson(raw,set,member,lines,period) {
   const {from,to,now,today,last,end,close}=period, id=member.id, seven=(set.seven||[]).includes(id), weekly=ownersOn(set,'meetings',last).includes(id), q=raw.quality.people[id]||{items:[],tickets:[],good:[],bad:[],ratings:[]};
   const {days,free,extra,all,over}=personDays(raw,set,member,period), missed=new Set(days.filter(d=>d.missed && d.date).map(d=>d.date)), counts=line=>!raw.excused?.has(line) && !raw.excused?.has(excuseKey(line));
   const at=Math.min(now,end), later=Math.min(now,close);                    // how things stood at the end, and until the month is closed
+  // ── customer updates ── whoever answers for them owes 4 every workday. A day the owner took off the list is left out.
+  const owes=date=>date>=UPDATES.from && ownersOn(set,'crm',date).includes(id) && counts(updateKey(id,date));
+  const told=date=>{ const list=(raw.updates||[]).filter(u=>u.who===id && u.date===date).map(({at,customer,name})=>({at,customer,name})); return {date,line:updateKey(id,date),list,score:updatesScore(list.length)}; };
+  const updates=days.filter(d=>d.date && owes(d.date)).map(d=>({...told(d.date),missed:!!d.missed}));
   // ── own jobs ──
   const pauses=l=>raw.waiting?.get(excuseKey(l.line));
   // On a day off nobody has to work: only what was really done counts.
   const entries=raw.calendars.get(id).filter(e=>!(['never','late'].includes(e.state) && dayOff(member,e.date))), calendar=entries.filter(e=>e.date>=from && e.date<=last);
   const own=[...liveLines(q.items,{firstLook:raw.firstLook,orders:raw.orderById,missed,no:set.no}),
+    ...updates.filter(u=>!u.missed).map(u=>updateLine(id,u)),
     ...calendar.filter(e=>!weekly || e.kind==='call').map(e=>calendarLine(e,weekly ? 'calls' : 'calendar',missed)).filter(Boolean)];
   const mine=t=>[...lines(t).filter(l=>l.who===id),...own].filter(l=>counts(l.line)).map(l=>pauses(l) ? {...l,pauses:pauses(l)} : l);
   const start=dayStart(from), jobs=[], show=[], stood=mine(at), early=stood.filter(l=>l.only!=='ignored' && l.k!=='bills_second' && l.start!=null && l.points==null && l.done!=null && l.done<=at && l.due>l.start);
@@ -233,9 +238,10 @@ export function gradePerson(raw,set,member,lines,period) {
   }
   for(const d of days) if(!d.fast) d.fast=all.find(x=>x.date===d.date)?.fast;
   // ── ignored jobs ── every Saturday that is over
+  const there=new Map(days.filter(d=>d.date && !d.missed).map(d=>[d.date,1-gone(d)]));
   const saturdays=weeksOf(from,to).filter(w=>dayEnd(w[5])<=now), ends=saturdays.map(w=>dayEnd(w[5]));
   const table=mine(later).filter(l=>l.only!=='quality' && DUTIES[l.k]?.ignored!==false && (l.points!=null ? l.skip || l.done!=null : true) && inPeriod(l,start,end))
-    .filter(l=>l.points!=null || l.done!=null || l.due<at).map(l=>({k:groupOf(l.k),w:weightOf(l.k),line:l.line,label:l.label,url:l.url,due:l.due+(l.points!=null ? 0 : paused(l.pauses,l.done??later)),done:l.done!=null && l.done<=later ? l.done : null,half:l.half,skip:l.skip}));
+    .filter(l=>l.points!=null || l.done!=null || l.due<at).map(l=>({k:groupOf(l.k),w:weightOf(l.k),line:l.line,label:l.label,url:l.url,due:l.due+(l.points!=null ? 0 : paused(l.pauses,l.done??later)),done:l.done!=null && l.done<=later ? l.done : null,half:l.half,skip:l.skip,part:there.get(l.day)??1}));
   const groups=groupsOf(set,id,last,table.map(l=>l.k)), sum=total([...groups.values()]);
   const share=saturdays.map(w=>w.filter(d=>!dayOff(member,d)).length/w.filter(d=>!isSunday(d)).length), left=ignored(table,ends,dayStart(qualityStart),seven ? [] : share,sum,later);
   // ── meetings ── the week of a Saturday, with the Sunday before it
@@ -251,13 +257,13 @@ export function gradePerson(raw,set,member,lines,period) {
   const team=(q.responses||[]).filter(r=>r.weight!=null && r.date>=from && r.date<=last), inside=list=>(list||[]).filter(x=>(x.date??x[0])>=from && (x.date??x[0])<=etDay(at));
   const bad=inside(q.bad).filter(b=>b.kind!=='ticket_reopened'), problems=inside(q.problems), given=inside(q.ratings), ratings=given.filter(r=>r.date<=last);
   const scoreOf=r=>r.points/5+5, fresh=r=>!!set.switched && Date.parse(r.at??0)>=Date.parse(set.switched), points=r=>fresh(r) ? DAY_SCORE[scoreOf(r)] : oldDayScore(scoreOf(r));
-  const f={jobs,tickets:ticketsPart(q.tickets,from,last),answers:messages.map(m=>m.score),good:total(inside(q.good).map(([,n])=>n)),cost:total(bad.map(b=>({bill_reopened:5,invoice_reopened:10}[b.kind]??5))),mistakes:bad.length,
+  const f={jobs,updates:updates.map(u=>u.list.length),tickets:ticketsPart(q.tickets,from,last),answers:messages.map(m=>m.score),good:total(inside(q.good).map(([,n])=>n)),cost:total(bad.map(b=>({bill_reopened:5,invoice_reopened:10}[b.kind]??5))),mistakes:bad.length,
     problems:total(problems.map(p=>p.cost))/STRIKE.problem,unopened:total(messages.map(m=>m.unopened)),unanswered:total(messages.map(m=>m.unanswered))+total(team.map(r=>r.weight)),
     over:seven ? over||0 : days.length ? total([...free.values()].map(([h,a])=>dayOffPoints(Math.min(MOST_OFF,h),a)))/days.length : 0,
     more:days.length ? total(extra.map(productivityDay))/days.length : 0,
     meetings:total(weeks.map(w=>w.points)),meetingPlus:total(weeks.map(w=>w.plus)),ignored:left.points,own:ratings.map(points),workdays:monthDays(to),months:1};
   const g=grade(days,f);
-  return {id,grade:g,days,extra,f,free:Object.fromEntries(free),lines:show,tickets:ticketLines(q.tickets,from,last),ignored:left,groups:[...groups].map(([k,w])=>({k,w,name:nameOf(k)})),weeks,messages,bad,problems,
+  return {id,grade:g,days,extra,f,free:Object.fromEntries(free),lines:show,updates,updatesToday:today>last && today>=from && today<=to && works(today) && owes(today) ? told(today) : null,tickets:ticketLines(q.tickets,from,last),ignored:left,groups:[...groups].map(([k,w])=>({k,w,name:nameOf(k)})),weeks,messages,bad,problems,
     ratings:given.map(r=>({...r,...(fresh(r) ? {open:true} : {}),...(r.date>last ? {later:true} : {}),score:scoreOf(r),worth:points(r)/monthDays(to)})),responseFailed:!!q.responseFailed};
 }
 

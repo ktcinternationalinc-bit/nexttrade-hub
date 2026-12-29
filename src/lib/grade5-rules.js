@@ -12,6 +12,10 @@ const total=list=>list.reduce((a,b)=>a+b,0);
 
 export const WEIGHTS={quality:40,productivity:30,attendance:30};
 export const QUALITY={jobs:60,tickets:15,answers:15,correct:10};
+// Max, 29 December 2026: 4 customer updates a day for whoever answers for them, 25 points each, none = 0. A big part of that person's Quality.
+// share = that part, of 100. Max gave no number, 40 is a proposal: the four parts above then share the other 60. words = letters an update needs.
+export const UPDATES={day:4,share:40,from:'2026-12-30',words:20};
+export const updatesScore=n=>Math.min(100,n*100/UPDATES.day);
 // Extra credit on top of Quality, never a loss: the daily log, something planned before its day, jobs done in the first half of their time.
 export const EXTRA={log:4,planned:3,fast:3};
 export const HALF=.5;                                                       // a second person, and the checked-in meetings of somebody without a weekly number
@@ -146,15 +150,18 @@ export function quality(f,days) {
   const parts={jobs:dutyScore(own),tickets:f.tickets??null,answers:withPerfect(f.answers||[]),correct:good+(f.mistakes??cost/5)>=5 ? 100*good/(good+cost) : null};
   let sum=0, weight=0;
   for(const k of Object.keys(QUALITY)) if(parts[k]!=null) { sum+=parts[k]*QUALITY[k]; weight+=QUALITY[k]; }
-  const base=weight ? sum/weight : null, there=mean(days,presence), extra=mean(days,extraDay);
+  // f.updates = the customer updates of each workday that had to have them. In the month the rule began, only its own days weigh.
+  const updates=f.updates?.length ? average(f.updates.map(updatesScore)) : null, share=updates==null ? 0 : UPDATES.share/100*Math.min(1,f.updates.length/days.length), four=weight ? sum/weight : null;
+  const base=updates==null ? four : four==null ? updates : four*(1-share)+updates*share, there=mean(days,presence), extra=mean(days,extraDay);
   const lost=days.length ? Math.min(100,((f.problems||0)*STRIKE.problem+(f.unopened||0)*STRIKE.unopened+(f.unanswered||0)*STRIKE.unanswered)/days.length) : 0;
-  return {parts,own,base,there,extra,lost,nothing:base==null,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
+  return {parts:{...parts,updates},share,own,base,there,extra,lost,nothing:base==null,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
 }
 
 // ── ignored jobs ──
 // Every Saturday evening, for every responsibility: 12 points x weight / all weights x ignored jobs / all jobs of the month so far. Straight off the grade.
 // Ignored = the time is up, still not done that Saturday, and not finished within the 7 days after the deadline either. During those 7 days it only waits.
-// job = {k,w,due,done,half,skip}: done null = open; half = the first of two steps is done, counts half; skip = can never be done any more, counts once.
+// job = {k,w,due,done,half,skip,part}: done null = open; half = the first of two steps is done, counts half; skip = can never be done any more, counts once.
+// part = how much of that day somebody was there (1 = 2 hours or more), so coming for some minutes never costs more than staying away.
 // share = the part of each week somebody was scheduled. sum = all weights of the person together.
 export const WEEK=12;
 export const MONTH=48;
@@ -172,7 +179,7 @@ export function ignored(jobs,ends,start=-Infinity,share=[],sum=null,now=Infinity
       const due=Math.max(j.due,start), ready=j.done!=null && j.done<=end, grace=due+GRACE*DAY;
       if(due>end) { if(ready) n++; continue; }
       n++;
-      if(j.skip) { if(!week || due>ends[week-1]) { bad++; what.push(j); } continue; }
+      if(j.skip) { if(!week || due>ends[week-1]) { bad+=j.part??1; what.push(j); } continue; }
       if(ready || (j.done!=null && j.done<=grace)) continue;
       const part=j.half!=null && j.half<=end ? .5 : 1;
       if(j.done==null && now<=grace) { soon+=part; warn.push(j); } else { bad+=part; what.push(j); }
@@ -198,7 +205,7 @@ export const WORDS=[[10,'Far above standards'],[8,'Above standards'],[6,'Meets s
 export const word=grade=>WORDS.find(([from])=>shown(grade)>=from)[1];
 
 // days = the scheduled days: {missed,part,signed,worked,away,awayActive,extraActive,onTime,counts,hours,log,planned,fast}.
-// f = {jobs,tickets,answers,good,cost,mistakes,problems,unopened,unanswered,over,more,meetings,meetingPlus,ignored,own,workdays,months}.
+// f = {jobs,updates,tickets,answers,good,cost,mistakes,problems,unopened,unanswered,over,more,meetings,meetingPlus,ignored,own,workdays,months}.
 // over, more = the extra attendance and the extra productivity of days off, shared over the scheduled days. They only add.
 // own = the owner's day scores, workdays = all workdays of the calendar month, so one day weighs the same on the 5th and on the 30th.
 export function grade(days,f,weights=WEIGHTS) {

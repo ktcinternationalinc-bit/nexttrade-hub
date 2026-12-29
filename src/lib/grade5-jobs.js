@@ -7,8 +7,12 @@
 import { stageRank } from './order-lifecycle';
 import { etDay, dayStart, dayEnd, addHours, qualityStart, isSunday } from './work-quality';
 import { onClock, momentOf, startOf, CAIRO, NEW_YORK } from './meeting-clock';
+import { NOTE_OUT } from './calendar-rules';
 import { shift } from './supervisor-time';
-import { DAY, HOUR_MS, JOB, VISIT, HALF, jobPoints } from './grade5-rules';
+import { DAY, HOUR_MS, JOB, VISIT, HALF, UPDATES, jobPoints } from './grade5-rules';
+
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+export const said=date=>MONTHS[date.slice(5,7)-1].slice(0,3)+' '+Number(date.slice(8,10));     // Dec 14
 
 // ── the responsibilities ── group = counted together among the ignored jobs. ignored:false = never straight off the grade.
 export const DUTIES={
@@ -23,7 +27,7 @@ export const DUTIES={
   calendar:{name:'Visits, meetings and calls checked in',limit:'The same day',w:HALF},
   calls:{name:'Calls on the calendar',limit:'Entered the same day',w:HALF},
   meetings:{name:'Meetings and visits, every week',limit:'The same day',apart:true},   // straight on and off the grade, not in Quality
-  crm:{name:'Customer updates every workday',limit:'Every workday'},
+  crm:{name:'Customer updates every workday',limit:UPDATES.day+' customers every workday, from '+said(UPDATES.from)},
   status_before:{name:'Order statuses up to Shipped',limit:'Before the load time, and on the loading day'},
   status_after:{name:'Order statuses after shipping',limit:'7 days, then 10 days after arrival'},
   quotes:{name:'Quotes',limit:'Before loading, every order that is not EXW'},
@@ -44,8 +48,6 @@ export const nameOf=(k,own)=>DUTIES[k]?.name??GROUPS[k]??own??k;
 // "Does not count" and "waiting" are for the whole bill or payment, not for one of its two steps.
 export const excuseKey=line=>/^(b[0-9a-f]|em)/.test(line) ? line.split('|')[0] : line;
 
-const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
-export const said=date=>MONTHS[date.slice(5,7)-1].slice(0,3)+' '+Number(date.slice(8,10));     // Dec 14
 const START=()=>dayStart(qualityStart);                                    // nobody loses for days before 14 December 2026
 
 // ── time ──
@@ -229,9 +231,10 @@ export function liveLines(items,{firstLook,orders,missed,no=[]}) {
     const k=LIVE[i.task]??'own_'+i.task, base={k,line:i.line,label:k==='crm' && /^\d{4}-/.test(i.label) ? 'Customer updates of '+said(i.label) : i.label,name:i.name};
     if(i.due==null) {                                                       // done or not done on its day
       for(const [date,score] of i.days) {
+        if(k==='crm' && date>=UPDATES.from) continue;                       // from then on the updates are counted one by one: updateLine
         const at=momentOf(date,'17:00',NEW_YORK);
         if(score>0) out.push({...base,due:at,done:at});
-        else out.push({...base,points:JOB.day,at,due:at,done:null,skip:true,...(missed.has(date) ? {only:'quality'} : {})});
+        else out.push({...base,points:JOB.day,at,due:at,done:null,skip:true,day:date,...(missed.has(date) ? {only:'quality'} : {})});
       }
       continue;
     }
@@ -244,6 +247,32 @@ export function liveLines(items,{firstLook,orders,missed,no=[]}) {
     out.push({...base,due,done:done??null,start:i.start,url:i.link??(order ? '/?order='+order.id : undefined),...(k==='papers' ? {half:order?.invoiced??null} : {})});
   }
   return out;
+}
+
+// ── customer updates ──
+// One update = words about one customer, written that day. Several entries about the same customer on one day are one update.
+// What counts: a note on the customer, an e-mail or visit noted there, and what came out of a call, visit or meeting, written on the day it was.
+// What does not: a plan for later, a changed phone number, a new customer without a word, and lines the Hub writes by itself.
+const AUTO=/^(\S+ pipeline stage changed:|(opened whatsapp chat|phone call)$)/i;
+export const tells=text=>{ const t=String(text||'').replace(/\s+/g,' ').trim(); return t.length>=UPDATES.words && t!==NOTE_OUT && !AUTO.test(t); };
+// writers = who wrote a note, from the record of changes: the note itself did not always say it.
+export function updatesOf({notes=[],contacts=[],remarks=[],events=[]},writers=new Map()) {
+  const by=new Map(events.map(e=>[e.id,e])), out=[], seen=new Set();
+  const all=[...notes.map(n=>({who:n.created_by??writers.get(n.id),customer:n.customer_id,stamp:n.created_at,text:n.note_text})),...contacts.map(c=>({who:c.contacted_by,customer:c.customer_id,stamp:c.created_at,text:c.notes})),
+    ...remarks.filter(r=>by.has(r.event_id) && onDay(r.created_at,by.get(r.event_id).event_date)).map(r=>({who:r.author_id,customer:by.get(r.event_id).customer_id,stamp:r.created_at,text:r.note_text,date:by.get(r.event_id).event_date}))];
+  for(const {text,stamp,...u} of all.sort((a,b)=>Date.parse(a.stamp)-Date.parse(b.stamp))) {
+    const at=Date.parse(stamp), date=u.date??etDay(at), key=u.who+'|'+u.customer+'|'+date;
+    if(!u.who || !u.customer || !tells(text) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({who:u.who,customer:u.customer,date,at});
+  }
+  return out;
+}
+export const updateKey=(person,date)=>'crm5|'+person+'|'+date;
+// A workday without a single update is also a job left undone. A missed day is not: it has its own minus.
+export function updateLine(person,u) {
+  const at=momentOf(u.date,'17:00',NEW_YORK), base={k:'crm',line:updateKey(person,u.date),label:'Customer updates of '+said(u.date),at,due:at,day:u.date,only:'ignored'};
+  return u.list.length ? {...base,points:JOB.on,done:at} : {...base,points:JOB.day,done:null,skip:true};
 }
 
 // ── follow-ups, meetings, visits and calls ──
@@ -291,7 +320,7 @@ export function calendarLine(e,k,missed) {
   if(e.state==='new' || (e.named==='task' && !e.seen)) return null;           // a task owes no check-in, so its title never costs anything
   const at=momentOf(e.date,'22:00',NEW_YORK), base={k,line:'ev'+e.id,label:e.kind[0].toUpperCase()+e.kind.slice(1)+' on '+said(e.date)+(e.title ? ' · '+e.title : '')+(e.state==='late' ? ', entered later' : ''),url:'/?meet='+e.id,at,due:at};
   if(e.state==='late') return {...base,points:VISIT.late,done:at+DAY};
-  if(e.state==='never') return {...base,points:VISIT.never,done:null,skip:true,...(missed.has(e.date) ? {only:'quality'} : {})};
+  if(e.state==='never') return {...base,points:VISIT.never,done:null,skip:true,day:e.date,...(missed.has(e.date) ? {only:'quality'} : {})};
   return {...base,points:VISIT.on,done:at};
 }
 // The workdays of the whole calendar month of a date, Monday to Saturday.

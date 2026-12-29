@@ -1,7 +1,7 @@
 'use client';
 
 // The rules of the new work grade in plain words. The numbers come from grade5-rules.js, so this text cannot say something else than the calculation.
-import { WEIGHTS, QUALITY, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
+import { WEIGHTS, QUALITY, UPDATES, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
 import { DUTIES, OLD_TICKETS, TITLES_UNTIL } from '../lib/grade5-jobs';
 import { problemBack, problemCost, problemsStart } from '../lib/work-quality';
 
@@ -33,6 +33,7 @@ export default function Rules5() {
     </Part>
     <Part name="Quality">
       <P>Own jobs done in time {QUALITY.jobs}%, tickets {QUALITY.tickets}%, messages and alerts {QUALITY.answers}%, work done right {QUALITY.correct}%. Every responsibility has its own score. Quality is never more than {MARGIN} above Productivity: whoever does very little cannot have a high Quality.</P>
+      <P>Whoever answers for customers in sales owes {UPDATES.day} customer updates every workday, from {when(UPDATES.from)}. Each one gives {100/UPDATES.day} points of 100, a day without one is 0. They are {UPDATES.share}% of that person’s Quality, and the four parts above share the other {100-UPDATES.share}%. One customer counts once a day. An update says in a few words, {UPDATES.words} letters or more, what came out of a call, a visit, a meeting or a message, and is written on the same day. A plan for later, a changed phone number or a new customer without a word is no update. Sundays, vacation and excused days are left out, a missed day is 0.</P>
       <Table rows={[['Done in time',minus(JOB.on)],['Up to a day late',minus(JOB.day)],['Up to a week late',minus(JOB.week)],['Up to 30 days late',minus(JOB.month)],['Later than that',minus(JOB.old)],['An order stage that was skipped',minus(JOB.skipped)],['A visit, meeting or call entered on a later day',minus(VISIT.late)],['Never entered',minus(VISIT.never)]]}/>
       <P>An order stage that is late starts at {minus(JOB.week)}. Messages and alerts: 100 when answered within 1 hour of work time, then evenly down to 0 after a full workday. A message nobody opened for a full workday costs {STRIKE.unopened} points of that day, an opened one without an answer {STRIKE.unanswered}, a problem the owner has to write about {STRIKE.problem}. It goes on every workday until it is solved.</P>
       <P>Problems count from {when(problemsStart)}, for everybody. A problem can have several people who are responsible. Each of them loses the full points, from the time that person was added. When it is solved quickly, a part of the first day comes back for each of them: {problemBack.map(([hours,points])=>points+' of the '+problemCost+' within '+hours+' work hours').join(', ')}. After that nothing comes back, and every further workday it is still open costs {problemCost} again, for each of them. It is never more than what was taken. It counts as solved when the one who wrote about it confirms it, or when the Hub sees it. The manager of these people loses a quarter, once for the problem and not once per person.</P>
@@ -40,7 +41,7 @@ export default function Rules5() {
       <P>Extra credit, never a minus: the daily log {minus(EXTRA.log)}, something planned before its day {minus(EXTRA.planned)}, jobs finished in the first half of their time up to {minus(EXTRA.fast)}.</P>
     </Part>
     <Part name="Jobs left undone">
-      <P>Every Saturday evening the open late jobs are counted. {WEEK} points a week and {MONTH} a month is the most anybody can lose, the same for everybody. It is divided over the person’s responsibilities and the part of the jobs that was left. The weeks add up. For the first {GRACE} days after its deadline a job only shows a warning. Fewer than {LEAST} jobs count as {LEAST}.</P>
+      <P>Every Saturday evening the open late jobs are counted. {WEEK} points a week and {MONTH} a month is the most anybody can lose, the same for everybody. It is divided over the person’s responsibilities and the part of the jobs that was left. The weeks add up. For the first {GRACE} days after its deadline a job only shows a warning. Fewer than {LEAST} jobs count as {LEAST}. A job of one day, like a call or the customer updates, counts only in part when somebody was there for less than {SHORT} hours.</P>
     </Part>
     <Part name="Meetings and visits">
       <P>Whoever answers for meetings needs {MEETINGS} a week. Straight on or off the grade:</P>

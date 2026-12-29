@@ -3,7 +3,7 @@
 // The new work grade of a month, 0 to 10. The owner sees everybody from the best to the worst grade, a manager the own people by name, everybody else only themselves.
 // All numbers come from /api/grades, which decides who may see what. This page only shows them and sends the answers.
 import { Fragment, useEffect, useState } from 'react';
-import { WEIGHTS, WORDS, DAY_SCORE, oldDayScore } from '../lib/grade5-rules';
+import { WEIGHTS, WORDS, QUALITY, UPDATES, DAY_SCORE, oldDayScore, updatesScore } from '../lib/grade5-rules';
 import { DUTIES, said, monthDays } from '../lib/grade5-jobs';
 import { labels } from '../lib/work-grades';
 import { problemState } from '../lib/work-quality'; // v55.83-AME: how much of a problem came back
@@ -68,7 +68,7 @@ function Say({label,send,go,onDone,need=true,tone=primary}) {
 }
 
 // One job, bill, order or message behind a number, with the button that opens it and what can be done about it.
-function Line({l,right,sub,ctx,person}) {
+function Line({l,right,sub,below,ctx,person}) {
   const [ask,setAsk]=useState(''), {data,save,onOpen,self}=ctx, notes=data.notes.filter(n=>n.person===person && n.line===l.line), over=new Map(notes.filter(n=>n.answers).map(n=>[n.answers,n]));
   const wrong=notes.filter(n=>n.kind==='wrong').at(-1), answer=wrong && over.get(wrong.id), waits=notes.find(n=>n.kind==='waiting' && !over.has(n.id)), can=!data.closed && l.line, name=l.label;
   const close=()=>setAsk('');
@@ -83,6 +83,7 @@ function Line({l,right,sub,ctx,person}) {
         {can && data.owner && !self && !(wrong && !answer) && <button type="button" aria-expanded={ask==='off'} style={quiet} onClick={()=>setAsk(ask==='off' ? '' : 'off')}>Does not count</button>}
       </div>
     </div>
+    {below}
     {ask==='wrong' && <div style={{marginTop:8}}><Say label="What is wrong?" send="Send" onDone={close} go={words=>save({action:'wrong',month:data.month,line:l.line,name,words})}/></div>}
     {ask==='waiting' && <div style={{marginTop:8}}><Say label="For whom are you waiting, and why?" send="Stop the clock" onDone={close} go={words=>save({action:'waiting',month:data.month,line:l.line,name,words})}/></div>}
     {ask==='off' && <div style={{marginTop:8}}><Say label="Why does it not count?" send="Take it off" onDone={close} go={note=>save({action:'excuse',line:l.line,name,note,counts:false})}/></div>}
@@ -132,8 +133,8 @@ function Sum({p,self}) {
   </tbody></table>;
 }
 function QualityPart({p,ctx}) {
-  const [open,setOpen]=useState(''), q=p.quality, rows=[['Own jobs, on time',60,q.jobs],['Tickets',15,q.tickets],['Messages and alerts answered',15,q.answers],['Work done right',10,q.correct]];
-  const notes=[q.there<100 && 'Quality counts for the days somebody was there: '+q.there+'%.',q.extra>0 && 'Extra credit '+plus(q.extra)+' for the daily log, days planned ahead and jobs finished early.',q.lost>0 && 'Problems, unopened and unanswered messages '+plus(-q.lost)+'.',
+  const [open,setOpen]=useState(''), q=p.quality, extra=q.share||0, of=w=>Math.round(w*(1-extra/100)), rows=[...(extra>0 ? [['Customer updates',Math.round(extra),q.updates]] : []),['Own jobs, on time',of(QUALITY.jobs),q.jobs],['Tickets',of(QUALITY.tickets),q.tickets],['Messages and alerts answered',of(QUALITY.answers),q.answers],['Work done right',of(QUALITY.correct),q.correct]];
+  const notes=[extra>0 && extra<UPDATES.share-.05 && 'Customer updates are '+UPDATES.share+'% of a whole month. The rule began on '+said(UPDATES.from)+', so here they are '+one(extra)+'%.',q.there<100 && 'Quality counts for the days somebody was there: '+q.there+'%.',q.extra>0 && 'Extra credit '+plus(q.extra)+' for the daily log, days planned ahead and jobs finished early.',q.lost>0 && 'Problems, unopened and unanswered messages '+plus(-q.lost)+'.',
     q.free!=null && p.parts.quality<q.free-.05 && 'Quality is never more than 40 above Productivity: '+one(q.free)+' becomes '+one(p.parts.quality)+'.'].filter(Boolean);
   return <><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:1,background:C.line,border:'1px solid '+C.line,marginBottom:10}}>
     {rows.map(([name,w,x])=><div key={name} style={{background:'#000',padding:'9px 11px'}}><div style={{color:C.sub,fontSize:13}}>{name} · {w}%</div><b style={{fontSize:20,fontVariantNumeric:'tabular-nums'}}>{x==null ? 'None' : one(x)}</b></div>)}</div>
@@ -143,6 +144,15 @@ function QualityPart({p,ctx}) {
         <td style={cell}>{d.plus} of {d.n}</td><td style={{...cell,fontWeight:750,color:d.score>=80 ? C.green : d.score>=60 ? C.text : C.red}}>{one(d.score)}</td></tr>
         {open===d.k && <tr><td colSpan={3} style={{...cell,...left,paddingLeft:18}}><Lines items={d.lines} ctx={ctx} person={p.id} right={l=>plus(l.p)} sub={timing}/></td></tr>}</Fragment>)}
     </tbody></table>}</>;
+}
+// 4 customers a day: who was written about, day by day.
+function Updates({p,ctx}) {
+  const {days,today}=p.updates, {data,onOpen}=ctx;
+  const customers=u=>u.list.length>0 && <div style={{display:'grid',gridTemplateColumns:'74px minmax(0,1fr) 64px',maxWidth:460,gap:'6px 10px',alignItems:'center',margin:'6px 0 2px'}}>{u.list.map((c,i)=><Fragment key={i}><span style={{color:C.sub,whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{clock.format(c.at)}</span><span style={{color:C.text,overflowWrap:'anywhere'}}>{c.name||'A customer'}</span><span>{c.name && <button type="button" style={small} aria-label={'Open '+c.name} onClick={()=>onOpen(c.url)}>Open</button>}</span></Fragment>)}</div>;
+  return <><p style={{margin:'0 0 8px',color:C.sub}}>{UPDATES.day} customers every workday, {updatesScore(1)} points each. A day without one is 0. Several notes about one customer on one day are one update.</p>
+    {today && <div style={{borderLeft:'3px solid '+(today.n>=UPDATES.day ? C.green : C.gold),padding:'2px 0 2px 12px',margin:'0 0 12px'}}><b>Today so far: {today.n} of {UPDATES.day}</b><span style={{color:C.sub}}> · counts when the day is over</span>{customers(today)}</div>}
+    <ul style={list}>{[...days].reverse().map(u=><Line key={u.line} l={{line:u.line,label:day(u.date),skip:true}} right={u.score+' of 100'} sub={u.missed ? 'Missed day, no update' : u.n ? u.n+(u.n>UPDATES.day ? ' updates, '+UPDATES.day+' are enough' : ' of '+UPDATES.day) : 'No update'} below={customers(u)} ctx={ctx} person={p.id}/>)}</ul>
+    {!days.length && !today && <p style={{margin:0,color:C.sub}}>{data.closed ? 'Nothing was due.' : 'Nothing yet.'}</p>}</>;
 }
 function Undone({p,ctx}) {
   const soon=p.ignored.soon.flatMap(g=>g.jobs), costs=[...new Map(p.ignored.weeks.flatMap(g=>g.jobs.map(j=>[j.line,{...j,g:g.name}]))).values()];
@@ -202,6 +212,7 @@ export function Person({p,ctx}) {
     <div style={wide}><h4 style={title}>How this grade is made</h4><Sum p={p} self={self}/></div>
     {waiting.length>0 && <div style={wide}><h4 style={title}>Waiting for somebody else</h4>{waiting.map(n=><Waiting key={n.id} n={n} name={n.name} ctx={ctx}/>)}</div>}
     {part('Quality',one(p.parts.quality),<QualityPart p={p} ctx={ctx}/>)}
+    {p.updates && part('Customer updates, day by day',p.updates.days.length ? one(p.quality.updates) : 'Today '+p.updates.today.n+' of '+UPDATES.day,<Updates p={p} ctx={ctx}/>)}
     {(p.ignored.weeks.length>0 || p.ignored.soon.length>0) && part('Jobs left undone',p.ignored.points ? plus(p.ignored.points) : 'nothing yet',<Undone p={p} ctx={ctx}/>)}
     {p.weeks.length>0 && part('Meetings and visits, week by week',plus(p.numbers.meetings+p.numbers.meetingPlus),<Week p={p} ctx={ctx}/>)}
     {p.tickets.length>0 && part('Tickets',p.quality.tickets==null ? '–' : one(p.quality.tickets),<Tickets p={p} ctx={ctx}/>)}
@@ -234,8 +245,8 @@ function Ranking({data,open,setOpen,ctx}) {
   </div>;
 }
 
-function Settings({data,save}) {
-  const s=data.settings, [state,setState]=useState(''), [managed,setManaged]=useState(s.managed), [pick,setPick]=useState(''), nameOf=id=>data.names.find(n=>n.id===id)?.name??'Somebody', people=data.names.filter(n=>s.team.includes(n.id) || n.id===s.manager);
+export function Settings({data,save}) {
+  const s=data.settings, [state,setState]=useState(''), [managed,setManaged]=useState(s.managed), [callers,setCallers]=useState(s.duties.crm||[]), [pick,setPick]=useState(''), nameOf=id=>data.names.find(n=>n.id===id)?.name??'Somebody', people=data.names.filter(n=>s.team.includes(n.id) || n.id===s.manager);
   const go=async body=>{ setState('busy'); try { await save({action:'settings',version:s.version,...body}); setState(''); } catch(e) { setState(e.message); } }, busy=state==='busy';
   const shows=[['owner','Only me','A trial. Everybody else still sees the old grade.'],['managers','Me and the manager','The manager sees the own people by name, without places and without your reasons.'],['all','Everybody sees the own grade','Each person sees only themselves, with every line behind the number. Your day scores are part of it. Notes you wrote before the switch stay hidden.']];
   return <><h4 style={title}>Who sees the new grade</h4><div style={{display:'grid',gap:8,marginBottom:16}}>{shows.map(([k,name,what])=><label key={k} style={{display:'flex',gap:10,alignItems:'flex-start',cursor:'pointer'}}><input type="radio" name="g5-show" checked={(pick||s.show)===k} disabled={busy} onChange={()=>setPick(k)}/><span><b>{name}</b><br/><span style={{color:C.sub}}>{what}</span></span></label>)}
@@ -244,8 +255,11 @@ function Settings({data,save}) {
     <div style={{display:'flex',flexWrap:'wrap',gap:'8px 18px',alignItems:'center',marginBottom:16}}>{people.filter(n=>n.id!==s.manager).map(n=><label key={n.id} style={{display:'flex',gap:8,alignItems:'center',cursor:'pointer'}}><input type="checkbox" checked={managed.includes(n.id)} onChange={e=>setManaged(e.target.checked ? [...managed,n.id] : managed.filter(x=>x!==n.id))}/>{n.name}</label>)}
       <button type="button" disabled={busy || String([...managed].sort())===String([...s.managed].sort())} style={{...button,...primary}} onClick={()=>go({managed})}>Save the team</button></div>
     <h4 style={title}>Meetings and visits every week</h4><div style={{display:'flex',gap:8,alignItems:'center',marginBottom:16}}><select aria-label="Meetings a week" value={s.weekly} disabled={busy} style={field} onChange={e=>go({weekly:Number(e.target.value)})}>{Array.from({length:11},(x,i)=><option key={i}>{i}</option>)}</select><span style={{color:C.sub}}>for whoever answers for meetings</span></div>
+    <h4 style={title}>{UPDATES.day} customer updates every workday</h4><p style={{margin:'0 0 8px',color:C.sub}}>Whoever is ticked owes them. They are {UPDATES.share}% of that person’s Quality. A change counts from {day(s.next>UPDATES.from ? s.next : UPDATES.from)}.</p>
+    <div style={{display:'flex',flexWrap:'wrap',gap:'8px 18px',alignItems:'center',marginBottom:16}}>{people.map(n=><label key={n.id} style={{display:'flex',gap:8,alignItems:'center',cursor:'pointer'}}><input type="checkbox" checked={callers.includes(n.id)} onChange={e=>setCallers(e.target.checked ? [...callers,n.id] : callers.filter(x=>x!==n.id))}/>{n.name}</label>)}
+      <button type="button" disabled={busy || String([...callers].sort())===String([...(s.duties.crm||[])].sort())} style={{...button,...primary}} onClick={()=>go({duty:'crm',people:callers})}>Save who owes updates</button></div>
     <h4 style={title}>Who answers for what</h4><p style={{margin:'0 0 8px',color:C.sub}}>The rules stay the same for a whole month. A change counts from {day(s.next)}.</p>
-    <table style={{...table,tableLayout:'fixed'}}><tbody>{Object.entries(DUTIES).filter(([k])=>!['calendar','calls'].includes(k)).map(([k,d])=><tr key={k}><td style={{...cell,...left}}>{d.name}</td><td style={{...cell,...left,width:'46%'}}><select aria-label={d.name} disabled={busy} value={(s.duties[k]||[]).join()} style={{...field,width:'100%'}} onChange={e=>go({duty:k,people:e.target.value ? e.target.value.split(',') : []})}>
+    <table style={{...table,tableLayout:'fixed'}}><tbody>{Object.entries(DUTIES).filter(([k])=>!['calendar','calls','crm'].includes(k)).map(([k,d])=><tr key={k}><td style={{...cell,...left}}>{d.name}</td><td style={{...cell,...left,width:'46%'}}><select aria-label={d.name} disabled={busy} value={(s.duties[k]||[]).join()} style={{...field,width:'100%'}} onChange={e=>go({duty:k,people:e.target.value ? e.target.value.split(',') : []})}>
       <option value="">Nobody</option>{(s.duties[k]||[]).length>1 && <option value={s.duties[k].join()}>{s.duties[k].map(nameOf).join(' and ')}</option>}{people.map(n=><option key={n.id} value={n.id}>{n.name}</option>)}</select></td></tr>)}</tbody></table>
     {state && !busy && <p role="alert" style={{color:C.red}}>{state}</p>}</>;
 }

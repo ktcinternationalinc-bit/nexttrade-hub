@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMK', date: '2026-12-29', label: 'Work grades: 4 customer updates every workday', items: [
+    { superAdminOnly: true, text: 'The new work grade has a new part of Quality: 4 customer updates every workday, for whoever answers for customers in sales. One update is 25 points, four are 100, a day without one is 0. The average of all workdays counts. It begins on December 30, and nothing before that day changes.' },
+    { superAdminOnly: true, text: 'The updates are 40% of that person’s Quality. The other 60% are shared by the own jobs, tickets, messages and work done right. For everybody else Quality stays as it was. You said “a big part” without a number: 40 is our proposal, say so if it should be more or less.' },
+    { superAdminOnly: true, text: 'One update is words about one customer, 20 letters or more, written on the same day: a note on the customer, an e-mail or visit noted there, or what came out of a call, visit or meeting on the calendar. Several notes about one customer on one day are one update. A plan for later, a changed phone number, a new customer without a word and the lines the Hub writes by itself do not count. Sundays, vacation and days you take off the list are left out. A missed day is 0.' },
+    { superAdminOnly: true, text: 'Left menu → Set-up → Admin & HR → Logins → press the name → “Customer updates, day by day”: every day with its customers, and today so far. Who owes them: Settings, under the ranking → “4 customer updates every workday” → tick the people → Save who owes updates.' },
+    { superAdminOnly: true, text: 'A job of one day that nobody did, like a call, now counts only in part when the person was there for less than 2 hours, so coming for a short time never costs more than staying away. The older grade is unchanged. No SQL. Max 29 Dec 2026: “I’m expecting 4 CRM updates per day. Each one gives you plus 25.”' },
+  ] },
   { version: 'v55.83-AMJ', date: '2026-12-29', label: 'Alerts on an Android phone: what to do when it says blocked', items: [
     { type: 'fix', text: 'Your phone settings show every switch on, and the Hub still says that alerts are blocked? Then Chrome kept an old “no”. The Hub now shows the way out: close the KTC Hub completely and open it from its icon. Still blocked: remove it, install it again from hub.ktcus.com/phone, sign in, press Turn on, then Allow.' },
     { type: 'new', text: 'When you allow alerts in the settings of your phone while the Hub is open, the Hub sees it at once.' },
