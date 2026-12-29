@@ -173,11 +173,14 @@ export function workdaysBetween(from,to,works=d=>!isSunday(d)) {
 // A due date can be moved until it passes. After that the ticket stays late until it is closed or gets another owner.
 // A new owner, or a reopened ticket, gets the normal days for its priority when the old due date has already passed.
 // "Resolved" is not "Closed": the ticket still needs its owner (it is recorded as excluded, but keeps the owner's name).
-export function ticketDays({made,priority,states,updates,works,today}) {
+// Two rules of the new grade only (grade5-server.js); without them everything is as before:
+//   later = {before,due}: a due date before the one day is taken as the other. Until then the ticket only counts when it is closed, as closed in time.
+//   rests(date) = the ticket waits for somebody outside that day, a vendor who has to answer. It does not count, and its clock begins after it.
+export function ticketDays({made,priority,states,updates,works,today,later=null,rests=()=>false}) {
   const out=[];
   const allowed=priorityDays[String(priority||'').toLowerCase()]??priorityDays.medium;
   const fallback=workdayAfter(made,allowed);
-  let owner=null, phase=null, since=null, due=null, last=null;
+  let owner=null, phase=null, since=null, due=null, last=null, moved=false, rested='';
   const changes=new Map();
   for(const s of states) {
     if(!changes.has(s.day)) changes.set(s.day,[]);
@@ -190,18 +193,23 @@ export function ticketDays({made,priority,states,updates,works,today}) {
     // Who closed it that day, with the dates of that moment: opening it again later the same day changes nothing for them.
     const closings=new Map(), before=out.at(-1);
     for(const s of changes.get(date)||[]) {
-      const next=s.due||fallback, now=s.phase==='excluded' && s.owner ? 'open' : s.phase;
-      if(phase==='open' && now==='closed') { if(owner && !closings.has(owner)) closings.set(owner,{due,since,last}); }
+      const own=s.due||fallback, old=!!later && own<later.before, next=old ? later.due : own, now=s.phase==='excluded' && s.owner ? 'open' : s.phase;
+      if(phase==='open' && now==='closed') { if(owner && !closings.has(owner)) closings.set(owner,{due,since,last,moved}); }
       else if(s.owner!==owner || (phase!=='open' && now==='open')) {
         owner=s.owner; since=date; last=date;
+        moved=old && !(next<date);
         due=next<date && date>=qualityStart ? workdayAfter(date,allowed) : next;
-      } else if(now==='open' && !(due<date)) due=next;
+      } else if(now==='open' && !(due<date)) { due=next; moved=old; }
       phase=now;
     }
-    const answers=closings.size ? [...closings].map(([person,then])=>({person,closed:true,...then})) : phase==='open' && owner ? [{person:owner,closed:false,due,since,last}] : [];
+    const answers=closings.size ? [...closings].map(([person,then])=>({person,closed:true,...then})) : phase==='open' && owner ? [{person:owner,closed:false,due,since,last,moved}] : [];
     for(const a of answers) {
       const updated=a.closed || updates.has(a.person+'/'+date) || a.since===date;
       if(updated && !a.closed) last=date;
+      if((a.moved && date<later.due) || rests(date)) {
+        if(!a.closed) { rested=date; continue; }
+        if(a.due<date) a.due=date;
+      }
       if(date<qualityStart || !works(a.person,date)) {
         // Closed on a Sunday or a day off: finished work. On time it counts as such, late it ends the late days without a new one.
         if(a.closed && date>=qualityStart) {
@@ -211,8 +219,8 @@ export function ticketDays({made,priority,states,updates,works,today}) {
         continue;
       }
       // An old ticket starts clean on the first graded day. A ticket handed over late starts clean for the new owner.
-      const scheduled=d=>works(a.person,d), seen=updated ? date : [a.last,opening].sort().at(-1);
-      const base=[a.due,a.since<qualityStart ? opening : a.since].sort().at(-1);
+      const scheduled=d=>works(a.person,d), seen=updated ? date : [a.last,opening,rested].sort().at(-1);
+      const base=[a.due,a.since<qualityStart ? opening : a.since,rested].sort().at(-1);
       const late=date>a.due ? workdaysBetween(base,date,scheduled) : 0, silent=workdaysBetween(seen,date,scheduled);
       // Today is still open: a missing update only counts once the day has ended.
       const waiting=date===today && !updated;

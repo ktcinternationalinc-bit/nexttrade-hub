@@ -14,7 +14,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const time=value=>{ const ms=Date.parse(value||''); return Number.isFinite(ms) ? ms : null; };
 const missing=error=>['42P01','PGRST205'].includes(error?.code);
 
-async function readAll(query,most=60000) {
+export async function readAll(query,most=60000) {
   const out=[];
   for(let i=0;;i+=1000) {
     const {data,error}=await query().range(i,i+999);
@@ -95,7 +95,7 @@ const ticketRecords=db=>once('tickets',async ()=>{
   ]);
   return {states,tickets,comments,changes};
 });
-async function ticketFacts(db,works,today) {
+async function ticketFacts(db,works,today,{later=null,rests=null}={}) {
   const {states,tickets,comments,changes}=await ticketRecords(db);
   // The Hub began to write down ticket owners and dates on December 15. A ticket that nobody changed before that was the same the day before.
   const moved=new Map();
@@ -122,8 +122,8 @@ async function ticketFacts(db,works,today) {
     // An older one starts the day before the rules, so a due date that had already passed stays passed: no new days for it.
     if(first.day>=qualityStart && made<first.day && !(Date.parse(moved.get(t.id))<first.at)) first.day=made>=qualityStart ? made : shift(qualityStart,-1);
     if(asksForRate(t.title)) asked.push(askedLine(t,list));
-    for(const d of ticketDays({made:etDay(Date.parse(t.created_at)),priority:t.priority,states:list,updates:updates.get(t.id)||new Set(),works,today})) {
-      days.push({...d,ticket:number});
+    for(const d of ticketDays({made:etDay(Date.parse(t.created_at)),priority:t.priority,states:list,updates:updates.get(t.id)||new Set(),works,today,later,...(rests ? {rests:date=>rests(number,date)} : {})})) {
+      days.push({...d,ticket:number,id:t.id});
       if(d.closed && !d.late) good.push([d.person,d.date,number]);
     }
     for(let i=1;i<list.length;i++) if(list[i-1].phase==='closed' && (list[i].phase==='open' || (list[i].phase==='excluded' && list[i].owner)) && list[i].day>=qualityStart) {
@@ -265,7 +265,8 @@ export async function orderFacts(db) {
       papersUnseen:!papersSeen(papers.get(id),look)};
   });
   // since = the first time the Hub wrote anything down: what was there then has no known beginning
-  return {orders,releaseOf,look,since:rows.reduce((first,r)=>Math.min(first,Date.parse(r.seen_at)),Infinity)};
+  // facts = the same records as they were written down, for the new grade
+  return {orders,releaseOf,facts,look,since:rows.reduce((first,r)=>Math.min(first,Date.parse(r.seen_at)),Infinity)};
 }
 
 // ── money and bills ──
@@ -290,7 +291,7 @@ async function moneyFacts(db,orders,releaseOf) {
   }
   return rows.map(r=>{
     const list=(proofs.get(r.id)||[]).sort((a,b)=>a.at-b.at), order=list.find(p=>p.gone===null)?.order, load=order?.load?.at(-1)?.value;
-    return {arrived:time(r.created_at),...covered(list),loading:load ? loadMoment(load) : null,ref:'p'+r.id,
+    return {arrived:time(r.created_at),...covered(list),loading:load ? loadMoment(load) : null,ref:'p'+r.id,link:order ? '/?order='+order.id : undefined,
       label:'Customer payment of '+r.date+(order ? ' for '+order.label.toLowerCase() : '')};
   });
 }
@@ -315,7 +316,7 @@ export async function billFacts(db) {
 
 // A wire belongs to its planned day and to its own number, signed or not. Wires that were stopped, turned back or only written down later stay out.
 // All wires and all their date changes are read (some ten a month): a wire can be entered long before the day it is planned for.
-const wireRecords=db=>once('wires',()=>Promise.all([
+export const wireRecords=db=>once('wires',()=>Promise.all([
   readAll(()=>db.from('wire_packages').select('id,seq,planned_send_date,created_at,signoff1_at,signoff2_at,cancelled_at,reversed_at,after_the_fact').order('id')),
   readAll(()=>db.from('hub_audit_log').select('id,at,entity_id,action,details').in('action',['wire_date_changed','wire_package_updated']).order('at').order('id'))
 ]));
@@ -443,7 +444,7 @@ export function ruleItems(task,rule,facts,rows,now) {
   const here=facts.works ? date=>rule.people.some(p=>facts.works(p.id,date,rule.sunday)) : ()=>true;
   const add=(ref,label,item,scores,more)=>out.push({line:lineKey(task.task,ref),label,start:item.start,due:item.due,done:item.done,scores,...more});
   const timedOut=item=>item.beforeDay ? item : {...item,due:dueWith(item.due,here,rule.sunday)};
-  const clock=(ref,label,item,url)=>add(ref,label,item,resultDays({...rule,...item,now,here}),item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {});
+  const clock=(ref,label,item,url,link=url)=>add(ref,label,item,resultDays({...rule,...item,now,here}),{...(item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {}),...(link ? {link} : {})});
   if(['load_date','loading','shipped'].includes(rule.starts)) {
     for(const order of facts.orders) for(const item of orderItems(order,rule,now)) clock('o'+order.id,order.label,timedOut(item),'/?order='+order.id);
   } else if(rule.starts==='egypt_due') {
@@ -453,7 +454,7 @@ export function ruleItems(task,rule,facts,rows,now) {
       if(r.arrived==null) continue;
       for(const item of arrivalItems(r,rule).map(timedOut)) {
         if(item.done==null && r.closed!=null) { if(r.closed<=item.due) continue; item.done=r.closed; }
-        clock(r.ref,r.label,item,r.url);
+        clock(r.ref,r.label,item,r.url,r.link??r.url);
       }
     }
   } else if(rule.starts==='wire_planned') {
@@ -538,14 +539,16 @@ const empty=()=>({tickets:[],items:[],good:[],bad:[],ratings:[]});
 
 // people = every active person with their days and calendar. rows = the daily counts already read for the grade.
 // blind = the people whose Warehouse work is missing in those counts.
-export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()) {
+// here(person,date) = tickets and messages count for this person on that day, clock = the minutes of a day for messages (work-responses.js): only for somebody
+// who does not owe every workday (grade5-server.js). tickets = the two ticket rules of the new grade (ticketDays): later and rests.
+export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set(),{here=null,clock=null,tickets:rule}={}) {
   const today=etDay(now);
   if(today<qualityStart) return null;
   const tasks=await readTasks(db);
   if(!tasks) return null;
-  const works=worksOf(people), uses=usesOf(tasks);
+  const works=worksOf(people), there=here ? (id,date,sunday)=>works(id,date,sunday) && here(id,date) : works, uses=usesOf(tasks);
   const [tickets,mistakes,ratings,{orders,releaseOf},bills,wires,excused,done,settings]=await Promise.all([
-    ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
+    ticketFacts(db,there,today,rule),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
   ]);
   const [money,rates,records,egypt]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : [],
     once('work responses',()=>readResponses(db)).catch(()=>null),egyptFacts(db,uses)]);
@@ -554,9 +557,9 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
   const items=taskItems(tasks,facts,rows,now);
   if(records) {
-    const responses=responseFacts(records,{now,works,counts});
+    const responses=responseFacts(records,{now,works:there,counts,clock});
     for(const [person,list] of responses) if(out[person]) out[person].responses=list;
-    for(const [person,list] of problemFacts(records,{now,works,counts})) if(out[person]) out[person].problems=list;
+    for(const [person,list] of problemFacts(records,{now,works:there,counts})) if(out[person]) out[person].problems=list;
   } else for(const person of Object.values(out)) person.responseFailed=true;
 
   const perDay=new Map();
@@ -569,7 +572,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   for(const list of perDay.values()) {
     const {person,date}=list[0];
     out[person]?.tickets.push([date,ticketDay(list),
-      list.map(({ticket,score,updated,silent,late,due,closed})=>({ticket,score,updated,silent,late,due,closed}))]);
+      list.map(({ticket,id,score,updated,silent,late,due,closed})=>({ticket,id,score,updated,silent,late,due,closed}))]);
   }
   for(const p of Object.values(out)) p.tickets.sort((a,b)=>a[0].localeCompare(b[0]));
 
@@ -584,7 +587,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
         shares.get(s.id).push([date,score,s.share]);
       }
     }
-    for(const [id,days] of shares) out[id]?.items.push({task:item.task,name:item.rule.name,line:item.line,label:item.label,start:item.start,due:item.due,done:item.done,days});
+    for(const [id,days] of shares) out[id]?.items.push({task:item.task,name:item.rule.name,line:item.line,label:item.label,start:item.start,due:item.due,done:item.done,...(item.link ? {link:item.link} : {}),days});
   }
   const count=(id,date,n=1)=>out[id]?.good.push([date,n]);
   for(const [id,date,ticket] of tickets.good) if(counts(lineKey('ticket',ticket))) count(id,date);
@@ -598,7 +601,7 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   }
   for(const r of latest(ratings,r=>r.person+'/'+r.day)) {
     const was=ratings.filter(o=>o.person===r.person && o.day===r.day && o.version<r.version).map(({points,note,created_at})=>({points,note,at:created_at}));
-    out[r.person]?.ratings.push({date:r.day,points:r.points,note:r.note,version:r.version,...(was.length ? {was} : {})});
+    out[r.person]?.ratings.push({date:r.day,points:r.points,note:r.note,version:r.version,...(r.created_at ? {at:r.created_at} : {}),...(was.length ? {was} : {})});
   }
   return {people:out,tasks,events:mistakes.events,settings,excused,
     open:openList(tasks,facts,rows,now,works,counts),waiting:waitingFor(tasks,done),

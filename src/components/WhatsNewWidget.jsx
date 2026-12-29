@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMC', date: '2026-12-28', label: 'A follow-up with a customer asks what it is: a call, a visit or a meeting', items: [
+    { type: 'fix', text: 'Open a customer and press “+ Follow-up”: choose what it is, a call, a visit or a meeting. Until now it was saved as a call by itself, also when it was a meeting. Without a choice it is not saved.' },
+    { type: 'fix', text: 'لما تفتح عميل وتضيف متابعة، النظام دلوقتي بيسألك نوعها إيه: مكالمة أو زيارة أو اجتماع. قبل كده كانت بتتسجل مكالمة لوحدها حتى لو كانت اجتماع. لازم تختار عشان تتحفظ.' },
+    { type: 'improvement', text: 'The pages with work grades work out their numbers quicker.' },
+    { superAdminOnly: true, text: 'The new work grades, 0 to 10, as a trial: 40% Quality, 30% Productivity, 30% Attendance. Only the owner sees them. Left menu → Set-up → Admin & HR → Logins: they stand above the grade of before, from the best to the worst grade. Press a name to see every line behind the number, and Open to see its bill, order, ticket, meeting or customer.' },
+    { superAdminOnly: true, text: 'December is practice, January is the first official month. A month stays open for corrections until the 7th of the next one, then it closes by itself.' },
+    { superAdminOnly: true, text: '“Does not count” takes a line off, with a reason. “Give a score for one day” counts up or down. Who else sees the grade, who is in the team of the manager, and who answers for what: Settings, under the ranking. When it is switched on for others, everybody sees only the own grade, on My tasks, and can press “This is not right” on every line.' },
+    { superAdminOnly: true, text: 'Six corrections of December 28 are in it: a meeting entered as a follow-up counts as a meeting; work on a Sunday or a day off adds; a ticket due before December 14 counts from January 4; the ticket of a disputed bill does not count until the dispute is settled; the bills of one vendor that were entered together on December 12 have until January 4; a score for one day always weighs what it weighs in a full month.' },
+    { superAdminOnly: true, text: 'Needs the script sql/work-grades-5.sql once. Without it nothing changes. Max 28 Dec 2026: “Yes, build a new version, please.” and “Yes. Make correction”' },
+  ] },
   { version: 'v55.83-AMB', date: '2026-12-28', label: 'Messages: what is finished is grey, so you see what is still open with each person', items: [
     { type: 'new', text: 'In Messages, choose a person in the search on top. Every message you and that person wrote shows in one list. A message whose conversation is closed is now grey and says “Closed”. What is still open stays bright.' },
     { type: 'new', text: 'The same in the tab Agreements: an agreement that everybody signed is grey. One that still waits for somebody, or that somebody did not agree to, stays bright.' },

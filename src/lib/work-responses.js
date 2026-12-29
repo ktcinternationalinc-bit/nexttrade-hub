@@ -28,14 +28,15 @@ export const onlyThanks=text=>{
 
 // Preserve each day's position so a later action cannot improve last week's report.
 // qualityPeriod uses the last observation per line within the selected period.
-export function responseDays(person,start,done,now,works,scored=responseScore) {
+// clock(person,date,from,to) = the minutes of that day in which this person could answer. Without it, or without its answer: the work hours of New York.
+export function responseDays(person,start,done,now,works,scored=responseScore,clock=null) {
   if(!(start>=dayStart(qualityStart) && start<=now) || (done!=null && !(done>=start))) return [];
   const end=Math.min(done??now,now), rows=[];
   let elapsed=0;
   for(let date=etDay(start);date<=etDay(end);date=shift(date,1)) {
     const pending=done==null || done>now || date!==etDay(done);
     const midnight=dayStart(date);
-    const minutes=works(person,date) ? Math.max(0,Math.min(end,midnight+17*3600000)-Math.max(start,midnight+9*3600000))/60000 : 0;
+    const minutes=clock?.(person,date,start,end)??(works(person,date) ? Math.max(0,Math.min(end,midnight+17*3600000)-Math.max(start,midnight+9*3600000))/60000 : 0);
     elapsed+=minutes;
     const score=scored(elapsed,pending);
     if(score!=null && (minutes || !pending)) rows.push({date,minutes:Math.round(elapsed),score,pending});
@@ -136,12 +137,12 @@ export function problemFacts({events,users=[]},{now,works,counts}) {
   return out;
 }
 
-export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],users=[]},{now,works,counts}) {
+export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],users=[]},{now,works,counts,clock=null}) {
   const out=new Map(), marks=grouped(events,e=>e.person_id+'/'+e.subject);
   const add=(person,part,line,label,start,done,closed=null,scored=responseScore)=>{
     if(!counts(line)) return;
     let zero=false;
-    for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works,scored)) {
+    for(const day of responseDays(person,start,done,closed==null ? now : Math.min(now,closed),works,scored,clock)) {
       // By the rule from answersStart on: down to zero, and then one more zero on every further workday on which it still waited.
       const again=scored===answerScore && zero && (closed==null ? day.pending : day.date!==etDay(closed));
       if(day.minutes>=480) zero=true;
@@ -155,7 +156,7 @@ export function responseFacts({events,lines,members,asks=[],messages=[],acks=[],
   const managerToo=(person,pair,first,answered,closed)=>{
     const due=first.at+answerLateHours*3600000, ended=answered??closed, end=Math.min(ended??now,now);
     if(end<=due || !counts('answer|'+first.id+'|'+person)) return;
-    if(!responseDays(person,first.at,answered,Math.min(closed??now,now),works,answerScore).some(d=>d.score<100)) return;
+    if(!responseDays(person,first.at,answered,Math.min(closed??now,now),works,answerScore,clock).some(d=>d.score<100)) return;
     const who=users.find(u=>u.id===person)??{id:person};
     for(const m of users) {
       const line='answer48|'+first.id+'|'+m.id;

@@ -4,6 +4,7 @@
 //   POST {action:'done'|'confirm'|'reply', ...}   every save adds a line and changes none
 import { requireSignedIn } from '../../../lib/route-guards';
 import { hasOwnPage, ownPage, saveConfirm, saveDone, saveReply } from '../../../lib/work-cards-server';
+import { hasOwnGrade } from '../../../lib/grade5-server';
 
 export const dynamic='force-dynamic';
 export const revalidate=0;
@@ -24,7 +25,7 @@ export async function GET(req) {
   try {
     const who=await person(req);
     if(who.fail) return who.fail;
-    if(new URL(req.url).searchParams.get('me')==='1') return reply({show:await hasOwnPage(who.db,who.userId,who.role)});
+    if(new URL(req.url).searchParams.get('me')==='1') return reply({show:await hasOwnPage(who.db,who.userId,who.role) || await hasOwnGrade(who.db,who.userId)});
     const {status,...page}=await ownPage(who.db,who.userId);
     return reply(page,status);
   } catch(error) {

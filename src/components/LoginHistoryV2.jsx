@@ -334,7 +334,7 @@ const QUICK_PERIOD_LABELS = {
   thirtyD: 'Last 30 Days / آخر 30 يوم',
 };
 
-export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSummary, loginSummaryWarning, dateFrom, dateTo, isSuperAdmin }) {
+export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSummary, loginSummaryWarning, dateFrom, dateTo, isSuperAdmin, onOpenLink }) {
   // v55.83-A.6.13 (Max May 13 2026) — three view modes:
   //   'quick'   = 4 fixed buckets (today / yesterday / 7d / 30d) for at-a-glance
   //   'detail'  = HR-grade per-user stats over the custom date range
@@ -489,7 +489,7 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
         </div>
       </div>
 
-      {viewMode === 'attendance' ? <SupervisorTime snapshot={snapshot} /> : <>
+      {viewMode === 'attendance' ? <SupervisorTime snapshot={snapshot} onOpenLink={onOpenLink} /> : <>
       {viewMode === 'detail' && (
         <div className="bg-slate-50 rounded p-2 mb-2 text-[10px] text-slate-600">
           Range: <span className="font-bold">{dateFrom}</span> → <span className="font-bold">{dateTo}</span>

@@ -1,6 +1,7 @@
 'use client';
 
 import WorkGrades from './WorkGrades';
+import Grades5 from './Grades5';
 import AttendanceComparison, { saveAttendance } from './AttendanceComparison';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
 import { qualityStart, qualityWeights } from '../lib/work-quality';
@@ -10,6 +11,10 @@ import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
 import { memberTime, periods, periodRange, trackedDates, targetSeconds, percentage, activityShares, rolloutDate, monday, shift, offDate } from '../lib/supervisor-time';
 
+// Until the new grade is switched on for people, the older one stays where it was. After that it is one click away, for comparing.
+function Older({on,children}) {
+  return on ? <details style={{border:'1px solid #3b536e',padding:'10px 14px',margin:'0 0 18px'}}><summary style={{cursor:'pointer',fontWeight:700}}>The older grade, for comparing</summary>{children}</details> : children;
+}
 function duration(sec) {
   if (sec == null) return '—';
   const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
@@ -316,7 +321,8 @@ export function IndividualReport({members,workRows,selected,onSelect,today,from,
   </section>;
 }
 
-export default function SupervisorTime({ snapshot }) {
+export default function SupervisorTime({ snapshot, onOpenLink }) {
+  const [newGrade,setNewGrade] = useState(false); // the new grade, 0 to 10, is what people see now: the older one is folded away
   const [period,setPeriod] = useState('today');
   const [open,setOpen] = useState(null);
   const [retry,setRetry] = useState(0);
@@ -366,7 +372,8 @@ export default function SupervisorTime({ snapshot }) {
     {from==null || from<=rolloutDate ? <p style={{color:'#fcd34d',fontSize:13,marginBottom:8}}>
       Activity tracking began December 15, 2026. Earlier records show login history only. A dash means no grade is available.
     </p> : null}
-    {report && <WorkGrades refresh={()=>setRetry(x=>x+1)} individualReport={(workRows,stale)=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to} stale={stale}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/>}
+    <Grades5 onOpen={onOpenLink} onShown={setNewGrade}/>
+    {report && <Older on={newGrade}><WorkGrades rate={!newGrade} refresh={()=>setRetry(x=>x+1)} individualReport={(workRows,stale)=><IndividualReport key={String(from)+to} members={members} workRows={workRows} selected={selected} onSelect={setSelected} today={today} from={from} to={to} stale={stale}/>} attendanceDetail={id=><Days key={id+from+to} person={members.find(m=>m.id===id)}/>} data={work} report={report} members={members} from={from} to={to} today={today}/></Older>}
     <h4 style={{fontSize:17,fontWeight:750,marginBottom:8}}>Attendance &amp; activity</h4>
     <p style={small}>Select any number to see the days behind it. Select a day for the calculation, login sessions, meetings and idle periods.</p>
     <p style={{fontSize:13,marginBottom:8}}>The schedule is 9 AM to 5 PM Eastern. Each late start or early finish costs 1 point immediately, plus 0.5 per half hour, prorated by time. Early starts and late finishes earn up to 1 point each. The daily schedule penalty and total daily bonus are each capped at 5 points.</p>

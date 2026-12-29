@@ -8,6 +8,7 @@ import { monday, shift } from '../lib/supervisor-time';
 import { qualityWithout } from '../lib/work-grades';
 import QualityGrade, { QualityRules } from './QualityGrade';
 import ReportCard, { cardButton } from './ReportCard';
+import Grades5 from './Grades5';
 
 const C={text:'#fff',sub:'#c9d2dc',line:'#303a46',gold:'#f5b800',red:'#ff5d5d',amber:'#ffb020',green:'#3ddc97'};
 const box={background:'#0b0f14',border:'1px solid '+C.line,padding:'16px 18px',marginBottom:16,borderRadius:2};
@@ -88,6 +89,7 @@ export default function MyTasks({onOpen=()=>{}}) {
   const [error,setError]=useState('');
   const [open,setOpen]=useState(null);
   const [period,setPeriod]=useState('week');
+  const [newGrade,setNewGrade]=useState(false);
   const load=()=>myWork().then(d=>{ setData(d); setError(''); },e=>setError(e.message));
   useEffect(()=>{ load(); },[]);
   const save=async body=>{ await myWork(body); await load(); };
@@ -109,7 +111,8 @@ export default function MyTasks({onOpen=()=>{}}) {
       <ul style={list}>{data.open.map(i=><Task key={i.task+i.label+i.by+(i.version||0)} i={i} today={today} onOpen={onOpen} onSave={save}/>)}</ul></section>
     {data.cards.length>0 && <section aria-label="My report cards" style={box}><h3 style={title}>My report cards</h3><p style={{color:C.sub,margin:'0 0 10px'}}>Only you and the owner can see them.</p>
       <ul style={list}>{data.cards.map(c=><Card key={c.id} c={c} open={open===c.id} onToggle={()=>setOpen(open===c.id?null:c.id)} onSave={save}/>)}</ul></section>}
-    {data.quality && <section aria-label="What lowered my grade" style={box}><h3 style={title}>What lowered my grade</h3>
+    <Grades5 self onOpen={onOpen} onShown={setNewGrade}/>
+    {data.quality && !newGrade && <section aria-label="What lowered my grade" style={box}><h3 style={title}>What lowered my grade</h3>
       <div style={{display:'flex',flexWrap:'wrap',gap:8,margin:'8px 0 12px'}}>{[['week','This week'],['last','Last week'],['month','This month']].map(([k,label])=><button key={k} type="button" aria-pressed={period===k} style={period===k?primary:button} onClick={()=>setPeriod(k)}>{label}</button>)}</div>
       {quality ? <QualityGrade p={{name:'You',weights:qualityWeights,sample:{quality}}}/> : <p style={{color:C.sub,margin:0}}>These rules count from {day(qualityStart)}. There is nothing before that day.</p>}
       <details style={{marginTop:12}}><summary style={{cursor:'pointer',color:C.gold,fontWeight:650}}>How Quality is counted</summary><div style={{display:'grid',gap:10,marginTop:10,color:'#e8edf2'}}><QualityRules/></div></details></section>}

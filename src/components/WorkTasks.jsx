@@ -290,7 +290,8 @@ function OwnView({settings,onSaved}) {
 }
 
 // The owner's bar above the grades: one panel open at a time.
-export default function WorkTasks({quality,members,today,refresh,data,history,means}) {
+// rate = the scores for a day are given here. With the new grade they are given there (Grades5.jsx), on its own scale.
+export default function WorkTasks({quality,members,today,refresh,data,history,means,rate=true}) {
   const [open,setOpen]=useState('');
   const [local,setLocal]=useState({});
   // A save shows at once. The next read of the report replaces it.
@@ -316,7 +317,7 @@ export default function WorkTasks({quality,members,today,refresh,data,history,me
     `}</style>
     <div style={row}>
       {tab('tasks','Tasks and rules',missing?missing+' without a person':'')}
-      {tab('rate','Rate the day')}
+      {rate && tab('rate','Rate the day')}
       {tab('reopened','Reopened invoices',waiting?waiting+' to answer':'')}
       {data && tab('cards','Report cards')}
       {confirm.length>0 && tab('confirm','Done, to confirm',confirm.length)}

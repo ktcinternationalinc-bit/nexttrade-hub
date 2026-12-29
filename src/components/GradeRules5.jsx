@@ -1,0 +1,56 @@
+'use client';
+
+// The rules of the new work grade in plain words. The numbers come from grade5-rules.js, so this text cannot say something else than the calculation.
+import { WEIGHTS, QUALITY, WORDS, JOB, VISIT, MEETING, MEETINGS, STRIKE, EXTRA, FULL, PART, ABSENT, SHORT, ATT, BONUS, MOST, MOST_OFF, HOUR, SPREAD, WEEK, MONTH, GRACE, LEAST, KEEP, MARGIN, POINTS, DAY_SCORE } from '../lib/grade5-rules';
+import { DUTIES, OLD_TICKETS, TITLES_UNTIL } from '../lib/grade5-jobs';
+
+const line='1px solid #303a46', sub='#c9d2dc';
+const cell={padding:'6px 8px',borderBottom:line,textAlign:'left',verticalAlign:'top'};
+const number={...cell,textAlign:'right',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums',fontWeight:700};
+const when=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});
+const minus=n=>(n<0 ? '−' : '+')+Math.abs(n);
+const Table=({rows,long})=><table style={{width:'100%',maxWidth:620,borderCollapse:'collapse',margin:'6px 0 10px'}}><tbody>{rows.map(([a,b])=><tr key={a}><td style={cell}>{a}</td><td style={long ? {...number,whiteSpace:'normal',width:'55%'} : number}>{b}</td></tr>)}</tbody></table>;
+const Part=({name,children})=><section><h5 style={{fontSize:15,fontWeight:750,margin:'14px 0 4px'}}>{name}</h5>{children}</section>;
+const P=({children})=><p style={{margin:'0 0 6px',color:sub,maxWidth:760}}>{children}</p>;
+
+export default function Rules5() {
+  return <div>
+    <P>The grade of a month is {WEIGHTS.quality}% Quality, {WEIGHTS.productivity}% Productivity and {WEIGHTS.attendance}% Attendance. It is counted out of 100 and shown out of 10. Missed days, jobs left undone and missing meetings come straight off.</P>
+    <Table rows={WORDS.map(([from,word],i)=>[word,i===0 ? '10' : i===WORDS.length-1 ? 'under '+WORDS[i-1][0] : from===5 ? '5.0 to 5.9' : from+'.0 to '+(WORDS[i-1][0]-.1).toFixed(1)])}/>
+    <Part name="Attendance">
+      <P>A full day is {FULL.signed} hours signed in and {FULL.worked} of them active, 6 days a week, {FULL.signed*6} hours. The hours signed in give up to {ATT.signed} points, the active hours up to {ATT.active}, being on time {ATT.onTime}. Fewer hours give fewer points, evenly.</P>
+      <P>5 minutes late cost nothing. After that the on-time points go down evenly and are gone at 1 hour and 5 minutes. Late is always better than not coming.</P>
+      <P>Every extra hour above {FULL.signed} gives {BONUS} points of that day, at most {MOST} hours a day. On a day off every hour counts as extra, up to {MOST_OFF}. Short days do not eat them up.</P>
+      <P>Visits, meetings and calls that are checked in count as signed in and active.</P>
+      <P>A missed day without an excuse takes {ABSENT} points straight off the month, every time. A day under {SHORT} hours counts partly as missed. Vacation, sick days and holidays leave the calculation.</P>
+      <P>Whoever works 7 days a month: {PART.signed} hours each day, at least one day in every full week. A missing one weighs as much as its share of those 7 days.</P>
+    </Part>
+    <Part name="Productivity">
+      <P>{FULL.points} points of work fill a day ({PART.points} for a day of {PART.signed} hours). At most {HOUR} points count in any 60 minutes, and {SPREAD*100}% of the day depend on work in {FULL.hours} different hours. The same action on the same order, bill or customer counts once a day.</P>
+      <P>Work on a Sunday or another day off is extra. It only adds, and nobody owes it.</P>
+      <Table rows={[['Creating an order',minus(POINTS.order_created)],['Answering a deposit',minus(POINTS.deposit)],['Checking a bill',minus(POINTS.bill_validated)],['Creating an invoice',minus(POINTS.invoice_created)],['Moving an order to its next stage',minus(POINTS.order_status)],['A small change',minus(POINTS.invoice_update)]]}/>
+    </Part>
+    <Part name="Quality">
+      <P>Own jobs done in time {QUALITY.jobs}%, tickets {QUALITY.tickets}%, messages and alerts {QUALITY.answers}%, work done right {QUALITY.correct}%. Every responsibility has its own score. Quality is never more than {MARGIN} above Productivity: whoever does very little cannot have a high Quality.</P>
+      <Table rows={[['Done in time',minus(JOB.on)],['Up to a day late',minus(JOB.day)],['Up to a week late',minus(JOB.week)],['Up to 30 days late',minus(JOB.month)],['Later than that',minus(JOB.old)],['An order stage that was skipped',minus(JOB.skipped)],['A visit, meeting or call entered on a later day',minus(VISIT.late)],['Never entered',minus(VISIT.never)]]}/>
+      <P>An order stage that is late starts at {minus(JOB.week)}. Messages and alerts: 100 when answered within 1 hour of work time, then evenly down to 0 after a full workday. A message nobody opened for a full workday costs {STRIKE.unopened} points of that day, an opened one without an answer {STRIKE.unanswered}, a problem the owner has to write about {STRIKE.problem}. It goes on every workday until it is solved.</P>
+      <P>A ticket that was due before {when(OLD_TICKETS.before)} gets the date {when(OLD_TICKETS.due)} here and counts from then. A ticket about a disputed bill does not count until the dispute is settled. The tickets themselves stay as they are.</P>
+      <P>Extra credit, never a minus: the daily log {minus(EXTRA.log)}, something planned before its day {minus(EXTRA.planned)}, jobs finished in the first half of their time up to {minus(EXTRA.fast)}.</P>
+    </Part>
+    <Part name="Jobs left undone">
+      <P>Every Saturday evening the open late jobs are counted. {WEEK} points a week and {MONTH} a month is the most anybody can lose, the same for everybody. It is divided over the person’s responsibilities and the part of the jobs that was left. The weeks add up. For the first {GRACE} days after its deadline a job only shows a warning. Fewer than {LEAST} jobs count as {LEAST}.</P>
+    </Part>
+    <Part name="Meetings and visits">
+      <P>Whoever answers for meetings needs {MEETINGS} a week. Straight on or off the grade:</P>
+      <Table rows={[['Planned before and entered that day',minus(MEETING.on)],['Not planned, entered that day',minus(MEETING.today)],['Entered on a later day',minus(MEETING.late)],['Missing',minus(MEETING.missing)]]}/>
+      <P>A follow-up with a customer counts here when it was a meeting. Before {when(TITLES_UNTIL)} its title says what it was, from then on what the person chose.</P>
+    </Part>
+    <Part name="Limits of every job"><Table long rows={Object.entries(DUTIES).filter(([k])=>!['calls','bills_second'].includes(k)).map(([,d])=>[d.name,d.limit])}/>
+      <P>Many bills of one vendor that were entered on one day can get a later date, the same for all of them.</P></Part>
+    <Part name="Fairness">
+      <P>The owner can score a single day from 0 to 10, always with a reason the person reads. No score, 6 or 7 changes nothing. 10 helps exactly as much as 0 hurts ({minus(DAY_SCORE[10])} and {minus(DAY_SCORE[0])} points of that day). A day always weighs the same: it is divided by all workdays of the month, also when the month has just begun.</P>
+      <P>“This is not right” is on every line until the month is closed on the 7th of the next one. The owner answers, and the answer stays there to read. “Waiting for somebody else” stops the clock of a job. When the Warehouse or another system does not answer, nobody loses points for it.</P>
+      <P>{KEEP*100}% of what was earned always stays. A manager’s grade is 80% the own work and 20% the average of the team.</P>
+    </Part>
+  </div>;
+}

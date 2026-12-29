@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { notifyClientAssigned, notifyCRMStatus } from '../lib/notify';
@@ -27,7 +27,7 @@ const PIPELINE_STAGES = [
   { v: 'lost', l: 'Lost', c: '#ef4444', icon: '❌' },
 ];
 
-export default function CRMTab({ toast, customers, invoices, user, userProfile, users, onReload, isAdmin, onSelectInvoice, lang, modulePerms, initialClient, onEvent, eventN }) {
+export default function CRMTab({ toast, customers, invoices, user, userProfile, users, onReload, isAdmin, onSelectInvoice, lang, modulePerms, initialClient, onClientShown, onEvent, eventN }) {
   const myId = userProfile?.id;
   const people = usePeopleMap(myId);
   const author = id => crmAuthorName(users, people.map, id);
@@ -147,6 +147,11 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
     setPhoneCalls(pc.data || []);
     setPhoneVoicemails(vm.data || []);
   };
+  // a customer opened from somewhere else (a follow-up in a work grade): only one this person sees in the list
+  useEffect(() => {
+    const client = initialClient && visibleCustomers.find(c => c.id === initialClient);
+    if (client) { loadClientData(client); if (onClientShown) onClientShown(); }
+  }, [initialClient, visibleCustomers.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const logContact = async (type, notes) => {
     if (!sel) return;
@@ -312,16 +317,17 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
   const [fuBusy, setFuBusy] = useState(false);
   const [fuWrong, setFuWrong] = useState('');
   const fuId = useRef('');
-  const openFollowUp = () => { fuId.current = ''; setFuWrong(''); setShowFollowUp(true); setF({ clock: hereClock(), fuType: 'call' }); };
+  const openFollowUp = () => { fuId.current = ''; setFuWrong(''); setShowFollowUp(true); setF({ clock: hereClock() }); };
   const handleAddFollowUp = async () => {
     if (!sel || fuBusy) return;
     if (!f.task || !f.task.trim()) { setFuWrong('Please write what there is to do.'); return; }
+    if (!f.fuType) { setFuWrong('Please choose what it is: a call, a visit or a meeting.'); return; } // it was saved as a call by itself, also when it was a meeting
     if (!f.dueDate) { setFuWrong('Please choose a day.'); return; }
     setFuBusy(true); setFuWrong('');
     if (!fuId.current) fuId.current = newUUID();
     const assignTo = f.assignTo || myId; const client = sel;
     const r = await changeCalendar({ action: 'add', id: fuId.current, task: f.task, title: ('Follow-up: ' + f.task.trim()).substring(0, 150) + ' (' + String(client.name || '').substring(0, 40) + ')', date: f.dueDate, time: f.dueTime || '', clock: f.clock || hereClock(),
-      type: f.fuType || 'call', customer: client.id, people: assignTo === myId ? [myId] : [assignTo, myId] });
+      type: f.fuType, customer: client.id, people: assignTo === myId ? [myId] : [assignTo, myId] });
     setFuBusy(false);
     if (!r.ok) { setFuWrong(r.error); return; }
     fuId.current = '';
@@ -751,8 +757,8 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
             <input type="date" value={f.dueDate||''} onChange={e=>setF({...f,dueDate:e.target.value})} className="px-3 py-2 rounded border text-sm" />
             <input type="time" value={f.dueTime||''} onChange={e=>setF({...f,dueTime:e.target.value})} aria-label="Time, empty = the whole day" className="px-3 py-2 rounded border text-sm" />
             <div className="col-span-2">{f.dueTime ? <ClockPick value={f.clock} date={f.dueDate} time={f.dueTime} onChange={z=>setF({...f,clock:z})} /> : <div className="text-xs text-slate-800">No time: it is for the whole day.</div>}</div>
-            <select value={f.fuType||'call'} onChange={e=>setF({...f,fuType:e.target.value})} aria-label="What it is" className="col-span-2 px-3 py-2 rounded border text-sm">
-              <option value="call">Call / مكالمة</option><option value="visit">Visit / زيارة</option><option value="meeting">Meeting / اجتماع</option>
+            <select value={f.fuType||''} onChange={e=>{ setF({...f,fuType:e.target.value}); setFuWrong(''); }} aria-label="What it is" className="col-span-2 px-3 py-2 rounded border text-sm">
+              <option value="" disabled>What is it? / نوعها إيه؟</option><option value="call">Call / مكالمة</option><option value="visit">Visit / زيارة</option><option value="meeting">Meeting / اجتماع</option>
             </select>
             <select value={f.assignTo||''} onChange={e=>setF({...f,assignTo:e.target.value})} className="col-span-2 px-3 py-2 rounded border text-sm">
               <option value="">Assign to me / تعيين لي</option>

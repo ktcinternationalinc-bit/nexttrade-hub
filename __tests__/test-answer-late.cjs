@@ -117,7 +117,7 @@ const L='answer-late-server', BREAKS=[
   ['it always says Quality',L,'late: [], counts: etDay(x.m.at) >= answersStart','late: [], counts: true'],['again every ten minutes',L,'return !did[answerMark(x.line, x.to, x.team)];','return true;'],
   ['taken back agreements ask on','answer-waiting',' && !undone[l.agreement_id]',''],['only the first page','answer-waiting','if (r.data.length < PAGE) { return out; }','return out;'],
   ['opening it finishes it','phone-alerts',"if (w === 'answer_late') { return 'answered'; }",''],['the manager\'s one goes when the manager answered','answer-waiting','a.team ? managesPerson(row(me), row(p)) : ',''],
-  ['no more zeros after the first','work-responses',"zero && (closed==null","false && (closed==null"],['the manager pays from the first hour','work-responses','if(end<=due || ','if('],['every manager pays','work-responses',"!managesPerson(m,who) || ",''],['the manager pays for a vacation','work-responses',"if(!responseDays(person,first.at,answered,Math.min(closed??now,now),works,answerScore).some(d=>d.score<100)) return;",''],
+  ['no more zeros after the first','work-responses',"zero && (closed==null","false && (closed==null"],['the manager pays from the first hour','work-responses','if(end<=due || ','if('],['every manager pays','work-responses',"!managesPerson(m,who) || ",''],['the manager pays for a vacation','work-responses',"if(!responseDays(person,first.at,answered,Math.min(closed??now,now),works,answerScore,clock).some(d=>d.score<100)) return;",''],
   ['the manager pays in full','work-quality','export const answerManager=0.25','export const answerManager=1'],['one line, one result, whatever the day','work-quality',"r.again ? r.line+' '+r.date : r.line",'r.line'],
 ];
 (async()=>{

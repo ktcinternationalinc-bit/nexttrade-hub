@@ -27,7 +27,7 @@ const PIPELINE_STAGES = [
   { v: 'lost', l: 'Lost', c: '#ef4444', icon: '❌' },
 ];
 
-export default function AdminTab({ user, userProfile, users, isAdmin, customers, modulePerms, openLogins }) {
+export default function AdminTab({ user, userProfile, users, isAdmin, customers, modulePerms, openLogins, onOpenLink }) {
   var canUseBackups = useBankVisibility().isVerifiedSuperAdmin === true;
   const [logs, setLogs] = useState([]);
   const [tickets, setTickets] = useState([]);
@@ -1730,6 +1730,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
             dateFrom={dateFrom}
             dateTo={dateTo}
             isSuperAdmin={isSuperAdmin}
+            onOpenLink={onOpenLink}
           />
         </>);
       })()}

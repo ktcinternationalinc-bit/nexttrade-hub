@@ -190,7 +190,7 @@ function Breakdown({p,excuse}) {
   </div>;
 }
 
-export default function WorkGrades({data:fresh,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
+export default function WorkGrades({rate=true,data:fresh,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState([]);
   // One failed read keeps the last good numbers on the screen, and what the owner is typing.
@@ -243,7 +243,7 @@ export default function WorkGrades({data:fresh,report,members,from,to,today,atte
     </div>
     <p style={{...secondary,margin:'6px 0 10px'}}>The combined score uses available grades only. Coverage shows how much of the 100% weighting is included. Select a name for the daily calculations. Compare similar tasks and coverage. Ratings reflect typical difficulty. Available assignments and offline work may differ.</p>
     {data?.fullTeam && <ActivityDifficulty coOwners={history[0]?.co_owners??{}} owners={history[0]?.owners??{}} members={members} ratings={history[0]?.ratings??{}} version={String(history[0]?.version??0)} counts={teamCounts} onSave={saveRatings}/>}
-    {data?.fullTeam && data.quality?.tasks && <WorkTasks quality={data.quality} members={members} today={today} refresh={refresh} data={data} history={history} means={means}/>}
+    {data?.fullTeam && data.quality?.tasks && <WorkTasks rate={rate} quality={data.quality} members={members} today={today} refresh={refresh} data={data} history={history} means={means}/>}
     {!data ? <p role="status">Loading work history…</p> : data.failed ?
       <p role="alert" style={{color:'#ffda7d'}}>Work grades unavailable. Check supervisor access or use Refresh. Attendance is separate.</p> :
       <>

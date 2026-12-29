@@ -3,8 +3,18 @@ export const periods = [
   ['14','Previous 14 days'], ['30','Previous 30 days'], ['all','Overall']
 ];
 
+// The same dates are asked a million times for one grade page, and each answer is slow to write out: remember it.
+const moved=new Map();
 export function shift(date, days) {
-  return new Date(Date.parse(date + 'T12:00:00Z') + 86400000 * days).toISOString().slice(0, 10);
+  let by=moved.get(days);
+  if(!by) { if(moved.size>=800) moved.clear(); moved.set(days,by=new Map()); }
+  let to=by.get(date);
+  if(to===undefined) {
+    to=new Date(Date.parse(date + 'T12:00:00Z') + 86400000 * days).toISOString().slice(0, 10);
+    if(by.size>=4000) by.clear();
+    by.set(date,to);
+  }
+  return to;
 }
 
 export function periodRange(period, today) {

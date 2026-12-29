@@ -2425,6 +2425,15 @@ function HubApp() {
     if (tab !== 'tickets') setReturnToTabAfterTicket(tab);
     setTab('tickets'); setOpenTicketId(id); goInto('tkt ' + id, 'tickets');
   };
+  // a line of a work grade: the bill it is about opens alone, everything else like the link of an alert
+  const [crmClient, setCrmClient] = useState(null);
+  const openFromGrade = (link) => {
+    const bill = String(link || '').match(/^\/\?bill=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if (bill) { openBillHere(bill[1]); return; }
+    const client = String(link || '').match(/^\/\?crm=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if (client) { setSidebarOpen(false); setCrmClient(client[1]); setTab('crm'); try { window.scrollTo(0, 0); } catch (e) { /* no window */ } return; }
+    openHubLink(link);
+  };
   const [invoiceOver, setInvoiceOver] = useState(null); // v55.83-AKS: the invoice of an agreement, shown over Messages
   // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
   const openBillHere = (id, back) => {
@@ -6138,7 +6147,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMB — newest build (Messages: a result whose conversation is closed, and an agreement that everybody signed, are grey; on AMA). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMC — newest build (the new work grades as a trial of the owner; on AMB). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMB — (Messages: a result whose conversation is closed, and an agreement that everybody signed, are grey; on AMA). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMA — (an Android phone with "Desktop site" on is a phone, not a computer; on ALY). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALY — (a message about a meeting, right from the meeting; several people on a ticket from a message; on ALX). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-ALX — (a trial, off for everybody: one list of what waits instead of the boxes; on ALW). The badge reads BUILD_HISTORY[0]. */}
@@ -15518,7 +15528,7 @@ function HubApp() {
         )}
 
         {/* v55.83-AIJ — Alerts & messages: who gets which alert, and every message sent in the Hub. Only the owner's own sign-in; the server checks it again on every call. */}
-        {tab === 'mytasks' && <SafeSection label="My tasks"><MyTasks onOpen={openHubLink} /></SafeSection>}
+        {tab === 'mytasks' && <SafeSection label="My tasks"><MyTasks onOpen={openFromGrade} /></SafeSection>}
 
         {tab === 'alertsmessages' && isSuperAdmin && alertsOwner && (
           <SafeSection label="Alerts & messages"><AlertsMessages listCall={oneListCall} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
@@ -15540,7 +15550,7 @@ function HubApp() {
             v55.83-A — Restored to byte-exact match with v55.82-Z baseline.
         ========================================== */}
         {tab === 'crm' && (
-          <SafeSection label="CRM"><CRMTab toast={toast} customers={customers} invoices={invoices} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} isAdmin={isAdmin} onSelectInvoice={setSelectedInvoice} lang={lang} modulePerms={modulePerms} onEvent={setMeetingOpen} eventN={meetingOpen + '|' + calendarN} /></SafeSection>
+          <SafeSection label="CRM"><CRMTab toast={toast} customers={customers} invoices={invoices} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} isAdmin={isAdmin} onSelectInvoice={setSelectedInvoice} lang={lang} modulePerms={modulePerms} initialClient={crmClient} onClientShown={() => setCrmClient(null)} onEvent={setMeetingOpen} eventN={meetingOpen + '|' + calendarN} /></SafeSection>
         )}
 
         {tab === 'social' && (
@@ -15667,7 +15677,7 @@ function HubApp() {
             ADMIN TAB
         ========================================== */}
         {tab === 'admin' && (
-          <SafeSection label="Admin"><AdminTab user={user} userProfile={userProfile} users={teamUsers} isAdmin={isAdmin} openLogins={openLogins} customers={customers} modulePerms={modulePerms} /></SafeSection>
+          <SafeSection label="Admin"><AdminTab user={user} userProfile={userProfile} users={teamUsers} isAdmin={isAdmin} openLogins={openLogins} customers={customers} modulePerms={modulePerms} onOpenLink={openFromGrade} /></SafeSection>
         )}
 
         {/* ==========================================
