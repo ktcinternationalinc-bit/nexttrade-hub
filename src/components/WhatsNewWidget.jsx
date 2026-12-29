@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMI', date: '2026-12-29', label: 'Messages: the red problem box no longer hides the messages', items: [
+    { type: 'fix', text: 'On a small screen the box “Problem not solved” took the whole window, and the messages under it could not be read. Now it is short there: what it is and who is responsible. Press “More” for the rest and “Less” to fold it again.' },
+    { type: 'fix', text: 'You do not have to press “It is solved” to read the messages. Press it only when the problem is really solved. If you are not the responsible person, the button stands under “More”.' },
+    { type: 'new', text: 'The name on the top left is KTC LIVE HUB now.' },
+    'لو الشاشة صغيرة، المربع الأحمر “Problem not solved” كان بيغطي الرسائل. دلوقتي بقى صغير، والرسائل بتبان تحته. اضغط “المزيد” عشان تشوف الباقي و“أقل” عشان تصغره تاني. مش لازم تضغط “اتحلت” عشان تقرا الرسائل، اضغطها بس لما المشكلة تتحل فعلاً.',
+    { superAdminOnly: true, text: 'Max 29 Dec 2026, with a picture from the team: “I can’t read the messages because of the automated message, it can’t be closed unless I pressed solved”. In a laptop window the messages had 67 pixels of height, now about 200. And: “rename hub to KTC LIVE HUB on top left”.' },
+  ]},
   { version: 'v55.83-AMH', date: '2026-12-29', label: 'A bill says why it was accepted, and what nobody has answered yet', items: [
     { type: 'new', text: 'Open a bill that is validated. Under the amounts stands “Why it was accepted”: who accepted it, when, the exact note, what was ticked, which charges make the extra, and if it was paid before anybody checked it.' },
     { type: 'new', text: 'When the note does not say why the extra was accepted, the bill says so, with a button to send a message about it.' },

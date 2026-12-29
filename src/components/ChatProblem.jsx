@@ -69,8 +69,13 @@ export function ProblemChoice({ on, who, people, onChange, manager, check }) {
 // others in the conversation this person may say it about · onMark(what, who, was): who = everybody who is responsible from now on, was = the ones
 // this screen showed when the boxes were opened (the Hub refuses it when somebody changed them meanwhile). What it does to a grade is not said here: Max wants that said to the
 // person responsible only when 48 hours passed without an answer (answer-late-server.js).
-export function ProblemStrip({ problem, boss, owner, me, nameOf, fmtWhen, people, busy, onMark }) {
+// v55.83-AMI (Max 29 Dec 2026, with a picture from the team: "I can't read the messages because of the automated message, it can't be closed unless I
+// pressed solved"): on a window that is not high the strip starts short: what it is, who is responsible, the button. More opens the rest, Less folds it.
+export var SHORT_WINDOW = 900;
+export function startsShort() { return typeof window !== 'undefined' && window.innerHeight > 0 && window.innerHeight < SHORT_WINDOW; }
+export function ProblemStrip({ problem, boss, owner, me, nameOf, fmtWhen, people, busy, onMark, short }) {
   var [boxes, setPick] = useState(null); // the boxes are open: { who, was }
+  var [folded, setFolded] = useState(function () { return short == null ? startsShort() : !!short; });
   var list = people || []; var open = !!problem && !problem.solved; var now = open ? responsibleIds(problem) : [];
   var pick = boxes && boxes.was.length > 0 === open ? boxes : null; // it was solved, or became a problem, meanwhile: they close
   var time = function (v) { try { return fmtWhen && v ? fmtWhen(v) : ''; } catch (e) { return ''; } };
@@ -108,25 +113,32 @@ export function ProblemStrip({ problem, boss, owner, me, nameOf, fmtWhen, people
   var my = responsible(problem).filter(function (x) { return x.person === String(me || '').toLowerCase(); })[0]; var since = !done && my && my.from !== problem.from ? time(my.from) : ''; // added later: the own time
   var when = time(done ? done.at : problem.from);
   var waits = !!done && done.how === 'waiting'; var tone = waits ? C.amber : done ? C.green : C.red; // v55.83-AKP: pressed, not confirmed yet
+  var less = folded && !pick; var quiet = less && !mine && !boss; // somebody who is not responsible: two lines, and "It is solved" stands under More
+  var fold = pick ? null : <MiniBtn mark="problem-fold" onClick={function () { setFolded(!less); }}>{less ? 'More ▾' : 'Less ▴'} <Ar>{less ? 'المزيد' : 'أقل'}</Ar></MiniBtn>;
+  var one = less ? { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 100%' } : { overflowWrap: 'anywhere' };
   var said = !done ? responsibleWords(responsibleIds(problem), me, nameOf) : !done.by ? 'The Hub checked it' : name(done.by) + ' pressed "It is solved"' + (done.how === 'hub' ? ', and the Hub checked it' : '');
   return (
-    <div data-hub-chats={waits ? 'problem-waits' : done ? 'problem-solved' : 'problem-open'} style={Object.assign({}, bar, { borderLeft: '4px solid ' + tone })}>
+    <div data-hub-chats={waits ? 'problem-waits' : done ? 'problem-solved' : 'problem-open'} data-short={less ? '1' : '0'} style={Object.assign({}, bar, { borderLeft: '4px solid ' + tone }, less ? { padding: '7px 14px' } : null)}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
         <Block color={tone}>{waits ? 'Waiting to be confirmed' : done ? 'Problem solved' : 'Problem not solved'}</Block>
-        <span dir="auto" style={{ font: '600 13px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{said}{when ? (done ? ' · ' : ' · since ') + when : ''}{since ? ' · you since ' + since : ''}</span>
+        {quiet ? <span style={{ marginLeft: 'auto' }}>{fold}</span> : null}
+        <span dir="auto" data-hub-chats="problem-said" style={Object.assign({ font: '600 13px/1.4 ' + SANS, color: C.text }, one)}>{said}{when ? (done ? ' · ' : ' · since ') + when : ''}{since ? ' · you since ' + since : ''}</span>
       </div>
+      {less ? null : <>
       {done && several ? <div dir="auto" data-hub-chats="problem-were" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5, overflowWrap: 'anywhere' }}>Responsible: {peopleWords(responsibleIds(problem), me, nameOf)}</div> : null}
       {!done && !boss ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{mine ? 'Answer it and solve it the same day.' + (several ? ' “It is solved” ends it for all of you.' : '') : 'When it is solved, press the button.'} <Ar>{mine ? 'رد عليها وحلها في نفس اليوم.' + (several ? ' ولما تتحل، بتخلص عندكم كلكم.' : '') : 'لما تتحل اضغط الزر.'}</Ar></div> : null}
       {!done && problem.check ? <div data-hub-chats="problem-check" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{'It is solved when ' + mustWords(problem.check) + '. The Hub checks it when somebody presses the button, and by itself every 3 hours.'} <Ar>السيستم بيراجعها لما تضغط الزر، ولوحده كل 3 ساعات.</Ar></div> : null}
       {waits ? <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 5 }}>{boss ? 'Is it solved?' : 'Waiting for ' + name(problem.by) + ' to confirm it.'} <Ar>{boss ? 'هل اتحلت؟' : 'في انتظار التأكيد.'}</Ar></div> : null}
-      <div style={row}>
+      </>}
+      {quiet ? null : <div style={less ? Object.assign({}, row, { marginTop: 5 }) : row}>
         {!done ? <MiniBtn mark="problem-solve" gold disabled={busy} onClick={function () { onMark('solved'); }}>{busy && problem.check && !boss ? (problem.check.bill ? 'Checking the bill…' : 'Checking the order…') : '✓ It is solved'} <Ar>{busy && problem.check && !boss ? 'جاري المراجعة' : 'اتحلت'}</Ar></MiniBtn> : null}
         {boss && waits ? <MiniBtn mark="problem-confirm" gold disabled={busy} onClick={function () { onMark('confirm'); }}>✓ Yes, it is solved</MiniBtn> : null}
         {boss && done ? <MiniBtn mark="problem-again" disabled={busy} onClick={function () { onMark('not_solved'); }}>✗ Not solved</MiniBtn> : null}
-        {boss && !done && choices.length > 1 ? <MiniBtn mark="problem-who-else" disabled={busy} onClick={toggle}>Add or take off people</MiniBtn> : null}
-        {done && !boss && list.length ? markIt : null}
-        {boss ? <MiniBtn mark="problem-off" disabled={busy} onClick={function () { setPick(null); onMark('off'); }}>Not a problem</MiniBtn> : null}
-      </div>
+        {!less && boss && !done && choices.length > 1 ? <MiniBtn mark="problem-who-else" disabled={busy} onClick={toggle}>Add or take off people</MiniBtn> : null}
+        {!less && done && !boss && list.length ? markIt : null}
+        {!less && boss ? <MiniBtn mark="problem-off" disabled={busy} onClick={function () { setPick(null); onMark('off'); }}>Not a problem</MiniBtn> : null}
+        {fold}
+      </div>}
       {choice}
     </div>
   );

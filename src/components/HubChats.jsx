@@ -536,6 +536,9 @@ export function MessageBoxes({ me, nameOf, fmtWhen }) {
   );
 }
 
+// v55.83-AMI: on a window that is not high the help lines under the box go, and the messages always keep a part of the height (THREAD_LINES).
+export var THREAD_LINES = 150;
+export var THREAD_CSS = '@media (max-height:820px){[data-hub-chats="close-words"]{display:none !important}[data-hub-chats="alert-words"]{flex:1 1 100% !important;height:0;overflow:hidden}[data-hub-chats="thread-tools"]{padding-top:5px !important;padding-bottom:5px !important}}';
 // One conversation.
 export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen, onReply, replyTo, onReplyOff, pendingTo, onQuote, flash, onRemove, removing, removeBox, urgent, urgentTick, onUrgent, urging, askIds }) {
   // onRemove(line, or null for the whole conversation), v55.83-AMF: only for a super admin. removing = the number of the message that is asked about, 0 = the conversation; removeBox = the question
@@ -557,7 +560,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
   if (ackNow && mustI(ackNow.line.id)) { ackNow = null; }
   if (ackNow && ackNow.line.agreement_id && agreeRow) { var ackAgree = agreeRow(ackNow.line.agreement_id); if (!ackAgree || waitsForMe(ackAgree, me)) { ackNow = null; } }
   return (
-    <div data-hub-chats="thread" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+    <div data-hub-chats="thread" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto', overflowY: 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderBottom: '1px solid ' + C.line }}>
         <button type="button" data-hub-chats="to-list" onClick={onBack} style={{ background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '6px 10px', font: '700 11px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>‹ ALL</button>
         <span style={{ flex: '1 1 auto', minWidth: 0 }}>
@@ -574,7 +577,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
         </div>
       ) : null)}
       {problemBox || null}
-      <div data-hub-chats="lines" style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', padding: '12px 14px' }}>
+      <div data-hub-chats="lines" style={{ overflowY: 'auto', minHeight: THREAD_LINES, flex: '1 1 0', padding: '12px 14px' }}>
         {more ? <div style={{ textAlign: 'center', marginBottom: 10 }}><button type="button" data-hub-chats="earlier" onClick={onEarlier} style={{ background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '6px 12px', font: '700 11px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>EARLIER LINES</button></div> : null}
         {about ? (
           <div data-hub-chats="about" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 10px', marginBottom: 12, background: '#000000' }}>
@@ -647,7 +650,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
         {urgentTick || null}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
           {onAddFiles ? <AddFiles onAdd={onAddFiles} disabled={busy} /> : null}
-          <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote and the subject, not what.' : 'Closed. A message opens it again.'}</span>
+          <span data-hub-chats="alert-words" style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote and the subject, not what.' : 'Closed. A message opens it again.'}</span>
           {/* v55.83-AMC.2: Close window only leaves it. It stands last, where the thumb goes; people ended a conversation when they only wanted to leave. */}
           {open ? <Btn mark="close-chat" redLine onClick={onClose} ar="إنهاء المحادثة للكل">Close conversation</Btn> : null}
           {onWindow ? <Btn mark="close-window" gold onClick={onWindow} ar="إغلاق النافذة فقط">Close window</Btn> : null}
@@ -1530,7 +1533,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var all = (
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
-      <style>{RECEIPTS_CSS}</style>
+      <style>{THREAD_CSS}</style><style>{RECEIPTS_CSS}</style>
       <style>{REPLY_CSS}</style><style>{DELETE_CSS}</style>
       <UrgentHost key={'urgent' + myId} me={low(myId)} call={doCall} nameOf={nameOf} fmtWhen={fmtWhen} tray={tray} showing={box.showing} boss={s.boss} room={room.current} words={urgentWords} canEnter={!touch}
         onSent={function (chat, line) { box.liveAt = Date.now(); if (live.current.id === chat) { setThread(function (old) { return old && old.id === chat ? Object.assign({}, old, { lines: mergeLines(old.lines, [line]) }) : old; }); if (live.current.looking !== live.current.token) { live.current.lastHere = 0; look(chat, live.current.token); } } loadMyChats(true); }}

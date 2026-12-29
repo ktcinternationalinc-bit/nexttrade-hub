@@ -6139,15 +6139,15 @@ function HubApp() {
               className="lg:hidden text-zinc-400 hover:text-emerald-400 text-lg w-8 h-8 flex items-center justify-center border border-zinc-800 rounded-sm transition-colors"
               aria-label="Toggle sidebar">≡</button>
             <div className="flex items-baseline gap-2 min-w-0">
-              {/* Brand mark — bracket prefix is a terminal callout convention. */}
-              <span className="text-emerald-400 font-mono text-xs font-bold tracking-tight max-[379px]:hidden" style={{ fontFamily: '"JetBrains Mono", monospace' }}>[KTC]</span>
-              <h1 className="text-sm font-bold text-white tracking-tight whitespace-nowrap">NEXTTRADE HUB</h1>
+              {/* v55.83-AMI (Max 29 Dec 2026: "rename hub to KTC LIVE HUB on top left"): it was [KTC] NEXTTRADE HUB */}
+              <h1 className="text-sm font-bold text-white tracking-tight whitespace-nowrap"><span className="text-emerald-400">KTC</span> LIVE HUB</h1>
               {/* v55.83-A.6.27.54 — Version label HIGH CONTRAST per repeated Max feedback.
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMH — newest build (a bill says why it was accepted, and the order and the bill show the same extra; on AMG). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMI — newest build (the messages can be read on a small screen, and the Hub is called KTC LIVE HUB; on AMH). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMH — (a bill says why it was accepted, and the order and the bill show the same extra; on AMG). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMG — (an urgent message must be answered; on AMF). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMF — (a message or a conversation can be deleted; on AME). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AME — (several people can be responsible for one problem; on AMD.1). The badge reads BUILD_HISTORY[0]. */}

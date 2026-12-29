@@ -101,10 +101,11 @@ ok('R17: invoice insert still uses order_number + customer_name',
 // PART P — Brand mark + main nav unchanged
 // ══════════════════════════════════════════════════════════════════
 
-ok('P1: [KTC] brand mark still emerald-400 (untouched)',
-  /<span className="text-emerald-400 font-mono text-xs font-bold tracking-tight" style=\{\{ fontFamily: '"JetBrains Mono", monospace' \}\}>\[KTC\]<\/span>/.test(page));
-ok('P2: NEXTTRADE HUB title still bold white (untouched)',
-  /<h1 className="text-sm font-bold text-white tracking-tight whitespace-nowrap">NEXTTRADE HUB<\/h1>/.test(page));
+// v55.83-AMI: the owner renamed it on 29 December 2026: KTC LIVE HUB
+ok('P1: KTC in the name is emerald-400',
+  /whitespace-nowrap"><span className="text-emerald-400">KTC<\/span> LIVE HUB<\/h1>/.test(page));
+ok('P2: the name on the top left is KTC LIVE HUB, bold white',
+  /<h1 className="text-sm font-bold text-white tracking-tight whitespace-nowrap"><span className="text-emerald-400">KTC<\/span> LIVE HUB<\/h1>/.test(page) && !/NEXTTRADE HUB<\/h1>/.test(page));
 
 if (failures.length > 0) {
   console.log('\n❌ ' + failures.length + ' failure(s):');
