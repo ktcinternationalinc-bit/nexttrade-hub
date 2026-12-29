@@ -24,6 +24,8 @@ import { goneNow } from './chat-removed-server'; // v55.83-AMF: what a super adm
 import { REMOVED, noteInPlace, chatGone, lineGone, goneLinesOf } from './chat-removed';
 import { ticketsOfChat } from './chat-tickets-server'; // the tickets made of its messages (Max 27 Dec 2026)
 import { eventsOfChat } from './chat-events-server'; // and the calendar entries made of them
+import { URGENT_KINDS, urgentIn, urgentOf, urgentLine, stillToAnswer, isAnswer } from './chat-urgent'; // v55.83-AMG: a message that must be answered (Max 29 Dec 2026)
+import { readUrgent, readUrgentForMe, urgentForMe, urgentPeople, keepUrgent, endUrgent, endAllUrgent, urgentWaits, urgentAnswered, urgentShown, urgentHolds } from './chat-urgent-server';
 
 var ASKED_TOGETHER = 30;       // conversations in one question (a longer one makes too long an address)
 var GONE_ROOM = 40;           // deleted conversations are closed ones: that many more closed ones are read, so that they never push others off the list
@@ -150,6 +152,17 @@ export async function problemsOf(db, chatIds) {
   var r = await ask(db.from(ALERT_RECORD).select('id, subject, kind, person_id, data, at').in('subject', chatIds.map(function (id) { return 'CHAT:' + String(id).toLowerCase(); })).in('kind', PROBLEM_KINDS).order('id', { ascending: false }).limit(MARKS_MAX));
   return r.error ? null : problemLines(r.data);
 }
+// v55.83-AMG — one conversation that is on a screen: its problem and its urgent messages, from one question. { problems, urgent }, null = not known now.
+async function recordOf(db, me, chatId) {
+  var r = await ask(db.from(ALERT_RECORD).select('id, subject, kind, person_id, data, at').eq('subject', 'CHAT:' + String(chatId).toLowerCase()).in('kind', PROBLEM_KINDS.concat(URGENT_KINDS)).order('id', { ascending: false }).limit(MARKS_MAX));
+  return r.error ? { problems: null, urgent: null } : { problems: problemLines(r.data), urgent: urgentShown(urgentIn(r.data), me) };
+}
+// is it about a problem that is not solved, and am I responsible for it? { conversation: { is: 'mine' | 'open' | '', who } }
+async function problemOfChats(db, me, chatIds) {
+  var rows = (await problemsOf(db, chatIds)) || []; var out = {};
+  chatIds.forEach(function (k) { var x = problemNow(rows.filter(function (e) { return String(e.subject) === 'CHAT:' + String(k).toLowerCase(); })); out[String(k)] = !x || x.solved ? { is: '', who: [] } : { is: isResponsible(x, me) ? 'mine' : 'open', who: responsibleIds(x) }; });
+  return out;
+}
 // The marks of these conversations. person = only this one's. Answers null when they could not be read (then nothing is said about them).
 async function marksOf(db, chatIds, kinds, person) {
   if (!chatIds.length) { return []; }
@@ -174,6 +187,7 @@ export async function ackLine(db, me, chatId, lineId) {
   if (l.error) { return { ok: false, why: 'read' }; }
   var line = (l.data || [])[0];
   if (!line || line.kind !== 'text' || String(line.person_id).toLowerCase() === String(me).toLowerCase()) { return { ok: false, why: 'not_yours' }; }
+  if (await urgentWaits(db, me, chat.id, line.id)) { return { ok: false, why: 'urgent_answer' }; } // v55.83-AMG: an urgent message is answered, not acknowledged
   var w = await ask(db.from(ALERT_RECORD).insert(markRow(CHAT_ACKED, chat.id, me, lineNo(line.id))));
   if (w.error) { return twice(w.error) ? { ok: true, already: true } : { ok: false, why: 'not_saved' }; }
   return { ok: true, already: false };
@@ -187,7 +201,9 @@ export async function ackLine(db, me, chatId, lineId) {
 // own (v55.83-AKF) = the agreements that wait for my answer, as the screen was given them: they have their own box. Null = not known now: no
 // box for any agreement this time. Every other line that asks for an agreement (I am not named in it) has a box like any line; one that was
 // undone never comes here (myChats).
-async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
+// urgent (v55.83-AMG) = { number of a message: 'waits' | 'over' }: the urgent ones I have to answer, or answered. They have a box of their own, never this one.
+async function boxesFor(db, me, chats, unread, readAt, nowMs, own, urgent) {
+  var hot = urgent || {};
   var has = own === null ? null : (own || []).filter(function (a) { return a && !a.ended; }).map(function (a) { return String(a.id).toLowerCase(); });
   var ownBox = function (l) { return !!l.agreement && (has === null || has.indexOf(String(l.agreement).toLowerCase()) !== -1); };
   var ids = Object.keys(unread).filter(function (k) { return unread[k].length; });
@@ -200,12 +216,12 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   var open = []; var news = {}; var unseen = {};
   ids.forEach(function (k) {
     var mine = (touches[k.toLowerCase()] || []).concat(readAt[k] ? [readAt[k]] : []);
-    var here = unread[k].filter(function (l) { return !acked[l.id]; });
+    var here = unread[k].filter(function (l) { return !acked[l.id] && hot[l.id] !== 'over'; });
     if (!here.length) { return; }
     unseen[k.toLowerCase()] = here;
     news[k] = { n: here.length, top: Math.max.apply(null, here.map(function (l) { return l.id; })) };
     var forMe = here.filter(ownBox).length; if (forMe) { news[k].asks = forMe; } // v55.83-ALD: that many of them ask for my answer to an agreement
-    here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs) && !ownBox(l)) { open.push(l.id); } });
+    here.forEach(function (l) { if (!inTalk(l.at, mine, nowMs) && !ownBox(l) && !hot[l.id]) { open.push(l.id); } });
   });
   if (!open.length) { return { boxes: [], waiting: 0, news: news, unseen: unseen }; }
   open.sort(function (a, b) { return b - a; });
@@ -291,8 +307,10 @@ export function notThere(found) { return found && found.gone ? 'chat_gone' : 'no
 // v55.83-AJF: and the boxes (boxesFor); with fates, also what happened with my newest message in each open one (asked while the list shows).
 // Each row says how many of its new messages I have not even acknowledged, and the newest of them (news: the ones that blink).
 // Answers { ok, ready, list, boxes, waiting, unseen }; boxes and unseen null = could not be read this time.
+// urgent (v55.83-AMG) = the urgent messages that wait for my answer, in full (urgentForMe); null = not known now. Only with hotToo: a page from before it does
+// not know them, and gets the ordinary box for them.
 // asked (v55.83-AKF) = agreementsForMe, or its promise, when the screen knows agreements; an older page gets ordinary boxes for them.
-export async function myChats(db, me, fates, nowMs, asked) {
+export async function myChats(db, me, fates, nowMs, asked, hotToo) {
   if (!me) { return { ok: false, ready: true, list: [] }; }
   var full = await hasMore(db);
   if (full === null) { return { ok: false, ready: true, list: [] }; } // not known right now: the screen keeps what it has
@@ -309,8 +327,9 @@ export async function myChats(db, me, fates, nowMs, asked) {
   var removed = both[2]; if (!removed) { return { ok: false, ready: true, list: [] }; }
   var there = function (r) { return (r.data || []).filter(function (c) { return c && isMember(c, me) && !chatGone(removed, c.id); }); }; // v55.83-AMF: a deleted conversation is in nobody's list
   var chats = there(both[0]).concat(there(both[1]).slice(0, CHAT_CLOSED_SHOWN));
-  if (!chats.length) { return { ok: true, ready: true, list: [], boxes: [], waiting: 0, unseen: {} }; }
+  if (!chats.length) { return { ok: true, ready: true, list: [], urgent: [], boxes: [], waiting: 0, unseen: {} }; }
   var ids = chats.map(function (c) { return c.id; });
+  var hotRead = hotToo !== true ? null : readUrgentForMe(db, me, chats.filter(function (c) { return !c.closed_at; }).map(function (c) { return c.id; })); // v55.83-AMG: at the same time as the rest
   // Three small reads: how far I have read, the newest line each conversation names, and every line newer than that one. The third is
   // empty unless noting a line failed when it was written; the lines themselves decide, and what is behind is noted right on the way.
   var named = chats.map(function (c) { return lineNo(c.last_line_id); }).filter(function (n) { return n > 0; });
@@ -360,14 +379,16 @@ export async function myChats(db, me, fates, nowMs, asked) {
     counted.forEach(function (c, i) { fresh[String(c.id)] = (counts[i].data || []).length; unread[String(c.id)] = (counts[i].data || []).map(function (l) { return { id: lineNo(l.id), at: l.at, from: l.person_id, agreement: l.agreement_id || null }; }); });
     behind.slice(CHAT_COUNTED).forEach(function (c) { fresh[String(c.id)] = 1; });
   }
-  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked), fates === true ? fatesFor(db, me, chats, removed) : null, fates === true ? problemsOf(db, ids) : null]);
+  var urgent = await urgentForMe(db, me, chats, await hotRead, function (k) { return problemOfChats(db, me, k); }); var hot = {}; // v55.83-AMG
+  if (urgent) { urgent.over.forEach(function (n) { hot[n] = 'over'; }); urgent.list.forEach(function (u) { hot[u.line] = 'waits'; }); }
+  var extra = await Promise.all([boxesFor(db, me, chats, unread, readAt, Number(nowMs) || Date.now(), asked ? await asked : asked, hot), fates === true ? fatesFor(db, me, chats, removed) : null, fates === true ? problemsOf(db, ids) : null]);
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
   if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; r.resp = r.problem ? responsibleIds(p) : [];
     r.solved = !p || !p.solved ? '' : p.solved.how === 'waiting' ? (p.by === String(me).toLowerCase() ? 'confirm' : '') : (Number(nowMs) || Date.now()) - Date.parse(p.solved.at) < 2 * 86400000 ? 'yes' : ''; }); } // v55.83-AKO; AKP: what waits for my yes, and what was solved in the last two days
   // gone (v55.83-AMF) = the number of the newest line of the record about anything deleted or brought back: then what waits is looked up again
-  return { ok: true, ready: true, list: rows, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null, gone: Object.keys(removed.last).reduce(function (t, k) { return Math.max(t, removed.last[k]); }, 0) };
+  return { ok: true, ready: true, list: rows, urgent: urgent ? urgent.list : hotToo === true ? null : undefined, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null, gone: Object.keys(removed.last).reduce(function (t, k) { return Math.max(t, removed.last[k]); }, 0) };
 }
 
 // Open one conversation: who is in it, how far each has read, its newest lines (or the ones before a line, for "earlier lines"),
@@ -380,7 +401,7 @@ export async function openChat(db, me, chatId, before) {
   if (!chat) { return { ok: false, why: notThere(found) }; }
   var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files and what it answers (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
-  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id]), ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]);
+  var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), recordOf(db, me, chat.id), ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var gone = await undoneOf(db, got[1].data, found.removed); if (!gone) { return { ok: false, why: 'read' }; }
   chat = await healNewest(db, chat, got[1].data || []);
@@ -392,7 +413,7 @@ export async function openChat(db, me, chatId, before) {
     var msg = !a.error && (a.data || [])[0];
     if (msg) { about = { title: String(msg.title || '').substring(0, 300), body: String(msg.body || '').substring(0, 4000), posted_by: msg.posted_by || null, created_at: msg.created_at || null }; }
   }
-  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [], problem: got[3] ? problemNow(got[3]) : undefined, tickets: got[4].list || undefined, can_ticket: got[4].can, events: got[5].list || undefined, can_event: got[5].can };
+  return { ok: true, chat: chat, members: got[0], lines: lines, more: (got[1].data || []).length === CHAT_PAGE, about: about, marks: got[2] || [], problem: got[3].problems ? problemNow(got[3].problems) : undefined, urgent: got[3].urgent || undefined, tickets: got[4].list || undefined, can_ticket: got[4].can, events: got[5].list || undefined, can_event: got[5].can };
 }
 
 // The look while a conversation is open on the screen: the lines newer than the ones the screen has (after = its newest line; with
@@ -409,7 +430,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var tail = from > 0
     ? ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).gt('id', from).order('id', { ascending: true }).limit(CHAT_PAGE))
     : ask(db.from(CHAT_LINES).select(lcols).eq('chat_id', chat.id).order('id', { ascending: false }).limit(CHAT_TAIL));
-  var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null, here === true ? problemsOf(db, [chat.id]) : null]);
+  var got = await Promise.all([membersOf(db, chat), tail, here === true ? marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]) : null, here === true ? recordOf(db, me, chat.id) : null]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var members = got[0];
   var gone = await undoneOf(db, got[1].data, found.removed); if (!gone) { return { ok: false, why: 'read' }; }
@@ -433,8 +454,9 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var out = { ok: true, chat: chat, members: members, lines: lines, more: more, removed: goneLinesOf(found.removed, chat.id) }; // removed (v55.83-AMF): the numbers of its deleted messages, for the lines that are on the screen already
   if (got[2]) { out.marks = got[2]; }
   // solved and not solved write a line, so with a new line the strip on top changes at once, not only at the next "on my screen"
-  var pr = got[3] || (from > 0 && lines.length ? await problemsOf(db, [chat.id]) : null);
-  if (pr) { out.problem = problemNow(pr); }
+  var pr = got[3] || (from > 0 && lines.length ? await recordOf(db, me, chat.id) : null);
+  if (pr && pr.problems) { out.problem = problemNow(pr.problems); }
+  if (pr && pr.urgent) { out.urgent = pr.urgent; } // v55.83-AMG
   // how its tickets stand: with every "on my screen", and at once with a new line (closing a ticket writes one)
   if (here === true || (from > 0 && lines.length)) {
     var two = await Promise.all([ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]); var tk = two[0], ev = two[1];
@@ -468,7 +490,7 @@ async function ringForLine(db, me, chat, members, line, env, nowMs, f) {
     out.people = to.length;
     if (!to.length) { return out; }
     var name = team.name[String(me).toLowerCase()] || '';
-    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id, asks: !!(f && f.asks),
+    var r = await ringPeople(db, to, chatPush(chat.id, name, { reply: !!(f && f.reply), group: isGroup(chat), line: line.id, asks: !!(f && f.asks), urgent: !!(f && f.urgent),
       subject: chatSubject(chat), names: (chat.people || []).map(function (p) { return team.name[String(p).toLowerCase()]; }), count: (chat.people || []).length }), env, { actorId: me }); // v55.83-ALH: what it is about
     out.ready = !!r.ready; out.devices = r.devices || 0; out.delivered = r.delivered || 0;
     if (!r.ready || r.noted !== true) { return out; } // nothing was written down: the next line tries again
@@ -498,12 +520,13 @@ function ringCapped(db, me, chat, members, line, env, nowMs, f, waitMs) {
 }
 
 // Everybody a new line is for. v55.83-AKF: when it asks for an agreement (f.asked = who must agree), their phones say so, and ring also when an
-// older message still waits for them; the others in the conversation get the ordinary alert.
+// older message still waits for them; the others in the conversation get the ordinary alert. v55.83-AMG: the same for who must answer an urgent one (f.must).
 async function ringAll(db, me, chat, members, line, env, nowMs, f) {
-  if (!Array.isArray(f.asked)) { return ringCapped(db, me, chat, members, line, env, nowMs, f, f.waitMs); }
-  var isAsked = function (m) { return !!m && f.asked.some(function (p) { return String(p).toLowerCase() === String(m.person_id || '').toLowerCase(); }); };
+  var asked = Array.isArray(f.must) ? f.must : f.asked;
+  if (!Array.isArray(asked)) { return ringCapped(db, me, chat, members, line, env, nowMs, f, f.waitMs); }
+  var isAsked = function (m) { return !!m && asked.some(function (p) { return String(p).toLowerCase() === String(m.person_id || '').toLowerCase(); }); };
   var both = await Promise.all([
-    ringCapped(db, me, chat, members.filter(isAsked).map(function (m) { return lineNo(m.rang_line_id) >= lineNo(line.id) ? m : Object.assign({}, m, { rang_line_id: 0 }); }), line, env, nowMs, Object.assign({}, f, { asks: true }), f.waitMs),
+    ringCapped(db, me, chat, members.filter(isAsked).map(function (m) { return lineNo(m.rang_line_id) >= lineNo(line.id) ? m : Object.assign({}, m, { rang_line_id: 0 }); }), line, env, nowMs, Object.assign({}, f, Array.isArray(f.must) ? { urgent: true } : { asks: true }), f.waitMs),
     ringCapped(db, me, chat, members.filter(function (m) { return !isAsked(m); }), line, env, nowMs, f, f.waitMs),
   ]);
   return both[0];
@@ -529,11 +552,13 @@ async function healNewest(db, chat, lines) {
 }
 // After writing: how far the writer has read. Their own line counts only when nothing of somebody else sits unseen before it (seen =
 // the newest line that was on their screen): a line they never saw stays unread, and its sender does not see "opened".
-async function readAfterWriting(db, chat, mine, me, line, seen, nowIso) {
+// box (v55.83-AMG) = the urgent messages whose box, with all their words, was answered: those were seen too.
+async function readAfterWriting(db, chat, mine, me, line, seen, nowIso, box) {
+  var inBox = (Array.isArray(box) ? box : []).map(lineNo).filter(Boolean).slice(0, 20);
   var have = lineNo(mine && mine.read_line_id);
   var saw = Math.max(have, Math.min(lineNo(seen), line.id));
-  var gap = await ask(db.from(CHAT_LINES).select('id').eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', saw).lt('id', line.id).limit(1));
-  var upTo = !gap.error && !(gap.data || []).length ? line.id : saw;
+  var gap = await ask(db.from(CHAT_LINES).select('id').eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', saw).lt('id', line.id).limit(1 + inBox.length));
+  var upTo = !gap.error && !(gap.data || []).some(function (l) { return inBox.indexOf(lineNo(l.id)) === -1; }) ? line.id : saw;
   if (upTo <= have) { return; }
   await ask(db.from(CHAT_MEMBERS).update({ read_line_id: upTo, read_at: nowIso }).eq('chat_id', chat.id).eq('person_id', me).lt('read_line_id', upTo));
 }
@@ -544,6 +569,8 @@ async function readAfterWriting(db, chat, mine, me, line, seen, nowIso) {
 //       files: v55.83-AKK, the files that go with it, as takeFiles checked them (then words are not needed, and a key is),
 //       quote: v55.83-AMD, the number of the message it answers: one of this conversation, else nothing is sent (why 'quote_gone'); it needs a key too }.
 //       What it answers is for the conversation only: the phones never hear of it.
+//       urgent: v55.83-AMG, everybody in it this person may ask that must answer it (urgentPeople; nobody = nothing is sent, why 'urgent_who'); box: the
+//       numbers of the urgent messages it was typed under. The answer then says urgent (who must answer) or urgent_failed (sent, but not marked), and answered (the urgent ones it answered) or answer_failed (saved, but not noted as the answer: the same send again notes it) }.
 // The same send arriving twice (the answer was lost and the person pressed Send again) is saved ONCE: the second time the Hub
 // answers with the line it already has, and finishes what the first time left undone (why 'unlisted': the line is saved, but the
 // conversation's newest line could not be noted). Answers { ok, why, line, reopened, rang, other, again }.
@@ -571,6 +598,8 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   if (!members) { return { ok: false, why: 'read' }; }
   // nobody else in it can sign in to the Hub any more: nobody would ever read the line, so it is not taken
   if (team.known && !(chat.people || []).some(function (p) { var v = String(p).toLowerCase(); return v !== String(me).toLowerCase() && team.active[v] === true; })) { return { ok: false, why: 'nobody_left' }; }
+  var must = null; // v55.83-AMG: before anything is written
+  if (f && f.urgent) { must = await urgentPeople(db, me, chat.people); if (!must || !must.length) { return { ok: false, why: must ? 'urgent_who' : 'read' }; } }
   var reopened = false;
   var wasClosed = !!chat.closed_at;
   var again = false;
@@ -618,15 +647,18 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
     noteNewest(db, chat.id, line, nowIso),
     // Whether the conversation is on their screen is NOT taken from writing (a reply sent from
     // the message pop-up has no conversation on screen): only the screen itself says so, in its look.
-    readAfterWriting(db, chat, mine, me, line, f && f.seen, nowIso),
+    readAfterWriting(db, chat, mine, me, line, f && f.seen, nowIso, f && f.box),
+    must ? keepUrgent(db, me, chat.id, lineNo(line.id), must) : null,
+    isAnswer({ kind: 'text', body: body }) ? urgentAnswered(db, me, chat.id, lineNo(line.id), f && f.box, f && f.seen) : [],
   ]);
   if (done[0] && !done[0].error && (done[0].data || []).length) {
     reopened = true;
     await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'reopened', body: '' }));
   }
-  var rang = await ringAll(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team }));
+  if (must && done[3] !== true) { must = null; }
+  var rang = await ringAll(db, me, chat, members, line, env, nowMs, Object.assign({}, f, { team: team, must: must, urgent: false }));
   if (done[1] !== true) { return { ok: false, why: 'unlisted', reopened: reopened }; } // saved and rung, but the lists do not know it yet: the same send again notes it
-  return { ok: true, line: await shown(line), reopened: reopened, rang: rang, chat: chat.id, again: again };
+  return { ok: true, line: await shown(line), reopened: reopened, rang: rang, chat: chat.id, again: again, answered: done[4] || [], answer_failed: done[4] === null, urgent: must || undefined, urgent_failed: !!(f && f.urgent && !must) };
 }
 
 // Start a conversation with these people and write its first line. When the same people already have an open one, the line goes
@@ -645,6 +677,7 @@ export async function startChat(db, me, others, text, about, env, nowMs, f) {
   (u.data || []).forEach(function (x) { if (x && x.id && isActiveUser(x)) { active[String(x.id).toLowerCase()] = true; } });
   if (ids.some(function (id) { return !active[id]; })) { return { ok: false, why: 'inactive' }; }
   var people = peopleSorted(ids, me);
+  if (f && f.urgent) { var must = await urgentPeople(db, me, people); if (!must || !must.length) { return { ok: false, why: must ? 'urgent_who' : 'read' }; } } // v55.83-AMG: no empty conversation is left behind
   var key = peopleKey(people);
   var aboutId = about === undefined || about === null || String(about) === '' ? null : String(about).substring(0, 80);
   var subject = cleanSubject(f && f.subject);
@@ -680,7 +713,7 @@ export async function startChat(db, me, others, text, about, env, nowMs, f) {
   }
   var said = await sayInChat(db, me, chat.id, body, env, nowMs, f);
   if (!said.ok) { return { ok: false, why: said.why, id: chat.id, existed: existed }; }
-  return { ok: true, id: chat.id, line: said.line, existed: existed, rang: said.rang };
+  return { ok: true, id: chat.id, line: said.line, existed: existed, rang: said.rang, urgent: said.urgent, urgent_failed: said.urgent_failed };
 }
 
 // Reply to a team message: a conversation between me and its sender, about that message, with my reply as a line. Only a person
@@ -720,9 +753,11 @@ export async function leaveChat(db, me, chatId, read, env, nowMs) {
   }
   var l = await ask(db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id).eq('kind', 'text').neq('person_id', me).gt('id', have).order('id', { ascending: false }).limit(5));
   var gone = l.error ? null : await undoneOf(db, l.data, found.removed);
-  var line = gone && keptLines(l.data, gone)[0]; // nobody's phone rings for an agreement that was undone, or a message that was deleted
+  var kept = gone ? keptLines(l.data, gone) : []; // nobody's phone rings for an agreement that was undone, or a message that was deleted
+  var wait = kept.length ? urgentOf(await readUrgent(db, [chat.id]), me) : []; var hot = kept.filter(function (x) { return !!urgentLine(wait, x.id); })[0]; // v55.83-AMG: the urgent one first
+  var line = hot || kept[0];
   if (!line || !line.person_id) { return nothing; }
-  var rang = await ringCapped(db, line.person_id, chat, [Object.assign({}, mine, { seen_at: null, read_line_id: have })], line, env, nowMs, {});
+  var rang = await ringCapped(db, line.person_id, chat, [Object.assign({}, mine, { seen_at: null, read_line_id: have })], line, env, nowMs, hot ? { urgent: true } : {});
   return { ok: true, rang: rang };
 }
 
@@ -734,6 +769,7 @@ export async function closeChat(db, me, chatId, nowMs, boss) {
   var chat = found.chat;
   if (!chat) { return { ok: false, why: notThere(found) }; }
   if (chat.closed_at) { return { ok: true, already: true }; }
+  if (!boss) { var held = await urgentHolds(db, me, chat.id); if (held !== false) { return { ok: false, why: held ? 'urgent_open' : 'read' }; } } // v55.83-AMG
   // v55.83-AKO: a problem ends with "It is solved", not with closing the conversation. The super admin, or the manager who wrote it, closing it means it is solved.
   var evs = await problemsOf(db, [chat.id]); if (!evs) { return { ok: false, why: 'read' }; }
   var prob = problemNow(evs);
@@ -749,6 +785,7 @@ export async function closeChat(db, me, chatId, nowMs, boss) {
   if (u.error) { return { ok: false, why: 'write' }; }
   if (!(u.data || []).length) { return { ok: true, already: true }; }
   await ask(db.from(CHAT_LINES).insert({ chat_id: chat.id, person_id: me, kind: 'closed', body: '' }));
+  await endAllUrgent(db, me, chat.id); // v55.83-AMG
   return { ok: true, already: false };
 }
 
@@ -812,6 +849,41 @@ export async function markProblem(db, me, boss, chatId, what, person, env, nowMs
     line = said.ok ? said.line : null;
   }
   return { ok: true, already: already, problem: now, line: line };
+}
+
+// v55.83-AMG — "Make urgent" on a message I wrote before and that somebody did not answer yet (what = 'on'), and "Take urgent off" ('off'). Only the one
+// who wrote it, in an open conversation; an agreement has a box of its own. It is urgent for the people this person may ask (urgentPeople) who did not
+// answer it, and their phones ring. Answers { ok, why, already, urgent } (urgent = what the conversation says now, as in openChat).
+export async function markUrgent(db, me, chatId, lineId, what, env, nowMs) {
+  var found = await myChat(db, me, chatId);
+  if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
+  var chat = found.chat; var n = lineNo(lineId); var mine = String(me).toLowerCase();
+  if (!chat) { return { ok: false, why: notThere(found) }; }
+  if (!n || (what !== 'on' && what !== 'off')) { return { ok: false, why: 'bad' }; }
+  var all = await readUrgent(db, [chat.id], URGENT_KINDS); if (!all) { return { ok: false, why: 'read' }; }
+  var is = urgentLine(all, n); var had = all.filter(function (u) { return u.line === n; })[0];
+  var say = async function (already) { return { ok: true, already: already, urgent: (await recordOf(db, me, chat.id)).urgent || undefined }; };
+  if (what === 'off') {
+    if (!is) { return say(true); }
+    if (is.by !== mine) { return { ok: false, why: 'urgent_line' }; }
+    return (await endUrgent(db, me, chat.id, is)) ? say(false) : { ok: false, why: 'write' };
+  }
+  if (is) { return is.by === mine ? say(true) : { ok: false, why: 'urgent_line' }; }
+  if (chat.closed_at) { return { ok: false, why: 'urgent_closed' }; }
+  var l = await ask(db.from(CHAT_LINES).select(await lineCols(db)).eq('chat_id', chat.id).eq('id', n).limit(1));
+  var gone = l.error ? null : await undoneOf(db, l.data, found.removed); if (!gone) { return { ok: false, why: 'read' }; }
+  var line = keptLines(l.data, gone)[0];
+  if (!line || line.kind !== 'text' || line.agreement_id || String(line.person_id).toLowerCase() !== mine) { return { ok: false, why: 'urgent_line' }; }
+  var may = await urgentPeople(db, me, chat.people); if (!may) { return { ok: false, why: 'read' }; }
+  if (!may.length) { return { ok: false, why: 'urgent_who' }; }
+  var said = await ask(db.from(CHAT_LINES).select('id, person_id, kind, body').eq('chat_id', chat.id).in('person_id', may).in('kind', ['text', 'agreed', 'not_agreed']).gt('id', n).order('id', { ascending: false }).limit(300));
+  if (said.error) { return { ok: false, why: 'read' }; }
+  var must = stillToAnswer(n, may, said.data); if (!must.length) { return { ok: false, why: 'urgent_answered' }; }
+  var members = await membersOf(db, chat); if (!members) { return { ok: false, why: 'read' }; }
+  if (!(await keepUrgent(db, me, chat.id, n, must, had ? had.last : 0))) { return { ok: false, why: 'write' }; }
+  // it rings again, also for who has read it already
+  await ringCapped(db, me, chat, members.filter(function (m) { return m && must.indexOf(String(m.person_id).toLowerCase()) !== -1; }).map(function (m) { return Object.assign({}, m, { rang_line_id: 0, read_line_id: 0 }); }), line, env, nowMs, { urgent: true });
+  return say(false);
 }
 
 // v55.83-AKF — give a conversation I am in a subject, or change it. Anyone in it may. The conversation keeps a small line that says who

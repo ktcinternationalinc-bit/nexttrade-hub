@@ -46,6 +46,8 @@ import { hereClock } from '../lib/meeting-clock';
 import { firstFor, firstTitle, ticketOf, mayMake, ticketWords } from '../lib/chat-tickets';
 import { LineFates, RECEIPTS_CSS } from './ChatReceipts'; // v55.83-ALK: under my own message, one line that opens
 import { ReplyBtn, ReplyBar, LineQuote, QuoteWords, REPLY_CSS } from './ChatReply'; // v55.83-AMD: answer one message of the conversation (Max 29 Dec 2026)
+import { UrgentTick, UrgentBadge, UrgentStates, UrgentHost, takeUrgent, forgetUrgent, showUrgent, foldUrgent, urgentOver, urgentLinesOf, urgentIsOver } from './ChatUrgent'; // v55.83-AMG: a message that must be answered (Max 29 Dec 2026)
+import { urgentLine, stillToAnswer, isAnswer, URGENT_BY } from '../lib/chat-urgent';
 import { mayAnswer, quoteOf, quoteNow, QUOTE_MARK_MS, QUOTE_PAGES } from '../lib/chat-reply';
 import { RemovedNote, DeleteBtn, RemoveAsk, RemovedList, DELETE_CSS } from './ChatDelete'; // v55.83-AMF: a super admin deletes a message or a conversation (Max 29 Dec 2026)
 import { REMOVED, REMOVED_WORDS, CHAT_GONE_WORDS, mayRemove, withRemoved, cameBack } from '../lib/chat-removed';
@@ -71,12 +73,12 @@ export function loadMyChats(force) {
   var mine = ++box.seq;
   // waits (v55.83-ALW) = the mark of the list I have: the Hub looks it up again only when something changed. After anything I did (force; until it has answered), and every 5 minutes, it does so anyway
   if (force) { box.waitsMark = ''; }
-  var ask = { action: 'list', asks: true, waits: box.waits && Date.now() - box.waitsAt < WAITS_KEEP_MS ? box.waitsMark : '' }; if (box.panel) { ask.fates = true; }
+  var ask = { action: 'list', asks: true, urgent: true, waits: box.waits && Date.now() - box.waitsAt < WAITS_KEEP_MS ? box.waitsMark : '' }; if (box.panel) { ask.fates = true; }
   box.busy = Promise.resolve().then(function () { return c(ask); }).then(function (j) {
     if (box.call !== c || box.seq !== mine) { return null; } // somebody else is signed in now: this answer is not theirs
     if (j && j.ok && j.ready === false) { box.ready = false; box.list = []; box.at = Date.now(); tell(); return box.list; }
     if (j && j.ok && Array.isArray(j.list) && j.waits && Array.isArray(j.waits.rows)) { box.waits = j.waits.rows; box.waitsMark = String(j.waits.mark || ''); box.waitsAt = Date.now(); }
-    if (j && j.ok && Array.isArray(j.list)) { box.ready = true; box.more = j.more === true; box.boss = j.boss === true; box.list = j.list; if (Array.isArray(j.boxes)) { box.boxes = j.boxes; box.waiting = Number(j.waiting) || 0; if (box.off && box.off.upTo === null) { box.off.upTo = topBox(j.boxes); } } if (Array.isArray(j.asks)) { box.asks = keepShown(j.asks); } box.at = Date.now(); tell(); }
+    if (j && j.ok && Array.isArray(j.list)) { takeUrgent(j.urgent); box.ready = true; box.more = j.more === true; box.boss = j.boss === true; box.list = j.list; if (Array.isArray(j.boxes)) { box.boxes = j.boxes; box.waiting = Number(j.waiting) || 0; if (box.off && box.off.upTo === null) { box.off.upTo = topBox(j.boxes); } } if (Array.isArray(j.asks)) { box.asks = keepShown(j.asks); } box.at = Date.now(); tell(); }
     return box.list;
   }).catch(function () { return box.call === c && box.seq === mine ? box.list : null; }).then(function (v) {
     if (box.seq !== mine) { return v; }
@@ -129,6 +131,7 @@ export function showMessageBox(id) {
   var pause = function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
   var ready = function () { return box.call || Date.now() >= until ? Promise.resolve() : pause(200).then(ready); }; // the page may still be starting
   return ready().then(function () { return Promise.race([loadMyChats(true), pause(Math.max(0, until - Date.now()))]); }).then(function () {
+    if (showUrgent(v)) { return true; } // v55.83-AMG
     var asked = box.asks.filter(function (a) { return a && a.chat === v && box.askDone[a.id] !== true; }).sort(function (a, b) { return (a.ended ? 1 : 0) - (b.ended ? 1 : 0); })[0]; // v55.83-AKF: it asks for an agreement
     if (asked) { askNow(asked); return true; }
     var mine = box.boxes.filter(function (b) { return b && b.chat === v && box.done[b.id] !== true; });
@@ -195,7 +198,7 @@ export function replyToTeamMessage(messageId, text, key) {
   }).catch(function () { return { ok: false, error: 'Your reply could not be sent. Check the internet connection and try again.' }; });
 }
 // for the tests, and when the person signs out: start again with nothing known
-export function forgetChats() { forgetOpen(); box.waits = null; box.waitsMark = ''; box.waitsAt = 0; box.waitBusy = ''; box.waitWrong = ''; box.bySelf = false; box.sideWas = 0; box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
+export function forgetChats() { forgetOpen(); forgetUrgent(); box.waits = null; box.waitsMark = ''; box.waitsAt = 0; box.waitBusy = ''; box.waitWrong = ''; box.bySelf = false; box.sideWas = 0; box.asks = []; box.askLater = {}; box.askDone = {}; box.askFront = null; box.askUp = null; box.call = null; box.ready = null; box.more = false; box.list = null; box.at = 0; box.busy = null; box.again = false; box.seq++; box.panel = false; box.want = null; box.wantN = 0; box.fill = null; box.boxes = []; box.waiting = 0; box.showing = null; box.later = {}; box.done = {}; box.held = {}; box.off = null; box.front = null; box.typeIn = null; box.sideUp = 0; box.liveAt = 0; tell(); }
 // v55.83-AJF — put every message box off for 30 minutes. (Until v55.83-ALP this was done when an alert opened a record. Now they wait until the
 // person is finished there: lib/now-open.js. No screen calls it any more, only the tests.)
 // (The Hub has just opened and the messages are not here yet: the ones of its first answer count, see loadMyChats.)
@@ -343,7 +346,7 @@ export function LineWords({ text, onOrder, onBill, onAgreement, onMeeting }) {
 // New conversation: tick the people, write the first line.
 // v55.83-AKF: onSubject = the subject is typed too, and no conversation starts without one.
 // v55.83-AKK: files = what goes with the first message; canFiles = false while one is still on its way or did not go up.
-export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem, mayMark, owner, with_ }) {
+export function ChatNewView({ people, picked, text, subject, busy, error, onToggle, onText, onSubject, onStart, onBack, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, problem, onProblem, mayMark, owner, with_, urgentTick }) {
   // v55.83-ALY: with_ = { tail, first, word }: the message is about an entry of the calendar. Its people stand on top; what it is about goes along by itself
   var tail = (with_ && with_.tail) || ''; var word = (with_ && with_.word) || 'meeting'; var onIt = (with_ && with_.first) || []; var isOn = function (p) { return onIt.indexOf(String(p.id).toLowerCase()) !== -1; };
   var list = onIt.length ? (people || []).filter(isOn).concat((people || []).filter(function (p) { return !isOn(p); })) : people; var theirs = (list || []).filter(isOn); var left = theirs.filter(function (p) { return !(picked || {})[p.id]; });
@@ -384,6 +387,7 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
           {linkParts(tail).map(function (x, i) { return x.text ? <div key={i} dir="auto" style={{ font: '400 13.5px/1.45 ' + SANS, color: C.text, whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: 84, overflowY: 'auto' }}>{x.text.trim()}</div> : <div key={i} style={{ font: '400 13px/1.45 ' + SANS, color: C.sub }}>and a button that opens the {x.word}</div>; })}</div> : null}
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
         {asksProblem ? <ProblemChoice check={issuesIn(text)} on={problem.on} who={problem.who} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
+        {urgentTick || null}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
@@ -533,7 +537,7 @@ export function MessageBoxes({ me, nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen, onReply, replyTo, onReplyOff, pendingTo, onQuote, flash, onRemove, removing, removeBox }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen, onReply, replyTo, onReplyOff, pendingTo, onQuote, flash, onRemove, removing, removeBox, urgent, urgentTick, onUrgent, urging, askIds }) {
   // onRemove(line, or null for the whole conversation), v55.83-AMF: only for a super admin. removing = the number of the message that is asked about, 0 = the conversation; removeBox = the question
   // what I can make of a message now: a ticket, a reminder, a meeting (one meeting at a time, one reminder of mine at a time)
   var canDo = function (id) { var t = Date.now(); return (onTicket && mayMake(tickets, id) ? ['ticket'] : []).concat(onEvent ? ['reminder', 'meeting'].filter(function (w) { return mayMakeEvent(events, id, w, me, t); }) : []); };
@@ -548,6 +552,9 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
   var answering = quoteNow(replyTo, lines);
   // v55.83-AKM: Acknowledge inside the conversation too, under the newest message I did not answer. An agreement that waits for my answer has its own buttons.
   var ackNow = open && onAck ? toAck(lines, marks, me) : null;
+  // v55.83-AMG: an urgent message that waits for my answer is answered, not acknowledged
+  var mustI = function (id) { var u = urgentLine(urgent, id); return !!u && u.people.indexOf(low(me)) !== -1 && !(low(me) in (u.done || {})) && !urgentIsOver(u.line); };
+  if (ackNow && mustI(ackNow.line.id)) { ackNow = null; }
   if (ackNow && ackNow.line.agreement_id && agreeRow) { var ackAgree = agreeRow(ackNow.line.agreement_id); if (!ackAgree || waitsForMe(ackAgree, me)) { ackNow = null; } }
   return (
     <div data-hub-chats="thread" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
@@ -588,10 +595,13 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
             return <div key={l.id} data-line={l.id} data-hub-chats="system-line" dir="auto" style={{ textAlign: 'center', font: '600 11.5px/1.4 ' + SANS, color: C.amber, margin: '10px 0', letterSpacing: '.04em', overflowWrap: 'anywhere', outline: Number(l.id) === flash ? '3px solid ' + C.gold : 0, outlineOffset: 3 }}>{systemLine(l, who)}{when ? ' · ' + when : ''}{onReply && mayAnswer(l) ? <>{' '}<ReplyBtn note onReply={function () { onReply(l); }} who={mineLine ? 'you' : who} /></> : null}</div>;
           }
           var mayDel = !!onRemove && mayRemove(l) && removing !== Number(l.id);
+          var hot = urgentLine(urgent, l.id); var myHot = hot && mineLine && hot.by === low(me) ? hot : null; // v55.83-AMG
+          var canUrge = !!onUrgent && open && mineLine && !hot && !l.agreement_id && stillToAnswer(l.id, askIds, lines).length > 0;
+          var fateOf = myHot ? (members || []).filter(function (m) { return m && myHot.people.indexOf(low(m.person_id)) === -1; }) : members;
           return (
             <div key={l.id} data-line={l.id} data-hub-chats={mineLine ? 'line-mine' : 'line-theirs'} style={{ outline: Number(l.id) === atLine || Number(l.id) === flash ? '3px solid ' + C.gold : 0, maxWidth: '84%', marginLeft: mineLine ? 'auto' : 0, marginBottom: 8, background: Number(l.id) === flash ? C.goldDark : mineLine ? C.mine : C.theirs, border: '1px solid ' + (mineLine ? C.gold : C.line2), borderRadius: 2, padding: '7px 10px' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase', flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}</div>
+                <div style={{ font: '700 10.5px ' + SANS, letterSpacing: '.1em', color: mineLine ? C.gold : C.sub, textTransform: 'uppercase', flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>{who}{when ? ' · ' + when : ''}{!mineLine && meIn && Number(l.id) > Number(meIn.read_line_id) ? <span style={{ marginLeft: 8 }}><Block color={C.red} mark="line-new" blink>New</Block></span> : null}{hot ? <div style={{ margin: '5px 0 4px' }}><UrgentBadge /></div> : null}</div>
                 {onReply ? <ReplyBtn onReply={function () { onReply(l); }} who={mineLine ? 'you' : who} /> : null}
               </div>
               {l.quote ? quoteFor(l.quote, true) : null}
@@ -601,12 +611,13 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
               {ackNow && ackNow.line.id === l.id ? (ackNow.acked
                 ? <div data-hub-chats="ack-said" style={{ font: '600 12px/1.4 ' + SANS, color: C.sub, marginTop: 8 }}>✓ You acknowledged this{ackNow.at && fmtWhen ? ' · ' + fmtWhen(ackNow.at) : ''}</div>
                 : <div style={{ marginTop: 8 }}><MiniBtn mark="ack-here" disabled={!!acking} onClick={function () { onAck(l); }}>{acking ? 'Saving…' : '✓ Acknowledge'} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR }}>تأكيد الاستلام</span></MiniBtn></div>) : null}
+              {open && mustI(l.id) ? <div data-hub-chats="urgent-here" style={{ font: '700 13px/1.45 ' + SANS, color: C.red, marginTop: 8 }}>Write your answer below. It stays urgent until you do. <span dir="rtl" lang="ar" style={{ font: '600 12.5px ' + AR, display: 'inline-block' }}>اكتب ردك تحت.</span></div> : null}
               {!l.agreement_id ? <LineActs can={canDo(l.id)} on={function (what) { if (what === 'ticket') { onTicket(l); } else { onEvent(l, what); } }}>
-                {onAgree || mayDel ? <>{onAgree ? <button type="button" data-hub-chats="agree-on-this" aria-label="Ask the others to agree to this message" title="Ask the others to agree to this message" onClick={function () { onAgree(l); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0', minHeight: 32, font: '600 12.5px ' + SANS, cursor: 'pointer' }}>Ask others to agree</button> : null}
-                {mayDel ? <DeleteBtn who={mineLine ? 'you' : who} onDelete={function () { onRemove(l); }} /> : null}</> : null}
+                {onAgree || canUrge || mayDel ? <span style={{ display: 'flex', flexWrap: 'wrap', columnGap: 18 }}>{canUrge ? <button type="button" data-hub-chats="urgent-make" disabled={!!urging} title="They must answer this message" onClick={function () { onUrgent(l, 'on'); }} style={{ background: 'transparent', color: C.red, border: 0, padding: '6px 0', minHeight: 32, font: '700 12.5px ' + SANS, cursor: 'pointer' }}>{urging === Number(l.id) ? 'Saving…' : 'Make urgent'}</button> : null}{onAgree ? <button type="button" data-hub-chats="agree-on-this" aria-label="Ask the others to agree to this message" title="Ask the others to agree to this message" onClick={function () { onAgree(l); }} style={{ background: 'transparent', color: C.gold, border: 0, padding: '6px 0', minHeight: 32, font: '600 12.5px ' + SANS, cursor: 'pointer' }}>Ask others to agree</button> : null}{mayDel ? <DeleteBtn who={mineLine ? 'you' : who} onDelete={function () { onRemove(l); }} /> : null}</span> : null}
               </LineActs> : null}
               {removing === Number(l.id) ? removeBox : null}
-              {mineLine && !(l.agreement_id && agreeRow && agreeRow(l.agreement_id)) ? <LineFates line={l} members={members} marks={marks} lines={lines} me={me} nameOf={nameOf} fmtWhen={fmtWhen} /> : null}
+              {myHot ? <UrgentStates u={myHot} lines={lines} members={members} marks={marks} nameOf={nameOf} fmtWhen={fmtWhen} busy={!!urging} onOff={onUrgent ? function () { onUrgent(l, 'off'); } : null} /> : null}
+              {mineLine && !(l.agreement_id && agreeRow && agreeRow(l.agreement_id)) && (!myHot || fateOf.some(function (m) { return m && low(m.person_id) !== low(me); })) ? <LineFates line={l} members={fateOf} marks={marks} lines={lines} me={me} nameOf={nameOf} fmtWhen={fmtWhen} /> : null}
             </div>
           );
         })}
@@ -633,6 +644,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
             style={{ flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '8px 10px', font: '400 14px/1.45 ' + SANS, resize: 'none' }} />
           <Btn mark="send" gold disabled={!typed || busy} onClick={onSend} ar="إرسال">{busy ? '…' : 'Send'}</Btn>
         </div>
+        {urgentTick || null}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
           {onAddFiles ? <AddFiles onAdd={onAddFiles} disabled={busy} /> : null}
           <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote and the subject, not what.' : 'Closed. A message opens it again.'}</span>
@@ -724,6 +736,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   function answerSent(id, line) { if (line) { setAnswers(function (old) { if (!old[id] || old[id].id !== line) { return old; } var n = Object.assign({}, old); delete n[id]; return n; }); } }
   var [jump, setJump] = useState(null);           // a quote was pressed: { chat, line }, go there
   var [flash, setFlash] = useState(0);            // the message that is marked for a moment
+  // v55.83-AMG — "Urgent: they must answer" is ticked: per conversation, or per new one (its slot), until that message went out
+  var [hurry, setHurry] = useState({}); var [urging, setUrging] = useState(0); // urging = the message whose "Make urgent" is on its way
+  function hurryOn(id, on) { setHurry(function (old) { var n = Object.assign({}, old); if (on) { n[id] = true; } else { delete n[id]; } return n; }); }
   var seeking = useRef(false);                    // older messages are being read to find it
   var [removing, setRemoving] = useState(null);   // v55.83-AMF: { chat, line }: a super admin is asked if it is to be deleted (line 0 = the conversation)
   var nowRef = useRef({}); // what the screen shows right now, for an answer that comes later
@@ -763,7 +778,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     person.current = signedIn && myId ? myId : null; box.who = person.current;
     if (!signedIn || !myId || (before && before !== myId)) {
       stopLooking(); live.current.hub = { told: {}, out: {}, owed: {} }; forgetChats();
-      setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setSlot('new'); slotRef.current = 'new'; otherNew.current = {}; auto.current = {}; setAcking(false); setProb({ on: false, person: null }); setMarking(false); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false); setCopying(null); setAnswers({}); setPendingTo(null); setJump(null); setFlash(0); setRemoving(null); seeking.current = false;
+      setThread(null); setView('list'); setText(''); setNewText(''); setNewSubject(''); setSlot('new'); slotRef.current = 'new'; otherNew.current = {}; auto.current = {}; setAcking(false); setProb({ on: false, person: null }); setMarking(false); setNaming(null); setTab('chats'); setAgreeSet('all'); setWriting(null); agreeKept.current = {}; setAgreeLost(null); setPicked({}); setPending(''); setError(''); setNote(''); setBusy(false); setCopying(null); setAnswers({}); setPendingTo(null); setJump(null); setFlash(0); setRemoving(null); seeking.current = false; setHurry({}); setUrging(0);
       carry.current = null; working.current = false; sendTry.current = null; startTry.current = null; live.current.last = null; unsent.current = {}; drafts.current = {}; tray.forget();
     }
     if (!signedIn || !myId) { return undefined; }
@@ -785,6 +800,8 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var row = function (v) { return (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && String(u.id).toLowerCase() === String(v || '').toLowerCase(); })[0]; };
     return s.boss || managesPerson(row(myId), row(id));
   };
+  // v55.83-AMG: may I say that this person must answer? The same rule, see URGENT_BY; the Hub looks it up again
+  var mayAsk = function (id) { return low(id) !== low(myId) && (URGENT_BY === 'everybody' || mayMark(id)); };
   var people = (Array.isArray(teamUsers) ? teamUsers : []).filter(function (u) { return u && u.id && u.id !== myId && u.active !== false && u.active !== null && String(u.name || '').trim(); })
     .map(function (u) { return { id: String(u.id).toLowerCase(), name: String(u.name).trim() }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
 
@@ -835,7 +852,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       var lines = full ? keepLinks(base.lines, j.lines, now) : mergeLines(base.lines, keepLinks(base.lines, j.lines, now));
       if (Array.isArray(j.removed)) { lines = withRemoved(lines, j.removed); } // v55.83-AMF: also the ones that were on the screen already
       if (newestLine(lines) > newestLine(base.lines)) { live.current.lastNew = now; }
-      return { id: id, chat: j.chat || base.chat, members: j.members || base.members, marks: j.marks || base.marks || [], tickets: j.tickets || base.tickets || [], canTicket: j.can_ticket !== undefined ? j.can_ticket === true : base.canTicket === true, events: j.events || base.events || [], canEvent: j.can_event !== undefined ? j.can_event === true : base.canEvent === true, problem: j.problem !== undefined ? j.problem : base.problem, lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
+      return { id: id, chat: j.chat || base.chat, members: j.members || base.members, marks: j.marks || base.marks || [], tickets: j.tickets || base.tickets || [], canTicket: j.can_ticket !== undefined ? j.can_ticket === true : base.canTicket === true, events: j.events || base.events || [], canEvent: j.can_event !== undefined ? j.can_event === true : base.canEvent === true, problem: j.problem !== undefined ? j.problem : base.problem, urgent: j.urgent !== undefined ? j.urgent : base.urgent, lines: lines, about: full ? (j.about || null) : base.about, more: full ? !!j.more : base.more };
     });
   }
   // v55.83-AMF: a super admin deleted this conversation: it says so, and nothing that was typed for it waits any more
@@ -854,7 +871,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var came = lost.what.indexOf(id + '|') === 0 ? myLine(lines, lost.body, lost.after, lost.sizes) : null;
     if (!came) { return; }
     sendTry.current = null;
-    tray.sent(id, lost.paths || []); answerSent(id, lost.quote);
+    tray.sent(id, lost.paths || []); answerSent(id, lost.quote); if (lost.urgent) { hurryOn(id, false); }
     setText(function (now) { var b = lost.words; if (!b) { return now; } return cleanLine(now) === b ? '' : now.indexOf(b + '\n') === 0 ? now.substring(b.length + 1) : now; });
     setError('');
   }
@@ -1089,6 +1106,26 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (live.current.id !== id) { keepUnsent(id, u); return; }
     setText(function (now) { return wordsBack(now, u.text); }); setError(u.error || ''); setNote(u.note || '');
   };
+  // v55.83-AMG: the urgent messages of this conversation that wait for my answer and are on the screen. null = not known: then the Hub goes by what I saw
+  var urgentHere = function (t) {
+    if (!t || !Array.isArray(t.urgent)) { return null; }
+    var all = t.urgent.filter(function (u) { return u && u.on && u.people.indexOf(low(myId)) !== -1 && !(low(myId) in (u.done || {})) && !urgentIsOver(u.line); }).map(function (u) { return Number(u.line); }).concat(urgentLinesOf(t.id));
+    return all.filter(function (n, i) { return all.indexOf(n) === i && t.lines.some(function (l) { return l && Number(l.id) === n; }); });
+  };
+  // who in this conversation must answer when I mark a message urgent
+  var askIn = function (chat) { return people.filter(function (u) { return ((chat && chat.people) || []).some(function (x) { return low(x) === u.id; }) && mayAsk(u.id); }).map(function (u) { return u.id; }); };
+  var restOf = function (chat, ids) { return people.filter(function (u) { return ((chat && chat.people) || []).some(function (x) { return low(x) === u.id; }) && ids.indexOf(u.id) === -1; }).length; };
+  var markUrgent = function (line, what) {
+    var at = live.current.id; if (!at || urging) { return; }
+    setUrging(Number(line.id)); setError('');
+    var failed = function (why) { setUrging(0); if (live.current.id === at) { setError(why || 'This could not be saved. Check the internet connection and press it again.'); } };
+    Promise.resolve().then(function () { return callRef.current({ action: 'urgent', id: at, line: line.id, what: what }); }).then(function (j) {
+      if (!j || !j.ok) { failed(j && j.error); return; }
+      setUrging(0);
+      if (j.urgent) { setThread(function (old) { return old && old.id === at ? Object.assign({}, old, { urgent: j.urgent }) : old; }); }
+      if (live.current.id === at && live.current.looking !== live.current.token) { live.current.lastHere = 0; look(at, live.current.token); }
+    }).catch(function () { failed(''); });
+  };
   var send = function () {
     var words = cleanLine(text); var with_ = thread && thread.id ? tray.ready(thread.id) : null; // null: a file is still on its way, or did not go up
     if (!with_ || (!words && !with_.length) || busy || working.current) { return; }
@@ -1101,6 +1138,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var tried = keyForSend(before, id + '|' + body + (to ? '|re ' + to.id : '') + (paths.length ? '|' + paths.join('|') : ''), Date.now());
     tried.quote = to ? to.id : 0; tried.body = body; tried.words = words; tried.paths = paths; tried.sizes = with_.map(function (x) { return x.size; });
     tried.after = before && before.key === tried.key ? before.after : newestLine(thread.lines); // the line, if it was saved after all, is newer than this one
+    var urge = !!hurry[id] && askIn(thread.chat).length > 0; var must = urgentHere(thread); tried.urgent = urge; // v55.83-AMG
     sendTry.current = tried;
     var key = tried.key;
     // it did not go through: the words go back in the box of THIS conversation, never of another one that was opened meanwhile
@@ -1112,10 +1150,12 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     };
     box.liveAt = Date.now();
     setBusy(true); setError(''); setNote(''); setPendingTo(to); if (to) { answerTo(id, null); } setPending(body); setText('');
-    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'say', id: id, text: words, key: key, seen: live.current.id === id ? seenUpTo() : 0 }, to ? { quote: to.id } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'say', id: id, text: words, key: key, seen: live.current.id === id ? seenUpTo() : 0 }, to ? { quote: to.id } : {}, with_.length ? { files: with_ } : {}, urge ? { urgent: true } : {}, must && must.length ? { box: must } : {})); }).then(function (j) {
       working.current = false; setBusy(false); setPending(''); setPendingTo(null);
       if (j && j.ok && j.line) {
         sendTry.current = null; tray.sent(id, paths);
+        urgentOver(j.answered); if (urge) { hurryOn(id, false); }
+        if (live.current.id === id && (j.urgent_failed || (must && must.length && (j.answer_failed || !isAnswer(j.line))))) { setNote(must && must.length && j.answer_failed ? 'Your message was sent, but the Hub could not note it as your answer to the urgent one. Please answer that one again.' : j.urgent_failed ? 'Your message was sent, but it is not marked urgent yet. Press "Make urgent" under it.' : 'Your message was sent. The urgent one still needs an answer in words, or a file.'); }
         live.current.lastNew = Date.now();
         setThread(function (old) { return old && old.id === id ? Object.assign({}, old, { lines: mergeLines(old.lines, [j.line]), chat: old.chat ? Object.assign({}, old.chat, j.reopened ? { closed_at: null, closed_by: null } : {}) : old.chat }) : old; });
         if (live.current.id === id && live.current.looking !== live.current.token) { look(id, live.current.token); }
@@ -1124,7 +1164,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       }
       if (j && j.why === 'other_open' && j.other) {
         var there = 'You already have an open conversation with the same people. It is opened here: press Send to put your line in it.' + (to ? ' The message you replied to stays in the closed one, so say what it is about.' : '');
-        tray.move(id, String(j.other).toLowerCase());
+        tray.move(id, String(j.other).toLowerCase()); if (urge) { hurryOn(id, false); hurryOn(String(j.other).toLowerCase(), true); }
         if (live.current.id === id) { carry.current = { text: words, note: there }; openChatHere(j.other); } else { putBack(String(j.other).toLowerCase(), { text: words, error: '', note: there }); }
         return;
       }
@@ -1189,15 +1229,15 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     if (!ids.length || !with_ || (!body && !with_.length) || busy || (s.more && !subject) || working.current) { return; }
     var mark = ids.filter(mayMark); var isProblem = prob.on && (s.boss || mark.length > 0); // v55.83-AKO
     var resp = isProblem ? whoIsResponsible(mark, prob.who) : null; if (isProblem && !resp.length) { return; }
-    working.current = true;
+    working.current = true; var urge = !!hurry[mySlot] && ids.some(mayAsk); // v55.83-AMG
     startTry.current = keyForSend(startTry.current, ids.slice().sort().join(',') + '|' + (subject ? subject + '|' : '') + body + with_.map(function (x) { return '|' + x.path; }).join(''), Date.now(), CHAT_KEPT_KEY_MS);
     var startKey = startTry.current.key;
     var onNewView = function () { return box.panel && viewRef.current === 'new' && slotRef.current === mySlot; };
     var notStarted = function (why) { if (onNewView()) { setError(why); } else { keepUnsent(mySlot, { text: typed, error: why }); } }; // the people and the words are still in New conversation
     setBusy(true); setError('');
-    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, resp ? { problem: resp } : {}, with_.length ? { files: with_ } : {})); }).then(function (j) {
+    Promise.resolve().then(function () { return callRef.current(Object.assign({ action: 'start', people: ids, text: body, key: startKey }, subject ? { subject: subject } : {}, resp ? { problem: resp } : {}, with_.length ? { files: with_ } : {}, urge ? { urgent: true } : {})); }).then(function (j) {
       working.current = false; setBusy(false);
-      if (j && j.ok && j.id) { if (j.problem_failed && onNewView()) { carry.current = { text: '', note: 'Your message was sent, but it is not marked as a problem yet. Press "This is a problem" on top.' }; } startTry.current = null; tray.sent(mySlot, with_.map(function (x) { return x.path; })); tray.move(mySlot, String(j.id).toLowerCase()); /* pasted while it was starting: it belongs to this conversation, not to the next new one */ var shows = onNewView(); slotSent(mySlot); loadMyChats(true); if (shows) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
+      if (j && j.ok && j.id) { if (j.problem_failed && onNewView()) { carry.current = { text: '', note: 'Your message was sent, but it is not marked as a problem yet. Press "This is a problem" on top.' }; } else if (j.urgent_failed && onNewView()) { carry.current = { text: '', note: 'Your message was sent, but it is not marked urgent yet. Press "Make urgent" under it.' }; } hurryOn(mySlot, false); startTry.current = null; tray.sent(mySlot, with_.map(function (x) { return x.path; })); tray.move(mySlot, String(j.id).toLowerCase()); /* pasted while it was starting: it belongs to this conversation, not to the next new one */ var shows = onNewView(); slotSent(mySlot); loadMyChats(true); if (shows) { openChatHere(j.id); } return; } // never away from another conversation that was opened meanwhile
       notStarted((j && j.error) || 'The conversation could not be started. Try again.');
     }).catch(function () { working.current = false; setBusy(false); notStarted('The conversation could not be started. Check the internet connection and try again.'); });
   };
@@ -1367,6 +1407,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     var bodyView;
     if (view === 'new') {
       bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss} with_={auto.current[slot]}
+        urgentTick={<UrgentTick on={!!hurry[slot]} onChange={function (v) { hurryOn(slot, v); }} who={people.filter(function (u) { return picked[u.id] && mayAsk(u.id); }).map(function (u) { return u.id; })} others={people.filter(function (u) { return picked[u.id] && !mayAsk(u.id); }).length} nameOf={nameOf} />}
         onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
     } else if (view === 'agree' && writing) {
@@ -1400,7 +1441,9 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         );
       } else {
         var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }) && mayMark(u.id); });
-        bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} owner={s.boss} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
+        var askIds = askIn(thread.chat);
+        bodyView = <ChatThreadView urgent={thread.urgent} askIds={askIds} onUrgent={askIds.length || (thread.urgent || []).some(function (u) { return u.by === low(myId); }) ? markUrgent : null} urging={urging}
+          urgentTick={<UrgentTick on={!!hurry[thread.id]} onChange={function (v) { hurryOn(thread.id, v); }} who={askIds} others={restOf(thread.chat, askIds)} nameOf={nameOf} />} problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} owner={s.boss} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
           onReply={replyHere} replyTo={answers[thread.id] || null} onReplyOff={function () { answerTo(thread.id, null); }} pendingTo={pendingTo} onQuote={goToLine} flash={flash}
           onRemove={s.boss ? function (l) { setNaming(null); setRemoving({ chat: thread.id, line: l ? Number(l.id) : 0 }); } : null} removing={s.boss && removing && removing.chat === thread.id ? removing.line : null}
@@ -1476,11 +1519,25 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   }
   // v55.83-ALH: the subject of the conversation an agreement belongs to, from the list this page already has
   var aboutOf = function (a) { var r = s.list.filter(function (x) { return String(x.id).toLowerCase() === String(a.chat).toLowerCase(); })[0]; return r ? r.subject || '' : ''; };
+  // v55.83-AMG: the words of an urgent message in its box. A link in it opens that record: then the box folds into its strip
+  var whoIs = function (id) { return low(id) === low(myId) ? 'You' : nameOf(id) || 'Someone'; };
+  var lookUp = function (fn) { return fn ? function (v) { foldUrgent(); fn(v); } : null; };
+  var urgentWords = function (u) {
+    return <>{u.quote && !u.quote.failed ? <LineQuote q={u.quote} who={whoIs(u.quote.from)} onGo={null} noteWords={noteIn(whoIs(u.quote.from))} /> : null}
+      {wordsOfLine(u) ? <div dir="auto" style={{ font: '400 17px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><LineWords text={wordsOfLine(u)} onOrder={lookUp(onOrder ? function (v) { goRecord(onOrder, v); } : null)} onBill={lookUp(onBill ? function (v) { goRecord(onBill, v); } : null)}
+        onAgreement={lookUp(function (v) { openChatsPanel(); openAgreement(v); })} onMeeting={lookUp(onEvent || null)} /></div> : null}</>;
+  };
   var all = (
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
       <style>{RECEIPTS_CSS}</style>
       <style>{REPLY_CSS}</style><style>{DELETE_CSS}</style>
+      <UrgentHost key={'urgent' + myId} me={low(myId)} call={doCall} nameOf={nameOf} fmtWhen={fmtWhen} tray={tray} showing={box.showing} boss={s.boss} room={room.current} words={urgentWords} canEnter={!touch}
+        onSent={function (chat, line) { box.liveAt = Date.now(); if (live.current.id === chat) { setThread(function (old) { return old && old.id === chat ? Object.assign({}, old, { lines: mergeLines(old.lines, [line]) }) : old; }); if (live.current.looking !== live.current.token) { live.current.lastHere = 0; look(chat, live.current.token); } } loadMyChats(true); }}
+        onLost={function (chat, typed, tried) { // tried = Send was pressed and nothing came back: when the conversation shows that very line, the words leave its box by themselves (sentAfterAll)
+          if (tried && live.current.id === chat && !working.current) { sendTry.current = tried; }
+          putBack(chat, { text: typed, error: '', tried: tried, note: tried ? 'You sent this from the red box, and the Hub did not say if it arrived. If it stands in the conversation, it did.' : 'You typed this in the red box. It is not needed any more, so it was not sent.' });
+          if (tried && live.current.id === chat && live.current.looking !== live.current.token) { live.current.lastHere = 0; look(chat, live.current.token); } }} />
       {!s.panel ? <ChatsTab count={edge.fresh} waits={quietHere ? 0 : edge.waits} notSent={!!lostId || !!agreeLost} onClick={pressTab} /> : null}
       {inner}
       {signed && signed.who === myId ? <AgreementSigned key={'signed' + signed.ask.id} done={signed} me={myId} nameOf={nameOf} onOk={function () { setSigned(null); }} onRead={function (id) { setSigned(null); openChatsPanel(); openAgreement(id); }} />

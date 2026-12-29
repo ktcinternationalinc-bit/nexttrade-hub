@@ -11,6 +11,7 @@ import { ALERT_RECORD, hasMore, problemsOf } from './chats-server';
 import { agreementsIn, takeAgreementBack } from './agreements-server';
 import { PROBLEM_OFF, problemNow, newestOf } from './chat-problem';
 import { problemRow } from './problem-check-server';
+import { endAllUrgent } from './chat-urgent-server'; // v55.83-AMG
 import { goneNow } from './chat-removed-server';
 import { GONE_SUBJECT, MSG_REMOVED, MSG_BACK, CHAT_REMOVED, CHAT_BACK, REMOVE_REASON_MAX, chatGone, lineGone, mayRemove, holdsProblem } from './chat-removed';
 
@@ -83,6 +84,7 @@ export async function removeIt(db, me, x, may, nowMs) {
     var had = lineGone(f.gone, n);
     if (!had && !(await write(db, goneRow(MSG_REMOVED, me, id, n, f.gone.last['line:' + n], null, why)))) { return { ok: false, why: 'remove_write' }; }
     if (on && !(await write(db, problemRow(PROBLEM_OFF, id, me, null, on.last)))) { return { ok: false, why: 'remove_write' }; } // the same press again finishes it
+    await endAllUrgent(db, me, id, n); // v55.83-AMG: nobody has to answer it any more, also not when it is brought back
     return { ok: true, already: had, problem: !!on };
   }
   var gone = chatGone(f.gone, id);
@@ -99,6 +101,7 @@ export async function removeIt(db, me, x, may, nowMs) {
   if (!gone && !(await write(db, goneRow(CHAT_REMOVED, me, id, 0, f.gone.last['chat:' + id], { was_open: !f.chat.closed_at }, why)))) { return { ok: false, why: 'remove_write' }; }
   // Closed as well, without a line that says so: then the same people can start another one with the same subject. Not saved now: openTwin does it later.
   await ask(db.from(CHAT_TABLE).update({ closed_at: isoOf(nowMs), closed_by: me }).eq('id', id).is('closed_at', null));
+  await endAllUrgent(db, me, id); // v55.83-AMG
   return { ok: true, already: gone };
 }
 

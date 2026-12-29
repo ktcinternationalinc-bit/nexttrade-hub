@@ -132,14 +132,14 @@ function withUnseen(rows, unseen, chats) {
 }
 // What the screen has is still right when this did not change: nothing is looked up then. l = what myChats answered, asks = agreementsForMe
 function waitsMark(l, asks) {
-  return createHash('sha1').update(JSON.stringify([l.list.map(function (r) { return [r.id, r.open, r.subject, r.last_line_at, r.fresh, r.read_line_id, r.news && r.news.n, r.news && r.news.top]; }), asks.map(function (a) { return [a.id, a.ended]; }), l.gone || 0])).digest('hex').substring(0, 20);
+  return createHash('sha1').update(JSON.stringify([(l.urgent || []).map(function (u) { return u.line; }), l.list.map(function (r) { return [r.id, r.open, r.subject, r.last_line_at, r.fresh, r.read_line_id, r.news && r.news.n, r.news && r.news.top]; }), asks.map(function (a) { return [a.id, a.ended]; }), l.gone || 0])).digest('hex').substring(0, 20);
 }
 // { mark, rows } for the signed-in person, or null: nothing changed since `had` (the mark the screen has), or it is not known now.
 export async function waitingNow(db, me, nowMs, l, asks, had) {
   if (!me || !l || !l.ready || !l.unseen || !asks) { return null; }
   var mark = waitsMark(l, asks); if (mark === had) { return null; }
   var got = await messagesListFor(db, me, nowMs, l);
-  return got.ok ? { mark: mark, rows: got.rows.map(function (r) { return { id: r.id, kind: r.kind, chat: r.chat, no: r.no, what: r.what, opened: r.opened, ack: r.ack }; }) } : null;
+  return got.ok ? { mark: mark, rows: got.rows.map(function (r) { return { id: r.id, kind: r.kind, chat: r.chat, no: r.no, what: r.what, opened: r.opened, ack: r.ack, urgent: r.urgent === true || undefined }; }) } : null;
 }
 // What waits for the signed-in person: { ok, list, today, title, under, rows } or { ok: false, why }.
 // here (v55.83-ALW) = { unseen, list } of myChats: then with what is not opened yet (withUnseen)
@@ -149,6 +149,7 @@ export async function messagesListFor(db, me, nowMs, here) {
   var rows = got[0] && got[0][low(me)];
   if (!rows || !got[1]) { return { ok: false, why: 'read' }; }
   if (here) { rows = withUnseen(rows, here.unseen, here.list); }
+  var hot = {}; ((here && here.urgent) || []).forEach(function (u) { hot[low(u.chat)] = true; }); // v55.83-AMG: it has to be answered, so no Acknowledge beside it
   var chats = rows.map(function (r) { return r.chat; }).filter(function (c, i, all) { return all.indexOf(c) === i; });
   var read = chats.length ? await ask(db.from(CHAT_MEMBERS).select('chat_id, read_at').eq('person_id', low(me)).in('chat_id', chats).limit(500)) : []; // not known: then it is not said
   var readAt = {}; (read || []).forEach(function (m) { readAt[low(m.chat_id)] = Date.parse(m.read_at); });
@@ -158,7 +159,7 @@ export async function messagesListFor(db, me, nowMs, here) {
     var opened = !r.fresh && readAt[r.chat] >= r.last;
     var who = r.from.map(function (p) { return name[p] || 'Somebody'; }).join(', ');
     return { id: r.id, kind: r.kind, open: r.id, chat: r.chat, no: (r.kind === 'agreement' ? 'Agreement · ' : '') + (r.subject || 'Message from ' + who), what: who + (r.group ? ' (group)' : '') + ' · ' + sinceWords(r.at, nowMs) + (r.lines.length > 1 ? ' · ' + r.lines.length + ' messages' : ''),
-      opened: opened, note: opened ? 'You opened it, but did not answer' : '', ack: r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '', at: r.at };
+      opened: opened, note: opened ? 'You opened it, but did not answer' : '', urgent: (r.kind === 'chat' && hot[r.chat]) || undefined, ack: r.kind === 'chat' && hot[r.chat] ? [] : r.lines.slice(-ACK_AT_ONCE), amount: '', group: '', mark: '', at: r.at };
   }) };
 }
 // Acknowledge on a line of the list: every message that line stands for, exactly as the Acknowledge of Messages does it (ackLine checks each
@@ -171,5 +172,5 @@ export async function ackFromList(db, me, chat, lines) {
     var did = await Promise.all(ids.slice(i, i + 10).map(function (id) { return ackLine(db, me, chat, id); }));
     did.forEach(function (d) { if (!d.ok && !wrong) { wrong = d.why; } }); // deleted meanwhile (v55.83-AMF): ackLine says ok, nothing is left to acknowledge
   }
-  return wrong ? { ok: false, why: wrong === 'not_yours' ? 'not_mine' : 'not_saved' } : { ok: true };
+  return wrong ? { ok: false, why: wrong === 'not_yours' ? 'not_mine' : wrong === 'urgent_answer' ? wrong : 'not_saved' } : { ok: true };
 }

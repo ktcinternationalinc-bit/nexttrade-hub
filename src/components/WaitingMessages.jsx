@@ -22,7 +22,7 @@ function WaitRow({ r, say, mark, busy, onOpen, onAck }) {
         <div dir="auto" data-wait="subject" style={{ font: '700 15px/1.35 ' + SANS, color: C.text, textAlign: 'left' }}>{r.no}</div>
         <div data-wait="who" style={{ font: '500 13px/1.45 ' + SANS, color: C.body, marginTop: 2 }}>{r.what}</div>
         {say ? <div dir="auto" data-wait="say" style={{ font: '400 13px/1.45 ' + SANS, color: C.sub, marginTop: 2, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{say}</div> : null}
-        {mark ? <div style={{ marginTop: 5 }}><Block color={MARKS[mark]} mark="wait-problem">{mark}</Block></div> : null}
+        {mark || r.urgent ? <div style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 6 }}>{r.urgent ? <Block color={C.red} mark="wait-urgent">Urgent: write an answer</Block> : null}{mark ? <Block color={MARKS[mark]} mark="wait-problem">{mark}</Block> : null}</div> : null}
       </div>
       <div style={{ display: 'flex', gap: 8, flex: '1 1 auto' }}>
         {r.ack && r.ack.length ? <button type="button" data-wait="ack" disabled={!!busy} onClick={function () { onAck(r); }} aria-label={'Acknowledge ' + r.no}

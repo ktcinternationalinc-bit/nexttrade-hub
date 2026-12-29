@@ -44,16 +44,22 @@
 //   POST { action: 'removed' }                            -> { ok, list, more }                 what was deleted, the newest first
 //   POST { action: 'bring_back', chat, line | whole }     -> { ok, already, closed }            as it was before
 // A deleted message is then a line { kind: 'removed' } without a word; look also says removed: the numbers of all of them. A deleted conversation: why = 'chat_gone'.
+//   POST { action: 'urgent', id, line, what }             -> { ok, already, urgent }            v55.83-AMG: a message I wrote must be answered ('on'), or not any more ('off'). A super admin asks everybody, a manager that manager's own people
+//   POST { action: 'urgent_seen', id, line }              -> { ok }                             its box stood on my screen
+// say / start also take urgent: true (then nothing is sent when nobody in it may be asked; urgent_failed = sent, but not marked), and say takes box: the numbers of the urgent messages it
+// was typed under (it answers those; answered = the ones that were waiting). list with urgent: true says urgent: the ones that wait for my answer, with all their words (null = could not be read this time); open / look: which messages are urgent and for whom.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing in the tables is ever changed or erased. The phone alert for a new line says who wrote and the subject, never what was written.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
 // every answer says ready: false and the Hub shows no Messages button.
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
-import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore, markProblem } from '../../../lib/chats-server';
+import { myChats, ackLine, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat, nameChat, hasMore, markProblem, markUrgent } from '../../../lib/chats-server';
+import { urgentSeen } from '../../../lib/chat-urgent-server'; // v55.83-AMG
 import { findMessages, linesAround, teamMessage } from '../../../lib/chat-find-server';
 import { startFile, takeFiles } from '../../../lib/chat-files-server';
 import { FILE_WORDS } from '../../../lib/chat-files';
+import { isChatId } from '../../../lib/chats';
 import { myAgreements, agreementsForMe, agreementSeen, oneAgreement, makeAgreement, answerAgreement, takeAgreementBack, askAgreementChange } from '../../../lib/agreements-server';
 import { EXTRA_WORDS } from '../../../lib/agreement-extras'; // v55.83-AKS
 import { waitingNow, ackFromList } from '../../../lib/message-morning-server'; // v55.83-ALW: what waits for me, in Messages and on Home
@@ -86,6 +92,12 @@ var WHY = {
   nobody_left: ['Nobody else in this conversation can sign in to the Hub any more, so nobody would read it. Nothing was sent.', 409],
   not_saved: ['This could not be saved right now. Press Acknowledge again.', 503],
   bad: ['That request is not complete.', 400],
+  urgent_answer: ['This message is urgent: it needs a written answer. Open it and write back.', 409], // v55.83-AMG
+  urgent_who: ['Only the owner, or the manager of that person, can mark a message urgent. Nothing was sent or changed.', 403],
+  urgent_line: ['Only a message that you wrote yourself can be marked urgent. An agreement has its own box.', 409],
+  urgent_closed: ['This conversation is closed. Write in it again to open it, then mark that message urgent.', 409],
+  urgent_open: ['An urgent message in it still waits for an answer. It can be closed when it is answered, or by the one who wrote it.', 409],
+  urgent_answered: ['Everybody answered this message already.', 409],
   more_off: ['This part of Messages is not switched on in the Hub yet.', 503],
   no_subject: ['Type the subject first.', 400],
   agree_not_yours: ['That agreement is not one of yours.', 404],
@@ -181,16 +193,16 @@ export async function POST(req) {
 
   if (action === 'list') {
     var asked = body.asks === true ? agreementsForMe(db, me) : []; // v55.83-AKF: a page from before it does not know them
-    var both = await Promise.all([myChats(db, me, body.fates === true, Date.now(), asked), asked]);
+    var both = await Promise.all([myChats(db, me, body.fates === true, Date.now(), asked, body.urgent === true), asked]);
     var l = both[0];
     if (!l.ok) { return refused({ why: 'read' }); }
     var waits = null; // v55.83-ALW: only when the screen asks, and only when something changed since
     if (typeof body.waits === 'string') { try { waits = await waitingNow(db, me, Date.now(), l, both[1], body.waits); } catch (eW) { waits = null; } }
-    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], waits: waits || undefined, boss: boss, now: Date.now() });
+    return answer({ ok: true, ready: l.ready, more: l.ready && (await hasMore(db)), list: l.list, urgent: l.urgent, boxes: l.boxes === undefined ? [] : l.boxes, waiting: l.waiting || 0, asks: both[1], waits: waits || undefined, boss: boss, now: Date.now() });
   }
   if (action === 'ack' && Array.isArray(body.lines)) { // v55.83-ALW: Acknowledge on a line of what waits: every message it stands for
     var al = await ackFromList(db, me, body.id, body.lines);
-    return al.ok ? answer({ ok: true }) : refused({ why: al.why === 'not_mine' ? 'not_yours' : 'not_saved' });
+    return al.ok ? answer({ ok: true }) : refused({ why: al.why === 'not_mine' ? 'not_yours' : al.why === 'urgent_answer' ? al.why : 'not_saved' });
   }
   if (action === 'ack') {
     var ak = await ackLine(db, me, body.id, body.line);
@@ -200,12 +212,12 @@ export async function POST(req) {
   if (action === 'open') {
     var o = await openChat(db, me, body.id, body.before);
     if (!o.ok) { return refused(o); }
-    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, problem: o.problem, tickets: o.tickets, can_ticket: o.can_ticket, events: o.events, can_event: o.can_event, now: Date.now() });
+    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, marks: o.marks, problem: o.problem, urgent: o.urgent, tickets: o.tickets, can_ticket: o.can_ticket, events: o.events, can_event: o.can_event, now: Date.now() });
   }
   if (action === 'look') {
     var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
     if (!k.ok) { return refused(k); }
-    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, tickets: k.tickets, can_ticket: k.can_ticket, events: k.events, can_event: k.can_event, removed: k.removed, now: Date.now() });
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, marks: k.marks, problem: k.problem, urgent: k.urgent, tickets: k.tickets, can_ticket: k.can_ticket, events: k.events, can_event: k.can_event, removed: k.removed, now: Date.now() });
   }
   if (action === 'leave') {
     var lv = await leaveChat(db, me, body.id, body.read, process.env, Date.now());
@@ -223,15 +235,15 @@ export async function POST(req) {
     files = tf.files;
   }
   if (action === 'say') {
-    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen, files: files, quote: body.quote });
+    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen, files: files, quote: body.quote, urgent: body.urgent === true, box: body.box });
     if (!s.ok) { return refused(s); }
-    return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
+    return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang, answered: s.answered, answer_failed: s.answer_failed || undefined, urgent: s.urgent, urgent_failed: s.urgent_failed || undefined });
   }
   if (action === 'start') {
-    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files });
+    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key, subject: body.subject, files: files, urgent: body.urgent === true });
     if (!st.ok) { return refused(st); }
     var pr = body.problem ? await markProblem(db, me, boss, st.id, 'on', body.problem, process.env, Date.now(), { add: true }) : null; // the message is sent either way
-    return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang, problem_failed: !!pr && !pr.ok });
+    return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang, problem_failed: !!pr && !pr.ok, urgent_failed: st.urgent_failed || undefined });
   }
   if (action === 'reply') {
     var rp = await replyToMessage(db, me, body.message, body.text, process.env, Date.now(), body.key);
@@ -247,6 +259,14 @@ export async function POST(req) {
     var pb = await markProblem(db, me, boss, body.id, body.what, Array.isArray(body.people) ? body.people : body.person, process.env, Date.now(), { seen: body.seen, look: lookAtOrders, was: body.was, one: !Array.isArray(body.people) });
     if (!pb.ok) { return refused(pb); }
     return answer({ ok: true, already: pb.already, problem: pb.problem || null, line: pb.line });
+  }
+  if (action === 'urgent') {
+    var ug = await markUrgent(db, me, body.id, body.line, body.what, process.env, Date.now());
+    return ug.ok ? answer({ ok: true, already: ug.already === true, urgent: ug.urgent }) : refused(ug);
+  }
+  if (action === 'urgent_seen') {
+    var us = isChatId(body.id) ? await urgentSeen(db, me, String(body.id).toLowerCase(), body.line) : { ok: false, why: 'not_yours' };
+    return us.ok ? answer({ ok: true }) : refused(us);
   }
   if (action === 'find') {
     var f = await findMessages(db, me, body);

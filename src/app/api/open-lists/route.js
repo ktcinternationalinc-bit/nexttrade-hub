@@ -24,6 +24,7 @@ var WHY = {
   gone: ['This alert was taken out of the list.', 404],
   not_mine: ['That conversation is not one of yours.', 404],
   not_saved: ['It could not be saved right now. Press Acknowledge again.', 503],
+  urgent_answer: ['This message is urgent: it needs a written answer. Open it and write back.', 409], // v55.83-AMG
 };
 function refused(why) { var w = WHY[why] || WHY.read; return answer({ ok: false, error: w[0], why: why }, w[1]); }
 

@@ -126,7 +126,7 @@ export async function listAlerts(db, me, nowMs) {
 }
 // The messages that wait: the very lines that stand on top of Messages (v55.83-ALW), so a message never waits in one place and is gone in the other.
 async function myMessages(db, me, nowMs) {
-  var l = await myChats(db, me, false, nowMs); if (!l || !l.ok) { return null; }
+  var l = await myChats(db, me, false, nowMs, undefined, true); if (!l || !l.ok) { return null; }
   return l.ready ? await messagesListFor(db, me, nowMs, l.unseen ? l : undefined) : { ok: true, rows: [] };
 }
 // Tickets an alert told this person about and somebody else has: { id: still open? }, or null. A private one is not shown.

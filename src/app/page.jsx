@@ -6147,7 +6147,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMF — newest build (a message or a conversation can be deleted; on AME). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMG — newest build (an urgent message must be answered; on AMF). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMF — (a message or a conversation can be deleted; on AME). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMD.1 — (a bill's history shows every word; on AMD). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMD — (Reply on one message of a conversation; on AMC.2). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMC.2 — (Messages: Close window beside Close conversation; on AMC.1). The badge reads BUILD_HISTORY[0]. */}
@@ -6655,7 +6656,7 @@ function HubApp() {
         {/* SIDEBAR — terminal navigation. Pure black with zinc-800 dividers,
             mono uppercase group labels, sharp left-border accent for active. */}
         <aside role="navigation" aria-label="Main navigation"
-          className={'fixed lg:sticky top-[var(--menu-top)] bottom-0 lg:top-[calc(56px_+_var(--wait-h,0px))] lg:bottom-auto lg:h-[calc(100vh_-_56px_-_var(--wait-h,0px))] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
+          className={'fixed lg:sticky top-[var(--menu-top)] bottom-0 lg:top-[calc(56px_+_var(--wait-h,0px)_+_var(--urgent-h,0px))] lg:bottom-auto lg:h-[calc(100vh_-_56px_-_var(--wait-h,0px)_-_var(--urgent-h,0px))] left-0 z-[100] lg:z-10 overflow-y-auto transition-transform duration-200 border-r border-zinc-800 ' + (sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0')}
           style={{ width: 220, '--menu-top': menuTop + 'px', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
           <div className="h-6 lg:h-0"></div>
           <div className="py-2">

@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMG', date: '2026-12-29', label: 'Messages: an urgent message must be answered', items: [
+    { type: 'new', text: 'Your manager can mark a message “Urgent” now. Then a red box comes over every screen, with the whole message in it. Write your answer there and press “Send answer”. The box has no “Remind me” and no “Acknowledge”: it goes when you have answered.' },
+    { type: 'new', text: 'Do you have to look something up before you can answer? Press “Look it up first”. The box folds into a red line on top of the screen, and you can work in the Hub. Press “Answer” on that line when you know it. The box comes back by itself after 5 minutes. What you typed stays.' },
+    { type: 'new', text: 'An answer is words or a file. A smiley alone is not enough. In a group, each person who was asked answers.' },
+    { type: 'new', text: 'رسالة عاجلة: بيظهر صندوق أحمر فوق أي شاشة وفيه الرسالة كلها. اكتب ردك جوه الصندوق واضغط “Send answer”. مفيش “فكّرني بعدين”. لو محتاج تدوّر على حاجة الأول اضغط “Look it up first”: الصندوق بيبقى شريط أحمر فوق، وبيرجع لوحده بعد 5 دقايق. اللي كتبته بيفضل موجود.' },
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “able to marke something urgent. meaning they must answer it if alert on their desktop and not say remind me later.” Messages → open a conversation, or + New conversation → tick “Urgent: they must answer” → Send. A message you sent already and that nobody answered: press “Make urgent” under it. “Take urgent off” ends it. When you close the conversation it ends too. The people who must answer cannot close it before they answered.' },
+    { superAdminOnly: true, text: 'Under your urgent message you see each person: Not seen, Seen but not answered yet, or Answered, with the time. You can ask everybody. A manager can ask the own people only. The phone alert says URGENT, who wrote and the subject, nothing else.' },
+    { superAdminOnly: true, text: 'You are never locked yourself: a super admin keeps “Remind me in 30 minutes” in that box. Grades are unchanged. No SQL.' },
+  ] },
   { version: 'v55.83-AMF', date: '2026-12-29', label: 'Messages: a small note where a message was removed', items: [
     { type: 'new', text: 'When a message was removed, a small grey note stands in its place: “Message removed”. A reply to it says the same. Its photos and files do not open any more.' },
     { type: 'new', text: 'When a whole conversation was removed, it is not in your list any more, and nothing of it waits for you. Open an old alert about it, and you read “This conversation was removed”.' },

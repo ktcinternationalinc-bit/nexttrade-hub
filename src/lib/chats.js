@@ -240,11 +240,15 @@ export function withTopic(push, from, f) {
 
 // What the phone shows for a new line. Never what was written: only who wrote, and the subject. f = { reply: it answers a team message, group:
 // more than two people are in it, line: the number of the written line (the alert is completed when the person has read that far), subject,
-// names, count: see topicLine }.
+// names, count: see topicLine; urgent (v55.83-AMG): it must be answered }.
 export function chatPush(chatId, fromName, f) {
   var x = f || {};
   var id = String(chatId || '').toLowerCase();
   var from = personName(fromName);
+  if (x.urgent) { // v55.83-AMG: URGENT, who wrote it and the subject. Nothing else, and it stays on the screen of a computer until it is pressed
+    var hot = { kind: 'chat_line', id: id, title: 'KTC Hub · URGENT' + (from ? ' from ' + from : '') + (x.group ? ' (group)' : ''), body: topicLine(from, x) || 'Open it and answer.', tag: 'chat-' + id, urgent: true, url: '/?chat=' + id, line: lineNo(x.line) };
+    return shownSubject(x.subject) ? Object.assign(hot, { topic: shownSubject(x.subject), inside: 'It must be answered.' }) : hot;
+  }
   var agree = 'agreement' + (lineNo(x.number) ? ' ' + lineNo(x.number) : ''); // v55.83-AKF: who asks, or how it ended; never the title of the agreement or its words
   var title = x.asks ? (from ? from + ' asks you to agree' : 'you are asked to agree')
     : x.answered === 'agreed' ? 'everybody agreed to ' + agree : x.answered === 'not_agreed' ? (from || 'somebody') + ' did not agree to ' + agree
