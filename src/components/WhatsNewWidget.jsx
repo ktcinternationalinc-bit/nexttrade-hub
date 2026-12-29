@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMC.2', date: '2026-12-29', label: 'Messages: “Close window” beside “Close conversation”', items: [
+    { type: 'new', text: 'In Messages, open a conversation. At the bottom there is now a button “Close window”. It only shuts the window: the conversation stays open and nothing changes for anybody.' },
+    '“Close conversation” is for when the subject is finished. It closes it for everybody in it. A short line under the two buttons says so.',
+    'You closed one by mistake? Open it under “Closed” and write in it: it is open again. Nothing is ever deleted.',
+    'الرسائل: زرار جديد “Close window” تحت المحادثة، بيقفل الشاشة بس والمحادثة بتفضل مفتوحة. “Close conversation” بينهي المحادثة للكل، استخدمه لما الموضوع يخلص. لو قفلت محادثة بالغلط، افتحها من “Closed” واكتب فيها وهتتفتح تاني.',
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “please add a close window button next to the close conversation”. No SQL. What “Close conversation” does is unchanged.' },
+  ]},
   { version: 'v55.83-AMC.1', date: '2026-12-29', label: 'Admin & HR uses the whole window, with scroll bars you can see', items: [
     { type: 'fix', text: 'Admin & HR: the page is as wide as your window now. Before, the tables were cut off on the right beside an empty black strip.' },
     { type: 'fix', text: 'When a table is still wider than the window, there is a clear scroll bar above it and one below it. The names on the left stay where they are while you move to the right.' },

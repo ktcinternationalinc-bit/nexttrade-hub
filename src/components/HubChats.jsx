@@ -523,7 +523,7 @@ export function MessageBoxes({ nameOf, fmtWhen }) {
 }
 
 // One conversation.
-export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen }) {
   // what I can make of a message now: a ticket, a reminder, a meeting (one meeting at a time, one reminder of mine at a time)
   var canDo = function (id) { var t = Date.now(); return (onTicket && mayMake(tickets, id) ? ['ticket'] : []).concat(onEvent ? ['reminder', 'meeting'].filter(function (w) { return mayMakeEvent(events, id, w, me, t); }) : []); };
   lines = shownLines(lines); // v55.83-AKL: an agreement that was removed is only a note
@@ -609,8 +609,11 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap' }}>
           {onAddFiles ? <AddFiles onAdd={onAddFiles} disabled={busy} /> : null}
           <span style={{ font: '400 11.5px/1.4 ' + SANS, color: C.mute, flex: '1 1 180px' }}>{open ? 'The others get a phone alert that says who wrote and the subject, not what.' : 'Closed. Every line is kept.'}</span>
-          {open ? <Btn mark="close-chat" red onClick={onClose} ar="إغلاق المحادثة">Close conversation</Btn> : null}
+          {/* v55.83-AMC.2: Close window only leaves it. It stands last, where the thumb goes; people ended a conversation when they only wanted to leave. */}
+          {open ? <Btn mark="close-chat" redLine onClick={onClose} ar="إنهاء المحادثة للكل">Close conversation</Btn> : null}
+          {onWindow ? <Btn mark="close-window" gold onClick={onWindow} ar="إغلاق النافذة فقط">Close window</Btn> : null}
         </div>
+        {open && onWindow ? <div data-hub-chats="close-words" style={{ font: '400 12px/1.4 ' + SANS, color: C.sub, marginTop: 6 }}>Close window only leaves. Close conversation ends it for everybody.</div> : null}
       </div>
     </div>
   );
@@ -1304,7 +1307,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
         var inIt = people.filter(function (u) { return (thread.chat.people || []).some(function (x) { return String(x).toLowerCase() === u.id; }) && mayMark(u.id); });
         bodyView = <ChatThreadView problemBox={thread.problem || (inIt.length && thread.problem === null) ? <ProblemStrip key={thread.id} problem={thread.problem} boss={s.boss || (!!thread.problem && thread.problem.by === String(myId || '').toLowerCase())} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} people={inIt} busy={marking} onMark={markProblem} /> : null} chat={thread.chat} me={myId} nameOf={nameOf} fmtWhen={fmtWhen} lines={thread.lines} members={thread.members} marks={thread.marks} about={thread.about}
           open={!thread.chat.closed_at} more={thread.more} text={text} busy={busy} pending={pending} error={error} note={note} canEnter={!touch}
-          onText={setText} onSend={send} onClose={closeIt} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
+          onText={setText} onSend={send} onClose={closeIt} onWindow={closeChatsPanel} onBack={toList} onEarlier={earlier} endRef={endRef} onAck={ackHere} acking={acking}
           tickets={thread.tickets} onTicket={thread.canTicket ? writeTicket : null} onTicketOpen={onTicket ? function (v) { goRecord(onTicket, v); } : null} problemOpen={!!thread.problem && !thread.problem.solved} atLine={atLine}
           events={thread.events} onEvent={thread.canEvent ? writeEvent : null} onEventOpen={onEvent || null}
           onOrder={onOrder ? function (v) { goRecord(onOrder, v); } : null}

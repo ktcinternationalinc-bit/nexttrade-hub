@@ -33,12 +33,12 @@ export var TONE = { red: C.red, blue: C.blue, amber: C.amber, green: C.green, gr
 export function Block({ color, children, mark, blink, wrap }) {
   return <span data-hub-chats={mark || 'block'} data-hub-blink={blink ? 'block' : undefined} style={Object.assign({}, LBL, { background: color, color: '#000000', padding: '3px 7px', borderRadius: 2, whiteSpace: 'nowrap' }, wrap ? { display: 'inline-block', maxWidth: '100%', boxSizing: 'border-box', whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 } : null)}>{children}</span>;
 }
-export function Btn({ mark, onClick, disabled, gold, red, green, children, ar, flex }) {
+export function Btn({ mark, onClick, disabled, gold, red, green, redLine, children, ar, flex }) { // redLine = black with a red edge: it ends something, and must not be the button the eye goes to first
   var bg = gold ? C.gold : red ? C.red : green ? C.green : '#000000';
   var solid = gold || red || green;
   return (
     <button type="button" data-hub-chats={mark} disabled={!!disabled} onClick={onClick}
-      style={{ flex: flex || '0 0 auto', background: bg, color: solid ? '#000000' : C.text, border: solid ? 0 : '1px solid ' + C.sub, borderRadius: 2, padding: '8px 12px', minHeight: 44, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
+      style={{ flex: flex || '0 0 auto', background: bg, color: solid ? '#000000' : redLine ? C.red : C.text, border: solid ? 0 : '1px solid ' + (redLine ? C.red : C.sub), borderRadius: 2, padding: '8px 12px', minHeight: 44, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1 }}>
       <span style={{ display: 'block', font: '700 12.5px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{children}</span>
       {ar ? <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 11.5px ' + AR, marginTop: 1 }}>{ar}</span> : null}
     </button>
