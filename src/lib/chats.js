@@ -98,9 +98,12 @@ export function sameSubject(a, b) { return String(a || '').toLowerCase() === Str
 
 // One send has one key, made on the screen. Sending the same thing again after a lost answer carries the same key, and the Hub
 // then answers with the line it already saved instead of saving it twice. '' = no usable key.
+// v55.83-AMD: the end "-re214" of a stored key says that the message answers message 214 (chat-reply.js). Only the server writes it, after it looked
+// where that message is: a key that comes with such an end is not usable.
+export var QUOTE_TAIL = /-re([1-9][0-9]{0,15})$/;
 export function cleanKey(v) {
   var s = typeof v === 'string' ? v.toLowerCase() : '';
-  return /^[0-9a-z-]{16,64}$/.test(s) ? s : '';
+  return /^[0-9a-z-]{16,64}$/.test(s) && !QUOTE_TAIL.test(s) ? s : '';
 }
 export function newSendKey() {
   try { if (typeof crypto !== 'undefined' && crypto.randomUUID) { return String(crypto.randomUUID()).toLowerCase(); } } catch (e) { /* an older browser */ }
@@ -401,14 +404,16 @@ export var CHAT_LIVE_MS = 10 * 60 * 1000;             // this long after a perso
 export var CHAT_LIVE_LIST_MS = 10000;                 // every 10 seconds instead of every 30
 export var CHAT_SIDE_MIN_PX = 768;                    // on a narrower screen (a phone) the side would cover everything: there the Messages tab blinks
 
-// The first letters of a message, for its box: one line, cut at a word where that is possible. cut = there is more than this.
-export function lineStart(body) {
+// The first letters of a message, for its box: one line, cut at a word where that is possible. cut = there is more than this. max (v55.83-AMD: for a
+// quote) = another number of letters.
+export function lineStart(body, max) {
+  var most = Number(max) || CHAT_BOX_START;
   var all = Array.from(String(body || '').replace(/\s+/g, ' ').trim());
-  if (all.length <= CHAT_BOX_START) { return { text: all.join(''), cut: false }; }
-  var s = all.slice(0, CHAT_BOX_START).join('');
-  var next = all[CHAT_BOX_START];
+  if (all.length <= most) { return { text: all.join(''), cut: false }; }
+  var s = all.slice(0, most).join('');
+  var next = all[most];
   var at = s.lastIndexOf(' ');
-  if (next !== ' ' && at >= Math.floor(CHAT_BOX_START * 0.6)) { s = s.substring(0, at); }
+  if (next !== ' ' && at >= Math.floor(most * 0.6)) { s = s.substring(0, at); }
   return { text: s.replace(/[\s,;:.\-]+$/, '') + '…', cut: true };
 }
 

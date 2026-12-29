@@ -36,6 +36,8 @@
 //   POST { action: 'event_make', id, line, what, title, text, date, time, clock, people, place, key } -> { ok, event, already }  a reminder or a meeting in the calendar, made of one message (sql/message-calendar.sql)
 //   POST { action: 'event_from', event }                  -> { ok, from, about }                   on a calendar entry: the message it was made of; null also when this person is not in that conversation
 // open / look then also say events and can_event, in the same way, and tickets (how the tickets of this conversation stand) and can_ticket (this person gets the button).
+// say also takes quote (v55.83-AMD): the number of the message of this conversation that it answers. A line that is read then has quote: { id, from, kind,
+// text, photos, files, name, agreement }, read from that message now; { id, gone: true } when it was removed. The phone alert never has any of it.
 // say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
 // Nothing is ever deleted. The phone alert for a new line says who wrote and the subject, never what was written.
 // Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
@@ -67,6 +69,7 @@ var WHY = {
   write: ['This could not be saved right now. Nothing was sent: try again.', 503],
   unlisted: ['This could not be finished right now. Press Send again: your message is never sent twice.', 503],
   empty: ['Type a message first.', 400],
+  quote_gone: ['The message you are replying to is not in this conversation. Nothing was sent. Press the X beside it, then press Send again.', 409],
   nobody: ['Pick at least one person.', 400],
   too_many: ['A conversation can have at most 30 other people.', 400],
   inactive: ['One of these people cannot be reached in the Hub (not an active person).', 400],
@@ -209,7 +212,7 @@ export async function POST(req) {
     files = tf.files;
   }
   if (action === 'say') {
-    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen, files: files });
+    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key, seen: body.seen, files: files, quote: body.quote });
     if (!s.ok) { return refused(s); }
     return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
   }

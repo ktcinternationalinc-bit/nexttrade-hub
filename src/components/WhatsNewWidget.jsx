@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMD', date: '2026-12-29', label: 'Messages: Reply to one message, so everybody sees which one you mean', items: [
+    { type: 'new', text: 'In a conversation, every message now has a small Reply. Press it, and above the box where you type stands which message you are replying to: who wrote it and its first words. Type and press Send as always.' },
+    { type: 'new', text: 'Everybody in the conversation sees that message on top of yours. Press it, and the conversation goes to it and marks it for a moment, also when it is far back.' },
+    { type: 'new', text: 'It is only an option. Press the X to take it off. Who does not press Reply writes exactly as before.' },
+    { type: 'new', text: 'It works for photos, files and agreements too, and for the small notes about a ticket or a meeting. When the message was removed, it says so.' },
+    { type: 'new', text: 'في المحادثة، كل رسالة بقى جنبها “رد”. دوس عليها واكتب ردك وابعته زي العادة. الرسالة اللي بترد عليها هتبان فوق رسالتك عند الكل، ولو دوست عليها المحادثة بتروح لها. ده اختياري: لو مش عايزها دوس على ✕ واكتب عادي.' },
+    { superAdminOnly: true, text: 'From Max, 29 Dec 2026: “need to be able to reply a specific message in a message so they know what we areferencing if i send a message in a message thread. make sense? this is just an option”. No SQL. The box that opens for a new message says which one it answers too. The alert on a phone stays as it was: only the subject and who wrote.' },
+  ] },
   { version: 'v55.83-AMC.2', date: '2026-12-29', label: 'Messages: “Close window” beside “Close conversation”', items: [
     { type: 'new', text: 'In Messages, open a conversation. At the bottom there is now a button “Close window”. It only shuts the window: the conversation stays open and nothing changes for anybody.' },
     '“Close conversation” is for when the subject is finished. It closes it for everybody in it. A short line under the two buttons says so.',

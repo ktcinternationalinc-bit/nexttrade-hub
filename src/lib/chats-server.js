@@ -16,7 +16,8 @@ import { isActiveUser } from './active-users';
 import { CHAT_COLS_MORE, CHAT_LINE_COLS_MORE, cleanSubject, sameSubject } from './chats';
 import { AGREE_ANSWERS } from './agreements';
 import { bodyWithFiles } from './chat-files'; // v55.83-AKK
-import { keepFiles, withFiles } from './chat-files-server';
+import { keepFiles, withFiles, filesNamed } from './chat-files-server';
+import { keyWithQuote, quotedIn, quoteOf, mayAnswer } from './chat-reply'; // v55.83-AMD: a message that answers one message of the conversation
 import { PROBLEM_ON, PROBLEM_OFF, PROBLEM_SOLVED, PROBLEM_NOT_SOLVED, PROBLEM_CONFIRMED, PROBLEM_KINDS, SOLVED_WORDS, NOT_SOLVED_WORDS, problemNow, newestOf, managesPerson } from './chat-problem'; // v55.83-AKO
 import { problemOnce, problemRow, problemLines, issueOf, checkOnPress } from './problem-check-server'; // v55.83-AKP
 import { ticketsOfChat } from './chat-tickets-server'; // the tickets made of its messages (Max 27 Dec 2026)
@@ -91,6 +92,23 @@ export async function undoneOf(db, lines) {
 }
 // the lines without those; the line 'withdrawn' stays: the note in the conversation that it was removed, by whom and when
 export function keptLines(lines, gone) { return (lines || []).filter(function (l) { return !l || !l.agreement_id || gone[String(l.agreement_id).toLowerCase()] !== true || l.kind === 'withdrawn'; }); }
+
+// v55.83-AMD — these lines of ONE conversation (read with their send_key): a line that answers another one gets quote = who wrote that one and its first
+// words, read now, and only from this very conversation. Removed, or not in this conversation: { id, gone: true }, no word of it. Not readable right
+// now: { id, failed: true }; the message itself always comes. A conversation where nobody answers one message asks nothing extra.
+export async function withQuotes(db, chatId, lines) {
+  var of = function (l) { return l && l.kind === 'text' ? quotedIn(l.send_key) : 0; };
+  var ids = []; (lines || []).forEach(function (l) { var n = of(l); if (n && ids.indexOf(n) === -1) { ids.push(n); } });
+  if (!ids.length) { return lines || []; }
+  var r = await ask(db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chatId).in('id', ids).limit(ids.length));
+  var gone = r.error ? null : await undoneOf(db, r.data);
+  var by = {};
+  if (gone) {
+    var kept = keptLines(r.data, gone); var files = await filesNamed(db, chatId, kept);
+    kept.forEach(function (l) { if (mayAnswer(l)) { by[lineNo(l.id)] = quoteOf(l, files[l.id] || []); } });
+  }
+  return lines.map(function (l) { var n = of(l); return n ? Object.assign({}, l, { quote: by[n] || (gone ? { id: n, gone: true } : { id: n, failed: true }) }) : l; });
+}
 
 // The fingerprint of a group of people: the same people always give the same one (the database allows one open conversation per
 // fingerprint). people = their ids, sorted (peopleSorted).
@@ -172,8 +190,12 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   });
   if (!open.length) { return { boxes: [], waiting: 0, news: news, unseen: unseen }; }
   open.sort(function (a, b) { return b - a; });
-  var r = await ask(db.from(CHAT_LINES).select(await lineCols(db)).in('id', open.slice(0, CHAT_BOXES)).order('id', { ascending: false }).limit(CHAT_BOXES));
+  var r = await ask(db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').in('id', open.slice(0, CHAT_BOXES)).order('id', { ascending: false }).limit(CHAT_BOXES));
   if (r.error) { return null; }
+  // v55.83-AMD: a message that answers one of the conversation says which (the first words). Only the box in the Hub, never a phone.
+  var quotes = {}; var inChat = {};
+  (r.data || []).forEach(function (l) { if (l && quotedIn(l.send_key)) { (inChat[l.chat_id] = inChat[l.chat_id] || []).push(l); } });
+  (await Promise.all(Object.keys(inChat).map(function (k) { return withQuotes(db, k, inChat[k]); }))).forEach(function (list) { list.forEach(function (l) { quotes[l.id] = l.quote; }); });
   var by = {};
   chats.forEach(function (c) { by[String(c.id)] = c; });
   // v55.83-AKO: is it about a problem that is not solved, and am I the one who is responsible? Read only when there is a box; not known now = not said
@@ -181,7 +203,7 @@ async function boxesFor(db, me, chats, unread, readAt, nowMs, own) {
   var probOf = function (k) { var x = problemNow(probs.filter(function (e) { return String(e.subject) === 'CHAT:' + k.toLowerCase(); })); return !x || x.solved ? '' : x.person === String(me).toLowerCase() ? 'mine' : 'open'; };
   return { waiting: open.length, news: news, unseen: unseen, boxes: (r.data || []).filter(function (l) { return l && by[String(l.chat_id)]; }).map(function (l) {
     var s = lineStart(l.body);
-    return { id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
+    return { quote: quotes[l.id], id: lineNo(l.id), chat: String(l.chat_id), from: l.person_id, at: l.at || null, start: s.text, cut: s.cut, group: isGroup(by[String(l.chat_id)]), problem: probOf(String(l.chat_id)), subject: String(by[String(l.chat_id)].subject || ''), people: 'subject' in by[String(l.chat_id)] ? (by[String(l.chat_id)].people || []).slice() : null }; // people (v55.83-ALH): said when it has no subject
   }) };
 }
 // What happened with the newest message I wrote in each of my open conversations: { conversation id: rowFate }. {} when not readable.
@@ -327,13 +349,13 @@ export async function openChat(db, me, chatId, before) {
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
-  var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files (withFiles takes it off)
+  var q = db.from(CHAT_LINES).select((await lineCols(db)) + ', send_key').eq('chat_id', chat.id); // send_key: only to find its files and what it answers (withFiles takes it off)
   if (lineNo(before)) { q = q.lt('id', lineNo(before)); }
   var got = await Promise.all([membersOf(db, chat), ask(q.order('id', { ascending: false }).limit(CHAT_PAGE)), marksOf(db, [chat.id], [CHAT_ACKED, CHAT_OPENED]), problemsOf(db, [chat.id]), ticketsOfChat(db, me, chat.id), eventsOfChat(db, me, chat.id)]);
   if (!got[0] || got[1].error) { return { ok: false, why: 'read' }; }
   var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
   chat = await healNewest(db, chat, got[1].data || []);
-  var lines = await withFiles(db, chat.id, keptLines((got[1].data || []).slice().reverse(), gone));
+  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, keptLines((got[1].data || []).slice().reverse(), gone)));
   var about = null;
   if (chat.about_message) {
     var mid = String(chat.about_message);
@@ -364,7 +386,7 @@ export async function lookChat(db, me, chatId, read, here, nowMs, after) {
   var gone = await undoneOf(db, got[1].data); if (!gone) { return { ok: false, why: 'read' }; }
   var more = from > 0 && (got[1].data || []).length === CHAT_PAGE;
   chat = await healNewest(db, chat, got[1].data || []);
-  var lines = await withFiles(db, chat.id, keptLines(from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse(), gone));
+  var lines = await withFiles(db, chat.id, await withQuotes(db, chat.id, keptLines(from > 0 ? (got[1].data || []).slice() : (got[1].data || []).slice().reverse(), gone)));
   var newest = lineNo(chat.last_line_id);
   lines.forEach(function (l) { if (lineNo(l.id) > newest) { newest = lineNo(l.id); } });
   var mine = members.filter(function (m) { return m && m.person_id === me; })[0] || null;
@@ -490,7 +512,9 @@ async function readAfterWriting(db, chat, mine, me, line, seen, nowIso) {
 // Write one line in a conversation I am in. A closed conversation opens again (with a "reopened" line), unless the same people
 // already have another open one: then nothing is written and the answer names that one. The others are rung.
 // f = { reply: this line answers a team message (the alert says so), waitMs, key: the key of this send (see cleanKey), seen: the newest line on the writer's screen,
-//       files: v55.83-AKK, the files that go with it, as takeFiles checked them (then words are not needed, and a key is) }.
+//       files: v55.83-AKK, the files that go with it, as takeFiles checked them (then words are not needed, and a key is),
+//       quote: v55.83-AMD, the number of the message it answers: one of this conversation, else nothing is sent (why 'quote_gone'); it needs a key too }.
+//       What it answers is for the conversation only: the phones never hear of it.
 // The same send arriving twice (the answer was lost and the person pressed Send again) is saved ONCE: the second time the Hub
 // answers with the line it already has, and finishes what the first time left undone (why 'unlisted': the line is saved, but the
 // conversation's newest line could not be noted). Answers { ok, why, line, reopened, rang, other, again }.
@@ -499,12 +523,20 @@ export async function sayInChat(db, me, chatId, text, env, nowMs, f) {
   var body = bodyWithFiles(cleanLine(text), files);
   if (!body) { return { ok: false, why: 'empty' }; }
   var key = cleanKey(f && f.key);
-  if (files.length && !key) { return { ok: false, why: 'bad' }; }
-  var shown = async function (l) { return files.length ? (await withFiles(db, chat.id, [Object.assign({ person_id: me, kind: 'text' }, l, { send_key: key })]))[0] : l; };
+  var quote = f && f.quote ? lineNo(f.quote) : 0;
+  if (f && f.quote && !quote) { return { ok: false, why: 'quote_gone' }; }
+  if ((files.length || quote) && !key) { return { ok: false, why: 'bad' }; }
+  var shown = async function (l) { return files.length || quote ? (await withFiles(db, chat.id, await withQuotes(db, chat.id, [Object.assign({ person_id: me, kind: 'text' }, l, { send_key: key })])))[0] : l; };
   var found = await myChat(db, me, chatId);
   if (found.error) { return { ok: false, why: tablesMissing(found.error) ? 'not_ready' : 'read' }; }
   var chat = found.chat;
   if (!chat) { return { ok: false, why: 'not_yours' }; }
+  if (quote) { // v55.83-AMD: the message it answers is looked up in THIS conversation, never taken from the screen
+    var qt = await ask(db.from(CHAT_LINES).select('id, kind').eq('chat_id', chat.id).eq('id', quote).limit(1));
+    if (qt.error) { return { ok: false, why: 'write' }; }
+    if (!mayAnswer((qt.data || [])[0])) { return { ok: false, why: 'quote_gone' }; }
+    key = keyWithQuote(key, quote); if (!key) { return { ok: false, why: 'bad' }; }
+  }
   var two = await Promise.all([membersOf(db, chat), teamOf(db, chat.people || [])]);
   var members = two[0]; var team = two[1];
   if (!members) { return { ok: false, why: 'read' }; }

@@ -86,6 +86,6 @@ var view = function () { var v = find(tree, function (t) { return t.type && t.ty
   check('the button is in the entry of the calendar and in the box of the meeting; both make room for Messages first', /mark="edit-message"/.test(CE) && /mark="meeting-message"/.test(BX) && /closeEditEvent\(\); openNewMessage\(meetingMessage\(ev, myId\)\)/.test(CT) && /setMeetingOpen\(''\); openNewMessage\(meetingMessage\(ev, userProfile\.id\)\)/.test(PG));
   check('"Open the message" on an entry makes room too (it opened behind the box)', /onMessage=\{onMessage \? \(c, l\) => \{ closeEditEvent\(\); onMessage\(c, l\); \}/.test(CT));
   check('no button while Messages is switched off', /onWrite=\{chatsAreReady\(\) \?/.test(CT) && /onWrite=\{chatsAreReady\(\) \?/.test(PG)); check('the server says both in one answer, for the person who is signed in', /messagesAboutEvent\(db, me, body\.event\)/.test(RT));
-  check('What’s New tells it', /Send a message about this meeting/.test(rd('src/components/WhatsNewWidget.jsx').slice(0, 9000)));
+  check('What’s New tells it', /Send a message about this meeting/.test(String(rd('src/components/WhatsNewWidget.jsx').split("version: 'v55.83-ALY'")[1]).split("version: 'v55")[0]));
   console.log('\ntest-meeting-message: ' + pass + ' passed, ' + fail + ' failed'); process.exitCode = fail ? 1 : 0;
 })().catch(function (e) { console.log('CRASH', e); process.exitCode = 1; });

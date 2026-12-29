@@ -73,6 +73,24 @@ export async function openLinks(db, files) {
 }
 function shownFile(f, u) { return { name: f.name, size: Number(f.size) || 0, type: f.type || '', picture: !!u && isPicture(f.type), url: u && opensHere(f.type) ? u : '', save: u ? u + (u.indexOf('?') === -1 ? '?' : '&') + 'download=' + encodeURIComponent(f.name) : '', lasts: CHAT_FILE_LINK_SECONDS }; }
 
+// v55.83-AMD — what went with these lines of ONE conversation (read with their send_key), for a quote: { line id: [{ name, type }] }. No link, no
+// place. What cannot be read now is left out: the names stand in the words of the line anyway.
+export async function filesNamed(db, chatId, lines) {
+  var asked = {}; var out = {};
+  (lines || []).forEach(function (l) { if (l && l.kind === 'text' && l.send_key && mayHaveFiles(l.body)) { asked[markOf(chatId, l.person_id, l.send_key)] = l; } });
+  var marks = Object.keys(asked); var parts = [];
+  for (var g = 0; g < marks.length; g += ASKED_TOGETHER) {
+    parts.push(ask(db.from(CHAT_FILE_RECORD).select('token_hash, data').eq('subject', 'CHAT:' + low(chatId)).eq('kind', CHAT_FILE_KIND).in('token_hash', marks.slice(g, g + ASKED_TOGETHER)).limit(ASKED_TOGETHER)));
+  }
+  (await Promise.all(parts)).forEach(function (r) {
+    ((!r.error && r.data) || []).forEach(function (row) {
+      var l = asked[row.token_hash]; if (!l) { return; }
+      out[l.id] = ((row.data && row.data.files) || []).filter(function (f) { return f && idIn(l.person_id, f.path); }).map(function (f) { return { name: String(f.name || ''), type: String(f.type || '') }; });
+    });
+  });
+  return out;
+}
+
 // These lines of ONE conversation (read with their send_key) with their files: [{ name, size, type, picture, url, save, lasts }]. url opens it
 // in the browser (only kinds a browser shows safely), save downloads it. The key never leaves the server. When the files cannot be read now,
 // the line says files_failed and keeps their names.
