@@ -42,7 +42,7 @@ import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommission
 import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads, inboundCheckScope, suggestInbound, readLoadFromWarehouse } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
-import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
+import { tooLong, tooLongIn, noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
 import { scanBills, checkOne, pairKey } from '../../../../lib/bill-dup-scan'; // v55.83-SV — every bill compared with every other bill
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { bankLineRemaining, checkBankPayment } from '../../../../lib/bill-bank-pay'; // v55.83-TH
@@ -69,12 +69,13 @@ import { billShipmentDirection, outboundRelease } from '../../../../lib/bill-shi
 import { addBillShipmentDetails, loadOutboundBillReferences } from '../../../../lib/bill-shipment-details-server';
 import { notesWithServiceDate, shipmentDate } from '../../../../lib/bill-shipment-evidence';
 import { docBucket, docKind } from '../../../../lib/bill-doc';
+import { splitReleases } from '../../../../lib/warehouse-shipping';
 import { billExtra, canHaveExtra, extrasSummary, centsText, answerLine, needsFile, vendorKey } from '../../../../lib/bill-extra'; // v55.83-AJH — who paid the extra on a bill above its estimate
-import { readAnswers, markExtras, addInvoiceEstimates, releasesOf, releaseInvoices, checkAnswer, saveAnswer } from '../../../../lib/bill-extra-server';
+import { readAnswers, markExtras, addInvoiceEstimates, addOrderEstimates, releasesOf, releaseInvoices, checkAnswer, saveAnswer } from '../../../../lib/bill-extra-server';
 import { checkShippingBill } from '../../../../lib/shipping-bill-check';
 import { releasesOn, releaseText } from '../../../../lib/bill-releases'; // Max 27 Dec 2026 — one bill for several releases
 import { loadBillOrders, addReleasesToBill, saveBillShares } from '../../../../lib/bill-releases-server';
-import { loadValidationSummary } from '../../../../lib/validation-summary';
+import { loadValidationSummary, wholeValidations } from '../../../../lib/validation-summary';
 
 // v55.83-QO (Max 15:53: "attempted to add bill from document and nothing
 // happened") — the AI read of a multi-page PDF outlives Vercel's DEFAULT
@@ -447,6 +448,8 @@ export async function POST(req) {
         if (floor.error) { throw new Error(floor.error); }
         var amounts = await assertPermission(db, userId, 'ar.view_invoice_balances', req);
         if (!await mayNameCustomer()) { out.restricted = true; return out; }
+        // v55.83-AMH — no release number typed on the bill: its order was found by its container, as on the order page. Not read = said, never "no invoice".
+        if (!splitReleases(bill.release_number).length && await addOrderEstimates(db, [bill]) && !releasesOf(bill).length) { throw new Error('orders'); }
         Object.assign(out, await releaseInvoices(db, releasesOf(bill), { floor: floor.floor, amounts: !!(amounts && amounts.ok === true) }));
       } catch (eRI) { out.invoices_error = 'The invoices of this release could not be read.'; }
       return out;
@@ -1238,6 +1241,7 @@ export async function POST(req) {
         var twin = hRows.filter(function (h) { return h._src === 'hub' && h.action === r.action && h.actor_id === r.actor_id && String(h.at || '').substring(0, 16) === String(r.at || '').substring(0, 16); })[0];
         if (twin && twin.details && twin.details.notes && full.length > twin.details.notes.length && full.indexOf(twin.details.notes) === 0) { twin.details = Object.assign({}, twin.details, { notes: full }); } // v55.83-AJH
       });
+      hRows = wholeValidations(hRows); // v55.83-AMH: one validation = one line, every answer whole and once
       hRows = hRows.filter(function (r) { if (r._src !== 'events') { return true; } var a1 = r.details && r.details.amount !== undefined ? String(r.details.amount) : ''; return !hubKeys[r.action + '|' + String(r.at || '').substring(0, 16) + '|' + (r.actor_id || '') + '|' + a1]; });
       hRows.forEach(function (r) { delete r._src; });
       hRows.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
@@ -1383,6 +1387,7 @@ export async function POST(req) {
       var vDecMode = !!(vDecIn && Object.keys(vDecIn).length);
       var HOW_WORDS = 'Describe HOW you verified it (at least a sentence) — this record will be audited.';
       if (vNotes.length < 10 && !vDecMode) { return NextResponse.json({ error: HOW_WORDS }, { status: 400 }); }
+      var vLong = tooLongIn(body); if (vLong) { return NextResponse.json({ error: vLong }, { status: 400 }); } // v55.83-AMH: refused in words, never cut
       var vb2 = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
       if (vb2.error || !vb2.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (vb2.data.record_status !== 'active') { return NextResponse.json({ error: 'This bill is void.' }, { status: 409 }); }
@@ -1493,13 +1498,13 @@ export async function POST(req) {
         return NextResponse.json({ error: 'The Hub\'s price check flagged this bill — write how you resolved it (at least a sentence) before validating.', price_flags: vPC.check.flags }, { status: 409 });
       }
       var vPatch = { validation_status: 'validated', validated_by: userId, validated_at: new Date().toISOString(),
-        validation_notes: vNotes.substring(0, 1000), updated_at: new Date().toISOString() };
+        validation_notes: vNotes, updated_at: new Date().toISOString() };
       if (shipmentValidation) {
         const ready = await db.rpc('hub_shipping_bill_guard_installed');
         if (ready.error || ready.data !== true) return NextResponse.json({ error: 'The one-bill-per-release check is unavailable. Install the shipping bill validation update before validating.' }, { status: 503 });
         vPatch.price_check = vPC.check;
       }
-      if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution.substring(0, 4000); vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
+      if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution; vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
       if (vDir !== vb2.data.shipment_direction) { vPatch.shipment_direction = vDir; vPatch.direction_source = 'validator'; }
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
       if (vRefTyped) { vPatch.warehouse_reference = vRefTyped; }
@@ -1531,13 +1536,13 @@ export async function POST(req) {
       if (vUp.error) { throw new Error(vUp.error.message); }
       if (!vUp.data) return NextResponse.json({ error: 'This bill changed while it was being validated. Reload it before trying again.' }, { status: 409 });
       await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'validated', actor_id: userId,
-        details: { checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: vNotes.substring(0, 1000), attachment_path: vPatch.validation_attachment_path || null,
+        details: { checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: vNotes, attachment_path: vPatch.validation_attachment_path || null,
           warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined,
           // AEL — each issue's answer (who, when, issue, decision, why) and what this validation changed, for the Warehouse check and the wire
           issue_decisions: vDecRows || undefined,
           changed: { shipment_direction: vDir !== vb2.data.shipment_direction ? { from: vb2.data.shipment_direction || null, to: vDir } : undefined, bill_type: vType !== vb2.data.bill_type ? { from: vb2.data.bill_type || null, to: vType } : undefined } } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
-      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 1000), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined, issue_decisions: vDecRows ? vDecRows.length : undefined }, work); // v55.83-QI / RO · AEF
+      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes, shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined, issue_decisions: vDecRows ? vDecRows.length : undefined }, work); // v55.83-QI / RO · AEF
       // AEL — the audit trail: one line per issue (who, when, issue, decision, note)
       if (vDecRows) {
         for (var vDi = 0; vDi < vDecRows.length; vDi++) {
@@ -1569,6 +1574,7 @@ export async function POST(req) {
     if (action === 'dispute_bill') {
       var dReason = String(body.reason || '').trim();
       if (dReason.length < 10) { return NextResponse.json({ error: 'A dispute needs a real reason (at least a sentence).' }, { status: 400 }); }
+      var dLong = tooLong(dReason, 'The reason'); if (dLong) { return NextResponse.json({ error: dLong }, { status: 400 }); } // v55.83-AMH
       var dBill = await db.from('vendor_bills').select('id, vendor_name, bill_number, total_amount, due_date, record_status, disputed').eq('id', body.id).maybeSingle();
       if (dBill.error || !dBill.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (dBill.data.disputed === true) { return NextResponse.json({ error: 'Already disputed — work the existing ticket.' }, { status: 409 }); }
@@ -1583,12 +1589,12 @@ export async function POST(req) {
         priority: 'high', status: 'New', assigned_to: body.assigned_to || userId, created_by: userId, due_date: fup,
       }).select('id').single();
       if (tIns.error) { return NextResponse.json({ error: 'Could not create the dispute ticket: ' + tIns.error.message }, { status: 500 }); }
-      var dUp = await db.from('vendor_bills').update({ disputed: true, dispute_ticket_id: tIns.data.id, dispute_reason: dReason.substring(0, 500), updated_at: new Date().toISOString() }).eq('id', body.id);
+      var dUp = await db.from('vendor_bills').update({ disputed: true, dispute_ticket_id: tIns.data.id, dispute_reason: dReason, updated_at: new Date().toISOString() }).eq('id', body.id);
       if (dUp.error) { throw new Error(dUp.error.message); }
       // v55.83-AEL — disputed from under one issue of the validation box: the same dispute (ticket, rules), plus which issue it was
       var dIssue = body.issue && typeof body.issue === 'object' ? { key: String(body.issue.key || '').substring(0, 300), code: String(body.issue.code || '').substring(0, 60), issue: String(body.issue.title || '').substring(0, 200), text: String(body.issue.text || '').substring(0, 300) } : null;
-      await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'disputed', actor_id: userId, details: { reason: dReason.substring(0, 500), ticket: tnum, follow_up: fup, assigned_to: body.assigned_to || userId, issue: dIssue || undefined } });
-      if (dIssue) { await audit(db, userId, 'bill_issue_decision', 'vendor_bill', body.id, { issue: dIssue.issue, issue_text: dIssue.text, code: dIssue.code, decision: 'disputed', note: dReason.substring(0, 1000), decided_by: userId, decided_at: new Date().toISOString(), ticket: tnum }); }
+      await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'disputed', actor_id: userId, details: { reason: dReason, ticket: tnum, follow_up: fup, assigned_to: body.assigned_to || userId, issue: dIssue || undefined } });
+      if (dIssue) { await audit(db, userId, 'bill_issue_decision', 'vendor_bill', body.id, { issue: dIssue.issue, issue_text: dIssue.text, code: dIssue.code, decision: 'disputed', note: dReason, decided_by: userId, decided_at: new Date().toISOString(), ticket: tnum }); }
       return NextResponse.json({ ok: true, ticket_number: tnum });
     }
     if (action === 'resolve_dispute') {
@@ -1747,11 +1753,12 @@ export async function POST(req) {
       if (vpD && vpD !== vpB.data.shipment_direction) { vpPatch.shipment_direction = vpD; vpPatch.direction_source = 'manual'; vpChanged.shipment_direction = { from: vpB.data.shipment_direction || null, to: vpD }; }
       var vpDr = body.draft && typeof body.draft === 'object' ? body.draft : null;
       var vpWarn = null;
+      var vpLong = vpDr ? tooLongIn(vpDr) : ''; if (vpLong) { return NextResponse.json({ error: vpLong }, { status: 400 }); } // v55.83-AMH
       if (vpDr) {
         var ckD = vpDr.checks || {};
         vpPatch.validation_draft = { checks: { matches_records: ckD.matches_records === true, goods_received: ckD.goods_received === true, charges_accurate: ckD.charges_accurate === true },
-          notes: String(vpDr.notes || '').substring(0, 1000), price_resolution: String(vpDr.price_resolution || '').substring(0, 4000),
-          price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]).substring(0, 1000); }); } return o; })(vpDr.price_notes), // v55.83-AEF
+          notes: String(vpDr.notes || ''), price_resolution: String(vpDr.price_resolution || ''),
+          price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]); }); } return o; })(vpDr.price_notes), // v55.83-AEF
           // Max 24 Dec 2026: the wire's “Validate now” window has no box for this number and sends none: the one typed in Bills is kept
           warehouse_reference: String((Object.prototype.hasOwnProperty.call(vpDr, 'warehouse_reference') ? vpDr : vpB.data.validation_draft || {}).warehouse_reference || '').substring(0, 120),
           extra_answer: vpDr.extra_answer && typeof vpDr.extra_answer === 'object' ? { answer: String(vpDr.extra_answer.answer || '').substring(0, 10), amount: String(vpDr.extra_answer.amount || '').substring(0, 20), invoice_number: String(vpDr.extra_answer.invoice_number || '').substring(0, 40), note: String(vpDr.extra_answer.note || '').substring(0, 500) } : null, // v55.83-AJH

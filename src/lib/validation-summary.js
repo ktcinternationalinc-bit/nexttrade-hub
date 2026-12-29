@@ -4,6 +4,7 @@
 // v55.83-AEL (Max 7 Dec: "It tells you exactly what the first signer did, what he validated, what they did, what notes were changed, what
 // things they had to update") — each issue's ✓ Validated / ✗ Disputed answer (who, when, why) and every field changed while validating.
 import { agreedLabel } from './bill-agreed-reduction';
+import { answersText, wholeNote, writtenByHub } from './price-issue-notes';
 
 export var SUMMARY_EVENT_KINDS = ['validated', 'validation_reopened', 'agreed_reduction', 'disputed', 'dispute_resolved'];
 // the audit lines that mean "a field on the bill was changed or updated"
@@ -65,8 +66,9 @@ export function summarizeValidation(bill, events, names, auditRows) {
     validated: b.validation_status === 'validated',
     by_name: nm[b.validated_by] || (lastV && nm[lastV.actor_id]) || (b.validated_by ? '(unknown person)' : ''),
     at: b.validated_at || (lastV && lastV.created_at) || null,
-    notes: txt(b.validation_notes) || txt(d.notes),
+    notes: !txt(b.validation_notes) || txt(b.validation_notes) === txt(d.notes) ? wholeNote(d.notes, d.issue_decisions) : txt(b.validation_notes), // v55.83-AMH: whole, never the cut one
     issue_notes: issueNotes,
+    checks: ['matches_records', 'goods_received', 'charges_accurate'].filter(function (k) { return !!d.checks && d.checks[k] === true; }), // v55.83-AMH: what was ticked
     issue_decisions: decisions,
     changes: changes.slice(-20),
     disputed: b.disputed === true, dispute_reason: txt(b.dispute_reason),
@@ -77,14 +79,35 @@ export function summarizeValidation(bill, events, names, auditRows) {
     agreed: agreedLabel(b), agreed_reason: txt(b.agreed_reduction_reason), agreed_contact: txt(b.agreed_reduction_contact),
     history: ev.map(function (e) {
       var x = e.details && typeof e.details === 'object' ? e.details : {};
-      var what = e.kind === 'validated' ? 'validated' + (txt(x.notes) ? ': ' + txt(x.notes) : '')
+      var said = e.kind === 'validated' ? wholeNote(x.notes, x.issue_decisions) : '';
+      var what = e.kind === 'validated' ? 'validated' + (said ? ': ' + said : '')
         : e.kind === 'validation_reopened' ? 'reopened the validation' + (txt(x.reason) ? ': ' + txt(x.reason) : '')
         : e.kind === 'disputed' ? 'disputed the bill' + (x.issue && txt(x.issue.issue) ? ' (' + txt(x.issue.issue) + ')' : '') + (txt(x.reason) ? ': ' + txt(x.reason) : '') + (txt(x.ticket) ? ' — ticket ' + txt(x.ticket) : '')
         : e.kind === 'dispute_resolved' ? 'resolved the dispute' + (txt(x.resolution) ? ': ' + txt(x.resolution) : '')
         : 'lowered the amount to $' + Number(x.to || 0).toFixed(2) + ' (vendor agreed' + (txt(x.contact) ? ', ' + txt(x.contact) : '') + ')' + (txt(x.reason) ? ': ' + txt(x.reason) : '');
-      return { kind: e.kind, at: e.created_at || null, by_name: nm[e.actor_id] || '', text: what.substring(0, 600) };
+      return { kind: e.kind, at: e.created_at || null, by_name: nm[e.actor_id] || '', text: what };
     })
   };
+}
+
+// v55.83-AMH — the History of a bill (bill_history). One validation is one line with every answer whole and once: the event keeps the answers, the
+// log has the note (cut at 1,000 characters before) and one more line for each answer. rows = both, before the doubles are taken out.
+export function wholeValidations(rows) {
+  var list = rows || []; var shown = [];
+  function near(r) { // the validation this line belongs to: the same person, within two minutes, the closest one
+    return list.filter(function (e) { return e._src === 'events' && e.action === 'bill_validated' && e.actor_id === r.actor_id && e.details && Array.isArray(e.details.issue_decisions) && e.details.issue_decisions.length; })
+      .map(function (e) { return { e: e, gap: Math.abs(Date.parse(e.at) - Date.parse(r.at)) }; }).filter(function (x) { return x.gap <= 120000; }).sort(function (a, b) { return a.gap - b.gap; }).map(function (x) { return x.e; })[0] || null;
+  }
+  list.filter(function (r) { return r.action === 'bill_validated'; }).map(function (r) { return { r: r, e: near(r) }; }).filter(function (x) { return x.e; }).forEach(function (x) {
+    var answers = x.e.details.issue_decisions; var note = txt(x.e.details.notes);
+    x.whole = note && !writtenByHub(note) ? note + '\n' + answersText(answers) : wholeNote(note, answers); shown.push(x);
+  });
+  shown.forEach(function (x) { x.r.details = Object.assign({}, x.r.details, { notes: x.whole }); });
+  return list.filter(function (r) {
+    if (r.action !== 'bill_issue_decision' || !r.details || r.details.with_validation !== true) { return true; }
+    var e = near(r); if (!e) { return true; }
+    return !e.details.issue_decisions.some(function (a) { return txt(a.note) === txt(r.details.note) && txt(a.text) === txt(r.details.issue_text) && txt(a.issue) === txt(r.details.issue); });
+  });
 }
 
 function isId(x) { return x && /^[0-9a-f-]{36}$/i.test(String(x)); }

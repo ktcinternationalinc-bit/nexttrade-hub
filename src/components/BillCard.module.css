@@ -68,14 +68,27 @@
 .save { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: 14px; color: #404040; }
 .error { margin-top: 12px; padding: 9px 12px; border: 1px solid #b91c1c; background: #ffffff; color: #b91c1c; font-size: 14px; font-weight: 700; }
 
-.two { display: grid; grid-template-columns: 1.35fr 1fr; border-bottom: 1px solid var(--line); }
+/* why it was accepted beside what was charged, the question about the extra under both; on a phone the question comes before the charges */
+.two { display: grid; grid-template-columns: 1.35fr 1fr; grid-template-areas: 'why charged' 'ask ask'; border-bottom: 1px solid #000000; }
 .two section { min-width: 0; border-bottom: 0; }
-.two section + section { border-left: 1px solid var(--line); }
+.two .why { grid-area: why; }
+.two .charged { grid-area: charged; border-left: 1px solid var(--line); }
+.two .ask, .two .answered { grid-area: ask; border-top: 1px solid #000000; }
+.proof { margin: 14px 0 0; border-top: 1px solid var(--line); }
+.proof > div { display: grid; grid-template-columns: 116px 1fr; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
+.proof dt { font-weight: 700; color: var(--mute); font-variant-numeric: tabular-nums; }
+.proof dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.gap { margin-top: 14px; padding: 9px 12px; border-left: 4px solid var(--red); background: #fef2f2; color: var(--ink); font-size: 14.5px; line-height: 1.4; }
+.gap b { display: block; font-weight: 750; color: var(--red); }
+.gap span { display: block; margin-top: 3px; }
+.gap button { margin-left: 8px; }
 .who { margin-bottom: 11px !important; color: var(--ink) !important; }
 .who b { font-weight: 750; }
 .who span { display: block; color: var(--mute); }
 .answer { margin-top: 14px; }
 .question { margin-bottom: 7px !important; color: var(--ink) !important; }
+.asked { margin: 0 0 9px; padding: 0 0 0 18px; list-style: disc; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
+.asked li { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .question span { margin-left: 8px; font-size: 13px; font-weight: 800; color: var(--green); }
 .question span[data-bad='true'] { color: var(--red); }
 .quote { padding: 2px 0 2px 13px; border-left: 3px solid #000000; color: #1f1f1f; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -86,6 +99,7 @@
 .charges { margin: 0; padding: 0; list-style: none; }
 .charges li { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .charges li > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.charges li[data-extra='true'] { color: var(--red); font-weight: 650; }
 .charges li[data-total='true'] { border-top: 2px solid #000000; border-bottom: 0; font-weight: 800; }
 
 .history { margin: 0; padding: 0; list-style: none; font-size: 14.5px; }
@@ -141,8 +155,10 @@
   .money > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
   .money dd { font-size: 27px; }
   .card section { padding: 16px; }
-  .two { grid-template-columns: 1fr; }
-  .two section + section { border-left: 0; border-top: 1px solid var(--line); }
+  .two { grid-template-columns: 1fr; grid-template-areas: 'why' 'ask' 'charged'; }
+  .two .charged { border-left: 0; border-top: 1px solid var(--line); }
+  .proof > div { grid-template-columns: 98px 1fr; gap: 10px; }
+  .gap button { display: block; margin: 6px 0 0; min-height: 32px; }
   .history li { grid-template-columns: 1fr; }
   .fold > button { padding-inline: 16px; }
   .fold > div { padding-inline: 16px; }

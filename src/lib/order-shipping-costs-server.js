@@ -1,6 +1,6 @@
 // The reads behind order-shipping-costs.js: every warehouse order of the copy in use, and the bills that can belong to them. Reads only.
 import { fetchAllPagesStrict } from './paged-fetch';
-import { costGroup, laneFigures, matchOrderBills, mayCoverBoth } from './order-shipping-costs';
+import { costGroup, expectedOnOrders, laneFigures, matchOrderBills, mayCoverBoth } from './order-shipping-costs';
 import { readIn } from './release-wire-server';
 import { indexWarehouseShippingReferences, splitReleases } from './warehouse-shipping';
 import { PAYER_FIELDS } from './invoice-who-pays';
@@ -8,14 +8,16 @@ import { invoicePayersReady } from './invoice-payer-readiness';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 
 var ORDER_FIELDS = 'id,source,section,order_id,status,is_shipped,conflict,release_number,release_key,customer_name,ship_date,shipped_date,freight_estimate,trucking_estimate,freight_final,trucking_final,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,booking_number,source_link,invoice_matches,detail,bill_checks,flags';
+// the same orders without what only the order page shows (the Bills screen reads them on every load)
+var FIGURE_FIELDS = 'id,source,section,order_id,status,conflict,release_number,release_key,customer_name,ship_date,shipped_date,freight_estimate,trucking_estimate,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,booking_number,invoice_matches,container_numbers:detail->container_numbers';
 var BILL_FIELDS = 'id,bill_number,bill_date,created_at,vendor_name,total_amount,original_total_amount,currency,validation_status,record_status,deleted_at,disputed,release_number,attachment_path,wave_business_id,bill_type,category,shipment_direction,other_reference,warehouse_reference,notes,shipment_releases:price_check->shipment_releases';
 
 // db = the caller's database WITHOUT the payroll bills. withOthers = also the bills that are not shipping or trucking (the order page lists
 // them). → { index, rows: Map id → order, matched }
-export async function loadOrderBills(db, source, withOthers) {
+export async function loadOrderBills(db, source, withOthers, orderFields) {
   var read = await Promise.all([
     fetchAllPagesStrict(function (from, to) {
-      return db.from('pl_warehouse_shipping').select(ORDER_FIELDS)
+      return db.from('pl_warehouse_shipping').select(orderFields || ORDER_FIELDS)
         .eq('source', source).eq('section', 'main').eq('superseded', false).eq('in_latest_feed', true).order('id').range(from, to);
     }),
     fetchAllPagesStrict(function (from, to) {
@@ -62,6 +64,16 @@ export async function loadTerms(db, rows, floor) {
     if (releases.get(id) === row.release_key) { row.terms = byInvoice.get(id); }
   });
   return ready;
+}
+
+// v55.83-AMH — what the order page expects for these bills (ids), read and worked out the same way. A read that fails throws.
+export async function orderExpectations(db, source, ids) {
+  if (!ids.length) { return new Map(); }
+  var facts = await loadOrderBills(db, source, false, FIGURE_FIELDS); var want = new Set(ids.map(String));
+  await loadTerms(db, Array.from(facts.rows.values()).filter(function (row) {
+    var m = facts.matched.get(row.id); return !!m && m.freight.concat(m.trucking).some(function (b) { return want.has(b.id); });
+  }));
+  return expectedOnOrders(ids, { matched: facts.matched, rows: facts.rows, floor: null });
 }
 
 // One company often sends ONE bill for the shipping and the trucking of an order. The Bills screen then has to compare it with both parts, the

@@ -32,6 +32,17 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMH', date: '2026-12-29', label: 'A bill says why it was accepted, and what nobody has answered yet', items: [
+    { type: 'new', text: 'Open a bill that is validated. Under the amounts stands “Why it was accepted”: who accepted it, when, the exact note, what was ticked, which charges make the extra, and if it was paid before anybody checked it.' },
+    { type: 'new', text: 'When the note does not say why the extra was accepted, the bill says so, with a button to send a message about it.' },
+    { type: 'fix', text: 'An order asked “Say who paid the extra”, but on some bills there was no extra and no question. Now the order and the bill show the same expected amount and the same extra, and you answer on the bill. Go back, and the order asks no more.' },
+    { type: 'fix', text: 'One bill for two orders is compared with both estimates together.' },
+    { type: 'fix', text: 'What you write when you validate or dispute a bill is kept whole, up to 10,000 characters. If it is longer, the Hub says so and saves nothing. Before, a long text was cut without a word.' },
+    { type: 'fix', text: 'When one answer was given to several questions, the bill and its History show it once, under its questions.' },
+    'افتح أي بيل متراجع وهتلاقي تحت المبالغ “Why it was accepted”: مين وافق وإمتى، والنوتة بالظبط، والزيادة من إيه. ولو النوتة مش بتقول ليه الزيادة اتقبلت، البيل بيقولك. والأوردر والبيل دلوقتي بيظهروا نفس الزيادة، وبتجاوب مين دفعها من البيل نفسه.',
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “it was validated.. where am i seeing the notes as to why it was validated”. Checks saved before 5 December hold no expected amount, so 13 bills showed no question; “Who paid the extra?” in Bills lists these 13 more. Nothing stored was changed. No SQL.' },
+    { superAdminOnly: true, text: 'The cut had hit the summary of three bills. Their answers were always stored whole, and now the bill shows them whole.' },
+  ]},
   { version: 'v55.83-AMG', date: '2026-12-29', label: 'Messages: an urgent message must be answered', items: [
     { type: 'new', text: 'Your manager can mark a message “Urgent” now. Then a red box comes over every screen, with the whole message in it. Write your answer there and press “Send answer”. The box has no “Remind me” and no “Acknowledge”: it goes when you have answered.' },
     { type: 'new', text: 'Do you have to look something up before you can answer? Press “Look it up first”. The box folds into a red line on top of the screen, and you can work in the Hub. Press “Answer” on that line when you know it. The box comes back by itself after 5 minutes. What you typed stays.' },

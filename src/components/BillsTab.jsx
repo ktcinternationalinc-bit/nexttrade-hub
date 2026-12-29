@@ -51,6 +51,7 @@ import { describeAudit, niceWhen, niceDate } from '../lib/audit-words'; // v55.8
 import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bill that looks like the monthly partner fee but has no category
 import tableStyles from './BillsTable.module.css';
 import BillOrders from './BillOrders'; // Max 27 Dec 2026 — one bill for several releases
+import { stepLeft } from '../lib/bill-accepted';
 import BillCard, { Fold } from './BillCard'; // v55.83-AJH — the opened bill on one readable card
 import ExtraQuestion, { useExtraContext, extraStillNeeded } from './BillExtraQuestion'; // v55.83-AJH — "Who paid the extra?"
 import { ExtraAnswersList, waitingForAnswer } from './ExtraChargesReport';
@@ -770,11 +771,11 @@ export default function BillsTab(props) {
   // v55.83-AKR (Max 26 Dec 2026: "if I open a bill and I see an issue I could send a message to someone in regards to that error, right from
   // there") — Messages opens on a new conversation with the bill as its subject and what the Hub found on it in the words. Nothing is sent
   // before the person ticks who it is for and presses Start.
-  function writeAbout(b) {
+  function writeAbout(b, more) { // more = one more thing to say, from the card (v55.83-AMH: the note does not say why the extra was accepted)
     var dup = b.dup_flag && b.dup_flag.level !== 'unlikely' ? b.dup_flag.others.map(function (id) { var o = bills.filter(function (x) { return x.id === id; })[0]; return o && o.bill_number; }).filter(Boolean) : null;
-    openNewMessage(billMessage({ bill: b, day: niceDate, note: oneBill && oneBill.id === b.id ? oneBill.note : '',
+    openNewMessage(billMessage({ bill: b, day: niceDate, note: oneBill && oneBill.id === b.id ? stepLeft(oneBill.note, b.extra) : '',
       extra: b.extra && !b.extra.answer && data && data.extras_ready ? b.extra : null,
-      issues: (b.price_check_status === 'flagged' && !b.price_resolved_note ? ((b.price_check && b.price_check.flags) || []).map(function (f) { return [issuePlainTitle(f), issueFigures(f)].filter(Boolean).join(': '); }) : [])
+      issues: (more ? [more] : []).concat(b.price_check_status === 'flagged' && !b.price_resolved_note ? ((b.price_check && b.price_check.flags) || []).map(function (f) { return [issuePlainTitle(f), issueFigures(f)].filter(Boolean).join(': '); }) : [])
         .concat(dup ? ['It may be the same bill twice' + (dup.length ? ': see bill ' + dup.join(', ') : '') + '.'] : [], b.disputed === true ? ['The bill is disputed.'] : [], needsFile(b) ? ['The bill has no file.'] : [], dueLine(b, TODAY).late ? ['It is ' + dueLine(b, TODAY).late + '.'] : []) }));
   }
   function actionButton(key, b, className, short) { var a = billAction(key, b); return <button type="button" key={key} className={className} title={a.title} data-action={key} onClick={a.go}>{(short && a.short) || a.label}</button>; }
@@ -1009,7 +1010,7 @@ export default function BillsTab(props) {
     {oneBill && <div id="nt-one-bill" className={tableStyles.oneBill} data-tone={oneLine.tone}>
       <span role="status">{oneLine.text}</span>
       <button type="button" className={tableStyles.control} onClick={function () { setOneBill(null); }}>Show all bills</button>
-      {oneBill.note && oneRow && oneRow.record_status === 'active' && <p className={tableStyles.oneNote}><b>What to do here:</b>{' ' + oneBill.note}{chatsAreReady() && <><br /><button type="button" data-action="message-top" className={tableStyles.control} style={{ marginTop: 8 }} onClick={function () { writeAbout(oneRow); }}>✉ Send a message about this</button></>}</p>}
+      {oneRow && oneRow.record_status === 'active' && stepLeft(oneBill.note, oneRow.extra) && <p className={tableStyles.oneNote}><b>What to do here:</b>{' ' + stepLeft(oneBill.note, oneRow.extra)}{chatsAreReady() && <><br /><button type="button" data-action="message-top" className={tableStyles.control} style={{ marginTop: 8 }} onClick={function () { writeAbout(oneRow); }}>✉ Send a message about this</button></>}</p>}
     </div>}
     {!oneBill && <>
     <header className={tableStyles.header}>
@@ -1713,6 +1714,7 @@ export default function BillsTab(props) {
                 <div className={cardStyles.dock}><div className={cardStyles.frame}>
                 <BillCard key={b.id} bill={b} payments={paysOf(b.id)} api={api} toast={toast} canManage={canManage} extrasReady={!!(data && data.extras_ready)} category={b.category ? (catLabelOf[b.category] || b.category) + (b.category_source === 'rule' ? ' (set by a rule)' : '') : ''}
                   orders={<BillOrders api={api} mode="card" bill={b} canManage={canManage} onAdded={function (j) { releasesAdded(b.id, j); }} />}
+                  onWrite={chatsAreReady() ? function (more) { writeAbout(b, more); } : null}
                   onChanged={load} onClose={function () { setExpanded(null); }} onValidate={canManage && b.record_status === 'active' && b.validation_status !== 'validated' ? function () { openValidationFor(b); } : null}
                   recheck={b.record_status === 'active' && b.validation_status !== 'validated' && !(b.price_check_status === 'flagged' && !b.price_resolved_note)} onChecked={openedCheck}
                   file={<BillDocViewer plain bill={b} api={api} toast={toast} canManage={canManage} onChanged={load}

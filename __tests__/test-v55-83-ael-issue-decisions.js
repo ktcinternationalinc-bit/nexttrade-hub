@@ -95,7 +95,7 @@ console.log('AEL — Validated / Disputed under each issue; no double questions;
   var dOk = {}; dOk[keyA] = { decision: 'validated', note: 'Vendor confirmed the $10 handling fee by email' };
   r = await call('u1', { action: 'validate_bill', id: id(1), checks: CK, notes: '', bill_type: 'supplier', shipment_direction: 'inbound', issue_decisions: dOk, price_notes: {} });
   check('2a: validated with no HOW note — the answers are the record', r.ok === true, r);
-  check('2b: the how-verified record is written from the answers, one line per issue', /^Checked issue by issue:\n• The bill lines do not add up to the total — Validated: Vendor confirmed the \$10 handling fee by email$/.test(bill(1).validation_notes || ''), bill(1).validation_notes);
+  check('2b: the how-verified record is written from the answers, one line per issue', /^Checked issue by issue:\n• The bill lines do not add up to the total \(billed \$90\.00 · expected \$100\.00 · −\$10\.00\) — Validated: Vendor confirmed the \$10 handling fee by email$/.test(bill(1).validation_notes || ''), bill(1).validation_notes);
   check('2c: the price issue is marked resolved with that note, by that person', /Vendor confirmed the \$10 handling fee/.test(bill(1).price_resolved_note || '') && bill(1).price_resolved_by === 'u1', bill(1));
   var evV = db.t.vendor_bill_events.filter(function (e) { return e.kind === 'validated' && e.bill_id === id(1); })[0];
   var row = evV && evV.details.issue_decisions && evV.details.issue_decisions[0];

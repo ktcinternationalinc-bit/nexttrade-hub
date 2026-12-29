@@ -47,13 +47,16 @@ export function estimateOf(check) {
 // check (invoice_estimate, never stored on the bill). estimate_unread = it could not be looked up, so no extra is worked out or asked.
 export function namesEstimate(bill) { return !!named(bill && bill.price_check && bill.price_check.shipment_estimate); }
 // both_estimate = the server found that this one bill covers the shipping AND the trucking of its order: it is measured from both together.
+// order_estimate (v55.83-AMH) = what the order page expects for this validated bill today. It always comes first: the order and the bill may never
+// say two different amounts. The checks saved before 5 Dec 2026 hold no expected amount at all.
 export function estimateFor(bill) {
   var b = bill || {};
-  return named(b.both_estimate) || (!namesEstimate(b) && named(b.invoice_estimate)) || estimateOf(b.price_check);
+  return named(b.order_estimate) || named(b.both_estimate) || (!namesEstimate(b) && named(b.invoice_estimate)) || estimateOf(b.price_check);
 }
-// can this bill have an extra at all: an active outbound trucking or shipping bill in US dollars
+// can this bill have an extra at all: an active outbound trucking or shipping bill in US dollars. full_cents = it came from an account statement
+// and holds only the unpaid rest of a bigger bill: a rest is never compared with the estimate.
 export function canHaveExtra(b) {
-  return !!b && (!b.record_status || b.record_status === 'active') && EXTRA_TYPES.indexOf(b.bill_type) >= 0 && b.shipment_direction === 'outbound' && (!b.currency || b.currency === 'USD');
+  return !!b && !b.full_cents && (!b.record_status || b.record_status === 'active') && EXTRA_TYPES.indexOf(b.bill_type) >= 0 && b.shipment_direction === 'outbound' && (!b.currency || b.currency === 'USD');
 }
 
 // → { billCents, estimateCents, source, extraCents } for a bill above its estimate, else null.
@@ -67,7 +70,7 @@ export function billExtra(bill) {
 
 // A row of the Bills list after its price check ran again: the extra is worked out again, and an answer stays only on the same figures.
 export function afterCheck(row) {
-  var b = Object.assign({}, row, { invoice_estimate: undefined, both_estimate: undefined, estimate_unread: undefined }); var was = b.extra; var x = billExtra(b);
+  var b = Object.assign({}, row, { order_estimate: undefined, invoice_estimate: undefined, both_estimate: undefined, estimate_unread: undefined }); var was = b.extra; var x = billExtra(b);
   if (x) { x.answer = was && was.answer && was.billCents === x.billCents && was.estimateCents === x.estimateCents ? was.answer : null; }
   b.extra = x || undefined;
   return b;

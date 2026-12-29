@@ -5,7 +5,7 @@ import { US_WAVE_BUSINESS_ID } from './business-of';
 import { splitReleases } from './warehouse-shipping';
 import { billExtra, canHaveExtra, centsText, currentAnswer, estimateFor, extraProblem, namesEstimate, toCents } from './bill-extra';
 import { invoicePricesForBills } from './shipping-bill-check';
-import { bothPartsEstimates } from './order-shipping-costs-server';
+import { bothPartsEstimates, orderExpectations } from './order-shipping-costs-server';
 
 var FIELDS = 'id,bill_id,bill_cents,estimate_cents,estimate_source,extra_cents,answer,charged_cents,invoice_id,invoice_number,note,answered_by,answered_by_name,answered_at';
 var TRANSPORT_WORDS = /\b(truck\w*|dray\w*|freight|deliver\w*|haul\w*|chassis|storage|detention|demurrage|dry[ -]?run|split|waiting|overweight|fuel|toll\w*|surcharge|accessorial|pre[ -]?pull|layover|shipping|transport\w*|extra|additional)\b/i;
@@ -33,14 +33,35 @@ export async function readAnswers(db, billId) {
 // read those bills are marked estimate_unread and nothing is asked about them: an answer is kept for good, so it is never given on a
 // figure that may be wrong. → '' or the words to show.
 export async function addInvoiceEstimates(db, bills) {
-  var prices = await addInvoicePrices(db, bills); var both = await addBothParts(db, bills);
-  return [prices, both].filter(Boolean).join(' ');
+  var orders = await addOrderEstimates(db, bills); var prices = await addInvoicePrices(db, bills); var both = await addBothParts(db, bills);
+  return [orders, prices, both].filter(Boolean).join(' ');
+}
+
+// v55.83-AMH — a validated bill is measured from what its order expects, worked out by the order page's own rules: the order then never asks for
+// an answer the bill has no question for. order_releases = the orders the bill belongs to, also when they were found by its container. Nothing is
+// stored. A bill that is not validated is checked again each time it is opened, so it keeps the estimate of that check.
+export async function addOrderEstimates(db, bills) {
+  var checked = (bills || []).filter(function (b) { return canHaveExtra(b) && b.validation_status === 'validated'; });
+  if (!checked.length) { return ''; }
+  try {
+    var source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
+    if (source.error) { throw new Error('The Warehouse copy could not be read.'); }
+    var found = await orderExpectations(db, (source.data && source.data.value) || 'nextrade-staging', checked.map(function (b) { return b.id; }));
+    checked.forEach(function (b) {
+      var x = found.get(String(b.id)); if (!x) { return; }
+      b.order_releases = x.releases; if (x.estimate) { b.order_estimate = x.estimate; } if (x.fullCents) { b.full_cents = x.fullCents; }
+    });
+    return '';
+  } catch (e) {
+    checked.forEach(function (b) { b.estimate_unread = true; });
+    return 'The orders of the shipping and trucking bills could not be read, so their extras are not shown.';
+  }
 }
 
 // One bill for the shipping and the trucking of an order is measured from both together. Only bills that look too high now are looked at.
 // When the orders cannot be read, nothing is asked about them (as below).
 async function addBothParts(db, bills) {
-  var high = (bills || []).filter(function (b) { return billExtra(b) && !estimateFor(b).both; });
+  var high = (bills || []).filter(function (b) { return billExtra(b) && !b.order_estimate && !estimateFor(b).both; });
   if (!high.length) { return ''; }
   try {
     var source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
@@ -55,7 +76,7 @@ async function addBothParts(db, bills) {
 }
 
 async function addInvoicePrices(db, bills) {
-  var older = (bills || []).filter(function (b) { return canHaveExtra(b) && !namesEstimate(b); });
+  var older = (bills || []).filter(function (b) { return canHaveExtra(b) && !b.order_estimate && !b.full_cents && !b.estimate_unread && !namesEstimate(b); });
   var one = older.map(function (b) { var r = releasesOf(b); return { bill: b, key: r.length === 1 && r[0] ? r[0].key : '' }; }).filter(function (x) { return !!x.key; });
   if (!one.length) { return ''; }
   try {
@@ -85,8 +106,9 @@ async function openInvoices(db, build) {
   });
 }
 
-// The release(s) of a bill: the ones its shipping check matched, else the release number typed on it.
+// The release(s) of a bill: the orders found for it (addOrderEstimates), the ones its shipping check matched, else the release number typed on it.
 export function releasesOf(bill) {
+  if (bill && bill.order_releases && bill.order_releases.length) { return bill.order_releases; }
   var kept = bill && bill.price_check && bill.price_check.shipment_releases;
   return Array.isArray(kept) && kept.length ? kept : splitReleases(bill && bill.release_number);
 }

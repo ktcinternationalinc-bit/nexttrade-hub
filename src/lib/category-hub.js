@@ -67,6 +67,7 @@ export var ORDER_CHANGE_ACTIONS = ['deposit_matched_to_invoice', 'deposit_split_
   // the bill itself: a trucking or freight bill is part of an order's checklist, and every bill is part of what we owe
   'bill_created', 'bill_imported_from_file', 'bill_updated', 'bill_voided', 'bill_deleted', 'bill_validated', 'bill_validation_reopened',
   'bill_validation_progress_saved', 'bill_amount_lowered_vendor_agreed', 'bill_release_set',
+  'bill_extra_answered', // AMH: the order asks who paid the extra, so it has to hear the answer
   'cash_receive_invoice', 'cash_pay_bill', 'cash_undo', // written by the Cash on Hand functions in the database
   'invoice_archive', 'invoice_cancel', 'invoice_restore', // invoice-lifecycle: 'invoice_' + the action
   'order_override_set', 'order_override_ended', 'order_report_archived', 'order_report_unarchived', 'order_invoice_review_set', 'order_closed_manually', 'order_closed_automatically'];

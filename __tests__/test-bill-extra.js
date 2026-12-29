@@ -139,7 +139,7 @@ console.log('Who paid the extra? — rules, route, screens, bills with no file')
   db.t.accounting_invoices[0].record_status = 'active'; db.t.accounting_invoices[0].release_number = '1002-7001, 1002-7002'; o1 = await listed(1);
   check('3q: the price of an invoice for two releases is not used for one of them', o1.extra && o1.extra.source === 'warehouse', o1.extra);
   db.t.accounting_invoices[0].release_number = '1002-7001'; brokenTable = 'pl_invoice_terms'; o1 = await listed(1);
-  check('3r: when the invoice price cannot be read nothing is asked, and the list says so', !o1.extra && o1.warn.some(function (w) { return /older shipping and trucking bills could not be read/.test(w); }), [o1.extra, o1.warn]);
+  check('3r: when the invoice price cannot be read nothing is asked, and the list says so', !o1.extra && o1.warn.some(function (w) { return /shipping and trucking bills could not be read/.test(w); }), [o1.extra, o1.warn]);
   r = await call('u1', { action: 'save_extra_answer', id: id(1), extra_cents: 50000, extra_answer: { answer: 'ktc', note: 'Agreed' } });
   check('3s: and no answer is saved', r.http === 503 && db.t.bill_extra_answers.length === 1, r);
   r = await call('u1', { action: 'extras_summary' });

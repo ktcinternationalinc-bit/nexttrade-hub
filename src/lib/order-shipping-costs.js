@@ -329,6 +329,26 @@ export function costLine(row, part, ctx, opts) {
   };
 }
 
+// v55.83-AMH — what the order page expects for one bill, so the bill itself shows the same amount (Max, 29 Dec 2026: the order said "say on the
+// bill who paid the extra", and the bill showed no extra and no question). ids = the bills asked about; ctx as in costGroup, with the terms read.
+// → Map: bill id → { releases: [{ key, raw }], estimate: { cents, source, both } or null, fullCents }. estimate null = the order page does not
+// compare this bill alone: several bills together, a release the warehouse list does not have, a part the customer pays, or no expected amount.
+// fullCents is there only for a bill from an account statement: the bill itself holds the unpaid rest, which is never compared.
+export function expectedOnOrders(ids, ctx) {
+  var out = new Map(); var want = new Set(ids.map(String));
+  ctx.matched.forEach(function (match, rowId) { LANES.forEach(function (part) { match[part].forEach(function (b) {
+    if (!want.has(b.id) || out.has(b.id)) { return; }
+    var g = costGroup(ctx.rows.get(rowId), part, ctx); var rest = b.cents !== null && b.openCents !== null && b.cents !== b.openCents;
+    var alone = g.bills.length === 1 && !b.unknown.length && b.cents !== null && !rest;
+    var figures = alone ? g.loads.map(function (l) { return laneFigures(l.row, l.part); }) : [];
+    var known = figures.length > 0 && figures.every(function (f) { return f && f.expectedCents !== null; });
+    out.set(b.id, { releases: b.releases.map(function (r) { return { key: r.key, raw: r.raw }; }), estimate: !known ? null
+      : Object.assign({ cents: sum(figures.map(function (f) { return f.expectedCents; })), source: figures.every(function (f) { return f.estimateSource === 'Invoice'; }) ? 'invoice' : 'warehouse' },
+        new Set(g.loads.map(function (l) { return l.part; })).size > 1 ? { both: true } : {}), fullCents: rest ? b.cents : null });
+  }); }); });
+  return out;
+}
+
 // The two lines of one order for the order page, and the bills that are not shipping or trucking.
 export function orderShippingCosts(row, ctx, optsFor) {
   var lanes = []; var done = {};

@@ -6,6 +6,20 @@
 //   missingIssueNotes(...)   → what is still needed, issue by issue, in plain words
 //   composeResolution(...)   → the one text kept on the bill and the audit trail: every issue with its note
 export var ISSUE_NOTE_MIN = 10;
+// v55.83-AMH — what a person wrote is kept whole. It was cut without a word: an answer and the note at 1,000 characters, the price note at 4,000,
+// a dispute at 500 (Max, 29 Dec 2026: "why am i not seeing the full history ...it is truncated"). A longer text than NOTE_MAX is refused in words.
+export var NOTE_MAX = 10000;
+export function tooLong(text, what) {
+  var n = String(text == null ? '' : text).trim().length;
+  return n > NOTE_MAX ? what + ' has ' + n.toLocaleString('en-US') + ' characters and the Hub keeps up to ' + NOTE_MAX.toLocaleString('en-US') + '. Make it shorter: nothing was saved.' : '';
+}
+// Everything typed in the validation window. '' = it all fits. With an answer for each issue, the price note is only those answers put together.
+export function tooLongIn(v) {
+  var d = v || {}; var answers = d.issue_decisions && typeof d.issue_decisions === 'object' ? d.issue_decisions : {}; var notes = d.price_notes && typeof d.price_notes === 'object' ? d.price_notes : {};
+  var typed = [[d.notes, 'The note']].concat(Object.keys(answers).map(function (k) { return [answers[k] && answers[k].note, 'An answer']; }), Object.keys(notes).map(function (k) { return [notes[k], 'An answer']; }));
+  if (typed.length === 1) { typed.push([d.price_resolution, 'The note about the price check']); }
+  return typed.map(function (x) { return tooLong(x[0], x[1]); }).filter(Boolean)[0] || '';
+}
 // Max 10 Dec (bill 18550, release 1002-796: "This order does exist in the system ... what do you mean ... no warehouse order found").
 // The Hub checks its OWN COPY of the Warehouse orders, and the Warehouse sends only these (nextrade-app HubFeedController.php shipping():
 // created_at >= today − 2 years, OR shipped_date >= 2026-06-01, OR load_date >= 2026-06-01). If that feed window changes, change this line.
@@ -61,10 +75,10 @@ export function composeResolution(flags, notes) {
   return lines.join('\n');
 }
 
-// only the notes for these issues, trimmed and capped — what the server keeps
+// only the notes for these issues, trimmed — what the server keeps
 export function cleanIssueNotes(flags, notes) {
   var out = {};
-  (flags || []).forEach(function (f, i) { var n = noteFor(notes, f, i); if (n) { out[issueKey(f, i)] = n.substring(0, 1000); } });
+  (flags || []).forEach(function (f, i) { var n = noteFor(notes, f, i); if (n) { out[issueKey(f, i)] = n; } });
   return out;
 }
 
@@ -128,7 +142,7 @@ export function issueFigures(flag) {
 function txt(v) { return v == null ? '' : String(v).trim(); }
 export function cleanDecision(d) {
   if (!d || typeof d !== 'object' || !DECISION_WORDS[d.decision]) { return null; }
-  return { decision: d.decision, note: txt(d.note).substring(0, 1000), by: d.by ? String(d.by).substring(0, 80) : null, by_name: d.by_name ? String(d.by_name).substring(0, 120) : null,
+  return { decision: d.decision, note: txt(d.note), by: d.by ? String(d.by).substring(0, 80) : null, by_name: d.by_name ? String(d.by_name).substring(0, 120) : null,
     at: d.at ? String(d.at).substring(0, 40) : null, ticket: d.ticket ? String(d.ticket).substring(0, 60) : null };
 }
 function decOf(decisions, flag, i) { return cleanDecision(decisions && decisions[issueKey(flag, i)]); }
@@ -153,12 +167,42 @@ export function decisionNotes(flags, decisions) {
   return out;
 }
 
-// the how-verified record when every issue was answered (it replaces the separate "HOW did you verify it" box)
-export function composeHowVerified(flags, decisions) {
-  var lines = [];
-  (flags || []).forEach(function (f, i) { var d = decOf(decisions, f, i); if (d) { lines.push('• ' + issuePlainTitle(f) + ' — ' + DECISION_WORDS[d.decision] + ': ' + d.note); } });
-  return lines.length ? 'Checked issue by issue:\n' + lines.join('\n') : '';
+// ── v55.83-AMH — the same answer given to five questions is ONE answer with its five questions. rows = decisionRows / the event's issue_decisions.
+// → [{ decision, note, by_name, at, ticket, questions: [row, …] }] in the order the questions were asked
+export function sameAnswers(rows) {
+  var out = [];
+  (rows || []).forEach(function (r) {
+    if (!r) { return; }
+    var key = [r.decision === 'disputed' ? 'disputed' : 'validated', txt(r.note), r.by || r.by_name || '', r.ticket || ''].join('|');
+    var g = txt(r.note) ? out.filter(function (x) { return x.key === key; })[0] : null;
+    if (g) { g.questions.push(r); return; }
+    out.push({ key: key, decision: r.decision === 'disputed' ? 'disputed' : 'validated', note: txt(r.note), by_name: r.by_name || '', at: r.at || null, ticket: r.ticket || '', questions: [r] });
+  });
+  return out;
 }
+// One question in words. An extra charge is named: "Extra charge: Storage (2 days), $100.00". The release # is added only for a bill of several orders.
+export function questionWords(r, release) {
+  var q = r || {}; var m = /^(.+?) · (.+) \(([A-Z]{3}) ([\d.,]+)\)\. Verify whether this charge was included/.exec(txt(q.text));
+  if (m) { return 'Extra charge: ' + m[2] + ', ' + (m[3] === 'USD' ? money(m[4].replace(/,/g, '')) : m[3] + ' ' + m[4]) + (release ? ', release ' + m[1] : ''); }
+  return (txt(q.issue) || txt(q.text) || 'Issue') + (q.figures ? ' (' + q.figures + ')' : '');
+}
+var MADE = /^Checked issue by issue:/;
+export function writtenByHub(note) { return MADE.test(txt(note)); }
+// The answers as one text: a question with its answer on one line, or the questions under each other with their one answer after them.
+export function answersText(rows) {
+  var parts = sameAnswers(rows).map(function (g) {
+    return g.questions.map(function (r) { return '• ' + questionWords(r); }).join('\n') + (g.questions.length > 1 ? '\n' : ' — ') + DECISION_WORDS[g.decision] + ': ' + g.note;
+  });
+  return parts.length ? 'Checked issue by issue:\n' + parts.join('\n') : '';
+}
+// The note as it was meant: one the Hub wrote from the answers is written again from them, whole (older ones were cut) and each answer once. Words a person typed are never touched.
+export function wholeNote(stored, rows) {
+  var s = txt(stored); var list = Array.isArray(rows) ? rows : [];
+  return list.length && (!s || MADE.test(s)) ? answersText(list) : s;
+}
+
+// the how-verified record when every issue was answered (it replaces the separate "HOW did you verify it" box)
+export function composeHowVerified(flags, decisions) { return answersText(decisionRows(flags, decisions)); }
 
 // one row per issue for the audit trail and the Warehouse check: who, when, issue, decision, note
 export function decisionRows(flags, decisions, fallback) {

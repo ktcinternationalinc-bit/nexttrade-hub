@@ -97,6 +97,14 @@ export default function OrderBillsAndCosts({ order, source, stamp, userId, focus
     return () => { live = false; };
   }, [orderId, source, stamp, userId, turn, !!onOpenBill]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v55.83-AMH: back from the bill (somebody checked it, or said who paid the extra) → read these costs again at once. The order itself is read again
+  // at most once a minute, and until then it kept asking what was just answered.
+  useEffect(() => {
+    const back = e => { if (e && e.detail && e.detail.sub === 'orders') setTurn(t => t + 1); };
+    window.addEventListener('nt-acct-returned', back);
+    return () => window.removeEventListener('nt-acct-returned', back);
+  }, []);
+
   const ready = !!state && state.orderId === orderId && state.ok && Array.isArray(state.lanes);
   useEffect(() => { if (onShown) onShown(ready ? orderId : null); }, [ready, orderId]); // eslint-disable-line react-hooks/exhaustive-deps
   // From the yellow box the page opens here. Only once: a later reading of the same order never moves the page.
