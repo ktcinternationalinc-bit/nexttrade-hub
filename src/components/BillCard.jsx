@@ -77,16 +77,17 @@ function Charges(p) {
   </ul>;
 }
 
-function History(p) {
+// v55.83-AMD.1: every word of every line, always, with its line breaks. It was cut after 150 letters, and with few lines there was no button to read the rest (Max 29 Dec 2026).
+export function History(p) {
   var s = useState(false); var all = s[0]; var setAll = s[1];
   if (!p.rows) { return <p>{p.error || 'Loading…'}</p>; }
   if (!p.rows.length) { return <p>Nothing is recorded for this bill yet.</p>; }
   return <>
     <ol className={css.history}>{(all ? p.rows : p.rows.slice(0, SHORT)).map(function (r, i) {
       var d = describeAudit(r); var facts = d.facts.join(' · ');
-      return <li key={i}><time>{niceWhen(r.at)}</time><b>{r.who}</b><span>{d.sentence}{facts && <small>{all || facts.length <= 160 ? facts : facts.slice(0, 150) + '…'}</small>}</span></li>;
+      return <li key={i}><time>{niceWhen(r.at)}</time><b>{r.who}</b><span>{d.sentence}{facts && <small>{facts}</small>}</span></li>;
     })}</ol>
-    {p.rows.length > SHORT && <button type="button" className={css.link + ' ' + css.more} onClick={function () { setAll(!all); }}>{all ? 'Show less' : 'Show all ' + p.rows.length + ', with every word'}</button>}
+    {p.rows.length > SHORT && <button type="button" className={css.link + ' ' + css.more} onClick={function () { setAll(!all); }}>{all ? 'Show less' : 'Show all ' + p.rows.length + ' lines'}</button>}
   </>;
 }
 

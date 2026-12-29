@@ -93,7 +93,7 @@
 .history time { color: var(--mute); font-variant-numeric: tabular-nums; }
 .history b { font-weight: 700; }
 .history li > span { min-width: 0; overflow-wrap: anywhere; }
-.history small { display: block; font-size: 13.5px; color: var(--sub); }
+.history small { display: block; white-space: pre-line; font-size: 13.5px; color: var(--sub); }
 .more { margin-top: 12px; }
 
 .also { margin: 12px 0; border: 1px solid #000000; }

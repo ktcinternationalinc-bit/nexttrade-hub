@@ -354,6 +354,13 @@ console.log('Who paid the extra? — rules, route, screens, bills with no file')
   check('8n: the words about the invoice never say that the extra was charged', /Check if the extra is in it/.test(Q.invoiceWords({ invoices: [{ number: '1', lines: [{ description: 'Trucking', amount: 200 }] }] })) && /found no invoice/.test(Q.invoiceWords({ invoices: [] })) && /older than the dates/.test(Q.invoiceWords({ invoices: [], hidden: 1 })));
   var tabSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'components', 'BillsTab.jsx'), 'utf8');
   check('8o: a new price check clears the "estimate not read" mark in the open Validate window, not only on the row', /setValidating\(current => current\?\.bill\.id === billId \? \{ \.\.\.current, flags: null, err: '', bill: afterCheck\(\{ \.\.\.current\.bill, \.\.\.fields \}\) \} : current\);/.test(tabSrc));
+  // v55.83-AMD.1 (Max 29 Dec: "why am i not seeing the full history ...it is truncated"): three lines, a long note, no button to read the rest
+  var longNote = 'This bill includes the following charges:\n\n- $1,000 – Trucking rate.\n- $75 – Chassis charges.\n- $75 – Storage charges.\n\nTherefore the total is $1,150. It was entered by hand, because the trucker sent no separate PDF. It is on the statement. THE LAST WORDS';
+  var histRow = function (i) { return { at: '2026-12-19T18:3' + i + ':00Z', who: 'Dana', action: 'bill_issue_decision', entity: 'vendor_bill', details: { decision: 'validated', issue: 'Trucking billed more', figures: 'billed $1,150.00', note: longNote } }; };
+  var hist3 = html(h(C.History, { rows: [0, 1, 2].map(histRow) })); var hist7 = html(h(C.History, { rows: [0, 1, 2, 3, 4, 5, 6].map(histRow) }));
+  check('8p: the history shows every word of every line, with its line breaks, also when there is no button', hist3.split('THE LAST WORDS').length === 4 && hist3.indexOf('…') < 0 && hist3.indexOf('<button') < 0 && /following charges:\n\n- \$1,000/.test(hist3)
+    && /\.history small \{ display: block; white-space: pre-line;/.test(require('fs').readFileSync(path.join(root, 'src/components/BillCard.module.css'), 'utf8')), hist3.slice(0, 600));
+  check('8q: more than five lines: the newest five, whole, and a button for all', hist7.split('THE LAST WORDS').length === 6 && /Show all 7 lines/.test(hist7));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

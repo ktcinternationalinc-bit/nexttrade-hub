@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMD.1', date: '2026-12-29', label: 'The history of a bill shows every word', items: [
+    { type: 'fix', text: 'Open a bill and look at “History”. A long note was cut after 150 letters, and with only a few lines there was no button to read the rest. Now every line shows its whole text.' },
+    'With more than five lines, “Show all” brings the older ones, as before.',
+    'تاريخ البيل: النوتة الطويلة كانت بتتقطع بعد 150 حرف. دلوقتي كل سطر بيظهر بكلامه كله.',
+    { superAdminOnly: true, text: 'Max 29 Dec 2026: “why am i not seeing the full history ... it is truncated”. Nothing was missing in the record, only on the screen. No SQL.' },
+  ]},
   { version: 'v55.83-AMD', date: '2026-12-29', label: 'Messages: Reply to one message, so everybody sees which one you mean', items: [
     { type: 'new', text: 'In a conversation, every message now has a small Reply. Press it, and above the box where you type stands which message you are replying to: who wrote it and its first words. Type and press Send as always.' },
     { type: 'new', text: 'Everybody in the conversation sees that message on top of yours. Press it, and the conversation goes to it and marks it for a moment, also when it is far back.' },
