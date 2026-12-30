@@ -6,7 +6,8 @@ import { MARKS_TABLE, alertIsOn } from './alert-rules';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
 import { ALERT_LOG, alertLines } from './phone-alerts';
 
-export const CANADA_INVOICE_ALERTS_FROM = '2026-12-30T14:50:00Z';
+// Warehouse rollout in UTC. The owner also requested one existing shipment.
+export const CANADA_INVOICE_ALERTS_FROM = '2026-12-30T16:15:12Z';
 const kind = 'canada_invoice';
 const clean = v => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
 const subjectOf = id => 'CAINV:' + id;
@@ -95,8 +96,12 @@ export async function observeCanadaInvoices(db, all, env = process.env) {
     const o = ev.order;
     if (!/^[1-9]\d{0,9}$/.test(o?.id)) continue;
     if (!canadaDomestic(o) && !priorBySubject.has(subjectOf(o.id))) continue;
-    const time = createdAt(o, oldestDay);
-    if (time == null || !(time >= since && time <= now)) continue;
+    // Both identifiers must match. A release prefix or customer alone must
+    // never include older orders in a new notification rollout.
+    const requested = String(o.id) === '1761' && o.release_number === '1001-1706';
+    const tracked = priorBySubject.has(subjectOf(o.id));
+    const time = createdAt(o, requested || tracked ? '' : oldestDay);
+    if (!Number.isFinite(time) || time > now || (time < since && !requested && !tracked)) continue;
     const status = state(ev);
     if (status) orders.set(subjectOf(o.id), { o, status, time });
   }

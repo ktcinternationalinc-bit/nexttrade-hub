@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMS.1', date: '2026-12-30', label: 'Canada orders and invoice reminders', items: [
+    { type: 'improvement', text: 'Direct Canada orders skip deposit and export paperwork. Select the customer in the Canada warehouse and check the Canada switch. You can change it for an individual order.' },
+    'Confirm the shipment and departure date as usual. The invoicing team member gets a private Hub reminder when the order is created. Linking an invoice clears the reminder.',
+    'طلبات الشحن المباشر داخل كندا لا تحتاج إلى عربون أو أوراق تصدير. أكّد الشحن وتاريخ المغادرة كالمعتاد. يصل تنبيه خاص لمسؤول الفواتير عند إنشاء الطلب ويختفي عند ربط الفاتورة.',
+  ] },
   { version: 'v55.83-AMS', date: '2026-12-30', label: 'Work grades: the morning list is not graded', items: [
     { superAdminOnly: true, text: 'Work grades version 5 (your private trial): “My open items” does not count as an alert that somebody left unopened. The work that stands on the list is counted by itself, as before. An alert that really rang still counts.' },
     { superAdminOnly: true, text: 'درجات الشغل: قايمة الصبح نفسها مش بتتحسب في الدرجات، الشغل اللي فيها بس هو اللي بيتحسب.' },

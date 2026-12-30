@@ -138,6 +138,14 @@ async function monitor() {
 }
 
 (async () => {
+  const priorOrder = { id: 1761, release_number: '1001-1706', status: 'shipped', created_at: '2026-12-29 00:00:00' };
+  const replay = memory();
+  await run(replay, [event({ ...priorOrder, id: 1762 }), event({ ...priorOrder, release_number: '1001-17060' })]);
+  assert.equal(replay.hub_loop_events.length, 0, 'No other historical orders');
+  await run(replay, [event(priorOrder)]);
+  assert.equal(replay.hub_loop_events.length, 1, 'One approved historical shipment');
+  await run(replay, [event(priorOrder)]);
+  assert.equal(replay.hub_loop_events.length, 1, 'Do not repeat the reminder');
   const db = memory();
   await run(db, undefined, { ...env, VERCEL_ENV: 'preview' });
   await observeCanadaInvoices(db, { ...feed([event()]), feed: { ok: true, source: 'staging' } }, env);

@@ -6147,7 +6147,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMS — newest build (work grades: the morning list is no alert of its own; on AMR). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMS.1 — Canada orders and private invoice reminders. The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMS — work grades exclude the morning list. */}
               {/* v55.83-AMR — (Ask the Hub: look-ups in the USA records and the NT warehouse; on AMQ). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMQ — (My open items: one alert and one list every morning; an order that loads within 24 hours with no order queue rings at once; on AMP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMP — Warehouse sign-in on iPhone and iPad. The badge reads BUILD_HISTORY[0]. */}
