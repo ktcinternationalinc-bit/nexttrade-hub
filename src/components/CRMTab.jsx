@@ -746,7 +746,7 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       {showNote && (
         <div className="bg-blue-50 rounded-lg p-3 mb-3 border border-blue-200">
           <textarea value={f.noteText||''} onChange={e=>setF({...f,noteText:e.target.value})} placeholder="Note / ملاحظة..." rows={3} className="w-full px-3 py-2 rounded border text-sm mb-2" />
-          {/* v55.83-AMT: what happened, one choice. It stands in front of the words of the note. None chosen = the note alone, as before. */}
+          {/* v55.83-AMT: what happened, one choice. It stands in front of the words of the note. None chosen = the note alone, as before. Since AMZ for everybody who writes notes. */}
           {seesKinds(userProfile?.role) && <div role="group" aria-label="What happened" className="flex flex-wrap items-center gap-2 mb-2">
             <span className="text-xs font-semibold text-slate-800">What happened? / حصل إيه؟</span>
             {NOTE_KINDS.map(k => <button key={k.name} type="button" aria-pressed={f.noteKind === k.name} onClick={() => setF({...f, noteKind: f.noteKind === k.name ? '' : k.name})}

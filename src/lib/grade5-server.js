@@ -117,10 +117,25 @@ export function ordersOf(rows,history,terms,facts,firstLook) {
     const id=String(r.order_id), f=facts.get(id), changes=by.get(r.id)||[], last=name=>f?.[name]?.at(-1)?.value||'', moment=name=>time(last(name));
     if(seen.has(id) || (!f && !(r.shipped_date>='2020-01-01'))) continue;
     seen.add(id);
+    // v55.83-AMZ: an order inside Canada, as the Warehouse says. It goes from Shipped straight to Closed, so the customer's money can be open without End Stage.
+    const inland=r.detail?.canada_domestic===true && /^(?:canada)?$/i.test(String(r.country||'').trim());
     if(!f && r.shipped_date<qualityStart && ['end_stage','closed'].includes(r.status) && !changes.some(c=>c.changes?.status && time(c.changed_at)>=dayStart(qualityStart))) continue;
     out.push({id,release:r.release_number,status:r.status,load:f?.load?.length ? f.load.map(l=>Math.abs(l.at-firstLook)<60000 ? {...l,at:0} : l) : r.load_date ? [{at:0,value:r.load_date}] : [],left:moment('left'),sip:moment('sip'),ship:moment('ship'),shipday:last('shipday')||r.shipped_date||'',
+      ...(inland ? {canadaDomestic:true} : {}),
       arrival:r.arrival_date||'',stages:stagesOf(f?.stage,changes,firstLook),...quoteNeeds(r,(r.invoice_matches||[]).some(m=>exw.has(m?.id)),quoteTimes(changes)),
-      unpaid:r.status==='end_stage' && !['paid','bank_doc','bank_paid'].includes(r.detail?.final_payment),ended:r.status==='cancelled' || last('ended')==='1',followed:!!f});
+      unpaid:(inland || r.status==='end_stage') && !['paid','bank_doc','bank_paid'].includes(r.detail?.final_payment),ended:r.status==='cancelled' || last('ended')==='1',followed:!!f});
+  }
+  return out;
+}
+// v55.83-AMZ: when the invoice of an order inside Canada was made, for the alert that asked for it (canada-invoice-alerts-server.js). That file writes down
+// when it saw the invoice, or that the order needs none any more. The invoice itself has the exact time; without it the look is up to 15 minutes later,
+// and that quarter of an hour counts for the person. An invoice from before the alert is an older, cancelled one: it answers nothing.
+export function invoicesMade(loops,marks,orders) {
+  const out=new Map(), by=new Map(orders.map(o=>['CAINV:'+o.id,o.invoiced??null]));
+  for(const e of loops) if(e.kind==='rang' && /^CAINV:\d+$/.test(e.subject) && !out.has(e.subject)) {
+    const of=k=>time(marks.find(m=>m.mark==='ca-'+k+':'+e.subject)?.at), saw=of('done'), rang=time(e.at), exact=by.get(e.subject), off=of('withdrawn');
+    const made=exact!=null && exact>=rang && (saw==null || saw>=exact) ? exact : saw!=null ? saw-15*60000 : null;
+    if(made!=null) out.set(e.subject,{made}); else if(off!=null) out.set(e.subject,{off});
   }
   return out;
 }
@@ -191,7 +206,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     const n=on(id,Math.max(a,dayStart(date)),Math.min(b,dayEnd(date)))/60000, limit=a+7*DAY;
     return n || (date===etDay(limit) && b>=limit && !on(id,a,limit) ? 480 : 0);
   };
-  const [quality,shipping,bills,wires,egypt,calendar,acts,customers,loops,excused,notes]=await Promise.all([
+  const [quality,shipping,bills,wires,egypt,calendar,acts,customers,loops,marks,excused,notes]=await Promise.all([
     qualityFacts(db,people,counted.rows,now,counted.blind,{here,clock,tickets:{later:OLD_TICKETS,rests:(number,date)=>disputedOn(disputes.get(number),date)}}),
     keep('shipping',()=>Promise.all([
       readAll(()=>db.from('pl_warehouse_shipping').select('id,order_id,release_number,status,country,customer_name,shipped_date,load_date,arrival_date,freight_estimate,freight_kind,trucking_estimate,trucking_kind,invoice_matches,detail')
@@ -238,10 +253,12 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
       if(!gone) throw Error('What was deleted in Messages could not be read');
       return !gone.any ? list : list.filter(e=>{ const m=/^(?:CHAT|ANSW):([0-9a-f-]{36})(?::(\d+))?/i.exec(e.subject); return !m || !(chatGone(gone,m[1]) || lineGone(gone,m[2])); });
     })),
+    keep('invoices of Canada',()=>readAll(()=>db.from('hub_alert_marks').select('mark,subject,at').eq('what','canada_invoice').order('mark')).catch(error=>{ if(missing(error)) return []; throw error; })),
     readExcused(db),readNotes(db)
   ]);
   if(!quality) throw Error('The Quality tables are not there');
   const [rows,history,terms]=shipping, orders=ordersOf(rows,history,terms,order.facts,order.since), [sales,treasury,bank,receipts,receiptLines]=egypt, [events,remarks,follow,logs,presses,came]=calendar;
+  const domestic=new Set(orders.filter(o=>o.canadaDomestic).map(o=>o.id));
   const owner=k=>set.duties.at(-1).of[k]||[], done=[];
   for(const a of acts[0]) if(team.has(a.actor_id)) done.push({who:a.actor_id,at:time(a.at),kind:HUB[a.action]??HUB_OWN[a.action],ref:a.entity_id,own:!!HUB_OWN[a.action]});
   for(const a of acts[1]) if(team.has(a.changed_by)) for(const kind of RECORDS[a.table_name+':'+a.action]||[]) done.push({who:a.changed_by,at:time(a.created_at),kind,ref:a.table_name+a.record_id});
@@ -259,14 +276,14 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
   const written={}, mine={}, months=monthsSince(today);
   for(const l of logs) if(!l.auto_generated && l.long && both(l.created_at).includes(l.log_date)) (written[l.user_id]??=[]).push(l.log_date);
   for(const e of loops) if(team.has(e.person_id)) (mine[e.person_id]??=[]).push({...e,at:time(e.at)});
-  const moves=new Map();
+  const answered=invoicesMade(loops,marks,order.orders), moves=new Map();
   for(const a of wires[1]) { const c=a.action==='wire_date_changed' ? a.details : a.details?.changes?.wire_date; if(c) { if(!moves.has(a.entity_id)) moves.set(a.entity_id,[]); moves.get(a.entity_id).push({at:time(a.at),from:c.from||null,to:c.to||null}); } }
   const waiting=new Map();
   for(const n of notes.filter(n=>n.kind==='waiting')) { const end=notes.find(e=>e.kind==='ended' && e.answers===n.id); if(!waiting.has(n.line)) waiting.set(n.line,[]); waiting.get(n.line).push([time(n.created_at),end ? time(end.created_at) : null]); }
   // What could not be read, for each person. Somebody who works in the Warehouse while its counts cannot be read: the grade waits, it does not get lower.
   const lacks=id=>[quality.people[id]?.responseFailed && 'messages',!hours && 'hours',set.unread && 'manager',counted.blind.has(id) && warehouse[id]?.length && 'warehouse'].filter(Boolean);
-  return {lacks,people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,proof:{noted,wrote,held},came,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,waiting,notes,
-    hours:hours??{},seen:order.look,firstLook:order.since,orderById:new Map(order.orders.map(o=>[o.id,o])),excused:new Set(excused.filter(e=>!e.counts).map(e=>e.line)),
+  return {lacks,people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,proof:{noted,wrote,held},came,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,answered,waiting,notes,
+    hours:hours??{},seen:order.look,firstLook:order.since,orderById:new Map(order.orders.map(o=>[o.id,domestic.has(o.id) ? {...o,canadaDomestic:true} : o])),excused:new Set(excused.filter(e=>!e.counts).map(e=>e.line)),
     wires:wires[0].filter(w=>!w.cancelled_at && !w.reversed_at && w.after_the_fact!==true && time(w.signoff1_at)>=dayStart(qualityStart)).map(w=>({ref:'w'+w.id,label:'Wire WP-'+String(w.seq||0).padStart(4,'0'),url:'/?wire='+w.id,signed:time(w.signoff1_at),done:time(w.signoff2_at),day:wireDay(w,moves.get(String(w.id))||[])})),
     egypt:{sales:sales.map(s=>({id:s.id,date:s.invoice_date||etDay(time(s.created_at)),at:time(s.created_at)})),
       money:treasury.map(t=>({id:t.id,date:t.transaction_date||etDay(time(t.created_at)),at:time(t.created_at),in:number(t.cash_in)>0 || number(t.bank_in)>0 || (t.is_bank_placeholder===true && t.expected_direction!=='out'),tied:!!t.linked_invoice_id})),

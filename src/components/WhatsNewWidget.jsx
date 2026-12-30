@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMZ', date: '2026-12-30', label: 'CRM: say what happened in a customer note', items: [
+    { type: 'new', text: 'When you write a note about a customer in the CRM, you can press what happened: “Spoke with the customer”, “Sent something”, “No answer” or “Only a plan”. It stands in front of your words, so everybody sees it at once. If you press nothing, the note is saved as before.' },
+    'في الـ CRM، وانت بتكتب ملاحظة عن عميل، تقدر تختار حصل إيه: «اتكلمت مع العميل» أو «بعتله حاجة» أو «مردش» أو «لسه خطة». الاختيار بيظهر قبل كلامك. ولو مش عايز تختار، الملاحظة بتتحفظ عادي.',
+    { superAdminOnly: true, text: 'Your answers of 30 December about the work grades. The new grades stay yours alone: nobody else sees them, and nobody is told how they work. The choice in the customer note is for everybody now, and says nothing about grades.' },
+    { superAdminOnly: true, text: 'Orders inside Canada (“Canada domestic inland order” in the Warehouse) lose nothing for a deposit, a quote or a stage they do not have. Only Shipped and Closed count, and Closed waits while the customer still has to pay. This starts with the next refresh of the shipping list, about 3 hours. Six orders whose export boxes the Warehouse took off on 30 December are no longer late, in the older grade too.' },
+    { superAdminOnly: true, text: 'The alert that an order inside Canada needs an invoice: making the invoice answers it, also when nobody opened the alert. The time until then counts, as for every alert: 100 within 1 work hour, down to 0 after 8. Not made and not opened stays unanswered. When the order is cancelled, nothing is asked any more.' },
+    { superAdminOnly: true, text: 'A problem you had to write about, in both grades: solved within 2 work hours it costs 10 points, within 8 work hours 25, as before. One minute later it was 100. Now it rises with every work minute: 62.5 after 12 work hours, 100 after 16, and 50 more for every further 8. While it is open, the first day shows 50. The quarter of the manager follows the same line. No SQL.' },
+  ] },
   { version: 'v55.83-AMX', date: '2026-12-30', label: 'Phone alerts: every alert asks the phone to show it at once', items: [
     { type: 'improvement', text: 'Every alert now asks your phone to show it at once, also when the phone is asleep. Before, an Android phone could hold a normal alert back until you picked it up. An alert can now also ring at night.' },
     { type: 'improvement', text: 'Urgent messages are not changed: only they open the red box, and only they have to be answered before you go on.' },

@@ -190,7 +190,7 @@ function Tickets({p,ctx}) {
 const dayLine={bill:/^bill (.+)$/};
 function Right({p,ctx}) {
   return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
-    .map((b,i)=><Line key={b.line+i} l={b} right={b.cost==null ? 'Mistake' : '−'+Math.round(b.cost)} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
+    .map((b,i)=><Line key={b.line+i} l={b} right={b.cost==null ? 'Mistake' : '−'+Math.round(b.cost*10)/10} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
 }
 const fullDay=d=>(d.part ? PART : FULL).signed;
 // Why the hours outside count only in part: the normal hours of that day were not all worked.

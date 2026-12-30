@@ -69,7 +69,7 @@ function dayLines(p,key,cost) {
 }
 
 const problemArea='Problems the owner or the manager had to write about';
-const problemLines=(q,cost)=>({area:problemArea,note:'On the day of the message, and every workday it was still not solved',cost,
+const problemLines=(q,cost)=>({area:problemArea,note:'On the day of the message, and more with every work hour after the first eight, until it was solved',cost,
   examples:q.problems.map(r=>({line:r.line,text:dayWords(r.date)+' · '+r.label+(r.back || r.waits ? ' · '+problemState(r) : ''),cost:cost*r.cost/q.problems.reduce((sum,x)=>sum+x.cost,0)}))});
 function qualityLines(q,cost,missedDays) {
   const out=[], part=key=>cost*((q.shares||qualityParts)[key]/q.weight)*(100-q.parts[key])/(100-q.score);

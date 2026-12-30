@@ -19,6 +19,7 @@
 //   • Invoices match by release. Outbound bills can also match a container from the same warehouse feed.
 import { relKey, r2 } from './profitability';
 import { containerNumbers } from './bill-shipment-evidence';
+import { canadaDomestic } from './order-lifecycle';
 
 // the same split as profitability-assemble's splitReleases (kept here so the two modules do not import each other)
 export function splitReleases(text) {
@@ -274,6 +275,11 @@ export function buildRecords(feed, opts) {
     out.push({
       source: source, section: 'main', order_id: Number(o.id), release_number: rel || null, release_key: relKey(rel) || null,
       container_numbers: containerNumbers(o.container),
+      // v55.83-AMZ: the Warehouse resolves this per order (read as everywhere in the Hub: true, 1 or '1'). An inferred shipping cost is never proof of a domestic order.
+      canada_domestic: o.canada_domestic === undefined || o.canada_domestic === null ? null :
+        canadaDomestic(o) && !/^(?:0|false|no)$/i.test(String(o.canada_domestic_set ?? '').trim()) &&
+        !Number(o.is_bonded_order) && !Number(o.in_house_order) && !Number(o.is_draft) &&
+        /^canada$/i.test(String(o.warehouse_name || '').trim()) && /^(?:canada)?$/i.test(String(o.country || '').trim()),
       customer_name: o.customer_name || null, warehouse_name: o.warehouse_name || null, status: o.status || null, is_bonded: Number(o.is_bonded_order) === 1, country: o.country || null,
       order_created: dateOnly(o.created_at), shipped_date: shippedDate, load_date: loadDate, ship_date: shipDate, ship_date_basis: shipBasis,
       sailing_date: dateOnly(sip.sailing_date), arrival_date: dateOnly(sip.arrival_date), freight_forwarder: sip.freight_forwarder || null, shipping_line: sip.shipping_line || null,
@@ -446,7 +452,8 @@ export function toRow(rec, nowIso, runId) {
     combined_used: rec.combined_used, combined_estimate: rec.combined_estimate, cost_status: rec.cost_status, currency: rec.currency, currency_confirmed: rec.currency_confirmed,
     is_shipped: rec.is_shipped, is_closed: rec.is_closed, is_open: rec.is_open, in_backfill: rec.in_backfill, conflict: !!rec.conflict,
     invoice_matches: rec.invoices || [], review_only_invoices: rec.review_only_invoices || [], bill_checks: rec.bill_checks || [], flags: rec.flags || [],
-    detail: { freight: rec.freight, trucking: rec.trucking, final_payment: rec.final_payment || null, container_numbers: warehouseContainers(rec) },
+    detail: { freight: rec.freight, trucking: rec.trucking, final_payment: rec.final_payment || null, container_numbers: warehouseContainers(rec),
+      ...(rec.section === 'main' && typeof rec.canada_domestic === 'boolean' ? { canada_domestic: rec.canada_domestic } : {}) },
     source_link: rec.source_link, last_checked_at: nowIso, last_run_id: runId || null
   };
 }

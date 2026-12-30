@@ -147,16 +147,20 @@ export function messageLines(rows,from,last,today,opened) {
 // Messages have their own line, a meeting reminder needs no answer, and the one list of the morning (v55.83-AMQ) only shows work that is counted by itself.
 const AWARE=/^(CHAT|TEST|MEET)(:|$)|^DAILY:mine$/;
 // loops = [{subject,kind,at}] of one person: an alert rang, and later it was opened. minutes(from,to) = the work time in between.
-export function alertLines(loops,from,last,now,minutes,works) {
+// v55.83-AMZ: the alert that an order inside Canada needs an invoice asks for one thing. The owner, 30 December 2026: "if she does it, then it's considered
+// closing the alert ... it depends how long it takes". So the invoice answers it as well, opened or not: whichever came first.
+// answered = subject -> {made: when the invoice was made} or {off: the order was cancelled or is not inside Canada any more, so nothing is asked}.
+export function alertLines(loops,from,last,now,minutes,works,answered) {
   const first=new Map(), out=[];
   for(const e of loops||[]) if(e.kind==='rang' && e.inlist!=='true' && !AWARE.test(e.subject) && !first.has(e.subject)) first.set(e.subject,e.at); // inlist = nothing rang, it only stands in the list of the morning
   for(const [subject,at] of first) {
     if(etDay(at)<from || etDay(at)>etDay(now)) continue;
-    const seen=loops.find(e=>e.subject===subject && e.at>=at && ['opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked'].includes(e.kind)), n=minutes(at,seen?.at??now);
-    if(!seen && n<FULLDAY) continue;
+    const seen=loops.find(e=>e.subject===subject && e.at>=at && ['opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked'].includes(e.kind))?.at??null, {made,off}=answered?.get(subject)??{};
+    const done=made!=null && made<=now ? Math.min(seen??Infinity,Math.max(at,made)) : seen, n=minutes(at,done??now);
+    if(done==null && (n<FULLDAY || off<=now)) continue;
     let unopened=0;
-    if(!seen) for(let date=shift(etDay(at),1);date<=last;date=shift(date,1)) if(works(date) && minutes(at,dayEnd(date))>=FULLDAY) unopened++;
-    out.push({line:'alert|'+subject,label:'Alert of '+said(etDay(at)),date:etDay(at),minutes:Math.round(n),score:seen ? answerPoints(n) : 0,pending:!seen,unopened,unanswered:0});
+    if(done==null) for(let date=shift(etDay(at),1);date<=last;date=shift(date,1)) if(works(date) && minutes(at,dayEnd(date))>=FULLDAY) unopened++;
+    out.push({line:'alert|'+subject,label:'Alert of '+said(etDay(at)),date:etDay(at),minutes:Math.round(n),score:done!=null ? answerPoints(n) : 0,pending:done==null,unopened,unanswered:0});
   }
   return out;
 }
@@ -302,7 +306,7 @@ export function gradePerson(raw,set,member,lines,period) {
   const works=date=>seven ? all.some(d=>d.date===date) : !dayOff(member,date) && !isSunday(date);
   const minutes=(a,b)=>{ let n=0; for(let d=etDay(a);d<=etDay(b);d=shift(d,1)) { const l=seven ? cut(raw.signs?.[id]||[],Math.max(a,dayStart(d)),Math.min(b,dayEnd(d))) : works(d) ? cut(answerHours(raw,id,d),a,b) : []; n+=lengthOf(l)/MINUTE; } return n; };
   const loops=raw.loops?.[id]||[], opened=r=>{ const m=/^answer\|(\d+)\|/.exec(r.line); return r.line.startsWith('team|') || (!!m && loops.some(e=>e.kind==='chat_opened' && Number(e.from)<Number(m[1]) && Number(e.line)>=Number(m[1]) && etDay(e.at)<=r.date)); };
-  const messages=[...messageLines(q.responses,from,last,etDay(at),opened),...alertLines(loops,from,last,at,minutes,works)].filter(m=>counts(m.line));
+  const messages=[...messageLines(q.responses,from,last,etDay(at),opened),...alertLines(loops,from,last,at,minutes,works,raw.answered)].filter(m=>counts(m.line));
   const team=(q.responses||[]).filter(r=>r.weight!=null && r.date>=from && r.date<=last), inside=list=>(list||[]).filter(x=>(x.date??x[0])>=from && (x.date??x[0])<=etDay(at));
   const bad=inside(q.bad).filter(b=>b.kind!=='ticket_reopened'), problems=inside(q.problems), given=inside(q.ratings), ratings=given.filter(r=>r.date<=last);
   const scoreOf=r=>r.points/5+5, fresh=r=>!!set.switched && Date.parse(r.at??0)>=Date.parse(set.switched), points=r=>fresh(r) ? DAY_SCORE[scoreOf(r)] : oldDayScore(scoreOf(r));

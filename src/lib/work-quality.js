@@ -19,8 +19,8 @@ export const answersShare=15;
 export const answerLateHours=48;
 export const answerManager=0.25;
 // Max, 26 December 2026: "if I have to send a message because of issue with order or bill or whatever, it is a negative to the owner and
-// slightly affects the manager". Points off Quality on the day of the message, and again on each further workday once a full workday of eight
-// work hours has passed, until it is solved. The manager loses his share of the same points.
+// slightly affects the manager". Points off Quality on the day of the message, and more and more once a full workday of eight work hours has
+// passed, until it is solved. The manager loses his share of the same points.
 // Max, 29 December 2026, asked whether the problems of 27 December cost points too: "from dec 27th for all". (Messages keep their own first day.)
 export const problemsStart='2026-12-27';
 export const problemCost=50;
@@ -30,8 +30,23 @@ export const problemManager=0.25;
 // here and nowhere else. They stay below problemCost, so having a problem never pays.
 export const problemBack=[[2,40],[8,25]];
 export const pointsBack=minutes=>problemBack.find(([hours])=>minutes<=hours*60) ?? null;
+// v55.83-AMZ. Solved after 8 work hours it cost 25 points, one minute later 100. Max, 30 December 2026: "letting it rise gradually over another period of
+// 8 hours". So this is what a solved problem costs in all, by the work minutes until it was solved: 10, then 25, from 8 work hours on evenly more with
+// every minute, 100 at 16 work hours (what two whole days always cost), and 50 more for every further 8 work hours, evenly as well.
+export function problemPoints(minutes) {
+  const back=pointsBack(minutes);
+  if(back) return problemCost-back[1];
+  const [hours,points]=problemBack.at(-1), full=hours*60, least=problemCost-points;
+  return minutes<2*full ? least+(2*problemCost-least)*(minutes-full)/full : problemCost*minutes/full;
+}
+// While it is open the first day costs the whole problemCost, and more only when the line above is higher than that. Solving it never costs more than leaving it open.
+export const problemOpen=minutes=>Math.max(problemCost,problemPoints(minutes));
+// The same rule in words, for every page that explains it.
+const slow=problemBack.at(-1)[0];
+export const problemWords='While it is open, the first day costs '+problemCost+' points. '+problemBack.map(([hours,points])=>'Solved within '+hours+' work hours, '+points+' of them come back: it cost '+(problemCost-points)+' in all.').join(' ')
+  +' After that it costs a little more with every work minute, evenly: '+problemPoints(slow*90)+' in all after '+1.5*slow+' work hours, '+problemPoints(slow*120)+' after '+2*slow+', and '+problemCost+' more for every further '+slow+' work hours. Nights, Sundays and days off do not count.';
 // what the grade pages say behind the points of such a day
-export const problemState=r=>r.back ? 'solved within '+r.within+' work hours: '+Math.round(r.back*100)/100+' of '+Math.round((r.cost+r.back)*100)/100+' points came back' : !r.solved ? 'still open' : r.waits ? 'waiting to be confirmed' : 'solved';
+export const problemState=r=>r.back ? 'solved '+(r.within ? 'within '+r.within : 'after '+r.after)+' work hours: '+Math.round(r.back*100)/100+' of '+Math.round((r.cost+r.back)*100)/100+' points came back' : !r.solved ? 'still open' : r.waits ? 'waiting to be confirmed' : 'solved';
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes',alerts:'Alert updates',messages:'Messages'};
 // Everyone starts with one item handled acceptably, so ten good items beat one and a single bad item cannot ruin a grade.
 export const okayScore=85;
@@ -340,6 +355,9 @@ function finishedLater(list,i,finished,order) {
 
 // order = {load,deposit,orange:[{at,value}], left, inProcess, shipped, unseen, back, sent, shippedDay, invoiced, papers, papersNotNeeded, papersUnproven, papersUnseen, ended}
 // left, inProcess, shipped = the first time. back = when a step was put back. sent = the last time it shipped, null while it is put back.
+// v55.83-AMZ: on 30 December 2026, 11:30 AM New York, the Warehouse stopped asking orders inside Canada for the export boxes, and the Hub saw six orders lose
+// them in one moment. Nobody had to fill in those boxes, so a check that ended in that very moment counts for nobody. Every other box check stays.
+const boxesTakenOff=Date.parse('2026-12-30T16:30:22.126Z');
 export function orderItems(order,rule,now) {
   const known=m=>m!=null && m<=now ? m : null;
   const step={left_pending:'left',in_process:'inProcess',shipped:'shipped'}[rule.done], unseen=name=>!!order.unseen?.includes(name);
@@ -390,14 +408,15 @@ export function orderItems(order,rule,now) {
     if(start<dayStart(rule.shippedSince||'2026-12-01')) return [];
     let due=addHours(start,rule.hours,rule.sunday);
     const papers=order.papersNotNeeded ? start : known(order.papers);
-    let done=null, back=[];
+    let done=null, back=[], taken=false;
     if(rule.done==='orange') {
       if(!order.orange?.length || order.orange.at(-1).value==='x') return [];
       const filled=firstDone(order.orange,v=>v==='0');
       if(filled && !filled.proven && filled.at>due) return [];
       due=Math.max(due,order.orange[0].at);                                // the Hub never saved these boxes before its first look
       done=known(filled?.at??null);
-      back=filled?.back??[];
+      taken=filled?.at===boxesTakenOff;
+      back=(filled?.back??[]).filter(([,to])=>to!==boxesTakenOff);
     } else if(rule.done==='invoice') done=known(order.invoiced);
     else {
       if(order.papersUnproven) return [];                                  // marked Yes, but nobody saw when
@@ -406,7 +425,7 @@ export function orderItems(order,rule,now) {
       else if(rule.done==='invoice_docs') done=papers!=null && known(order.invoiced)!=null ? Math.max(papers,order.invoiced) : null;
       else return [];
     }
-    return [{start,due,done:done==null ? null : Math.max(done,start)},
+    return [...(taken ? [] : [{start,due,done:done==null ? null : Math.max(done,start)}]),
       ...back.map(([from,to])=>({start:from,due:addHours(from,rule.hours,rule.sunday),done:known(to)})).filter(missed)];
   }
   return [];

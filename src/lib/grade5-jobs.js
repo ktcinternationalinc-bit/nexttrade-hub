@@ -125,29 +125,35 @@ export function orderLines(o,t=Infinity) {
       if(shipped!=null && (at==null || together)) return add('status_before',step,what+' was skipped',shipped,null,{points:JOB.skipped,at:shipped,skip:true});
       if(loading!=null) add('status_before',step,what,loading,at,{scale:'order'});
     };
-    before('left','Pre-Load Ready',left);
-    before('sip','Shipping In Process',sip);
+    // v55.83-AMZ: an order inside Canada goes straight to the customer. The owner, 30 December 2026: "they shouldn't get anything off". So the steps it
+    // does not have (Pre-Load Ready, Shipping In Process, a quote, Post Loading, End Stage) are no jobs at all: no minus, and no plus either.
+    if(!o.canadaDomestic) {
+      before('left','Pre-Load Ready',left);
+      before('sip','Shipping In Process',sip);
+    }
     if(day || load) {
       const end=dayClose(load||day);
       if(shipped==null || ship!=null) add('status_before','ship','Shipped',end,ship,{scale:'order'});
     }
     // A quote that is there before loading counts on the loading day, however long before it came.
-    if(!o.exw && loading!=null && loading<=t) {
+    if(!o.canadaDomestic && !o.exw && loading!=null && loading<=t) {
       const need=[o.needFreight && o.freight,o.needTruck && o.truck].filter(Boolean), ready=need.every(q=>q.ok && (q.at==null || q.at-SYNC<=t));
       const at=ready ? Math.max(loading-1,...need.map(q=>q.at==null ? 0 : q.at-SYNC)) : null;
       if(need.length) add('quotes','quote',ready || !need.some(q=>q.ok) ? 'quote' : 'one of the two quotes',loading,at,{scale:'order'});
     }
     if(shipped!=null) {
       const arrived=o.arrival && o.arrival>=day ? dayClose(o.arrival)+10*DAY : shipped+60*DAY;
-      add('status_after','post','Post Loading',shipped+7*DAY,seen(reached(o,R.post,shipped)),{scale:'order',start:shipped});
-      add('status_after','end','End Stage',arrived,seen(reached(o,R.end,shipped)),{scale:'order',start:shipped});
+      if(!o.canadaDomestic) {
+        add('status_after','post','Post Loading',shipped+7*DAY,seen(reached(o,R.post,shipped)),{scale:'order',start:shipped});
+        add('status_after','end','End Stage',arrived,seen(reached(o,R.end,shipped)),{scale:'order',start:shipped});
+      }
       const closed=seen(reached(o,R.closed,shipped));
       if(closed!=null || !o.unpaid) add('status_after','closed','Closed',arrived,closed,{scale:'order',start:shipped});   // only the customer's money is missing: nobody's fault
     }
     return out;
   }
   // Shipped before 14 December and still open: one line for bringing it to where it belongs.
-  if(!day) return out;
+  if(!day || o.canadaDomestic) return out;
   const close=dayClose(day), from=day<OLD.from ? dayEnd(OLD.due) : dayEnd(OLD.now), arrived=o.arrival && o.arrival>=day ? dayClose(o.arrival)+10*DAY : close+60*DAY;
   const post=seen(reached(o,R.post,START()-1)), end=seen(reached(o,R.end,START()-1)), late=arrived<=from;
   if(late || day<OLD.from) add('status_after','old','still '+(post==null ? 'Shipped' : 'Post Loading'),Math.max(from,arrived),end,{half:post});
@@ -244,8 +250,9 @@ export function liveLines(items,{firstLook,orders,missed,no=[]}) {
     }
     let {due,done}=i;
     const order=i.line.includes('|o') ? orders?.get(i.line.split('|o')[1]) : null;
+    if(k==='deposits' && order?.canadaDomestic) continue;                   // an order inside Canada is loaded without a deposit
     // The T&E number was still empty after shipping: its 24 hours began at the end of the shipping day, not when the Hub first looked.
-    if(k==='boxes' && order?.te?.[0]?.value==='1' && order.shippedDay) due=Math.min(due,addHours(dayEnd(order.shippedDay),24));
+    if(k==='boxes' && !order?.canadaDomestic && order?.te?.[0]?.value==='1' && order.shippedDay) due=Math.min(due,addHours(dayEnd(order.shippedDay),24));
     // Done already when the Hub looked for the first time: late, but nobody knows how late. The smallest minus.
     if(done!=null && firstLook && Math.abs(done-firstLook)<60000 && due<done) done=Math.max(due,START())+HOUR_MS;
     out.push({...base,due,done:done??null,start:i.start,url:i.link??(order ? '/?order='+order.id : undefined),...(k==='papers' ? {half:order?.invoiced??null} : {})});

@@ -42,9 +42,9 @@ ok('days',()=>{
   assert.deepEqual(days(t(mon,'09:00'),t(mon,'10:00'),t(thu,'12:00')),[mon],'solved the same day: only the day he had to write');
   assert.deepEqual(days(t(mon,'09:00'),null,t(mon,'17:00')),[mon]);
   assert.deepEqual(days(t(mon,'09:00'),t(tue,'08:50'),t(thu,'12:00')),[mon],'eight work hours are free, the night does not count');
-  assert.deepEqual(days(t(mon,'09:00'),t(tue,'10:00'),t(thu,'12:00')),[mon,tue]);
+  assert.deepEqual(days(t(mon,'09:00'),t(tue,'11:40'),t(thu,'12:00')),[mon],'from eight work hours on it rises (3c); the first day has it all until it is more than that'); assert.deepEqual(days(t(mon,'09:00'),t(tue,'11:41'),t(thu,'12:00')),[mon,tue]);
   assert.deepEqual(days(t(mon,'16:00'),t(tue,'15:30'),t(thu,'12:00')),[mon]);
-  assert.deepEqual(days(t(mon,'16:00'),t(tue,'16:30'),t(thu,'12:00')),[mon,tue]);
+  assert.deepEqual(days(t(mon,'16:00'),t(tue,'16:30'),t(thu,'12:00')),[mon]); assert.deepEqual(days(t(mon,'16:00'),t(wed,'12:00'),t(thu,'12:00')),[mon,wed]);
   assert.deepEqual(days(t(mon,'09:00'),null,t(thu,'12:00')),[mon,tue,wed,thu],'not solved: every workday');
   assert.deepEqual(days(t(mon,'09:00'),null,t(thu,'12:00'),(p,d)=>d!==tue),[mon,wed,thu],'a day off costs nothing');
   assert.deepEqual(days(t(mon,'20:00'),t(mon,'21:00'),t(tue,'12:00'),(p,d)=>d!==mon),[tue],'written on a day off: it counts on the next workday');
@@ -55,7 +55,7 @@ ok('days',()=>{
 
 // 3. who pays: the person responsible, and a quarter for the manager
 const users=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team',reports_to:BOSS}];
-const facts=(events,env={})=>problemFacts({events,users},{now:t(wed,'12:00'),works:always,counts:always,...env});
+const facts=(events,env={})=>problemFacts({events,users},{now:t(wed,'17:00'),works:always,counts:always,...env});
 ok('who',()=>{
   const a=ev('chat_problem',BOSS,et(mon,'09:00'),SAM), f=facts([a]);
   assert.deepEqual([...f.keys()].sort(),[SAM,MGR].sort());
@@ -93,7 +93,7 @@ ok('several: how it is kept',()=>{ assert.deepEqual(row('chat_problem',C1,BOSS,S
   const r=row('chat_problem',C1,BOSS,[SAM,LEE],3); assert.deepEqual(r.data,{person:SAM,people:[SAM,LEE]}); assert.equal(r.token_hash,row('chat_problem',C1,BOSS,[LEE,SAM],3).token_hash); assert.match(r.token_hash,/^[0-9a-f]{64}$/); assert.notEqual(r.token_hash,row('chat_problem',C1,BOSS,SAM,3).token_hash);
   assert.deepEqual(linesOf([{...r,id:4,at:et(mon,'09:00')}])[0].people,[SAM,LEE]); });
 ok('several: every one pays the full points, the manager once',()=>{
-  const u=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}], f=(events,env={})=>problemFacts({events,users:u},{now:t(wed,'12:00'),works:always,counts:always,...env}), cost=(m,p)=>(m.get(p)||[]).map(r=>[r.date,r.cost]);
+  const u=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}], f=(events,env={})=>problemFacts({events,users:u},{now:t(wed,'17:00'),works:always,counts:always,...env}), cost=(m,p)=>(m.get(p)||[]).map(r=>[r.date,r.cost]);
   const a=ev('chat_problem',BOSS,et(mon,'09:00'),[SAM,LEE]), all=f([a]), days3=[mon,tue,wed];
   assert.deepEqual([cost(all,SAM),cost(all,LEE),cost(all,MGR)],[days3.map(d=>[d,50]),days3.map(d=>[d,50]),days3.map(d=>[d,12.5])],'not divided, and one quarter for both');
   const m=f([ev('chat_problem',BOSS,et(mon,'09:00'),[SAM,MGR])]); assert.deepEqual([cost(m,SAM),cost(m,MGR)],[days3.map(d=>[d,50]),days3.map(d=>[d,50])],'the manager is one of them: the full points once, nothing on top');
@@ -107,19 +107,37 @@ ok('several: every one pays the full points, the manager once',()=>{
   for(const l of [k(SAM),k(MGR)]) assert.match(l,/^[a-z][a-z0-9_]{1,47}\|.{1,110}$/,'the owner can take it off with the button of today');
   const lee2=[...u.filter(x=>x.id!==LEE),{id:LEE,role:'team',reports_to:KIM},{id:KIM,role:'team'}], two=problemFacts({events:[a],users:lee2},{now:t(mon,'12:00'),works:always,counts:always}); assert.deepEqual([cost(two,MGR),cost(two,KIM)],[[[mon,12.5]],[[mon,12.5]]],'two managers: each for the own person'); });
 ok('solved quickly: a part comes back',()=>{
-  const u=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}], f=(...events)=>problemFacts({events,users:u},{now:t(thu,'12:00'),works:always,counts:always}), on=(at,p=SAM)=>ev('chat_problem',BOSS,at,p), done=(at,more)=>ev('chat_solved',SAM,at,undefined,more), yes=at=>ev('chat_confirmed',BOSS,at), c=(m,p=SAM)=>(m.get(p)||[]).map(r=>r.cost);
+  const u=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}], f=(...events)=>problemFacts({events,users:u},{now:t(thu,'17:00'),works:always,counts:always}), on=(at,p=SAM)=>ev('chat_problem',BOSS,at,p), done=(at,more)=>ev('chat_solved',SAM,at,undefined,more), yes=at=>ev('chat_confirmed',BOSS,at), c=(m,p=SAM)=>(m.get(p)||[]).map(r=>r.cost);
   assert.deepEqual(Q.problemBack,[[2,40],[8,25]]); assert.ok(Q.problemBack.every(([,p])=>p<Q.problemCost),'a problem never pays');
   const nine=et(mon,'09:00');
   assert.deepEqual(c(f(on(nine),done(et(mon,'10:00')))),[50],'pressed, not confirmed: nothing yet'); assert.equal(f(on(nine),done(et(mon,'10:00'))).get(SAM)[0].waits,true);
   const q=f(on(nine),done(et(mon,'10:00')),yes(et(tue,'15:00'))); assert.deepEqual([c(q),c(q,MGR)],[[10],[2.5]],'the time of the press counts, not the time of the yes; the manager in the same way'); assert.deepEqual([q.get(SAM)[0].back,q.get(SAM)[0].within,q.get(MGR)[0].back],[40,2,10]);
   assert.deepEqual(c(f(on(nine),done(et(mon,'11:00'),{hub:'true'}))),[10],'the Hub saw it, two work hours exactly'); assert.deepEqual(c(f(on(nine),done(et(mon,'11:01'),{hub:true}))),[25]); assert.deepEqual(c(f(on(nine),done(et(mon,'17:00'),{hub:true}))),[25],'eight work hours'); assert.deepEqual(c(f(on(nine),done(et(tue,'08:50'),{hub:true}))),[25],'the night does not count');
-  assert.deepEqual(c(f(on(nine),done(et(tue,'09:30'),{hub:true}))),[50,50],'later: nothing comes back'); assert.deepEqual(c(f(on(nine),ev('chat_solved',BOSS,et(mon,'10:00'),undefined,{boss:true}))),[10],'the one who wrote it says it is solved'); assert.deepEqual(c(f(on(et(mon,'20:00')),done(et(mon,'21:00'),{hub:true}))),[10]);
+  assert.deepEqual(c(f(on(nine),done(et(tue,'09:32'),{hub:true}))),[30],'later: a little less comes back with every minute (3c)'); assert.deepEqual(c(f(on(nine),ev('chat_solved',BOSS,et(mon,'10:00'),undefined,{boss:true}))),[10],'the one who wrote it says it is solved'); assert.deepEqual(c(f(on(et(mon,'20:00')),done(et(mon,'21:00'),{hub:true}))),[10]);
   assert.deepEqual(c(f(on(nine),done(et(mon,'10:00')),yes(et(mon,'10:05')),ev('chat_not_solved',BOSS,et(mon,'12:00')))),[50,50,50,50],'"Not solved" takes it back'); assert.deepEqual(c(f(on(nine),done(et(mon,'10:00'),{hub:true}),ev('chat_not_solved',BOSS,et(mon,'12:00')),done(et(mon,'15:00')),yes(et(mon,'16:00')))),[25],'solved again: the whole time from the start');
   assert.deepEqual(c(f(on(nine))),[50,50,50,50]); assert.deepEqual([...f(on(nine),ev('chat_problem_off',BOSS,et(mon,'10:00'))).keys()],[]);
   const two=f(on(nine),on(et(mon,'13:00'),[SAM,LEE]),done(et(mon,'14:00')),yes(et(mon,'14:30'))); assert.deepEqual([c(two),c(two,LEE),c(two,MGR)],[[25],[10],[6.25]],'each from the own start; the manager a quarter of the one who loses more');
   const same=f(on(nine,[SAM,LEE]),done(et(mon,'10:00')),yes(et(mon,'10:30'))); assert.deepEqual([c(same),c(same,LEE),c(same,MGR)],[[10],[10],[2.5]],'the same for each');
   for(const at of ['09:00','10:00','16:00','20:00']) for(const until of ['09:30','12:00','17:00','23:00']) for(const r of f(on(et(mon,at)),done(et(tue,until),{hub:true})).get(SAM)) assert.ok(r.cost>0 && r.cost<=50,'never more back than was taken');
-  assert.equal(Q.problemState({cost:10,back:40,within:2,solved:true}),'solved within 2 work hours: 40 of 50 points came back'); assert.equal(Q.problemState({cost:3.125,back:9.375,within:8,solved:true}),'solved within 8 work hours: 9.38 of 12.5 points came back'); });
+  assert.equal(Q.problemState({cost:10,back:40,within:2,solved:true}),'solved within 2 work hours: 40 of 50 points came back'); assert.equal(Q.problemState({cost:3.125,back:9.375,within:8,solved:true}),'solved within 8 work hours: 9.38 of 12.5 points came back'); assert.equal(Q.problemState({cost:30,back:20,after:8.6,solved:true}),'solved after 8.6 work hours: 20 of 50 points came back'); });
+
+// 3c. v55.83-AMZ: after eight work hours it rises evenly. Before: 25 points at 480 minutes, 100 one minute later (Max 30 Dec 2026: "letting it rise gradually over another period of 8 hours")
+ok('the line: no jump after eight work hours, and waiting never makes it cheaper',()=>{
+  assert.deepEqual([0,60,120,121,480,512,640,720,960,1200,1440,1920].map(Q.problemPoints),[10,10,10,25,25,30,50,62.5,100,125,150,200],'two whole days cost 100 as before, and three 150');
+  for(let m=1;m<=2400;m++) { const step=Q.problemPoints(m)-Q.problemPoints(m-1); assert.ok(step>=0,'cheaper after '+m+' minutes'); if(m>480) assert.ok(step>0 && step<.2,'a jump at '+m); assert.ok(Q.problemOpen(m)>=Q.problemPoints(m) && Q.problemOpen(m)>=Q.problemOpen(m-1) && Q.problemOpen(m)-Q.problemOpen(m-1)<.2); }
+  // the days together are always that line, whenever it began, in the morning, at night and over a day off
+  const sum=rows=>rows.reduce((n,r)=>n+r.cost,0), week=(p,d)=>d!==tue, H=3600000, worked=(a,b,works)=>{ let n=0; for(const d of [mon,tue,wed,thu]) if(works(SAM,d)) n+=Math.max(0,Math.min(b,t(d,'17:00'))-Math.max(a,t(d,'09:00')))/60000; return n; };
+  for(const works of [always,week]) for(const from of [t(mon,'07:00'),t(mon,'09:00'),t(mon,'13:20'),t(mon,'16:59'),t(mon,'20:00')]) { let before=0;
+    for(let x=from+600000;x<=t(thu,'17:00');x+=20*60000) { const m=worked(from,x,works), sure=problemDays(SAM,from,x,t(thu,'20:00'),works,true), press=problemDays(SAM,from,x,t(thu,'20:00'),works), open=problemDays(SAM,from,null,x,works);
+      assert.ok(Math.abs(sum(sure)-Q.problemPoints(m))<1e-9,'solved after '+m); assert.ok(Math.abs(sum(press)-Q.problemOpen(m))<1e-9,'pressed, not confirmed'); assert.ok(Math.abs(sum(open)-Q.problemOpen(m))<1e-9,'open'); assert.ok(sum(open)>=sum(sure)-1e-9,'solving it never costs more than leaving it'); assert.ok(sum(sure)>=before-1e-9,'waiting never makes it cheaper'); before=sum(sure);
+      assert.ok(sure.every(r=>r.cost>0 && works(SAM,r.date)) && sure.filter(r=>r.first).length===1 && (sure[0].back>0)===(m<640)); } }
+  const night=x=>sum(problemDays(SAM,t(mon,'12:00'),null,x,always)); assert.equal(night(t(wed,'08:59')),night(t(tue,'17:00')),'nothing overnight, and nothing at midnight'); assert.ok(night(t(wed,'09:01'))-night(t(wed,'08:59'))<.2,'nor when the workday begins'); });
+ok('the line: the manager pays a quarter of it, once, also for several people who began at different times',()=>{
+  const u=[{id:BOSS,role:'super_admin'},{id:MGR,role:'admin'},{id:SAM,role:'team'},{id:LEE,role:'team'}], f=(now,...events)=>problemFacts({events,users:u},{now,works:always,counts:always}), sum=(m,p)=>(m.get(p)||[]).reduce((n,r)=>n+r.cost,0);
+  const one=ev('chat_problem',BOSS,et(mon,'13:00'),SAM), both=ev('chat_problem',BOSS,et(tue,'13:00'),[SAM,LEE]);
+  for(const [d,h] of [[mon,'15:00'],[tue,'12:00'],[tue,'17:00'],[wed,'11:00'],[wed,'17:00'],[thu,'17:00']]) { const m=f(t(d,h),one,...(t(d,h)>t(tue,'13:00') ? [both] : [])); assert.ok(Math.abs(sum(m,MGR)-Math.max(sum(m,SAM),sum(m,LEE))/4)<1e-9,d+' '+h+': a quarter of the one who lost most'); }
+  const x=f(t(thu,'17:00'),one,both,ev('chat_solved',BOSS,et(wed,'11:00'),undefined,{boss:true})); assert.deepEqual([sum(x,SAM),sum(x,LEE),sum(x,MGR)],[Q.problemPoints(840),25,Q.problemPoints(840)/4],'solved: each by the own time'); assert.ok(x.get(MGR).every((r,i)=>r.label.includes(i ? 'still not solved' : 'had to write') && r.label.endsWith('(as the manager)')));
+  const late=f(t(tue,'17:00'),ev('chat_problem',BOSS,et(mon,'09:00'),SAM),ev('chat_solved',BOSS,et(tue,'09:32'),undefined,{boss:true})); assert.deepEqual([late.get(SAM)[0].cost,late.get(SAM)[0].back,late.get(SAM)[0].after,late.get(MGR)[0].cost,late.get(MGR)[0].back,late.get(MGR)[0].after],[30,20,8.6,7.5,5,8.6]); });
 
 // 4. the grade: only ever down, spread over the period, never below zero
 const good={tickets:[[mon,90,[{ticket:'TKT-0412',score:90,late:0,silent:0,closed:true}]]],items:[],good:[],bad:[],ratings:[]};
@@ -148,7 +166,7 @@ ok('screens of the grade',()=>{
   const line=card.lowered.find(l=>l.area==='Problems the owner or the manager had to write about'); assert.equal(line.cost,50); assert.match(line.examples[0].line,/^problem\|\d+$/);
   assert.ok(Math.abs(card.lowered.reduce((s,l)=>s+l.cost,0)-(100-q.score))<.2,'the list adds up to the grade'); assert.ok(card.next.some(x=>x.includes('It is solved')));
   assert.ok(gradeReasons(p,{days:[]}).some(r=>r.text==='a problem the owner or the manager had to write about' && Math.abs(r.cost-50)<.01));
-  const rules=text(React.createElement(QualityRules)); for(const w of ['From December 27, 2026','loses 50 points','eight work hours','a quarter of it (12.5 points)']) assert.ok(rules.includes(w),w); });
+  const rules=text(React.createElement(QualityRules)); for(const w of ['From December 27, 2026','loses 50 points',Q.problemWords,'a quarter of it (12.5 points of the first 50)']) assert.ok(rules.includes(w),w); });
 
 // 6. the server: who may do what, once each, and nothing is changed or deleted
 function makeDb() {
@@ -274,8 +292,8 @@ const nameOf=x=>({[SAM]:'Sam',[LEE]:'Lee',[BOSS]:'Boss'})[x]||'', has=(h,m)=>h.i
     const over=strip({problem:p([[SAM],[LEE]],{solved:{at:et(mon,'10:00'),by:LEE,how:'waiting'}}),boss:true,owner:true,me:BOSS}); assert.ok(over.includes('Responsible: Sam and Lee') && has(over,'problem-confirm'),'the one who confirms it sees for whom'); assert.ok(!has(strip({problem:p([[SAM]],{solved:{at:et(mon,'10:00'),by:SAM,how:'waiting'}}),boss:true,owner:true,me:BOSS}),'problem-were'));
     const pop=(box,me)=>text(renderToStaticMarkup(React.createElement(BoxResponsible,{box,me,nameOf}))); assert.ok(pop({problem:'mine',resp:[SAM,LEE]},SAM).startsWith('You and Lee are responsible')); assert.equal(pop({problem:'open',resp:[SAM,LEE]},KIM),'Responsible: Sam and Lee'); assert.ok(pop({problem:'mine'},SAM).startsWith('You are responsible')); assert.equal(pop({problem:'open'},SAM),'');
     const line=renderToStaticMarkup(React.createElement(ChatListView,{rows:[{id:C1,open:true,people:[BOSS,SAM,LEE],subject:'Order 1002-9001',fresh:0,last:null,problem:true,resp:[SAM,LEE]}],me:LEE,nameOf,fmtWhen:()=>'',known:true,onOpen(){},onNew(){},onName(){}})); assert.ok(has(line,'row-resp') && line.includes('You and Sam are responsible'));
-    const rules=text(renderToStaticMarkup(React.createElement(QualityRules))); for(const w of ['each the full points','40 of the 50 within 2 work hours, 25 of the 50 within 8 work hours','After that nothing comes back, and every late day takes points off again, for each of them','one day never loses more than 100 points','once for the problem and not once per person','loses nothing']) assert.ok(rules.includes(w),w);
-    const five=text(renderToStaticMarkup(React.createElement(require('../src/components/GradeRules5').default))); for(const w of ['Problems count from December 27, 2026, for everybody','40 of the 50 within 2 work hours, 25 of the 50 within 8 work hours','every further workday it is still open costs 50 again, for each of them']) assert.ok(five.includes(w),w);
+    const rules=text(renderToStaticMarkup(React.createElement(QualityRules))); for(const w of ['each the full points','Solved within 2 work hours, 40 of them come back: it cost 10 in all. Solved within 8 work hours, 25 of them come back: it cost 25 in all. After that it costs a little more with every work minute, evenly: 62.5 in all after 12 work hours, 100 after 16, and 50 more for every further 8 work hours','One day never loses more than 100 points','once for the problem and not once per person','loses nothing']) assert.ok(rules.includes(w),w);
+    const five=text(renderToStaticMarkup(React.createElement(require('../src/components/GradeRules5').default))); for(const w of ['Problems count from December 27, 2026, for everybody','Solved within 2 work hours, 40 of them come back: it cost 10 in all. Solved within 8 work hours, 25 of them come back: it cost 25 in all. After that it costs a little more with every work minute, evenly: 62.5 in all after 12 work hours, 100 after 16, and 50 more for every further 8 work hours','Each of them loses the full points']) assert.ok(five.includes(w),w);
     assert.ok(five.includes('once for the problem and not once per person'));
     const q=Q.qualityPeriod({...good,problems:[{line:'problem|9',date:mon,cost:10,back:40,within:2,label:'The owner had to write about a problem',solved:true}]},mon,mon,1), card={idle:{missed:[],quiet:[],unread:[],scheduled:[mon]},days:[],id:SAM,name:'Sam',scores:{quality:q.score},weights:Q.qualityWeights,sample:{productivity:{n:0},quality:q},quality:good,overall:q.score};
     assert.ok(text(renderToStaticMarkup(React.createElement(Quality,{p:card}))).includes('−10 that day · solved within 2 work hours: 40 of 50 points came back')); assert.ok(buildCard(card,{days:[]},{period:{kind:'month',name:'December',from:mon,to:'2026-12-31'}}).lowered.find(l=>l.area.startsWith('Problems')).examples[0].text.includes('40 of 50 points came back')); });
