@@ -33,13 +33,13 @@ export function quotedIn(sendKey) { var m = QUOTE_TAIL.exec(String(sendKey || ''
 var NOTES = { agreed: 1, not_agreed: 1, withdrawn: 1, ticket_made: 1, ticket_closed: 1, ticket_resolved: 1, ticket_reopened: 1, meeting_made: 1 };
 export function mayAnswer(line) { return !!line && lineNo(line.id) > 0 && (line.kind === 'text' || NOTES[line.kind] === 1); }
 
-// The first words of a message in one line: without the long address of an order, a bill, an agreement or a meeting under it. Nothing but such an
+// The first words of a message in one line: without the long address of an order, a bill, an invoice, an agreement or a meeting under it. Nothing but such an
 // address: what it opens.
 export function quoteWords(text) {
   var door = '';
   var typed = linkParts(text).map(function (x) {
     if (x.text !== undefined) { return x.text; }
-    door = door || (x.order ? 'order' : x.bill ? 'bill' : x.agreement ? 'agreement' : x.word || 'meeting');
+    door = door || (x.order ? 'order' : x.bill ? 'bill' : x.invoice ? 'invoice' : x.agreement ? 'agreement' : x.word || 'meeting');
     return ' ';
   }).join('');
   return lineStart(typed, QUOTE_LETTERS).text || (door ? door.charAt(0).toUpperCase() + door.substring(1) : '');

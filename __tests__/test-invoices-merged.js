@@ -110,8 +110,9 @@ ok(V.MERGED_VIEWS.map(function (v) { return v[0]; }).join(',') === 'open,paid,dr
 // ── 4. wiring: super admin only, old screens kept ──
 var at = R('src/components/AccountingTab.jsx');
 ok(/\['invoices_merged', 'Invoices \(new · try-out\)'\]/.test(at) && /if \(tab\[0\] === 'invoices_merged'\) \{ return isSuper; \}/.test(at), 'Accounting strip: new link, super admin only');
-ok(/\(sub === 'invoices_merged' && !isSuper\)/.test(at) && /\{sub === 'invoices_merged' && isSuper && <InvoicesMergedTab key=\{'acct-im\|' \+ waveKey\} \{\.\.\.props\} onGo=\{goFrom\} \/>\}/.test(at), 'a deep link cannot open it for anyone else; it follows the Wave business filter like Invoices');
-ok(/\{sub === 'invoices' && <AccountingInvoicesTab key=\{'acct-inv\|' \+ waveKey\} \{\.\.\.props\} defaultMode="invoices" \/>\}/.test(at)
+ok(/\(sub === 'invoices_merged' && !isSuper\)/.test(at) && /\{alive\('invoices_merged'\) && isSuper && <div style=\{shown\('invoices_merged'\)\}><InvoicesMergedTab key=\{'acct-im\|' \+ waveKey\} \{\.\.\.props\} onGo=\{goFrom\} onOpenBankLine=\{mayOpenLine \? openPaymentLine : null\} \/><\/div>\}/.test(at), 'a deep link cannot open it for anyone else; it follows the Wave business filter like Invoices');
+// 30 Dec 2026: Invoices stays alive while the bank line of a payment is looked at, so Back is the same window
+ok(/\{alive\('invoices'\) && <div style=\{shown\('invoices'\)\}><AccountingInvoicesTab key=\{'acct-inv\|' \+ waveKey\} \{\.\.\.props\} defaultMode="invoices" onOpenBankLine=\{mayOpenLine \? openPaymentLine : null\} \/><\/div>\}/.test(at)
   && /\{alive\('all_invoices'\) && <div style=\{shown\('all_invoices'\)\}><BusinessBooksTab \{\.\.\.props\} onGo=\{goFrom\} \/><\/div>\}/.test(at)
   && /\{sub === 'proformas' && <AccountingInvoicesTab key=\{'acct-pf\|' \+ waveKey\} \{\.\.\.props\} defaultMode="proformas" \/>\}/.test(at), 'the three old screens are still mounted exactly as before (no merged prop)');
 var nv = R('src/lib/accounting-nav-visibility.js');

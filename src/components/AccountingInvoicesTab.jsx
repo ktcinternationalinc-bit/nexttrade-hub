@@ -31,6 +31,9 @@ import { WHO_PAYS_PARTS, PAYER_WORDS, payerOf, payerFields, checkWhoPays, whoPay
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import InvoiceShippingBreakdown, { useInvoiceShipping, ReleaseNumbers, BreakdownButton } from './InvoiceShippingBreakdown'; // Max 30 Dec 2026 — the same, shown in the read-only window
 import InvoiceHistory from './InvoiceHistory';
+import { openNewMessage, chatsAreReady } from './HubChats'; // Max 30 Dec 2026 — "Send a message" about the invoice on the window
+import { invoiceMessage } from '../lib/invoice-message';
+import { paymentSource } from '../lib/bank-line-division'; // Max 30 Dec 2026 — a payment opens the bank line it was matched to
 import PreloadAskBox, { PreloadAsksStrip, sendAsk } from './PreloadAskBox'; // Ask Max: optional second look at a Preload draft
 import CustomerDoesBox, { CustomerShippingOptions } from './CustomerDoesBox'; // v55.83-SCO — customer does their own trucking / freight
 import { CashInvoiceReceipt } from './CashOnHandPanel';
@@ -716,6 +719,20 @@ export default function AccountingInvoicesTab(props) {
       if (viewRead.current === request) { setViewItems(res[0]); setViewPayments(res[1] || []); }
     }).finally(function () { if (viewRead.current === request) { setViewLoading(false); } });
   }
+  // back from the bank line of a payment (AccountingTab, 'nt-acct-returned'): a match may have been changed there, so the payments are read again,
+  // and the whole list too when they are not the same any more
+  var backFromBank = useRef(null);
+  backFromBank.current = function () {
+    var request = viewRead.current; if (!viewing || !request || request.id !== viewing.id || !isInvoice()) { return; }
+    var key = function (l) { return (l || []).map(function (p) { return p.id + '|' + p.amount + '|' + p.bank_transaction_id + '|' + p.voided + '|' + p.sync_status; }).join(); };
+    var before = key(viewPayments);
+    readViewPayments(request.id).then(function (now) { if (now && viewRead.current === request && key(now) !== before) { setViewPayments(now); load(); } });
+  };
+  useEffect(function () {
+    var on = function (e) { var s = e && e.detail && e.detail.sub; if (s === 'invoices' || s === 'invoices_merged') { backFromBank.current(); } };
+    window.addEventListener('nt-acct-returned', on);
+    return function () { window.removeEventListener('nt-acct-returned', on); };
+  }, []);
   function cashReceiptSaved(invoiceId) {
     var request = viewRead.current;
     load();
@@ -1662,6 +1679,8 @@ export default function AccountingInvoicesTab(props) {
               <div className="flex items-center justify-between p-3 border-b border-slate-700">
                 <div className="font-extrabold text-slate-100">View {isInvoice() ? 'invoice' : 'proforma'} · {(isInvoice() ? viewing.invoice_number : viewing.proforma_number) || '(no number)'} <span className="text-[10px] text-slate-400 font-medium">(read-only)</span></div>
                 <div className="flex gap-1 flex-wrap">
+                  {/* Max 30 Dec 2026: "There should be a send a message for this invoice that will link that invoice to the message." Messages opens on a new conversation; nothing is sent before Start is pressed there */}
+                  {isInvoice() && chatsAreReady() && <button type="button" data-invoice-message="1" onClick={function () { openNewMessage(invoiceMessage({ invoice: viewing, customer: custName(viewing.accounting_customer_id) })); }} className="text-[11px] px-2 py-1 font-bold" style={{ background: '#000000', color: '#fde047', border: '1px solid #fde047', borderRadius: 0 }}>✉ Send a message</button>}
                   <button onClick={function () { printDoc(viewing); }} className="text-[11px] bg-slate-700 hover:bg-slate-600 text-white rounded px-2 py-1 font-bold">Print / Save PDF</button>
                   {isInvoice() && mayEdit && (viewing.approval_status || 'draft') === 'draft' && <button onClick={function () { var row = viewing; setApproval(row, 'internal_review'); setViewing(null); }} disabled={busy} className="text-[11px] bg-amber-600 hover:bg-amber-500 text-white rounded px-2 py-1 font-bold">Submit for Review</button>}
                   {isInvoice() && mayApprove && viewing.approval_status === 'internal_review' && <button onClick={function () { var row = viewing; setApproval(row, 'approved'); setViewing(null); }} disabled={busy} className="text-[11px] bg-blue-700 hover:bg-blue-600 text-white rounded px-2 py-1 font-bold">Approve</button>}
@@ -1725,7 +1744,9 @@ export default function AccountingInvoicesTab(props) {
                     {viewPayments.length === 0 ? <div className="text-slate-400 italic">No payments recorded in the Hub. {!localInvoice && vc.waveImported > 0 ? 'Wave-imported paid (' + fmt(vc.waveImported) + ') is an aggregate from Wave — individual historical dates are not exposed by Wave\u2019s API.' : ''}</div> :
                       <table className="w-full"><thead><tr className="text-slate-400 text-left"><th className="py-1">Date</th><th className="text-right">Amount</th><th>Source</th>{!localInvoice && <th>Wave sync</th>}</tr></thead>
                         <tbody>{viewPayments.map(function (p) {
-                          return <tr key={p.id} className="border-t border-slate-800"><td className="py-1">{p.payment_date || '—'}</td><td className="text-right font-mono">{fmt(p.amount)}</td><td>{p.source === 'cash' ? 'Cash on Hand' : p.source || ''}</td>{!localInvoice && <td>{p.sync_status === 'synced' ? <span className="text-emerald-400">synced</span> : p.sync_status === 'failed' ? <span className="text-rose-400">failed</span> : <span className="text-amber-400">pending Wave sync</span>}</td>}</tr>;
+                          // Max 30 Dec 2026: a press on a payment opens the bank line it was matched to. No bank line, or nobody who may see the bank: only the words
+                          var from = paymentSource(p); var see = from.line && props.onOpenBankLine ? function () { props.onOpenBankLine({ txnId: from.line, paymentId: p.id, invoice: viewing.invoice_number || '' }); } : null;
+                          return <tr key={p.id} data-invoice-payment={see ? 'line' : 'plain'} onClick={see || undefined} title={see ? 'Show the bank line of this payment' : undefined} className={'border-t border-slate-800' + (see ? ' hover:bg-slate-800' : '')} style={see ? { cursor: 'pointer' } : undefined}><td className="py-1">{p.payment_date || '—'}</td><td className="text-right font-mono">{fmt(p.amount)}</td><td><div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px' }}><span>{from.words}</span>{see && <button type="button" data-invoice-payment-line="1" onClick={function (e) { e.stopPropagation(); see(); }} style={{ background: '#000000', color: '#fde047', border: '1px solid #fde047', borderRadius: 0, padding: '2px 8px', fontSize: 11, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}>See the bank line ›</button>}</div></td>{!localInvoice && <td>{p.sync_status === 'synced' ? <span className="text-emerald-400">synced</span> : p.sync_status === 'failed' ? <span className="text-rose-400">failed</span> : <span className="text-amber-400">pending Wave sync</span>}</td>}</tr>;
                         })}</tbody>
                       </table>}
                   </div>

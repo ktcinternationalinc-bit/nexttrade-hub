@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMY', date: '2026-12-30', label: 'Invoices: send a message about an invoice, and see the bank line of each payment', items: [
+    { type: 'new', text: 'When you look at an invoice, press “Send a message” at the top. Messages opens with the invoice as the subject, and you can change it. Tick who it is for, add your words and press Start. Nothing is sent before that.' },
+    { type: 'new', text: 'The person who gets it presses “Open the invoice” in the message, and that invoice opens alone. The message holds the number and the customer, no amounts. A person who may not open invoices sees no figures.' },
+    { type: 'new', text: 'Press a payment under “Payment history” to see the bank line it was matched to. On top you read the whole amount at the bank and how it was divided, because one bank line can pay several invoices. Back brings you to the same invoice.' },
+    { type: 'improvement', text: 'The payments say where they came from in plain words: matched to a bank line, cash on hand, or typed by hand. A payment that was taken back says so. The bank line is only for people who may see the bank.' },
+    'لما تفتح فاتورة دوس على «Send a message» فوق، والرسائل هتفتح والفاتورة هي الموضوع، واللي هتبعتله يدوس «Open the invoice» يلاقي نفس الفاتورة. ودوس على أي دفعة تحت «Payment history» عشان تشوف سطر البنك بتاعها: المبلغ كله واتقسم على أنهي فواتير، وزرار الرجوع يرجعك لنفس الفاتورة.',
+    { superAdminOnly: true, text: 'No SQL. Nothing about a payment, a match or Wave was changed. An approved or old bank line opens too.' },
+  ] },
   { version: 'v55.83-AMW', date: '2026-12-30', label: 'Invoices: release number, how the shipping was broken down, and Settled waits for a Yes', items: [
     { type: 'new', text: 'When you open an invoice to look at it, the release number stands at the top. Press it to open the order. The printed invoice and the PDF show the release number too, under the dates.' },
     { type: 'new', text: 'Press “How it was broken down” on the shipping line. For shipping, trucking and anything else you see what was expected, the actual cost with the bill number, and what the customer is charged. It is for us only: it is never printed and never sent to the customer.' },

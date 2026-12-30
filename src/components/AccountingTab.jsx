@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import WaveBusinessFilter from './WaveBusinessFilter';
 import AccountingDashboard from './AccountingDashboard';
 import { acctAccess, screenHub } from '../lib/accounting-access'; // v55.83-RE / RF
+import { canViewBank } from '../lib/bank-permissions';
 import CompanyProfileTab from './CompanyProfileTab';
 import AccountingCustomerHistory from './AccountingCustomerHistory';
 import CustomerLedger from './CustomerLedger';
@@ -76,7 +77,7 @@ export default function AccountingTab(props) {
     if (!k || k === sub) { return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
     setBack({ sub: sub, y: y0, label: (opts && opts.backLabel) || '', note: (opts && opts.note) || '', vendorBalances: opts?.vendorBalances, bill: opts?.bill === true,
-      over: k === 'wires' && sub === 'bills' && billTarget ? { back: back, bill: billTarget } : null }); // a bill paid through Wires: Back is that bill, and its own Back is still there
+      over: k === 'wires' && sub === 'bills' && billTarget ? { back: back, bill: billTarget } : opts?.fromInvoice && back ? { back: back, bill: null } : null }); // a bill paid through Wires: Back is that bill, and its own Back is still there
     if (!opts?.bill) { askWholeList(k); }
     setVendorBalancesReturn(null);
     setSub(k);
@@ -85,6 +86,7 @@ export default function AccountingTab(props) {
   function goBack(afterReturn) {
     var b0 = back; if (!b0) { return; }
     if (b0.sub === 'wires' && wcPreset) setWireOpen({ id: wcPreset.wire_id, n: Date.now(), fromWarehouseCheck: true });
+    if (sub === 'review') { setReviewTxn(null); } // the line it was opened on is done: the next visit is a plain one
     setBack(null); setBillTarget(null); setCostGroupTarget(null); setVendorBalancesReturn(b0.vendorBalances || null); setSub(b0.sub);
     if (b0.over) { setBack(b0.over.back); setBillTarget(b0.over.bill); }
     setTimeout(function () {
@@ -116,6 +118,13 @@ export default function AccountingTab(props) {
   // were not on it. t.from = the name for the Back button and the line in Bills; t.note = what to do on the bill (Bills says it above that bill).
   var jumpBill = !!back && back.bill === true;
   function openBillFrom(t, vendorBalances) { if (!t || !t.id) { return; } setBillTarget(Object.assign({}, t, { n: Date.now() })); goFrom('bills', { vendorBalances, bill: true, backLabel: t.from }); }
+  // Max 30 Dec 2026, on the payments of an invoice: "I need to be able to click on any of these payments, and it would take me to the transaction
+  // page, show me which payment was matched." Bank Review opens on exactly that line; Invoices stays alive behind it, so Back is the same invoice.
+  function openPaymentLine(p) { // p = { txnId, paymentId, invoice: its number }
+    if (!p || !p.txnId) { return; }
+    setReviewTxn({ id: p.txnId, n: Date.now(), from: { invoice: p.invoice || '', paymentId: p.paymentId || null } });
+    goFrom('review', { backLabel: 'invoice ' + (p.invoice || 'without a number'), fromInvoice: true });
+  }
   // v55.83-XX (Max, 23 Nov: Nextrade bills "will be available for only Nextrade payments wires") — 🟦 Nextrade bills → Pay ▸ → "From a KTC
   // transfer to NextTrade" asks (window event hub-open-nextrade-wire) for Wires → ＋ New wire to NextTrade with that bill ticked. goFrom keeps
   // the SO Back button. Nothing is written by opening it; the transfer is picked by the person.
@@ -292,6 +301,7 @@ export default function AccountingTab(props) {
   if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability_merged' && !isSuper) || (sub === 'invoices_merged' && !isSuper) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
     sub = acctV.ktc ? 'books_home' : 'dashboard';
   }
+  var mayOpenLine = hubAllows('review') && canViewBank(isSuper, mp) && (isSuper || mp['pnl.view_revenue'] !== false); // a payment of an invoice opens its bank line: the same rule as the tab Bank Review
   const AccountingNavigation = sub === 'bills' ? 'details' : 'div';
   return (
     <div>
@@ -349,7 +359,7 @@ export default function AccountingTab(props) {
       {alive('arhistory') && <div style={shown('arhistory')}><AccountingCustomerHistory key={'acct-arh|' + waveKey} {...props} onGo={goFrom} /></div>}
       {sub === 'ledger' && <CustomerLedger key={'acct-led|' + waveKey} {...props} />}
       {sub === 'customers' && <AccountingCustomersTab key={'acct-cus|' + waveKey} {...props} />}
-      {sub === 'invoices' && <AccountingInvoicesTab key={'acct-inv|' + waveKey} {...props} defaultMode="invoices" />}
+      {alive('invoices') && <div style={shown('invoices')}><AccountingInvoicesTab key={'acct-inv|' + waveKey} {...props} defaultMode="invoices" onOpenBankLine={mayOpenLine ? openPaymentLine : null} /></div>}
       {sub === 'recon' && <NexttradeReconciliation {...props} />}
       {sub === 'customers_overview' && <CustomersOverviewTab {...props} onGo={goFrom} />}
       {sub === 'balances' && <OpenBalancesTab {...props} />}
@@ -362,11 +372,11 @@ export default function AccountingTab(props) {
       {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} onOpenBill={openBillFrom} costGroupTarget={costGroupTarget} /></div>}
       {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {alive('profitability_merged') && isSuper && <div className="p-3" style={shown('profitability_merged')}><ProfitabilityMergedTab {...props} active={sub === 'profitability_merged'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
-      {sub === 'invoices_merged' && isSuper && <InvoicesMergedTab key={'acct-im|' + waveKey} {...props} onGo={goFrom} />}
+      {alive('invoices_merged') && isSuper && <div style={shown('invoices_merged')}><InvoicesMergedTab key={'acct-im|' + waveKey} {...props} onGo={goFrom} onOpenBankLine={mayOpenLine ? openPaymentLine : null} /></div>}
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}
       {sub === 'purchaseorders' && <PurchaseOrdersTab {...props} />}
-      {sub === 'review' && <BankReviewTab key={'acct-rev|' + waveKey + (reviewTxn ? '|' + reviewTxn.n : '')} {...props} deepLink={reviewTxn ? { sub: 'review', txnId: reviewTxn.id } : props.deepLink} onBack={back ? goBack : (props.onReturn || null)} backLabel={back ? labelOfSub(tabs, back.sub) : (props.returnLabel || '')} />}
+      {sub === 'review' && <BankReviewTab key={'acct-rev|' + waveKey + (reviewTxn ? '|' + reviewTxn.n : '')} {...props} deepLink={reviewTxn ? { sub: 'review', txnId: reviewTxn.id, fromPayment: reviewTxn.from || null } : props.deepLink} onBack={back ? goBack : (props.onReturn || null)} backLabel={back ? back.label || labelOfSub(tabs, back.sub) : (props.returnLabel || '')} />}
       {sub === 'wavehub' && <WaveHub key={'acct-wavehub|' + waveKey} {...props} waveKey={waveKey} canWaveSync={canWaveSync} initialWaveStep={_initWaveStep} />}
       {sub === 'wavehistory' && mayViewWaveHistory && <WaveHistoryTab mayManage={historyAccess.mayManage} />}
       {sub === 'archived_books' && isSuper && <div className="p-3"><KtcWaveArchivePanel picker /></div>}

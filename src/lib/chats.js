@@ -58,6 +58,10 @@ var BILL_LINK = new RegExp('(?:Open the bill: )?https://(?:hub\\.ktcus\\.com|nex
 export function agreementLinkLine(id) { return 'Open the agreement: https://hub.ktcus.com/?agreement=' + id; }
 var AGREE_LINK = new RegExp('(?:Open the agreement: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?agreement=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
 
+// Max 30 Dec 2026 — and the door to one invoice (invoice-message.js)
+export function invoiceLinkLine(id) { return 'Open the invoice: https://hub.ktcus.com/?inv=' + id; }
+var INVOICE_DOOR = new RegExp('(?:Open the invoice: )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?inv=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
+
 // v55.83-ALY — and the door to one entry of the calendar (meeting-message.js): the meeting, visit, call ... alone, as it stands there now
 export function meetLinkLine(id, word) { return 'Open the ' + (word || 'meeting') + ': https://hub.ktcus.com/?meet=' + id; }
 var MEET_DOOR = new RegExp('(?:Open the (meeting|visit|call|task|reminder|deadline|entry): )?https://(?:hub\\.ktcus\\.com|nexttrade-hub\\.vercel\\.app)/\\?meet=(' + UUID + ')(?![0-9A-Za-z&%#=-])', 'gi');
@@ -72,6 +76,7 @@ export function linkParts(text) {
   s.replace(ORDER_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { order: id } }); return all; });
   s.replace(BILL_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { bill: id.toLowerCase() } }); return all; });
   s.replace(AGREE_LINK, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { agreement: id.toLowerCase() } }); return all; });
+  s.replace(INVOICE_DOOR, function (all, id, from) { doors.push({ from: from, to: from + all.length, door: { invoice: id.toLowerCase() } }); return all; });
   s.replace(MEET_DOOR, function (all, word, id, from) { doors.push({ from: from, to: from + all.length, door: { meeting: id.toLowerCase(), word: String(word || 'meeting').toLowerCase() } }); return all; });
   doors.sort(function (a, b) { return a.from - b.from; }).forEach(function (d) { if (d.from > at) { parts.push({ text: s.substring(at, d.from) }); } parts.push(d.door); at = d.to; });
   if (at < s.length || !parts.length) { parts.push({ text: s.substring(at) }); }
@@ -206,10 +211,10 @@ export function shownSubject(subject) {
   var cut = all.slice(0, CHAT_SUBJECT_MAX - 1).join(''); var space = cut.lastIndexOf(' ');
   return (space > cut.length / 2 ? cut.substring(0, space) : cut).replace(/[\s,;:·-]+$/, '') + '…';
 }
-// phoneSubject = the subject on a phone. The one the Hub fills in for a message about an order or a bill is "Order 1002-9301 · its customer"
-// (order-message.js, bill-message.js): the name comes from the record and not from a person's hand, so a phone gets the part before it.
+// phoneSubject = the subject on a phone. The one the Hub fills in for a message about an order, a bill or an invoice is "Order 1002-9301 · its customer"
+// (order-message.js, bill-message.js, invoice-message.js): the name comes from the record and not from a person's hand, so a phone gets the part before it.
 export function phoneSubject(subject) {
-  var s = shownSubject(subject); var m = s.match(/^((?:Order|Bill) [^·]*[^·\s])\s*·/);
+  var s = shownSubject(subject); var m = s.match(/^((?:Order|Bill|Invoice) [^·]*[^·\s])\s*·/);
   return m ? m[1] : s;
 }
 // an Arabic subject or name inside an English line keeps its own direction, with its brackets and numbers in their place

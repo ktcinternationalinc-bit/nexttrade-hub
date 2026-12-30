@@ -25,6 +25,7 @@ import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
 import { CategorySelect, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
 import { statementMatchDate, statementPairHints } from '../lib/bank-ingest';
+import BankLineDivision from './BankLineDivision'; // Max 30 Dec 2026
 
 function invoiceTotal(inv) {
   // PINNED v55.83-AA: this app stores the invoice total in total_amount
@@ -140,6 +141,10 @@ export default function BankReviewTab(props) {
     });
   }
   var deepLinkRef = useRef(false);               // v55.83-IN — one-shot guard for the Bank-tab deep-link
+  // Max 30 Dec 2026 — the person pressed a payment on an invoice: { invoice, paymentId }. The bank line of that payment stands on top, whole and
+  // divided (BankLineDivision), and the list stands at that line.
+  var deepId = (props.deepLink && props.deepLink.txnId) || null; var fromPay = deepId && props.deepLink.fromPayment ? props.deepLink.fromPayment : null;
+  var listRef = useRef(null); var listAtLine = useRef(false);
   var [busy, setBusy] = useState(false);
 
   // filters
@@ -204,6 +209,13 @@ export default function BankReviewTab(props) {
         var d9 = (r9 && r9.data) || [];
         all9 = all9.concat(d9);
         if (d9.length < 1000) { break; }
+      }
+      // the line the person was sent to is older than the lines read above: it is read by itself, with the same company and the same period
+      if (deepId && !err9 && !all9.some(function (x) { return x.id === deepId; })) {
+        var q1 = supabase.from('bank_transactions').select('*').eq('id', deepId);
+        if (_activeBizRev) { q1 = q1.eq('wave_business_id', _activeBizRev); }
+        if (_floor) { q1 = q1.gte('posted_date', _floor); }
+        var one9 = await q1.limit(1); if (one9 && !one9.error && (one9.data || []).length) { all9 = all9.concat(one9.data); }
       }
       return { data: all9, error: all9.length ? null : err9 };
     })();
@@ -322,7 +334,6 @@ export default function BankReviewTab(props) {
       setAcctInvoices(scopeIfRegistered(payRead ? withLivePaid((res[3] && res[3].data) || [], livePaidCents(res[8].data)) : ((res[3] && res[3].data) || []), getActiveWaveBusiness(), reg, true));
       setSel(function (cur) { return cur && t.find(function (x) { return x.id === cur.id; }) || null; });
       // v55.83-IN — deep-link from the Bank tab "Match in Bank Review" button: auto-open the txn.
-      var deepId = props.deepLink && props.deepLink.txnId;
       if (deepId && !deepLinkRef.current) {
         deepLinkRef.current = true;
         var deepHit = null;
@@ -332,8 +343,8 @@ export default function BankReviewTab(props) {
           // resetting to All accounts. Clear status/search so the row is visible, but keep its account.
           setFStatus('all'); setFAccount(deepHit.account_id ? maskKeyOf(deepHit.account_id, pa) : 'all'); setSearch('');
           openTxn(deepHit);
-          if (toast && toast.success) { toast.success('Opened the transaction for matching.'); }
-        } else if (toast && toast.error) {
+          if (!fromPay && toast && toast.success) { toast.success('Opened the transaction for matching.'); }
+        } else if (!fromPay && toast && toast.error) {
           toast.error('That bank transaction is not loaded in Bank Review here — set the account to the right one and widen the date range, then click it.');
         }
       }
@@ -341,6 +352,13 @@ export default function BankReviewTab(props) {
       .finally(function () { if (sequence === loadSequence.current) setLoading(false); });
   }
   useEffect(function () { if (canViewBank(isSuperAdmin, modulePerms)) load(); else setLoading(false); }, []);
+
+  // the list scrolls inside its own frame until the line of the payment is seen; the page itself does not move
+  useEffect(function () {
+    if (!fromPay || loading || listAtLine.current || !sel || sel.id !== deepId || !listRef.current) { return; }
+    var row = listRef.current.querySelector('[data-bank-line="' + deepId + '"]'); if (!row) { return; }
+    listAtLine.current = true; listRef.current.scrollTop += row.getBoundingClientRect().top - listRef.current.getBoundingClientRect().top - 60;
+  }, [loading, sel, fAccount, fStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Label an account using the REAL Plaid account data (name + mask), joined by
   // account_id -> plaid_accounts.plaid_account_id. Falls back to subtype + a short
@@ -1136,6 +1154,12 @@ export default function BankReviewTab(props) {
         );
       })()}
 
+      {fromPay && (function () {
+        var its = txns.filter(function (x) { return x.id === deepId; })[0] || null; var kept = parkedByTxn[deepId] || {};
+        return <BankLineDivision from={fromPay} line={its} account={its ? acctLabel(its) : ''} pays={paysByTxn[deepId] || []} alloc={its ? txnAllocation(its) : null} parked={kept.unapplied} credits={kept.credits}
+          invoices={acctInvoices} customers={acctCustomers} seeAmounts={seeAmounts} />;
+      })()}
+
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-3 text-xs">
         <select value={fStatus} onChange={function (e) { setFStatus(e.target.value); }} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-100">
@@ -1192,7 +1216,7 @@ export default function BankReviewTab(props) {
             <div className="px-2 py-1.5">Date</div><div className="px-2 py-1.5">Dir</div><div className="px-2 py-1.5">Description</div>
             <div className="px-2 py-1.5 text-right">Amount</div><div className="px-2 py-1.5">Hub category</div><div className="px-2 py-1.5">Status / Wave</div>
           </div>
-          <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
+          <div ref={listRef} style={{ maxHeight: '60vh', overflow: 'auto' }}>
             {filtered.length === 0 ? <div className="p-4 text-slate-400 italic text-sm">No transactions match these filters.</div> :
               filtered.map(function (t) {
                 var matched = matchesByTxn[t.id] && matchesByTxn[t.id].length > 0;
@@ -1201,9 +1225,9 @@ export default function BankReviewTab(props) {
                 var sourceNote = t.channel === 'statement_import' ? 'Statement import'
                   : statementDay && statementDay !== (t.posted_date || t.date) ? 'Bank feed · Eastern date ' + statementDay : '';
                 return (
-                  <div key={t.id} onClick={function () { openTxn(t); }}
+                  <div key={t.id} data-bank-line={t.id} onClick={function () { openTxn(t); }}
                        className={'grid items-center border-t border-slate-800 cursor-pointer hover:bg-slate-800/50 ' + (sel && sel.id === t.id ? 'bg-slate-800/70 ' : '') + (t.review_status === 'approved' ? 'opacity-80' : '')}
-                       style={{ gridTemplateColumns: '90px 70px 1fr 110px 120px 110px' }}>
+                       style={{ gridTemplateColumns: '90px 70px 1fr 110px 120px 110px', outline: fromPay && t.id === deepId ? '2px solid #fde047' : undefined, outlineOffset: -2 }}>
                     <div className="px-2 py-1.5 text-[11px] font-mono text-slate-300">{(t.posted_date || t.date || '').toString().substring(0, 10) || <span className="text-orange-300">pending</span>}
                       {sourceNote && <div className="font-sans text-[10px] text-sky-200">{sourceNote}</div>}
                       {seeAmounts && pairHints.has(t.id) && <div className="font-sans text-[10px] text-amber-200">Possible copy of {pairHints.get(t.id)}</div>}

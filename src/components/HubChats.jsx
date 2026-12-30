@@ -335,12 +335,14 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
 }
 
 // v55.83-AKM — the words of a line; a link to an order of the Hub is a button that opens it (onOrder), never the long address.
-export function LineWords({ text, onOrder, onBill, onAgreement, onMeeting }) {
+export function LineWords({ text, onOrder, onBill, onAgreement, onMeeting, onInvoice }) {
   return linkParts(text).map(function (x, i) {
-    var what = x.agreement ? 'agreement' : x.bill ? 'bill' : x.order ? 'order' : x.meeting ? 'meeting' : ''; var id = x[what]; var go = { agreement: onAgreement, bill: onBill, order: onOrder, meeting: onMeeting }[what]; // ALY: an entry of the calendar
+    var what = x.agreement ? 'agreement' : x.bill ? 'bill' : x.order ? 'order' : x.invoice ? 'invoice' : x.meeting ? 'meeting' : ''; var id = x[what]; var go = { agreement: onAgreement, bill: onBill, order: onOrder, invoice: onInvoice, meeting: onMeeting }[what]; // ALY: an entry of the calendar
     // v55.83-AKR: a bill too; AKS: an agreement
     if (!what) { return <React.Fragment key={i}>{x.text}</React.Fragment>; }
-    return <a key={i} data-hub-chats={'open-' + what} href={what === 'agreement' && !go ? undefined : '/?' + (what === 'meeting' ? 'meet' : what) + '=' + id} onClick={go ? function (e) { e.preventDefault(); go(id); } : undefined}
+    // Max 30 Dec 2026: an invoice. Whoever may not open invoices reads that in words, and no door that does nothing
+    if (what === 'invoice' && !go) { return <span key={i} data-hub-chats="no-invoice" style={{ display: 'inline-block', color: C.sub, border: '1px solid ' + C.line, padding: '6px 10px', margin: '4px 0', font: '600 12.5px ' + SANS }}>An invoice is linked here. You do not have access to invoices.</span>; }
+    return <a key={i} data-hub-chats={'open-' + what} href={what === 'agreement' && !go ? undefined : '/?' + (what === 'meeting' ? 'meet' : what === 'invoice' ? 'inv' : what) + '=' + id} onClick={go ? function (e) { e.preventDefault(); go(id); } : undefined}
       style={{ display: 'inline-block', background: '#000000', color: C.gold, border: '1px solid ' + C.gold, borderRadius: 2, padding: '8px 12px', margin: '4px 0', font: '700 13px ' + SANS, textDecoration: 'none' }}>{'Open the ' + (x.word || what) + ' ↗'}</a>;
   });
 }
@@ -543,7 +545,7 @@ export var THREAD_LINES = 150;
 // v55.83-AMU: there the box to write in and the line "Urgent" are lower too, so the messages and all buttons fit without scrolling. Only on a computer: a phone keeps its size for the finger.
 export var THREAD_CSS = '@media (max-height:820px) and (min-width:768px){[data-hub-chats="thread"] textarea[data-hub-chats="text"]{height:46px;padding:4px 10px !important}[data-hub-chats="thread"] [data-hub-chats="urgent-choice"]{margin-top:5px !important;padding:0 10px !important}[data-hub-chats="thread"] [data-hub-chats="urgent-choice"] label{min-height:32px !important}}@media (max-height:680px) and (min-width:768px){[data-hub-chats="thread"]>div:first-child{padding:4px 14px !important}[data-hub-chats="thread"]>div:last-child{padding:6px 14px 8px !important}[data-hub-chats="thread-tools"] button{min-height:28px !important;padding-top:3px !important;padding-bottom:3px !important}[data-hub-chats="thread"]>div:last-child button{min-height:32px !important;padding-top:3px !important;padding-bottom:3px !important}}@media (max-height:820px){[data-hub-chats="close-words"]{display:none !important}[data-hub-chats="alert-words"]{flex:1 1 100% !important;height:0;overflow:hidden}[data-hub-chats="thread-tools"]{padding-top:5px !important;padding-bottom:5px !important}}';
 // One conversation.
-export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, events, onEvent, onEventOpen, onReply, replyTo, onReplyOff, pendingTo, onQuote, flash, onRemove, removing, removeBox, urgent, urgentTick, onUrgent, urging, askIds }) {
+export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, members, marks, about, open, more, text, busy, pending, error, note, canEnter, onText, onSend, onClose, onWindow, onBack, onEarlier, endRef, onName, nameBox, onAgree, agreeRow, onAgreeOpen, onAgreeAnswer, agreeCall, onAgreeChanged, onAgreeDone, onAgreeMove, onAgreeEdit, files, canFiles, onAddFiles, onRemoveFile, onAgainFile, onAck, acking, tickets, onTicket, onTicketOpen, problemOpen, atLine, onOrder, onBill, onInvoice, events, onEvent, onEventOpen, onReply, replyTo, onReplyOff, pendingTo, onQuote, flash, onRemove, removing, removeBox, urgent, urgentTick, onUrgent, urging, askIds }) {
   // onRemove(line, or null for the whole conversation), v55.83-AMF: only for a super admin. removing = the number of the message that is asked about, 0 = the conversation; removeBox = the question
   // what I can make of a message now: a ticket, a reminder, a meeting (one meeting at a time, one reminder of mine at a time)
   var canDo = function (id) { var t = Date.now(); return (onTicket && mayMake(tickets, id) ? ['ticket'] : []).concat(onEvent ? ['reminder', 'meeting'].filter(function (w) { return mayMakeEvent(events, id, w, me, t); }) : []); };
@@ -612,7 +614,7 @@ export function ChatThreadView({ problemBox, chat, me, nameOf, fmtWhen, lines, m
               </div>
               {l.quote ? quoteFor(l.quote, true) : null}
               {l.agreement_id && agreeRow ? <AgreementLine line={l} row={agreeRow(l.agreement_id)} me={me} boss={box.boss} nameOf={nameOf} onOpen={onAgreeOpen} onAnswer={onAgreeAnswer} call={agreeCall} onChanged={onAgreeChanged} onDone={onAgreeDone} onMove={onAgreeMove} onEdit={onAgreeEdit} />
-                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} onBill={onBill} onAgreement={onAgreeOpen} onMeeting={onEventOpen} /></div> : null}<LineFiles line={l} /></>}
+                : <>{wordsOfLine(l) ? <div dir="auto" style={{ font: '400 14.5px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: 2 }}><LineWords text={wordsOfLine(l)} onOrder={onOrder} onBill={onBill} onAgreement={onAgreeOpen} onMeeting={onEventOpen} onInvoice={onInvoice} /></div> : null}<LineFiles line={l} /></>}
               {made}
               {ackNow && ackNow.line.id === l.id ? (ackNow.acked
                 ? <div data-hub-chats="ack-said" style={{ font: '600 12px/1.4 ' + SANS, color: C.sub, marginTop: 8 }}>✓ You acknowledged this{ackNow.at && fmtWhen ? ' · ' + fmtWhen(ackNow.at) : ''}</div>
@@ -1463,7 +1465,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
           tickets={thread.tickets} onTicket={thread.canTicket ? writeTicket : null} onTicketOpen={onTicket ? function (v) { goRecord(onTicket, v); } : null} problemOpen={!!thread.problem && !thread.problem.solved} atLine={atLine}
           events={thread.events} onEvent={thread.canEvent ? writeEvent : null} onEventOpen={onEvent || null}
           onOrder={onOrder ? function (v) { goRecord(onOrder, v); } : null}
-          onBill={onBill ? function (v) { goRecord(onBill, v); } : null}
+          onBill={onBill ? function (v) { goRecord(onBill, v); } : null} onInvoice={onInvoice || null}
           files={tray.of(thread.id)} canFiles={!!tray.ready(thread.id)} onAddFiles={function (l) { tray.add(thread.id, l); }} onRemoveFile={function (f) { tray.remove(thread.id, f); }} onAgainFile={function (f) { tray.again(thread.id, f); }}
           onAgree={s.more ? function (l) { writeAgreement(thread.chat, l, null); } : null} agreeRow={s.more ? function (id) { return ag.by[String(id).toLowerCase()] || null; } : null} onAgreeOpen={openAgreement} onAgreeAnswer={function (row) { ag.read(row.id).then(function (j) { if (j && j.ok) { askNow(j.agreement); } else { openAgreement(row.id); } }).catch(function () { openAgreement(row.id); }); }}
           agreeCall={doCall} onAgreeChanged={agreeChanged} onAgreeMove={function (a) { moveAgreement(a, viewRef.current === 'thread' && live.current.id === thread.id); }} onAgreeEdit={function (a) { var at = thread.id; editAgreement(a, function () { return viewRef.current === 'thread' && live.current.id === at; }); }}
@@ -1537,7 +1539,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   var urgentWords = function (u) {
     return <>{u.quote && !u.quote.failed ? <LineQuote q={u.quote} who={whoIs(u.quote.from)} onGo={null} noteWords={noteIn(whoIs(u.quote.from))} /> : null}
       {wordsOfLine(u) ? <div dir="auto" style={{ font: '400 17px/1.5 ' + SANS, color: C.text, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><LineWords text={wordsOfLine(u)} onOrder={lookUp(onOrder ? function (v) { goRecord(onOrder, v); } : null)} onBill={lookUp(onBill ? function (v) { goRecord(onBill, v); } : null)}
-        onAgreement={lookUp(function (v) { openChatsPanel(); openAgreement(v); })} onMeeting={lookUp(onEvent || null)} /></div> : null}</>;
+        onAgreement={lookUp(function (v) { openChatsPanel(); openAgreement(v); })} onMeeting={lookUp(onEvent || null)} onInvoice={lookUp(onInvoice || null)} /></div> : null}</>;
   };
   var all = (
     <div data-hub-chats="host">

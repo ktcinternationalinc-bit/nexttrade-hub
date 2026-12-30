@@ -6157,7 +6157,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMW — newest build (invoices: release number, how the shipping was broken down, Settled waits for the super admin; on AMT). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMY — newest build (a message about an invoice, and the bank line behind each payment; on AMW). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMW — (invoices: release number, how the shipping was broken down, Settled waits for the super admin; on AMT). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMT — (work grades: the corrections agreed on 30 December; what happened, in a customer note, for the owner only; on AMV). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMV — (Messages: the conversation with a new message blinks; on AMU). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMU — (Messages on a small screen: the words of the list are one line; on AMS.1). The badge reads BUILD_HISTORY[0]. */}
