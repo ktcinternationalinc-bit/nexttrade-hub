@@ -207,7 +207,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     keep('customers',()=>Promise.all([
       readAll(()=>db.from('client_notes').select('id,customer_id,created_by,created_at,note_text').gte('created_at',since).order('id')),
       readAll(()=>db.from('contact_log').select('id,customer_id,contacted_by,created_at,notes').gte('created_at',since).order('id'))])),
-    keep('loops',()=>readAll(()=>db.from('hub_loop_events').select('id,subject,kind,person_id,at,line:data->>line,from:data->>from').in('kind',['rang','opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked']).gte('at',since).order('at').order('id')).then(async list=>{
+    keep('loops',()=>readAll(()=>db.from('hub_loop_events').select('id,subject,kind,person_id,at,line:data->>line,from:data->>from,inlist:data->>inlist').in('kind',['rang','opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked']).gte('at',since).order('at').order('id')).then(async list=>{
       // v55.83-AMF: an alert about a message or a conversation that a super admin deleted counts for nobody
       const gone=await goneNow(db);
       if(!gone) throw Error('What was deleted in Messages could not be read');

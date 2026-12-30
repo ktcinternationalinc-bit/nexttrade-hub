@@ -45,6 +45,14 @@ const units=(n,step)=>Array.from({length:n},(_,i)=>({kind:'bill_validated',at:i*
 near(P.hoursOfDay(units(20,1)).reduce((s,h)=>s+h.kept,0),5,'20 bills in 20 minutes'); near(P.hoursOfDay(units(20,24)).reduce((s,h)=>s+h.kept,0),20,'20 bills over 8 hours',1.1);
 near(R.productivityDay({...full,kept:20,blocks:6}),100,'spread over 6 hours'); near(R.productivityDay({...full,kept:20,blocks:3}),85,'over 3 hours');
 
+// ── the one list of the morning (v55.83-AMQ) is no alert of its own, two mornings long; an alert that really rang still is one ──
+{ const morning=d=>[{subject:'DAILY:mine',kind:'rang',at:ny(d,8)},{subject:'LIST:kim',kind:'list_shown',at:ny(d,8)+60000},{subject:'TASK:o9:papers',kind:'rang',at:ny(d,8),inlist:'true'}];
+  const lines=(...more)=>P.alertLines([...morning('2027-01-05'),...morning('2027-01-06'),...more].sort((a,b)=>a.at-b.at),'2027-01-04','2027-01-07',ny('2027-01-07',18),(a,b)=>Math.min(480*3,(b-a)/60000/3),()=>true);
+  same(lines(),[],'nothing of the list counts as an alert nobody opened');
+  const real=lines({subject:'TASK:o9:papers',kind:'rang',at:ny('2027-01-05',11)}); same(real.map(l=>[l.line,l.score,l.pending]),[['alert|TASK:o9:papers',0,true]],'it rang later the same day and nobody opened it'); yes(real[0].unopened>0,'and it costs');
+  same(lines({subject:'TASK:o9:papers',kind:'rang',at:ny('2027-01-05',11)},{subject:'TASK:o9:papers',kind:'opened',at:ny('2027-01-05',12)}).map(l=>l.score),[100],'opened within the hour');
+}
+
 // ── the six corrections of 28 December 2026 ──
 // 1. A meeting that was entered as a follow-up counts as a meeting.
 for(const t of ['Follow-up: Meeting with the owner (Elm Boats)','Follow-up: Metting (Elm (North))','Follow-up: An interview with the manager (Elm)','Visited the factory','Meeting to arrange the prices','Follow-up: زيارة المصنع (علي)','اجتماع مع المهندس']) yes(J.saysMeeting(t),'a meeting: '+t);

@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMS', date: '2026-12-30', label: 'Work grades: the morning list is not graded', items: [
+    { superAdminOnly: true, text: 'Work grades version 5 (your private trial): “My open items” does not count as an alert that somebody left unopened. The work that stands on the list is counted by itself, as before. An alert that really rang still counts.' },
+    { superAdminOnly: true, text: 'درجات الشغل: قايمة الصبح نفسها مش بتتحسب في الدرجات، الشغل اللي فيها بس هو اللي بيتحسب.' },
+  ] },
   { version: 'v55.83-AMR', date: '2026-12-30', label: 'Ask the Hub: answers from the USA side and the NT warehouse', items: [
     { type: 'new', text: '“Ask the Hub” on Home now looks things up in the USA records and in the NT warehouse: orders and releases, invoices with their product lines, what is paid and what is open, shipping and trucking bills, wires, bank lines, pallets and stock. Ask for example “What was the last order shipped to this customer, and is it paid?”' },
     { type: 'new', text: 'The short answer comes first, then neat tables. Press a release, an invoice or a bill number and it opens. Under the answer stands where the Hub looked.' },

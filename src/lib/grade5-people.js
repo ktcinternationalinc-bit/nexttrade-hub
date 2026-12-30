@@ -137,11 +137,12 @@ export function messageLines(rows,from,last,today,opened) {
     return {line:end.line,label:end.label,date:end.date,minutes:end.minutes,score:end.score,pending:end.pending,unopened:closed,unanswered:days.length-closed};
   });
 }
-const AWARE=/^(CHAT|TEST|MEET)(:|$)/;                                       // messages have their own line, and a meeting reminder needs no answer
+// Messages have their own line, a meeting reminder needs no answer, and the one list of the morning (v55.83-AMQ) only shows work that is counted by itself.
+const AWARE=/^(CHAT|TEST|MEET)(:|$)|^DAILY:mine$/;
 // loops = [{subject,kind,at}] of one person: an alert rang, and later it was opened. minutes(from,to) = the work time in between.
 export function alertLines(loops,from,last,now,minutes,works) {
   const first=new Map(), out=[];
-  for(const e of loops||[]) if(e.kind==='rang' && !AWARE.test(e.subject) && !first.has(e.subject)) first.set(e.subject,e.at);
+  for(const e of loops||[]) if(e.kind==='rang' && e.inlist!=='true' && !AWARE.test(e.subject) && !first.has(e.subject)) first.set(e.subject,e.at); // inlist = nothing rang, it only stands in the list of the morning
   for(const [subject,at] of first) {
     if(etDay(at)<from || etDay(at)>etDay(now)) continue;
     const seen=loops.find(e=>e.subject===subject && e.at>=at && ['opened','tapped','slept','refused','tkt_looked','chat_opened','chat_acked'].includes(e.kind)), n=minutes(at,seen?.at??now);
