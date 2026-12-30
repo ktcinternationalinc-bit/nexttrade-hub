@@ -49,6 +49,8 @@ import { ReplyBtn, ReplyBar, LineQuote, QuoteWords, REPLY_CSS } from './ChatRepl
 import { UrgentTick, UrgentBadge, UrgentStates, UrgentHost, takeUrgent, forgetUrgent, showUrgent, foldUrgent, urgentOver, urgentLinesOf, urgentIsOver } from './ChatUrgent'; // v55.83-AMG: a message that must be answered (Max 29 Dec 2026)
 import { urgentLine, stillToAnswer, isAnswer, URGENT_BY } from '../lib/chat-urgent';
 import { mayAnswer, quoteOf, quoteNow, QUOTE_MARK_MS, QUOTE_PAGES } from '../lib/chat-reply';
+import ChatWalk, { WALK_CSS } from './ChatWalk'; // v55.83-AMO: Previous and Next on top of a conversation (Max 30 Dec 2026)
+import { keepWalk, walkAt } from '../lib/message-walk';
 import { RemovedNote, DeleteBtn, RemoveAsk, RemovedList, DELETE_CSS } from './ChatDelete'; // v55.83-AMF: a super admin deletes a message or a conversation (Max 29 Dec 2026)
 import { REMOVED, REMOVED_WORDS, CHAT_GONE_WORDS, mayRemove, withRemoved, cameBack } from '../lib/chat-removed';
 export { LineFates };
@@ -755,6 +757,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     setText(''); setError(''); nowRef.current = Object.assign({}, left, { text: '', error: '' });
   }
   function takeUnsent(id) { var u = unsent.current[id] || null; if (u) { delete unsent.current[id]; setUnsentN(function (k) { return k + 1; }); } return u; }
+  var walk = useRef(null); // v55.83-AMO: the order of Previous and Next, as the list stood when the first conversation was opened
   var viewRef = useRef(view);
   viewRef.current = view;
   var callRef = useRef(call);
@@ -1405,6 +1408,10 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     openChatsPanel(); if (edge.ask) { openAgreement(edge.ask.id); }
   };
   var touch = typeof window !== 'undefined' && ('ontouchstart' in window);
+  // v55.83-AMO: a form over a conversation (a ticket, a meeting, an agreement) keeps the order; the list, and closing Messages, forget it
+  if (!s.panel || view === 'list' || view === 'new') { walk.current = null; }
+  else if (view === 'thread' && thread && box.list) { walk.current = keepWalk(walk.current, s.list, s.waits, thread.id); }
+  var steps = view === 'thread' && thread ? walkAt(walk.current, thread.id) : null;
   var inner = null;
   if (s.panel) {
     var bodyView;
@@ -1516,6 +1523,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
             <span style={{ flex: '0 0 auto', letterSpacing: '.08em' }}>OPEN</span>
           </button>
         ) : null}
+        <ChatWalk at={steps} onGo={openChatHere} />
         {bodyView}
       </div>
     );
@@ -1534,7 +1542,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
     <div data-hub-chats="host">
       <style>{BLINK + PHONE_BOXES + MESSAGES_TAB_CSS}</style>
       <style>{THREAD_CSS}</style><style>{RECEIPTS_CSS}</style>
-      <style>{REPLY_CSS}</style><style>{DELETE_CSS}</style>
+      <style>{REPLY_CSS}</style><style>{DELETE_CSS}</style><style>{WALK_CSS}</style>
       <UrgentHost key={'urgent' + myId} me={low(myId)} call={doCall} nameOf={nameOf} fmtWhen={fmtWhen} tray={tray} showing={box.showing} boss={s.boss} room={room.current} words={urgentWords} canEnter={!touch}
         onSent={function (chat, line) { box.liveAt = Date.now(); if (live.current.id === chat) { setThread(function (old) { return old && old.id === chat ? Object.assign({}, old, { lines: mergeLines(old.lines, [line]) }) : old; }); if (live.current.looking !== live.current.token) { live.current.lastHere = 0; look(chat, live.current.token); } } loadMyChats(true); }}
         onLost={function (chat, typed, tried) { // tried = Send was pressed and nothing came back: when the conversation shows that very line, the words leave its box by themselves (sentAfterAll)

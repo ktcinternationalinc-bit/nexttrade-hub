@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMO', date: '2026-12-30', label: 'Messages: Previous and Next', items: [
+    { type: 'new', text: 'Messages: on top of a conversation there are now “Previous” and “Next”, and between them where you are, for example “3 of 27”. You go through your conversations without going back to the list each time.' },
+    { type: 'improvement', text: 'The order is the one of the list: first what waits for you, then the other open conversations. The closed ones are a round of their own. What you typed and did not send stays in its own conversation.' },
+    'في الرسائل، فوق كل محادثة بقى فيه زرار «السابقة» وزرار «التالية»، فتقدر تعدي على محادثاتك واحدة واحدة من غير ما ترجع للقائمة كل مرة.',
+    { superAdminOnly: true, text: 'The order is kept as it stood when the first one was opened, so reading or closing one on the way does not make Next jump; what is new comes at the end. No SQL. Max 30 Dec: “I can go back and forth to the next message.”' },
+  ] },
   { version: 'v55.83-AMN', date: '2026-12-30', label: 'Calendar: the working hours of everybody', items: [
     { type: 'new', text: 'The Calendar now lists the working hours of everybody, on the clock of Cairo and of New York. They stand under the buttons in every view, and in “Hours and days off”.' },
     { type: 'improvement', text: 'Only a super admin can change the working hours. Whoever gets other hours is told.' },

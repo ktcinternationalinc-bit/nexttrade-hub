@@ -877,7 +877,7 @@ function makeDb(o) {
   var panelSrc = rd('src/components/HubChats.jsx');
   check('the shared panel omits the notice in both languages and keeps the unsent warning above the current view',
     !/data-hub-chats="owner-line"/.test(panelSrc) && !notice.test(panelSrc) && !falsePrivacy.test(panelSrc) &&
-    /data-hub-chats="close-panel"[\s\S]{0,550}\{lostId \? \([\s\S]{0,130}data-hub-chats="not-sent"[\s\S]{0,1600}\) : null\}\s*(\{agreeLost \? \([\s\S]{0,1300}\) : null\}\s*)?(\{\(view !== 'list' \|\| finding \|\| agreeing\) && others\.length \? \([\s\S]{0,1200}\) : null\}\s*)?\{bodyView\}/.test(panelSrc));
+    /data-hub-chats="close-panel"[\s\S]{0,550}\{lostId \? \([\s\S]{0,130}data-hub-chats="not-sent"[\s\S]{0,1600}\) : null\}\s*(\{agreeLost \? \([\s\S]{0,1300}\) : null\}\s*)?(\{\(view !== 'list' \|\| finding \|\| agreeing\) && others\.length \? \([\s\S]{0,1200}\) : null\}\s*)?(<ChatWalk at=\{steps\} onGo=\{openChatHere\} \/>\s*)?\{bodyView\}/.test(panelSrc)); // v55.83-AMO: the row with Previous and Next stands between them
   check('the earlier builds are still listed', ["version: 'v55.83-AIG'", "version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));
   var runner = rd('scripts/run-accounting-bank-regression.js');
   check('this test is in the runner list', runner.indexOf("{ f: 'test-conversations.js', label: 'new'") > 0);
