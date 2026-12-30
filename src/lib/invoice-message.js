@@ -7,8 +7,9 @@ import { cleanSubject, invoiceLinkLine } from './chats';
 import { ADVISE } from './order-message';
 
 function t(v) { return String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim(); }
-// "Invoice INVOICE 9001" would read badly: a number that already starts with the word keeps it alone
-export function invoiceName(inv) { var n = t(inv && inv.invoice_number); return !n ? 'Invoice without a number' : /^invoice\b/i.test(n) ? n : 'Invoice ' + n; }
+// "Invoice INVOICE 9001" would read badly: the word stands once, and always as "Invoice", because that is how a phone alert finds where the name of
+// the customer begins and leaves it out (phoneSubject in chats.js)
+export function invoiceName(inv) { var n = t(inv && inv.invoice_number); return !n ? 'Invoice without a number' : /^invoice\b/i.test(n) ? 'Invoice' + n.slice(7) : 'Invoice ' + n; }
 export function invoiceMessage(f) {
   var F = f || {}; var inv = F.invoice || {}; var who = t(F.customer); var name = invoiceName(inv);
   var title = name + (who && who !== '—' ? ' · ' + who : '');
