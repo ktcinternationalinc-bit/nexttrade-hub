@@ -234,6 +234,48 @@ var states = function (answer, about) { return ((answer.j.ticks || {})[about] ||
   check('the alert still carries no typed word', j(pA).indexOf('typed') < 0);
   function makeDbWith(p) { var d = makeDb(); d.tables.hub_push_subscriptions.push(p.row); return d; }
 
+  // Only a signed-in self-test may arm TEST:alert. The real route and receipt handler run with simulated subscriptions.
+  var testDb = makeDb(); testDb.clock = Date.now();
+  var minePhone = makePhone('self-phone', SAM, 'Android phone');
+  var mineDesk = makePhone('self-desk', SAM, 'Windows computer');
+  var mineOff = makePhone('self-off', SAM, 'Android phone'); mineOff.row.active = false;
+  testDb.tables.hub_push_subscriptions.push(minePhone.row, mineDesk.row, mineOff.row, leeAndroid.row);
+  async function pressTest(who) {
+    WHO = who; sent.length = 0;
+    return DOOR.POST(new Request('https://hub.example/api/phone-alerts', { method: 'POST',
+      body: j({ action: 'test', userId: LEE, id: leeAndroid.row.id, subscription: leeAndroid.row }) }));
+  }
+  var selfWho = { db: testDb, userId: SAM, role: 'team' };
+  check('a signed-out test sends and arms nothing', (await pressTest(null)).status === 401 && !sent.length && !testDb.log.length);
+  check('foreign or inactive rows cannot arm a self-test', !Object.keys((await R.armSelfTest(selfWho, [leeAndroid.row], ENV)).tokens).length &&
+    !Object.keys((await R.armSelfTest(selfWho, [mineOff.row], ENV)).tokens).length && !testDb.log.length);
+  var selfResult = await (await pressTest(selfWho)).json();
+  var mobile = gotBy(minePhone); var desktop = gotBy(mineDesk);
+  check('only my two active devices, once each, no new response fields', j(selfResult) === j({ ok: true, devices: 2, delivered: 2 }) &&
+    sent.length === 2 && mobile && desktop && !gotBy(mineOff) && !gotBy(leeAndroid));
+  check('both devices get different receipt tokens, never sent to the screen or written in plain text', R.receiptTokenOk(mobile.r, ENV) &&
+    R.receiptTokenOk(desktop.r, ENV) && mobile.r !== desktop.r && j(testDb.log).indexOf(mobile.r) < 0 && j(testDb.log).indexOf(desktop.r) < 0);
+  var selfName = testDb.log[0].data.ring;
+  check('provider acceptance is not arrival, all five lines belong to this test and person', kinds(testDb.log) === 'armed,armed,rang,sent,sent' &&
+    testDb.log.every(function (r) { return r.subject === 'TEST:alert' && r.person_id === SAM && r.data.ring === selfName && !r.data.blind; }));
+  SERVICE_DB = testDb;
+  await report(mobile.r, 'reached'); await report(mobile.r, 'reached'); await report(mobile.r, 'tapped');
+  check('actual phone receipt and tap are attributed once to the right device and test', kinds(testDb.log) === 'armed,armed,rang,sent,sent,reached,tapped' &&
+    testDb.log.slice(-2).every(function (r) { return r.subject === 'TEST:alert' && r.person_id === SAM &&
+      r.data.ring === selfName && r.data.device === 'Android phone' && r.token_hash === R.tokenHash(mobile.r); }));
+  await pressTest(selfWho);
+  var nextName = testDb.log[testDb.log.length - 1].data.ring;
+  await report(desktop.r, 'reached');
+  check('a later test gets fresh tokens and cannot inherit an old receipt', nextName !== selfName && gotBy(minePhone).r !== mobile.r &&
+    testDb.log[testDb.log.length - 1].data.ring === selfName &&
+    !testDb.log.some(function (r) { return r.data.ring === nextName && (r.kind === 'reached' || r.kind === 'tapped'); }));
+  var withoutProof = makeDbWith(minePhone);
+  withoutProof.failOn['hub_loop_events:insert'] = true;
+  var missing = await (await pressTest({ db: withoutProof, userId: SAM, role: 'super_admin' })).json();
+  check('a failed history write still sends once, with no token, no new delivery claim and no fake receipt',
+    sent.length === 1 && missing.delivered === 1 && !gotBy(minePhone).r && !withoutProof.log.length);
+  sent.length = 0; WHO = null; SERVICE_DB = null;
+
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n3. The phone reports (the REAL route, no sign-in)');
   SERVICE_DB = db; WHO = null; db.calls.length = 0;

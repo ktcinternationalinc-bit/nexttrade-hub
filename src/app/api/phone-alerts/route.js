@@ -26,7 +26,7 @@
 import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
 import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff, isCarried } from '../../../lib/phone-alerts';
 import { ringTicketEvent } from '../../../lib/record-alerts-server'; // v55.83-AIG: a ticket assigned or answered rings too
-import { ticksAbout } from '../../../lib/alert-receipts-server'; // v55.83-AJA
+import { ticksAbout, armSelfTest } from '../../../lib/alert-receipts-server'; // v55.83-AJA
 import { noteDevice } from '../../../lib/device-reason-server'; // v55.83-AMJ
 import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, ringPeople, myAlerts, markAlertOpened, sleepAlert } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
@@ -193,8 +193,9 @@ export async function POST(req) {
     try { t = await db.from(PUSH_TABLE).select(SUB_COLS).eq('user_id', who.userId).eq('active', true).limit(MAX_DEVICES_PER_PERSON); } catch (eT) { t = { error: eT }; }
     if (!t || t.error) { return answer({ ok: false, error: 'Your devices could not be read right now.' }, 503); }
     if (!(t.data || []).length) { return answer({ ok: false, error: 'Alerts are not on for any of your devices yet.' }, 400); }
-    var tr = await ringDevices(db, t.data, testPush(), k);
-    await noteRing(db, [who.userId], testPush(), tr.per, who.userId); // v55.83-AIC.2: the test shows in my own list too
+    var selfRing = await armSelfTest(who, t.data, process.env);
+    var tr = await ringDevices(db, t.data, testPush(), k, selfRing);
+    await noteRing(db, [who.userId], testPush(), tr.per, who.userId, selfRing);
     return answer({ ok: true, devices: tr.devices, delivered: tr.delivered });
   }
 

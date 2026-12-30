@@ -337,7 +337,7 @@ function tap(store, windows, url) {
   await SRV.ringDevices(dbStub, phones, PA.testPush(), keys);
   var plainGot = phones.map(function (p) { var s = sentNow.filter(function (x) { return x.url === p.endpoint; })[0]; return s ? openOnPhone(p, s.init.body) : null; });
   check('a plain alert (the test alert) goes out the same to all four, iPhone included: exactly as before', plainGot.every(function (t) { return t === JSON.stringify(PA.testPush()); }));
-  check('how urgent an alert is, and where it is sent, is untouched', sentNow.every(function (s) { return s.init.headers.Urgency === 'normal' && s.init.headers['Content-Encoding'] === 'aes128gcm'; }));
+  check('every alert travels at high priority (AMX), and the way it is locked is untouched', sentNow.every(function (s) { return s.init.headers.Urgency === 'high' && s.init.headers['Content-Encoding'] === 'aes128gcm'; }));
   global.fetch = realFetch;
   var srvText = rd('src/lib/phone-alerts-server.js'); var routeText = rd('src/app/api/phone-alerts/route.js');
   check('every place that rings phones reads what kind of device each one is', SRV.PUSH_SUB_COLS === 'id, user_id, endpoint, p256dh, auth, active, device_label' && srvText.indexOf('.select(PUSH_SUB_COLS)') > 0 && routeText.indexOf('var SUB_COLS = PUSH_SUB_COLS;') > 0 && (routeText.match(/\.select\(SUB_COLS\)/g) || []).length === 2);

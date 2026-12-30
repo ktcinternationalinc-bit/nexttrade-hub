@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMX', date: '2026-12-30', label: 'Phone alerts: every alert asks the phone to show it at once', items: [
+    { type: 'improvement', text: 'Every alert now asks your phone to show it at once, also when the phone is asleep. Before, an Android phone could hold a normal alert back until you picked it up. An alert can now also ring at night.' },
+    { type: 'improvement', text: 'Urgent messages are not changed: only they open the red box, and only they have to be answered before you go on.' },
+    { type: 'improvement', text: 'Does an Android phone still not ring? On the phone: Settings → Apps → Chrome → Battery → Unrestricted. Then in the Hub: Home → Also here → “Phone alerts · this device” → “Send me a test alert”.' },
+    'كل التنبيهات دلوقتي بتطلب من الموبايل يظهرها فورًا، حتى لو الشاشة مقفولة، وممكن ترن بالليل كمان. الرسائل العاجلة زي ما هي: هي بس اللي لازم ترد عليها. لو موبايل أندرويد لسه مش بيرن: Settings ثم Apps ثم Chrome ثم Battery ثم Unrestricted.',
+    { superAdminOnly: true, text: 'A test alert somebody sends to the own devices is now also confirmed by the device, so it can be seen whether it arrived. An iPhone cannot confirm. Max 30 Dec 2026: “yeah send all highest priority”. No SQL.' },
+  ] },
   { version: 'v55.83-AMY', date: '2026-12-30', label: 'Invoices: send a message about an invoice, and see the bank line of each payment', items: [
     { type: 'new', text: 'When you look at an invoice, press “Send a message” at the top. Messages opens with the invoice as the subject, and you can change it. Tick who it is for, add your words and press Start. Nothing is sent before that.' },
     { type: 'new', text: 'The person who gets it presses “Open the invoice” in the message, and that invoice opens alone. The message holds the number and the customer, no amounts. A person who may not open invoices sees no figures.' },

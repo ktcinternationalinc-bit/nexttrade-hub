@@ -7,7 +7,7 @@
 // SWC-safe: var + string concatenation only.
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
-import { ALERT_LOG, alertSubject, phoneOpensIt, withPhoneLink } from './phone-alerts';
+import { ALERT_LOG, alertSubject, phoneOpensIt, withPhoneLink, testPush } from './phone-alerts';
 import { TICK_KINDS, RECEIPT_KINDS, tickSubject, maySeeTicket, ticksOf, askScope } from './alert-ticks';
 
 export var RECEIPT_DAYS = 14;    // a phone that was off for a while can still report; later than this it adds nothing
@@ -60,10 +60,24 @@ function within(ms, wait, late) {
 // down, for one with no devices, and when the fingerprints could not be saved in time: such an alert rings exactly as before, and the
 // sender then sees only "sent".
 export async function armRing(db, subs, payload, actorId, env) {
+  return prepareRing(db, subs, payload, actorId, env, false);
+}
+
+// Only the signed-in self-test may arm a test. Keep generic test pushes untracked.
+// The signed-in identity and its saved, active subscriptions come from the server.
+export async function armSelfTest(who, subs, env) {
+  var me = who && !who.error && who.userId;
+  var mine = me && who.db && Array.isArray(subs) && subs.length && subs.every(function (s) {
+    return s && s.id && s.active === true && s.user_id === me;
+  });
+  return prepareRing(who && who.db, subs, testPush(), me, env, !!mine);
+}
+
+async function prepareRing(db, subs, payload, actorId, env, selfTest) {
   var ring = { started: Date.now(), mark: crypto.randomBytes(6).toString('hex'), tokens: {} };
   try {
     var subject = alertSubject(payload);
-    if (!subject || (payload && payload.kind === 'test')) { return ring; }
+    if (!subject || (payload && payload.kind === 'test' && !selfTest)) { return ring; }
     var tokens = {}; var rows = [];
     (subs || []).forEach(function (s) {
       var t = s && s.id && s.user_id ? newReceiptToken(env) : '';

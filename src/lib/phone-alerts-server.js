@@ -40,14 +40,15 @@ export async function ringDevices(db, subs, alert, k, ring) {
   // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
   // the information that I need". For an iPhone or iPad the same alert also says which page it opens, so the phone itself goes there.
   var textPhone = JSON.stringify(withPhoneLink(payload));
-  // Max 20 Dec: not every alert is urgent. Only an alert that says so (urgent: true, a 'Now') is sent as urgent; the rest go as normal alerts.
-  var urgentFlag = !!(payload && payload.urgent === true);
+  // v55.83-AMX — Max 30 Dec 2026: "yeah send all highest priority". Every alert asks the phone to show it at once, also when the phone is
+  // asleep (Android may hold a normal one back until somebody picks it up). This is only how fast it travels. What an URGENT alert is stays
+  // in the alert itself (payload.urgent): only that one stays on the screen, and only an urgent message has to be answered.
   var nowIso = new Date().toISOString();
   var tokens = (ring && ring.tokens) || {};
   var results = await Promise.all((subs || []).map(function (s) {
     var words = phoneOpensIt(s) ? textPhone : text;
     if (tokens[s.id]) { words = JSON.stringify(Object.assign(JSON.parse(words), { r: tokens[s.id] })); }
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, words, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag, ttl: Number(alert && alert.good_for) || undefined })
+    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, words, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: true, ttl: Number(alert && alert.good_for) || undefined })
       .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
   }));
   var delivered = 0;

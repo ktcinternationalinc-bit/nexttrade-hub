@@ -129,12 +129,10 @@ async function call(body, ua) { var res = await ROUTE.POST(ask(body, ua)); var j
   var kk = SRV.pushKeys(process.env);
   var one = makePhone('https://fcm.googleapis.com/fcm/send/urgency-check-1234567890');
   var urgencyOf = async function (payload) { sent.length = 0; await SRV.ringDevices(db, [{ id: 'x', endpoint: one.endpoint, p256dh: one.p256dh, auth: one.auth }], payload, kk); return sent[0] ? sent[0].init.headers.Urgency : 'nothing sent'; };
-  check('an alert that says urgent is sent as urgent', await urgencyOf({ title: 'a', urgent: true }) === 'high');
-  check('an alert that does not say so is sent as a normal alert', await urgencyOf({ title: 'a', urgent: false }) === 'normal' && await urgencyOf({ title: 'a' }) === 'normal' && await urgencyOf({ title: 'a', urgent: 'yes' }) === 'normal');
-  check('a test alert is a normal alert', await urgencyOf(PA.testPush()) === 'normal');
-  check('an ordinary team message is normal; one sent as urgent is urgent', await urgencyOf(PA.teamMessagePush({ id: 1, priority: 'info' }, 'Olive Owner')) === 'normal' && await urgencyOf(PA.teamMessagePush({ id: 1, priority: 'urgent' }, 'Olive Owner')) === 'high');
-  check('an Ask Max question and its answer are normal alerts (asking is optional)', await urgencyOf(ASK.askPush({ order_id: 12, invoice_number: 'INV-1' }, 'Ana Sample')) === 'normal' && await urgencyOf(ASK.answerPush({ order_id: 12, invoice_number: 'INV-1' }, 'approved')) === 'normal');
-  check('the sender no longer marks every alert urgent', rd('src/lib/phone-alerts-server.js').indexOf('urgent: true })') < 0 && rd('src/lib/phone-alerts-server.js').indexOf('urgent: urgentFlag') > 0);
+  // v55.83-AMX — Max 30 Dec 2026: "yeah send all highest priority" (before, since 20 Dec, only an urgent one went at high priority)
+  check('every alert asks the phone to show it at once, whatever it says about itself', await urgencyOf({ title: 'a', urgent: true }) === 'high' && await urgencyOf({ title: 'a', urgent: false }) === 'high' && await urgencyOf({ title: 'a' }) === 'high' && await urgencyOf(PA.testPush()) === 'high');
+  check('team messages, Ask Max questions and their answers too', await urgencyOf(PA.teamMessagePush({ id: 1, priority: 'info' }, 'Olive Owner')) === 'high' && await urgencyOf(PA.teamMessagePush({ id: 1, priority: 'urgent' }, 'Olive Owner')) === 'high' && await urgencyOf(ASK.askPush({ order_id: 12, invoice_number: 'INV-1' }, 'Ana Sample')) === 'high' && await urgencyOf(ASK.answerPush({ order_id: 12, invoice_number: 'INV-1' }, 'approved')) === 'high');
+  check('only the word urgent inside the alert keeps it on the screen until it is pressed; that is not changed (test-alert-tap-opens-record opens the alert and reads it)', rd('public/sw.js').indexOf('requireInteraction: !!d.urgent,') > 0 && PA.testPush().urgent === false && PA.teamMessagePush({ id: 1, priority: 'info' }, 'Olive Owner').urgent === false && PA.teamMessagePush({ id: 1, priority: 'urgent' }, 'Olive Owner').urgent === true);
 
   console.log('\n3. No off switch for the team; Sign out stops the device');
   var asOwner = { userId: OWNER, authUserId: 'auth-owner', role: 'super_admin', db: db };
