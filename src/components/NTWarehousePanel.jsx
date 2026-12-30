@@ -15,7 +15,7 @@ function preferWarehouseTab() {
 export default function NTWarehousePanel({ staging = false }) {
   // This tab mounts after Hub sign-in. Decide before mounting the cross-site form,
   // since iOS can block its session cookie and reject the submission with a 419.
-  const [openSeparately, setOpenSeparately] = useState(preferWarehouseTab);
+  const [openSeparately] = useState(preferWarehouseTab);
   const src = staging ? 'https://fix.nextrade-staging.com/admin' : 'https://nextradeindustries.com/admin';
   const title = staging ? 'NT Warehouse Staging' : 'NT Warehouse';
   const heading = <>
@@ -40,9 +40,6 @@ export default function NTWarehousePanel({ staging = false }) {
             </span>
           </a>
         </div>
-        <button type="button" className={styles.tryEmbed} onClick={() => setOpenSeparately(false)}>
-          Try inside the Hub <span lang="ar" dir="rtl">جرّب داخل الهَب</span>
-        </button>
       </div>
     </section>
   );

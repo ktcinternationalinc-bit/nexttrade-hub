@@ -126,11 +126,10 @@ const libs = {
         assert.equal(await tab.evaluate(() => window.opener), null);
         assert.deepEqual(requests, [url]);
         await tab.close();
-        await mobile.getByRole('button', { name: /Try inside the Hub/ }).click();
-        await mobile.frameLocator('iframe').getByRole('heading').waitFor();
-        assert.equal(await mobile.evaluate(() => window.warehouseOrigin), new URL(url).origin);
-        assert.equal(await mobile.getByRole('link', { name: /419/ }).getAttribute('href'), url);
-        console.log(`PASS ${title} on ${device}: separate tab first, optional embedded view`);
+        assert.equal(await mobile.getByRole('button', { name: /Try inside the Hub/ }).count(), 0);
+        assert.equal(await mobile.locator('iframe').count(), 0);
+        assert.deepEqual(requests, [url], 'returning to the Hub must not mount a cross-site sign-in');
+        console.log(`PASS ${title} on ${device}: separate tab only`);
       }
       await context.close();
     }

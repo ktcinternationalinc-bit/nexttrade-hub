@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMP', date: '2026-12-30', label: 'Warehouse sign-in on iPhone and iPad', items: [
+    { type: 'improvement', text: 'On iPhone and iPad, use “Open NT Warehouse in a new tab” to sign in and work there. We removed the second option that could lead to “419 Page Expired”.' },
+    'على الآيفون والآيباد، افتح المخزن في علامة تبويب جديدة وسجّل الدخول وكمل شغلك فيها. شلنا الاختيار اللي كان ممكن يسبب خطأ 419.',
+  ] },
   { version: 'v55.83-AMO', date: '2026-12-30', label: 'Messages: Previous and Next', items: [
     { type: 'new', text: 'Messages: on top of a conversation there are now “Previous” and “Next”, and between them where you are, for example “3 of 27”. You go through your conversations without going back to the list each time.' },
     { type: 'improvement', text: 'The order is the one of the list: first what waits for you, then the other open conversations. The closed ones are a round of their own. What you typed and did not send stays in its own conversation.' },
