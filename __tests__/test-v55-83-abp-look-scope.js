@@ -77,7 +77,8 @@ ok(/\{newFrameOn && <link rel="stylesheet" href="https:\/\/fonts\.googleapis\.co
   // + the Invoices try-out screen (5 Dec 2026): a super-admin-only consolidation that always shows in the new look inside
   // its own box (Accounting screens otherwise wait for the Accounting pass). Any OTHER file setting the mark still fails.
   // + My day: Out of the ordinary (5 Dec 2026), the same kind of super-admin-only try-out screen with the look on its own box.
-  ok(hits.length === 3 && hits[0] === 'src/app/page.jsx' && hits[1] === 'src/components/InvoicesMergedTab.jsx' && hits[2] === 'src/components/MyDaySuperTab.jsx', 'only page.jsx and the two try-out screens (Invoices, Out of the ordinary) set the mark (found in: ' + hits.join(', ') + ')');
+  // + the new Invoices and the USA overview (30 Dec 2026): two more super-admin-only try-out screens, each in the new look inside its own box.
+  ok(hits.length === 5 && hits[0] === 'src/app/page.jsx' && hits[1] === 'src/components/InvoicesMergedTab.jsx' && hits[2] === 'src/components/InvoicesProTab.jsx' && hits[3] === 'src/components/MyDaySuperTab.jsx' && hits[4] === 'src/components/UsaOverviewTab.jsx', 'only page.jsx and the super-admin try-out screens (Invoices, new Invoices, Out of the ordinary, USA overview) set the mark (found in: ' + hits.join(', ') + ')');
   ok(/<div data-hub-look="black" style=\{\{ background: '#000000'/.test(p('src/components/InvoicesMergedTab.jsx')), 'the Invoices try-out screen sets the mark once, on its own box');
   ok(/<div data-hub-look="black" style={{ background: '#000000'/.test(p('src/components/MyDaySuperTab.jsx')) && p('src/components/MyDaySuperTab.jsx').split('data-hub-look').length === 2, 'the Out of the ordinary try-out sets the mark once, on its own box');
 })();

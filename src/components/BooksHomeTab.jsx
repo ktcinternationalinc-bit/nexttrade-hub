@@ -149,7 +149,8 @@ export default function BooksHomeTab(props) {
   // screen is in view (behind another screen it waits until it is in view again).
   function followForecast() {
     var st = fcRead.current; clearTimeout(st.timer);
-    var away = document.visibilityState === 'hidden' || (homeRef.current && !homeRef.current.getClientRects().length);
+    var box = homeRef.current; if (box && props.period && box.closest) { box = box.closest('[data-usa-overview]') || box; } // on the USA overview this box takes no room of its own: ask the page
+    var away = document.visibilityState === 'hidden' || (box && !box.getClientRects().length);
     var wait = away ? 5000 : st.at + 60000 - Date.now();
     if (wait > 0) { st.timer = setTimeout(followForecast, wait); return; }
     loadForecastStrip(true);
@@ -189,6 +190,10 @@ export default function BooksHomeTab(props) {
   useEffect(function () { prefillSuggestions(outQueue, hubRules); }, [outQueue, hubRules]); // eslint-disable-line // eslint-disable-line
 
   function applyPeriod(f, t, label) { setFrom(f); setTo(t); setPreset(label); loadCashflow(f, t); loadPeriodStats(f, t); }
+  // USA overview (super admin try-out, 30 Dec 2026): that page shows this screen and the Accounting dashboard together and hands both ONE period.
+  // props.period = { from, to, n } — n counts the changes (0 = the first showing, already read above). The old screen is never given it.
+  var ovPeriod = props.period || null;
+  useEffect(function () { if (!ovPeriod || !ovPeriod.n) { return; } applyPeriod(ovPeriod.from || '2000-01-01', ovPeriod.to || '', 'custom'); loadQueues(); loadProposals(); loadLate(); loadDrift(); loadForecastStrip(true); }, [ovPeriod ? ovPeriod.n : 0]); // eslint-disable-line react-hooks/exhaustive-deps
   function loadPeriodStats(f, t) {
     // v55.83-PN (Max, 04:16): "also need to see sales (with actual invoices)
     // as part of in and out section. add a new set of rows with this data."
@@ -249,17 +254,17 @@ export default function BooksHomeTab(props) {
       {p2.sub && <div className="text-[10px] font-semibold" style={{ color: p2.fg, opacity: 0.75 }}>{p2.sub}</div>}
     </React.Fragment>;
     if (p2.onClick) {
-      return <button onClick={p2.onClick} title="Show the rows behind this number" className="rounded-xl p-3 text-left"
+      return <button data-ov-card="1" onClick={p2.onClick} title="Show the rows behind this number" className="rounded-xl p-3 text-left"
         style={{ background: p2.bg, border: '1px solid ' + p2.border, minWidth: 150, cursor: 'pointer' }}>{inner}</button>;
     }
-    return <div className="rounded-xl p-3" style={{ background: p2.bg, border: '1px solid ' + p2.border, minWidth: 150 }}>{inner}</div>;
+    return <div data-ov-card="1" className="rounded-xl p-3" style={{ background: p2.bg, border: '1px solid ' + p2.border, minWidth: 150 }}>{inner}</div>;
   }
 
-  return <div className="flex flex-col gap-3" ref={homeRef}>
+  return <div className="flex flex-col gap-3" ref={homeRef} data-ov="books">
     <InvoicePeek invoiceId={openInvoiceDetailsOnly ? null : peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); onGo('invoices'); }} />
     {/* ── Period + cash flow ── */}
-    <div className="bg-white rounded-xl border border-slate-200 p-3">
-      <div className="flex gap-2 items-center flex-wrap mb-2">
+    <div data-ov="books-main" className="bg-white rounded-xl border border-slate-200 p-3">
+      <div data-ov="books-head" className="flex gap-2 items-center flex-wrap mb-2">
         <div className="text-sm font-extrabold text-slate-900 mr-1">🏦 Books — money in & out (US)</div>
         {PRESETS.map(function (p2) {
           return <button key={p2[0]} onClick={function () { applyPeriod(p2[1], p2[2], p2[0]); }}
@@ -275,11 +280,11 @@ export default function BooksHomeTab(props) {
         🔒 {!V.fin ? 'Bank & Financial Summary (P2) not granted — Bank Balance, Came In, Went Out, Sales, Net Moved and Projected Net show "Restricted". ' : ''}{!V.inv ? 'Invoicing & Collections (P3) not granted — Invoiced, Paid, Still Open and Collected show "Restricted". ' : ''}Every other card opens its records as usual.{cf && cf.date_filters_locked ? ' · Date range locked to the default.' : ''}</div>}
       {cf && cf.denied ? <div className="text-[11px]" style={{ color: '#92400e' }}>{cf.error || 'The money view needs the Bills: View permission — ask an admin in Settings → 🏦 Banking & Accounting Access.'}</div> :
        !sum ? <div className="text-[11px] text-slate-500">Loading cash flow…</div> :
-        <div className="flex flex-col gap-2.5">
+        <div data-ov="books-groups" className="flex flex-col gap-2.5">
           {/* v55.83-PP (Max, 04:35): "organize these datas in a way to easily
               read and understand and the cards should be grouped in a way that
               makes sense" — four labeled groups, each answering ONE question. */}
-          <div>
+          <div data-ov="g1">
             <div className="text-[11px] font-extrabold mb-1 rounded px-2 py-1" style={{ color: '#0f172a', background: '#e2e8f0', display: 'inline-block' }}>🏦 1 · BANK REALITY — money that actually moved in this period (from the bank feed)</div>
             <div className="flex gap-2 flex-wrap">
               <Card label={'CAME IN' + (V.fin ? ' (' + sum.actual_in_count + ' bank txns)' : '')} value={gv(V.fin, '$' + fmt(sum.actual_in))} bg="#d1fae5" border="#a7f3d0" fg="#065f46" sub="settled deposits — transfers between your own accounts are not counted"
@@ -297,7 +302,7 @@ export default function BooksHomeTab(props) {
               ⚠ {cf.transfers_unlinked.count} bank {cf.transfers_unlinked.count === 1 ? 'line is' : 'lines are'} marked “transfer” but not linked to {cf.transfers_unlinked.count === 1 ? 'its' : 'their'} other side{V.fin ? ' ($' + fmt(cf.transfers_unlinked.total) + ')' : ''}. The second leg is missing. {cf.transfers_unlinked.count === 1 ? 'It is' : 'They are'} treated as a transfer — not counted in CAME IN or WENT OUT. Link {cf.transfers_unlinked.count === 1 ? 'it' : 'them'} in Categories → Intra-company transfers, or pick the real category.
             </div>}
           </div>
-          {ps && ps.invoices && <div>
+          {ps && ps.invoices && <div data-ov="g2">
             <div className="text-[11px] font-extrabold mb-1 rounded px-2 py-1" style={{ color: '#0f172a', background: '#e2e8f0', display: 'inline-block' }}>🧾 2 · INVOICES CREATED IN THIS PERIOD — and what happened to those exact invoices</div>
             <div className="flex gap-2 flex-wrap">
               {showInvoiceActivity && <><Card label={'INVOICED' + (VI ? ' (' + (ps.invoices.count || 0) + ' invoices)' : '')} value={gv(VI, '$' + fmt(ps.invoices.invoiced))} bg="#eef2ff" border="#c7d2fe" fg="#312e81" sub={insSub('invoices issued in the period')}
@@ -308,14 +313,14 @@ export default function BooksHomeTab(props) {
                 onClick={go(V.inv && seeInsight, function () { setCfDrill({ src: 'ps', title: 'Still open — invoiced in this period, not yet paid', keys: [{ key: 'open_invoices', sign: 1 }] }); })} />
             </div>
           </div>}
-          {showInvoiceActivity && ps.invoices && <div>
+          {showInvoiceActivity && ps.invoices && <div data-ov="g3">
             <div className="text-[11px] font-extrabold mb-1 rounded px-2 py-1" style={{ color: '#0f172a', background: '#e2e8f0', display: 'inline-block' }}>💰 3 · ALL INVOICE MONEY RECEIVED THIS PERIOD — whatever the invoice's date (old invoices included)</div>
             <div className="flex gap-2 flex-wrap">
               <Card label={'COLLECTED — ALL INVOICES' + (VI ? ' (' + (ps.invoices.collected_count || 0) + ' payments)' : '')} value={gv(VI, '$' + fmt(ps.invoices.collected))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub={insSub('each row says if its invoice is from this period or older')}
                 onClick={go(VI, function () { setCfDrill({ src: 'ps', title: 'Collected — every invoice payment received in this period (old invoices included)', keys: [{ key: 'collected', sign: 1 }] }); })} />
             </div>
           </div>}
-          {cf.ahead && <div>
+          {cf.ahead && <div data-ov="g4">
             {/* v55.83-PS (Max 05:33): "expected in... for what period?" — AHEAD
                 means AHEAD: the next 30 days from TODAY, whatever period the
                 cards above are set to. Overdue money lives in the Late strip. */}
@@ -337,7 +342,7 @@ export default function BooksHomeTab(props) {
                 onClick={go(V.fin, function () { setCfDrill({ title: 'Projected net, next 30 days — expected in (+) vs bills due (−)', keys: [{ key: 'expected_in', sign: 1 }, { key: 'bills_due', sign: -1 }] }); })} />
             </div>
           </div>}
-          {fc && fc.buckets && <div>
+          {fc && fc.buckets && <div data-ov="g5">
             {/* v55.83-PT (Max 05:48): "also need to see invoice overdue 1-30.
                 31-60. 61-90. 91+" — the late ladder as cards, same buckets as
                 the strip (one source of truth), click → the exact invoices. */}
@@ -375,7 +380,7 @@ export default function BooksHomeTab(props) {
         });
         merged.sort(function (a3, b5) { return b5.amount - a3.amount; });
         var shown2 = merged.slice(0, 300);
-        return <div ref={drillRef} className="mt-2 rounded-lg p-2" style={{ background: '#f8fafc', border: '2px solid #1d4ed8', scrollMarginTop: 90 }}>
+        return <div ref={drillRef} data-ov-drill="1" className="mt-2 rounded-lg p-2" style={{ background: '#f8fafc', border: '2px solid #1d4ed8', scrollMarginTop: 90 }}>
           <div className="flex gap-2 items-center mb-1 flex-wrap">
             <div className="text-[11px] font-extrabold" style={{ color: '#0f172a' }}>
               {cfDrill.title} — {fullCount} row(s), Σ {(total >= 0 ? '+$' : '−$') + fmt(Math.abs(Math.round(total * 100) / 100))} (equals the card to the cent)</div>
@@ -434,7 +439,7 @@ export default function BooksHomeTab(props) {
       {/* v55.83-SS — was one long run of dark-red text on the dark page (unreadable), one entry per bill: now a white panel, one line per vendor */}
       {cf && cf.bills_due && cf.bills_due.length > 0 && (function () {
         var gd = groupBillsDue(cf.bills_due);
-        return <div className="mt-2 rounded-lg p-3" style={{ background: '#ffffff', border: '1px solid #fdba74', color: '#0f172a' }}>
+        return <div data-ov="bills-due" className="mt-2 rounded-lg p-3" style={{ background: '#ffffff', border: '1px solid #fdba74', color: '#0f172a' }}>
           <div className="flex gap-2 items-center flex-wrap mb-1">
             <div className="text-[13px] font-extrabold" style={{ color: '#0f172a' }}>{'Bills due in this period — ' + gd.count + ' bill' + (gd.count === 1 ? '' : 's') + ', $' + fmt(gd.total)}</div>
             <div className="flex-1" />
@@ -454,7 +459,7 @@ export default function BooksHomeTab(props) {
     </div>
 
     {/* ── Aging forecast strip (Max: the dashboard should show late 1-30/31-60/61-90/90+ and upcoming, in AND out, with shortage forecasting) ── */}
-    {fc && !fc.denied && fc.buckets && <div className="rounded-xl p-3" style={{ background: '#ffffff', border: '1px solid #e2e8f0' }}>
+    {fc && !fc.denied && fc.buckets && <div data-ov="strip" className="rounded-xl p-3" style={{ background: '#ffffff', border: '1px solid #e2e8f0' }}>
       <div className="flex gap-2 items-center mb-2">
         <div className="text-xs font-extrabold" style={{ color: '#0f172a' }}>📈 Late & upcoming — in vs out</div>
         <div className="flex-1" />
@@ -518,7 +523,7 @@ export default function BooksHomeTab(props) {
         // v55.83-ST — one tested helper picks the rows (TOTAL OVERDUE now opens ALL late invoices, not only 1–30 days)
         var adr = agingDrillRows(fc.rows || [], fcDrill, fc.bucket_order || []); var all = adr.rows; var sum = adr.sum;
         var shown = all.slice(0, 300);
-        return <div ref={fcRef} className="mt-2 rounded-lg p-2" style={{ background: '#f8fafc', border: '2px solid #1d4ed8', scrollMarginTop: 90 }}>
+        return <div ref={fcRef} data-ov-drill="1" className="mt-2 rounded-lg p-2" style={{ background: '#f8fafc', border: '2px solid #1d4ed8', scrollMarginTop: 90 }}>
           <div className="flex gap-2 items-center mb-1 flex-wrap">
             <div className="text-[11px] font-extrabold" style={{ color: '#0f172a' }}>
               {fcDrill.label ? fcDrill.label : (fcDrill.kind === 'cum' ? 'Running position through · ' : fcDrill.kind === 'in' ? 'Coming in · ' : 'Going out · ') + (L2[fcDrill.bucket] || fcDrill.bucket)} — {all.length} row(s), Σ {(sum < 0 ? '−$' : '$') + fmt(Math.abs(Math.round(sum * 100) / 100))} (equals the number above to the cent)</div>
@@ -573,7 +578,7 @@ export default function BooksHomeTab(props) {
     </div>}
 
     {/* ── Work queues ── */}
-    <div className="grid md:grid-cols-2 gap-3">
+    <div data-ov="queues" className="grid md:grid-cols-2 gap-3">
       <div className="bg-white rounded-xl border border-slate-200 p-3">
         <div className="text-xs font-extrabold text-slate-900 mb-1">📥 Deposits to match to invoices</div>
         <div className="text-2xl font-extrabold tabular-nums" style={{ color: qCounts.in_unmatched > 0 ? '#1d4ed8' : '#065f46' }}>{qCounts.in_unmatched}</div>
@@ -601,7 +606,7 @@ export default function BooksHomeTab(props) {
     </div>
 
     {/* ── Background suggestions (rules engine) ── */}
-    {proposals.length > 0 && <div className="bg-white rounded-xl border border-slate-200 p-3">
+    {proposals.length > 0 && <div data-ov="proposals" className="bg-white rounded-xl border border-slate-200 p-3">
       <div className="text-xs font-extrabold text-slate-900 mb-1">🤖 Suggested by your rules (background) — one click to apply</div>
       {proposals.map(function (p2) {
         var oc = p2.outcome || {};
@@ -616,7 +621,7 @@ export default function BooksHomeTab(props) {
     </div>}
 
     {/* v55.83-PF — drift alarm (QA critical #1): hub vs ledger divergence, never silent */}
-    {drift && <div className="bg-white rounded-xl p-3" style={{ border: '2px solid #dc2626' }}>
+    {drift && <div data-ov="drift" className="bg-white rounded-xl p-3" style={{ border: '2px solid #dc2626' }}>
       <div className="text-xs font-extrabold" style={{ color: '#7f1d1d' }}>⚠ Ledger drift: {drift.count} posted expense(s) whose category changed afterwards</div>
       <div className="text-[11px] mt-1" style={{ color: '#334155' }}>
         {(drift.items || []).slice(0, 5).map(function (d, i) {
@@ -627,7 +632,7 @@ export default function BooksHomeTab(props) {
     </div>}
 
     {/* v55.83-PF — "if something's late... a quick button" */}
-    <div className="bg-white rounded-xl border border-slate-200 p-3">
+    <div data-ov="late" className="bg-white rounded-xl border border-slate-200 p-3">
       <div className="text-xs font-extrabold text-slate-900 mb-1">⏰ Late customers (30+ days)
         {late && <span className="font-semibold text-slate-500"> — {late.total_late} invoice(s), {late.total_open == null ? 'amount restricted' : '$' + fmt(late.total_open) + ' open'}</span>}</div>
       {!late ? <div className="text-[11px] text-slate-500">Loading…</div> :

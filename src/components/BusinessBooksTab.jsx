@@ -57,6 +57,7 @@ export default function BusinessBooksTab(props) {
   var M = props.merged || null;
   if (M) { biz = M.biz === 'EG' ? 'EG' : 'US'; q = M.search || ''; }
   var dk = !!M;
+  var noWave = !!(M && M.noWave === true); // the new Invoices (30 Dec 2026): the Hub is the only source — no Source / In Wave columns there
   function dkCard(base, tone) { if (!dk) { return base; } return { background: '#14181d', color: '#ffffff', border: '1px solid #303a46', borderTop: '3px solid ' + (tone || '#4a5868'), outline: base.outline && base.outline !== 'none' ? '2px solid #f5b800' : 'none' }; }
   function dkBtn(base, act) { if (!dk) { return base; } return act ? { background: '#ffffff', color: '#000000', border: '1px solid #ffffff' } : { background: '#14181d', color: '#ffffff', border: '1px solid #303a46' }; }
 
@@ -248,11 +249,11 @@ export default function BusinessBooksTab(props) {
         })}
         {!M && <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="🔍 search invoice #, customer, release, amount…" className="ml-2 px-2 py-1 rounded border border-slate-300 text-[11px] nt-light" style={{ width: 260, background: '#ffffff', color: '#0f172a' }} />}
         {!M && q && <button onClick={function () { setQ(''); }} className="px-1.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕</button>}
-        <span className="text-[10px] text-slate-500 self-center ml-1">{shown.length} invoice(s) — Hub-entered and Wave-pushed alike, nothing hidden{cSettled ? ' · ' + cSettled + ' settled (' + SETTLED_BALANCE_TEXT.toLowerCase() + ')' : ''}{otherCurCount ? ' · ' + otherCurCount + ' in another currency (listed with own symbol, excluded from the money cards)' : ''}</span>
+        <span className="text-[10px] text-slate-500 self-center ml-1">{shown.length} invoice(s){noWave ? '' : ' — Hub-entered and Wave-pushed alike, nothing hidden'}{cSettled ? ' · ' + cSettled + ' settled (' + SETTLED_BALANCE_TEXT.toLowerCase() + ')' : ''}{otherCurCount ? ' · ' + otherCurCount + ' in another currency (listed with own symbol, excluded from the money cards)' : ''}</span>
       </div>
       <div className="overflow-auto rounded border border-slate-200 nt-solid-head" style={{ maxHeight: 480 }}>
         <table className="w-full text-[11px]">
-          <thead><tr>{[['num', 'Invoice'], ['cust', 'Customer'], ['inv_date', 'Inv date'], ['due_date', 'Due date'], ['total', 'Total'], ['paid', 'Paid'], ['balance', 'Balance'], ['status', 'Status'], ['source', 'Source'], ['in_wave', 'In Wave'], ['', '']].map(function (h, hi) {
+          <thead><tr>{[['num', 'Invoice'], ['cust', 'Customer'], ['inv_date', 'Inv date'], ['due_date', 'Due date'], ['total', 'Total'], ['paid', 'Paid'], ['balance', 'Balance'], ['status', 'Status'], ['source', 'Source'], ['in_wave', 'In Wave'], ['', '']].filter(function (h) { return !noWave || (h[0] !== 'source' && h[0] !== 'in_wave'); }).map(function (h, hi) {
             var on = h[0] && sortK === h[0];
             return <th key={hi} className="px-2 py-1 text-left font-bold sticky top-0" style={Object.assign({}, th, h[0] ? { cursor: 'pointer', userSelect: 'none' } : {})} title={h[0] ? 'Click to sort by ' + h[1] + (on ? ' (click again to reverse)' : '') : ''}
               onClick={h[0] ? function () { if (sortK === h[0]) { setSortD(-sortD); } else { setSortK(h[0]); setSortD(NUMERIC[h[0]] || h[0] === 'inv_date' || h[0] === 'due_date' ? -1 : 1); } } : undefined}>{h[1]}{on ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>; })}</tr></thead>
@@ -267,8 +268,8 @@ export default function BusinessBooksTab(props) {
                 <td className="px-2 py-1 text-right font-mono">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.paid)}</td>
                 <td className="px-2 py-1 text-right font-mono font-bold" title={r.settled ? SETTLED_BALANCE_TEXT + ' — the books, Wave and the tax reports still show it open' : undefined}>{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.balance)}{r.settled && <div className="text-[9px] font-bold" style={{ fontFamily: 'inherit' }}>as per settlement</div>}</td>
                 <td className="px-2 py-1"><span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={STATUS_STYLE[r.status]}>{r.status === 'DRAFT' ? 'PENDING APPROVAL' : r.status}</span>{r.confirmed && <div className="text-[10px] font-bold">Confirmed</div>}{r.waveDraft && <div className="text-[10px]">Wave approval pending · excluded from totals</div>}</td>
-                <td className="px-2 py-1"><span className={'text-[9px] rounded px-1 py-0.5 font-bold text-white ' + (r.source === 'Wave' ? 'bg-sky-700' : 'bg-emerald-700')}>{r.source}</span></td>
-                <td className="px-2 py-1 text-[10px] font-bold">{r.in_wave ? '✓' : '—'}</td>
+                {!noWave && <td className="px-2 py-1"><span className={'text-[9px] rounded px-1 py-0.5 font-bold text-white ' + (r.source === 'Wave' ? 'bg-sky-700' : 'bg-emerald-700')}>{r.source}</span></td>}
+                {!noWave && <td className="px-2 py-1 text-[10px] font-bold">{r.in_wave ? '✓' : '—'}</td>}
                 <td className="px-2 py-1">{r.balance > 0.005 && r.cur !== 'EGP' &&
                   <button onClick={function () { openInvMatch(r); }} disabled={mBusy} title="Match this invoice to the deposit(s) that paid it — same guarded matching as everywhere else" className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={dk ? { background: '#f5b800', color: '#1a1203' } : { background: '#eef2ff', color: '#312e81' }}>🔗 match</button>}</td>
               </tr>

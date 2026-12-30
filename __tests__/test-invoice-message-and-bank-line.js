@@ -84,7 +84,7 @@ function world() {
 store.ktc_active_wave_business = USW; // the company chosen on top
 var db = world(); var writes = []; var screens = {};
 function standIn(name) { var f = function (p) { screens[name] = p; return null; }; Object.defineProperty(f, 'name', { value: name }); return f; }
-var REAL = { './AccountingInvoicesTab': 1, './BankReviewTab': 1 };
+var REAL = { './AccountingInvoicesTab': 1, './BankReviewTab': 1, './NewScreenSwitch': 1 }; // 30 Dec 2026: Invoices is mounted through the super admin's old / new switch
 var load = Module._load;
 Module._load = function (n, parent) {
   var from = String((parent && parent.filename) || '');
@@ -95,6 +95,8 @@ Module._load = function (n, parent) {
     if (/use-bank-visibility$/.test(n)) { return { useBankVisibility: function () { return {}; } }; }
     if (/^\.\/[A-Za-z]/.test(n) && !REAL[n]) { return { __esModule: true, default: standIn(n.slice(2)), fetchHistory: function () { return new Promise(function () {}); } }; }
   }
+  if (/use-new-screens$/.test(n)) { return { useNewScreens: function () { return false; } }; } // this file follows the OLD Invoices: the super admin who chose "old"
+  if (/NewScreenSwitch\.jsx$/.test(from) && /^\.\/(AccountingDashboard|InvoicesProTab|UsaOverviewTab)$/.test(n)) { return { __esModule: true, default: standIn(n.slice(2)) }; } // the old Invoices stays the real one
   if (/(AccountingInvoicesTab|BankReviewTab)\.jsx$/.test(from) && /^\.\/(ProformaLinkBox|ProformaPeek|InvoicePeek|CustomsInvoiceBox|InvoiceHistory|InvoiceSettleBox|CashOnHandPanel|PreloadAskBox|PreloadInvoicePanel|CustomerDoesBox|HubChats|SiloBanner)$/.test(n)) {
     var nothing = standIn(n.slice(2)); return { __esModule: true, default: nothing, proformaLinksApi: function () { return Promise.resolve({}); }, CashInvoiceReceipt: nothing, PreloadAsksStrip: nothing, PreloadOrder: nothing, CustomerShippingOptions: nothing, matchingDrafts: function () { return []; },
       updatePreload: function () {}, sendAsk: function () {}, chatsAreReady: function () { return true; }, openNewMessage: function (f) { said.push(f); return true; } }; }

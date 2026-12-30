@@ -1,3 +1,14 @@
+# CODEX_QA_REQUEST — open request (Claude → Codex, 30 Dec 2026)
+
+## v55.83-ANA — new Invoices + new USA overview behind a super-admin-only old / new switch
+
+Branch `claude/determined-heisenberg-f5zpqa` (not on main, nothing live). Max asked for your review before any push.
+The full request, with what to check, is in `docs/qa/2026-12-30-new-invoices-usa-overview-codex-review.md`.
+
+---
+
+(Older request below, kept for the record.)
+
 # CODEX_QA_REQUEST — pre-build design review (Claude → Codex)
 
 (Previous JJ split/park request → built as JJ/JK, you PASSed it. This supersedes it.)

@@ -11,6 +11,8 @@ import { buildFrameMenu, destKey, findHome } from '../lib/hub-nav';
 import { accountingScreenVisible } from '../lib/accounting-nav-visibility';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { fetchHistory } from './WaveHistoryTab';
+import { useNewScreens } from '../lib/use-new-screens';
+import { NEW_INVOICES_REPLACES } from '../lib/new-screens';
 
 var GOLD = '#f5b800'; var LINE = '#303a46'; var INK2 = '#c9d2dc'; var INK3 = '#8b97a6'; var PANEL = '#0b0d10';
 // v55.83-AGV (Max 12 Dec 2026: "put a little bit of Arabic on under it ... in a smaller font and in a lighter font under the English"):
@@ -36,6 +38,7 @@ export function useHubFrameMenu(opts) {
     return function () { active = false; };
   }, [o.enabled, authUserId, hasAccounting]);
   var isSuper = o.isSuperAdmin === true || !!(o.userProfile && o.userProfile.role === 'super_admin');
+  var newScreensOn = useNewScreens(isSuper); // 30 Dec 2026 — only ever true for the super admin, while he has the new Invoices on
   return useMemo(function () {
     if (!o.enabled) { return []; }
     var top = {}; (o.visibleTabs || []).forEach(function (t) { top[t.id] = true; });
@@ -49,10 +52,11 @@ export function useHubFrameMenu(opts) {
     return buildFrameMenu(registry, function (tb) {
       if (tb.only === 'super_admin' && !isSuper) { return false; }
       if (!top[tb.t]) { return false; }
+      if (tb.s && newScreensOn && NEW_INVOICES_REPLACES.indexOf(tb.s) >= 0) { return false; } // all three are inside his new Invoices
       if (tb.s) { return accountingScreenVisible(tb.s, ctx); }
       return true;
     });
-  }, [o.enabled, o.visibleTabs, o.modulePerms, o.userProfile, isSuper, financial.canViewFullDashboard, financial.isVerifiedSuperAdmin, waveAccess, authUserId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [o.enabled, o.visibleTabs, o.modulePerms, o.userProfile, isSuper, financial.canViewFullDashboard, financial.isVerifiedSuperAdmin, waveAccess, authUserId, newScreensOn]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // The left rail: 8 groups, one line per screen. Opening a screen opens the tab you last used there (else its first one).

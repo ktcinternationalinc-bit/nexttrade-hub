@@ -43,6 +43,10 @@ import { invoiceListStatus, invoiceListGroup } from '../lib/invoice-list-status'
 import { invoiceClosedTag } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment (small grey tag)
 import { sortInvoiceRows, nextInvoiceSort, invoiceDaysLate, localToday, aggregateByCustomer, CUSTOMER_SORT_COLUMNS, CUSTOMER_DEFAULT_SORT } from '../lib/invoice-sort-late'; // Invoices try-out (Max 5 Dec) — column sort + late rows, display only
 
+import { createPortal } from 'react-dom';
+import InvoicesProList, { ProButton } from './InvoicesProList'; // New Invoices (Max 30 Dec 2026) — the table of the new screen, layout only
+import { proInvoiceStatus, proInvoiceTotals } from '../lib/invoice-pro-status';
+
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 function blankItem() { return { description: '', quantity: '1', unit_price: '0', sku: '', product_ref: '', wave_product_id: '', wave_product_name: '' }; }
@@ -158,6 +162,9 @@ export default function AccountingInvoicesTab(props) {
   // archived / voided rows show. DISPLAY ONLY. Without props.merged nothing here changes.
   var M = props.merged || null;
   if (M) { search = M.search || ''; bizFilter = M.biz === 'EG' ? 'EG' : 'US'; showArchived = M.showArchived === true; }
+  // New Invoices (Max 30 Dec 2026, super admin try-out): merged.pro = draw the same rows as one clean table (InvoicesProList), the
+  // buttons in the header of the new screen, and hand the header the totals of the rows. DISPLAY ONLY. Without merged.pro nothing changes.
+  var PRO = !!(M && M.pro === true);
   var waveBiz = getActiveWaveBusiness() || '';
   var [waveReg, setWaveReg] = useState([]);
   useEffect(function () { fetchAllRows('wave_business_registry', '*').then(function (r) { setWaveReg((r && r.data) || []); }).catch(function () {}); }, []);
@@ -515,6 +522,10 @@ export default function AccountingInvoicesTab(props) {
   }
   var mergedCountsKey = mergedCounts ? [mergedCounts.all, mergedCounts.open, mergedCounts.paid, mergedCounts.draft, mergedCounts.late, mergedCounts.customers].join('|') : '';
   useEffect(function () { if (M && typeof M.onCounts === 'function') { M.onCounts(mergedCounts); } }, [mergedCountsKey]); // eslint-disable-line
+  // New Invoices: the four figures on top of the new screen = the By customer lines added up (same rows, same amounts, to the cent)
+  var proTotals = PRO && mergedCustomers ? proInvoiceTotals(mergedCustomers) : null;
+  var proTotalsKey = proTotals ? [proTotals.invoiced, proTotals.paid, proTotals.owed, proTotals.late_owed, proTotals.count, proTotals.late_count, proTotals.customers_owing].join('|') : '';
+  useEffect(function () { if (PRO && typeof M.onTotals === 'function') { M.onTotals(proTotals); } }, [proTotalsKey]); // eslint-disable-line
   // When this list turns itself into the other kind (Convert to invoice switches to invoices), the try-out screen follows,
   // so its header never says Proformas over an invoice list. The convert itself is untouched.
   useEffect(function () { if (M && typeof M.onModeChange === 'function' && mode !== (props.defaultMode || 'invoices')) { M.onModeChange(mode); } }, [mode]); // eslint-disable-line
@@ -1453,10 +1464,111 @@ export default function AccountingInvoicesTab(props) {
 
   var liveTotal = docTotal(items, hubOnly);
 
+  // The release number of an invoice row: shown, and edited in place. One function, used by the old list and by the new one.
+  function releaseCell(row) {
+    return (
+                    row.source === 'hub_preload' ? <span className="px-1 font-mono text-[10px]">{row.release_number}</span> :
+                    relEditId === row.id ? (
+                      <div>
+                        <input autoFocus value={relDraft}
+                          onChange={function (e) { setRelDraft(e.target.value); }}
+                          onClick={function (e) { e.stopPropagation(); }}
+                          onKeyDown={function (e) { e.stopPropagation(); if (e.key === 'Escape') { setRelEditId(null); setRelErr(''); } if (e.key === 'Enter') { e.target.blur(); } }}
+                          onBlur={function () {
+                            var v = (relDraft || '').trim();
+                            var cur = row.release_number || '';
+                            setRelEditId(null); setRelErr('');
+                            if (v === cur) { return; }
+                            hubFetch('/api/reconcile/nexttrade', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ action: 'set_release', user_id: userProfile && userProfile.id, system: 'accounting', id: row.id, release_number: v }) })
+                              .then(function (r) { return r.json(); })
+                              .then(function (j) {
+                                if (!j || j.ok !== true) {
+                                  // v55.83-OG — a rejection must be IMPOSSIBLE to miss:
+                                  // reopen the editor with the typed value and the reason in red.
+                                  var msg = (j && j.error) || 'Save failed';
+                                  toast.error(msg);
+                                  setRelDraft(v); setRelErr(msg); setRelEditId(row.id);
+                                  return;
+                                }
+                                row.release_number = j.saved;
+                                toast.success('Release ' + (j.saved || 'cleared') + ' saved' + (j.saved && j.saved !== v ? ' (expanded from ' + v + ')' : ''));
+                                setRelBump(relBump + 1);
+                              })
+                              .catch(function (er) { var m2 = 'Save failed: ' + ((er && er.message) || 'network'); toast.error(m2); setRelDraft(v); setRelErr(m2); setRelEditId(row.id); });
+                          }}
+                          className="w-full px-1 py-0.5 rounded border-2 border-amber-400 bg-white text-[10px] font-mono font-bold text-slate-900" placeholder="1193 or 1002-1193" />
+                        {relErr ? <div className="text-[9px] font-bold mt-0.5 px-1 py-0.5 rounded" style={{ background: '#fee2e2', color: '#7f1d1d' }}>{relErr}</div> : null}
+                      </div>
+                    ) : (
+                      <button type="button" onClick={function (e) { e.stopPropagation(); setRelDraft(row.release_number || ''); setRelErr(''); setRelEditId(row.id); }}
+                        title={row.release_number ? 'Click to edit the release number' : 'No release number — click to add'}
+                        className={row.release_number ? 'w-full text-left px-1 py-0.5 rounded border border-slate-600 bg-slate-900 text-[10px] font-mono text-slate-100' : 'w-full text-left px-1 py-0.5 rounded border-2 border-amber-400 bg-amber-50 text-[10px] font-extrabold text-amber-900'}>
+                        {row.release_number || '+ Release #'}
+                      </button>
+                    )
+
+    );
+  }
+
+  // ── New Invoices (merged.pro): the same rows as one clean table. Every value, every permission and every handler below is the
+  //    one the old row uses (see the old row further down); only the drawing differs (InvoicesProList). ──
+  // Max 30 Dec 2026 ("I'm getting rid of anything dealing with the Wave ... we're using the Hub exclusively"): the new table has no
+  // Source column, no "Wave approval pending" word and no "Update in Wave" button. The old list keeps all three (the switch goes back to it).
+  var PRO_HEAD_ORDER = ['number', 'customer', 'release', 'inv_date', 'due_date', 'total', 'paid', 'balance', 'status'];
+  var proHead = PRO_HEAD_ORDER.map(function (k) {
+    var h = MERGED_HEAD.filter(function (x) { return x[0] === k; })[0];
+    return { key: k, label: k === 'inv_date' ? 'Date' : k === 'due_date' ? (isInvoice() ? 'Due' : 'Valid until') : h[1], right: !!h[2], sortable: !(!isInvoice() && MERGED_HEAD_INVOICE_ONLY[k]) };
+  });
+  var proRows = !(PRO && !onlyDrafts && !mergedByCust) ? [] : displayRows.map(function (row) {
+    var inv = isInvoice(); var rc = rowCalc(row); var late = mergedDaysLate(row); var a = invActions(row);
+    var settled = inv && isInvoiceSettled(row) && rc.balance > 0.005;
+    var closed = inv ? invoiceClosedTag(row) : null;
+    var st = proInvoiceStatus({ isInvoice: inv, recordStatus: row.record_status, settled: settled, daysLate: late, paymentStatus: rc.paymentStatus,
+      docLabel: inv ? invoiceLabel(row) : '', waveDraft: false, closedTag: closed ? closed.label : '', proformaStatus: row.status });
+    if (settled) { st.title = SETTLED_BALANCE_TEXT + ' — the books and the tax reports still show it open'; }
+    else if (closed) { st.title = closed.title; }
+    var acts = [{ name: 'view', label: 'Open', onClick: function () { openView(row); } },
+      { name: 'print', label: 'Print / Save PDF', onClick: function () { printDoc(row); } }];
+    if (mayEdit) { acts.push({ name: 'duplicate', label: 'Duplicate', title: 'Duplicate — opens a NEW draft with the same customer and lines; give it its own number and edit anything', onClick: function () { startDuplicate(row); } }); }
+    if (inv && a.canSubmit) { acts.push({ name: 'submit', label: 'Submit for review', disabled: busy, onClick: function () { setApproval(row, 'internal_review'); } }); }
+    if (inv && a.canApprove) { acts.push({ name: 'approve', label: 'Approve', disabled: busy, onClick: function () { setApproval(row, 'approved'); } }); }
+    if (scopedEditor(row)) { acts.push({ name: 'edit', label: 'Edit', disabled: busy, onClick: function () { startEdit(row); } }); }
+    if (inv && a.canReopen) { acts.push({ name: 'reopen', label: 'Reopen', disabled: busy, onClick: function () { reopenInvoice(row); } }); }
+    if (!inv && mayEdit && row.status !== 'converted') { acts.push({ name: 'convert', label: 'Convert to invoice', disabled: busy, onClick: function () { convertProforma(row); } }); }
+    // the one next step shown on the row itself: what this invoice is waiting for from this person
+    var next = null;
+    ['approve', 'submit', 'convert'].forEach(function (n) { if (!next) { next = acts.filter(function (x) { return x.name === n; })[0] || null; } });
+    var marks = null;
+    if (inv && linkMap.by_invoice[row.id]) {
+      marks = <button type="button" onClick={function (e) { e.stopPropagation(); openPeekProforma(linkMap.by_invoice[row.id].proforma_id); }} title="Made from this proforma — click to open it"
+        style={{ marginLeft: 6, minHeight: 0, padding: '0 5px', fontSize: 10.5, fontWeight: 700, lineHeight: '16px', borderRadius: 2, background: '#0e2740', color: '#6fb1ff', border: '1px solid #27507d', cursor: 'pointer' }}>PF {linkMap.by_invoice[row.id].proforma_number || ''} ↗</button>;
+    } else if (!inv && linkMap.by_proforma[row.id]) {
+      var lp = linkMap.by_proforma[row.id];
+      marks = <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: '#6fb1ff', whiteSpace: 'nowrap' }}>{lp.invoices > 0 ? <span title="Invoices made from this proforma — open it to see them">{lp.invoices} invoice{lp.invoices > 1 ? 's' : ''}</span> : null}{lp.signed > 0 ? <span title="A signed copy is on file — open it to see it" style={{ color: '#3ddc97' }}>{lp.invoices > 0 ? ' · ' : ''}✍ signed</span> : null}</span>;
+    }
+    return { id: row.id, late: late, number: inv ? row.invoice_number : row.proforma_number, marks: marks, customer: custName(row.accounting_customer_id),
+      release: inv ? releaseCell(row) : <span style={{ color: '#8b97a6' }}>—</span>,
+      date: inv ? row.invoice_date : row.proforma_date, due: inv ? row.due_date : row.valid_until,
+      total: fmt(row.total_amount), paid: inv ? fmt(rc.paid) : '—', balance: inv ? fmt(settledOpen(row, rc.balance)) : '—', balanceTitle: settled ? SETTLED_BALANCE_TEXT : '',
+      status: st, primary: next, actions: acts, onOpen: function () { openView(row); } };
+  });
+  // the buttons of the new screen: in its header when the header gives a place for them (merged.actionsEl), else right here
+  var proActions = !PRO ? null : <div data-pro-actions="1" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+    <ProButton name="export" onClick={mergedCsv} disabled={onlyDrafts || !displayRows.length} title="Download the rows shown below as a spreadsheet (CSV)">⬇ Export</ProButton>
+    {!onlyDrafts && mayEdit && isInvoice() && <label data-pro-btn="import" title="Upload a photo or PDF of an invoice — it is read and opened in the editor for you to check before it is saved"
+      style={{ minHeight: 34, display: 'inline-flex', alignItems: 'center', padding: '6px 14px', fontSize: 13, fontWeight: 700, borderRadius: 2, cursor: 'pointer', whiteSpace: 'nowrap', background: '#14181d', color: '#ffffff', border: '1px solid #303a46' }}>
+      Import invoice
+      <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style={{ display: 'none' }}
+        onChange={function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; importInvoiceFile(f); }} /></label>}
+    {!onlyDrafts && mayEdit && <ProButton kind="primary" name="new" onClick={startNew}>+ New {isInvoice() ? 'invoice' : 'proforma'}</ProButton>}
+  </div>;
+
   return (
-    <div className="p-4 text-slate-100">
+    <div className="p-4 text-slate-100" style={PRO ? { padding: 0 } : undefined}>
+      {PRO && (M.actionsEl ? createPortal(proActions, M.actionsEl) : <div style={{ marginBottom: 8 }}>{proActions}</div>)}
       {/* v55.83-AKV — the buttons go to a second line on a phone: before, they made the page wider than the screen and hid + New invoice */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2" style={PRO ? { display: 'none' } : undefined}>
         {M && <div className="text-xs font-bold text-slate-300">{(bizFilter === 'EG' ? '🇪🇬 Egypt ' : '🇺🇸 US ') + (isInvoice() ? 'invoices' : 'proformas')}</div>}
         {!M && <div className="flex flex-wrap gap-1">
           <button onClick={function () { setMode('invoices'); setDraftTab(false); setEditing(null); }} aria-pressed={isInvoice() && !showDrafts} className={'px-3 py-1.5 text-xs rounded font-bold ' + (isInvoice() && !showDrafts ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Invoices</button>
@@ -1471,7 +1583,7 @@ export default function AccountingInvoicesTab(props) {
             onChange={function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; importInvoiceFile(f); }} /></label>}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 mb-2">
+      <div className="flex flex-wrap items-center gap-2 mb-2" data-list-info="1" style={PRO ? { justifyContent: 'flex-end', marginBottom: 6 } : undefined}>
         {isInvoice() && !M && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(function (bf) {
           var act = bizFilter === bf[0];
           return <button key={bf[0]} onClick={function () { setBizFilter(bf[0]); if (bf[0] === 'EG') setDraftTab(false); }}
@@ -1480,14 +1592,14 @@ export default function AccountingInvoicesTab(props) {
         })}
         {!M && <input value={search} onChange={function (e) { setSearch(e.target.value); }} placeholder={'Search ' + (isInvoice() ? 'invoices' : 'proformas') + ' — number, release, customer or status…'} className="bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-100 text-xs" style={{ width: '380px' }} />}
         {!M && search.trim() && <button onClick={function () { setSearch(''); }} className="text-[11px] text-slate-300 hover:text-white">clear</button>}
-        {M && <button onClick={mergedCsv} hidden={onlyDrafts} disabled={onlyDrafts || !displayRows.length} title="Download the rows shown below as a spreadsheet (CSV)" className="px-2 py-1.5 rounded text-[11px] font-extrabold bg-slate-700 text-white">⬇ CSV</button>}
+        {M && !PRO && <button onClick={mergedCsv} hidden={onlyDrafts} disabled={onlyDrafts || !displayRows.length} title="Download the rows shown below as a spreadsheet (CSV)" className="px-2 py-1.5 rounded text-[11px] font-extrabold bg-slate-700 text-white">⬇ CSV</button>}
         {(function () {
           var f = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin: isSuperAdmin }, new Date());
           var lbl = isSuperAdmin ? 'All history (super-admin)' : labelForWindow(visCfg.window, visCfg.customDays);
           // newest loaded date among the rows currently shown (invoice_date / proforma_date)
           var newest = null;
           (isInvoice() ? invoices : proformas).forEach(function (row) { var d = ((isInvoice() ? row.invoice_date : row.proforma_date) || '').substring(0, 10); if (d && (!newest || d > newest)) { newest = d; } });
-          return <span className="text-[11px] text-slate-400 ml-1" title="Org history-visibility window (super admin sets it in Settings → Accounting Visibility).">Visibility: <b className={f ? 'text-sky-300' : 'text-slate-200'}>{lbl}</b>{f ? <span> (from {f})</span> : null} · Newest: <b className="text-slate-200">{newest || '—'}</b></span>;
+          return <span className="text-[11px] text-slate-400 ml-1" title="Org history-visibility window (super admin sets it in Settings → Accounting Visibility).">Visibility: <b className={f ? 'text-sky-300' : 'text-slate-200'}>{lbl}</b>{f ? <span> (from {f})</span> : null}{PRO ? null : <span> · Newest: <b className="text-slate-200">{newest || '—'}</b></span>}</span>;
         })()}
         {onlyDrafts ? null : mergedByCust ? <span className="text-[11px] text-slate-400">{mergedCustomers.length} customers · {displayRows.length} invoices · sorted by {(MERGED_CUST_HEAD.filter(function (h) { return h[0] === mergedCustSort.key; })[0] || ['', ''])[1] + (mergedCustSort.dir === 'desc' ? ' ▼' : ' ▲')} · click a customer to open their invoices</span>
           : <span className="text-[11px] text-slate-400">{displayRows.length} shown · {M && M.sort ? 'sorted by ' + mergedHeadLabel(M.sort.key) + (M.sort.dir === 'desc' ? ' ▼' : ' ▲') : 'newest first'}</span>}
@@ -1538,7 +1650,7 @@ export default function AccountingInvoicesTab(props) {
                   onClick={function () { if (typeof M.onPickCustomer === 'function') { M.onPickCustomer(g.customerId, g.name); } }}
                   title={'Open ' + g.name + '’s invoices'}
                   className="grid items-center border-t border-slate-800 hover:bg-slate-800/40 cursor-pointer"
-                  style={late ? { gridTemplateColumns: custCols, background: '#3a0d12', boxShadow: 'inset 4px 0 0 #ef4444' } : { gridTemplateColumns: custCols }}>
+                  style={late ? (PRO ? { gridTemplateColumns: custCols, boxShadow: 'inset 3px 0 0 #ff5d5d' } : { gridTemplateColumns: custCols, background: '#3a0d12', boxShadow: 'inset 4px 0 0 #ef4444' }) : { gridTemplateColumns: custCols }}>
                   <div className="px-2 py-1.5 text-xs font-bold text-slate-100 truncate">{g.name}</div>
                   <div className="px-2 py-1.5 text-right text-xs font-mono">{g.count}</div>
                   <div className="px-2 py-1.5 text-right text-xs font-mono font-bold">{fmt(g.invoiced)}</div>
@@ -1553,7 +1665,10 @@ export default function AccountingInvoicesTab(props) {
         </div>
       </div>}
 
-      {!onlyDrafts && !mergedByCust && <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }}>
+      {PRO && !onlyDrafts && !mergedByCust && <div className="mb-4"><InvoicesProList rows={proRows} head={proHead} sort={M.sort || null}
+        onSort={function (k) { if (typeof M.onSort === 'function') { M.onSort(nextInvoiceSort(M.sort, k)); } }}
+        empty={isInvoice() && registerUnavailable ? <span role="alert" style={{ color: '#ffb020' }}>Could not load the invoice register. <button type="button" className="font-bold underline" onClick={load}>Retry</button></span> : 'No ' + (isInvoice() ? 'invoices' : 'proformas') + (search.trim() ? ' match your search' : ' here yet') + '.'} /></div>}
+      {!PRO && !onlyDrafts && !mergedByCust && <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }}>
         <div style={{ minWidth: M ? '1304px' : '1010px' }}>
           {!M && <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: gcols, position: 'sticky', top: 0, zIndex: 2 }}>
             <div className="px-2 py-1.5">Number</div><div className="px-2 py-1.5">Release #</div><div className="px-2 py-1.5">Customer</div><div className="px-2 py-1.5">Inv date</div><div className="px-2 py-1.5">{isInvoice() ? 'Due date' : 'Valid until'}</div><div className="px-2 py-1.5 text-right">Total</div><div className="px-2 py-1.5 text-right">Paid</div><div className="px-2 py-1.5 text-right">Balance</div><div className="px-2 py-1.5">Source</div><div className="px-2 py-1.5">Status</div><div className="px-2 py-1.5">Actions</div>
@@ -1587,48 +1702,7 @@ export default function AccountingInvoicesTab(props) {
                     {/* v55.83-VZ — where it came from / what it made, right on the list */}
                     {isInvoice() && linkMap.by_invoice[row.id] ? <button type="button" onClick={function (e) { e.stopPropagation(); openPeekProforma(linkMap.by_invoice[row.id].proforma_id); }} title="Made from this proforma — click to open it" className="block mt-0.5 text-[9px] bg-indigo-700 hover:bg-indigo-600 text-white rounded px-1 py-0.5 font-bold font-sans">PF {linkMap.by_invoice[row.id].proforma_number || ''} ↗</button> : null}
                     {!isInvoice() && linkMap.by_proforma[row.id] ? <span className="block mt-0.5 font-sans">{linkMap.by_proforma[row.id].invoices > 0 ? <span className="text-[9px] bg-indigo-700 text-white rounded px-1 py-0.5 font-bold mr-1" title="Invoices made from this proforma — open it to see them">{linkMap.by_proforma[row.id].invoices} invoice{linkMap.by_proforma[row.id].invoices > 1 ? 's' : ''}</span> : null}{linkMap.by_proforma[row.id].signed > 0 ? <span className="text-[9px] bg-emerald-700 text-white rounded px-1 py-0.5 font-bold" title="A signed copy is on file — open it to see it">✍ signed</span> : null}</span> : null}</div>
-                  <div className="px-1 py-1" onClick={function (e) { e.stopPropagation(); }}>{isInvoice() ? (
-                    row.source === 'hub_preload' ? <span className="px-1 font-mono text-[10px]">{row.release_number}</span> :
-                    relEditId === row.id ? (
-                      <div>
-                        <input autoFocus value={relDraft}
-                          onChange={function (e) { setRelDraft(e.target.value); }}
-                          onClick={function (e) { e.stopPropagation(); }}
-                          onKeyDown={function (e) { e.stopPropagation(); if (e.key === 'Escape') { setRelEditId(null); setRelErr(''); } if (e.key === 'Enter') { e.target.blur(); } }}
-                          onBlur={function () {
-                            var v = (relDraft || '').trim();
-                            var cur = row.release_number || '';
-                            setRelEditId(null); setRelErr('');
-                            if (v === cur) { return; }
-                            hubFetch('/api/reconcile/nexttrade', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ action: 'set_release', user_id: userProfile && userProfile.id, system: 'accounting', id: row.id, release_number: v }) })
-                              .then(function (r) { return r.json(); })
-                              .then(function (j) {
-                                if (!j || j.ok !== true) {
-                                  // v55.83-OG — a rejection must be IMPOSSIBLE to miss:
-                                  // reopen the editor with the typed value and the reason in red.
-                                  var msg = (j && j.error) || 'Save failed';
-                                  toast.error(msg);
-                                  setRelDraft(v); setRelErr(msg); setRelEditId(row.id);
-                                  return;
-                                }
-                                row.release_number = j.saved;
-                                toast.success('Release ' + (j.saved || 'cleared') + ' saved' + (j.saved && j.saved !== v ? ' (expanded from ' + v + ')' : ''));
-                                setRelBump(relBump + 1);
-                              })
-                              .catch(function (er) { var m2 = 'Save failed: ' + ((er && er.message) || 'network'); toast.error(m2); setRelDraft(v); setRelErr(m2); setRelEditId(row.id); });
-                          }}
-                          className="w-full px-1 py-0.5 rounded border-2 border-amber-400 bg-white text-[10px] font-mono font-bold text-slate-900" placeholder="1193 or 1002-1193" />
-                        {relErr ? <div className="text-[9px] font-bold mt-0.5 px-1 py-0.5 rounded" style={{ background: '#fee2e2', color: '#7f1d1d' }}>{relErr}</div> : null}
-                      </div>
-                    ) : (
-                      <button type="button" onClick={function (e) { e.stopPropagation(); setRelDraft(row.release_number || ''); setRelErr(''); setRelEditId(row.id); }}
-                        title={row.release_number ? 'Click to edit the release number' : 'No release number — click to add'}
-                        className={row.release_number ? 'w-full text-left px-1 py-0.5 rounded border border-slate-600 bg-slate-900 text-[10px] font-mono text-slate-100' : 'w-full text-left px-1 py-0.5 rounded border-2 border-amber-400 bg-amber-50 text-[10px] font-extrabold text-amber-900'}>
-                        {row.release_number || '+ Release #'}
-                      </button>
-                    )
-                  ) : <span className="text-[10px] text-slate-500">—</span>}</div>
+                  <div className="px-1 py-1" onClick={function (e) { e.stopPropagation(); }}>{isInvoice() ? releaseCell(row) : <span className="text-[10px] text-slate-500">—</span>}</div>
                   <div className="px-2 py-1.5 text-xs text-slate-100 truncate cursor-pointer" onClick={function () { openView(row); }}>{custName(row.accounting_customer_id)}</div>
                   <div className="px-2 py-1.5 text-[11px] text-slate-300">{(isInvoice() ? row.invoice_date : row.proforma_date) || '—'}</div>
                   {lateDays > 0 ? <div className="px-2 py-1.5 text-[11px] font-bold" style={{ color: '#fca5a5' }}>{row.due_date}

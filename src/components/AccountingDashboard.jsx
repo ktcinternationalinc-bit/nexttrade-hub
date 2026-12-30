@@ -275,6 +275,10 @@ export default function AccountingDashboard(props) {
   }
   useAccountingRefresh(function () { setDrill(null); load(true); }, anyAccess && !loading && !refreshing);
   useEffect(function () { if (anyAccess) load(false, '2026-06-01', '', 'US'); else setLoading(false); }, []);
+  // USA overview (super admin try-out, 30 Dec 2026): that page shows this screen and Books together and hands both ONE period.
+  // props.period = { from, to, n } — n counts the changes (0 = the first showing, already read above). The old screen is never given it.
+  var ovPeriod = props.period || null;
+  useEffect(function () { if (!ovPeriod || !ovPeriod.n || !anyAccess) { return; } setPFrom(ovPeriod.from || ''); setPTo(ovPeriod.to || ''); setDrill(null); load(true, ovPeriod.from || '', ovPeriod.to || '', 'US'); }, [ovPeriod ? ovPeriod.n : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleIgnore(row, ignore) {
     if (busy) return;
@@ -312,7 +316,7 @@ export default function AccountingDashboard(props) {
   function Stat(p) {
     return (
       <div onClick={p.onClick || null} title={p.onClick ? 'Click to see the invoices behind this number' : undefined}
-        className={'rounded-lg p-3 ' + (p.tone || 'bg-slate-800') + (p.onClick ? ' cursor-pointer hover:ring-2 hover:ring-sky-400' : '')}>
+        data-ov-stat="1" className={'rounded-lg p-3 ' + (p.tone || 'bg-slate-800') + (p.onClick ? ' cursor-pointer hover:ring-2 hover:ring-sky-400' : '')}>
         <div className="text-[10px] font-bold text-slate-300 uppercase tracking-wide">{p.title}{p.onClick ? ' ▸' : ''}</div>
         <div className="text-lg font-extrabold text-white mt-0.5">{p.big}</div>
         {p.sub ? <div className="text-[10px] text-slate-300 mt-0.5">{p.sub}</div> : null}
@@ -332,7 +336,7 @@ export default function AccountingDashboard(props) {
   function DrillPanel() {
     if (!drill || (!showPaidInPeriod && drill.title === 'Paid in period')) { return null; }
     return (
-      <div className="mt-3 bg-white text-slate-900 rounded-lg p-3 border-2 border-sky-400">
+      <div data-ov-drill="1" className="mt-3 bg-white text-slate-900 rounded-lg p-3 border-2 border-sky-400">
         <div className="flex items-center justify-between mb-1 flex-wrap gap-2">
           <div className="text-sm font-extrabold">{drill.title} — {drill.rows.length} {drill.unit || 'invoice(s)'}</div>
           <div className="flex gap-2">
@@ -384,12 +388,12 @@ export default function AccountingDashboard(props) {
     ['2024', '2024-01-01', '2024-12-31'],
     ['All history', '', '']
   ];
-  function Section(p) { return <div className="mt-5"><div className="text-sm font-extrabold text-slate-100 mb-2">{p.title}</div>{p.children}</div>; }
+  function Section(p) { return <div className="mt-5" data-ov-sec={String(p.title).substring(0, 3)}><div className="text-sm font-extrabold text-slate-100 mb-2">{p.title}</div>{p.children}</div>; }
 
   return (
-    <div className="p-4">
+    <div className="p-4" data-ov="dash">
       {/* v55.83-HB — header with non-blocking Refresh + last-updated. */}
-      <div className="flex items-center justify-between mb-1 flex-wrap gap-2">
+      <div data-ov="dash-head" className="flex items-center justify-between mb-1 flex-wrap gap-2">
         <div className="text-lg font-extrabold text-slate-100">📊 Accounting Dashboard</div>
         <div className="flex items-center gap-2">
           {lastLoaded && <span className="text-[10px] text-slate-400">Updated {lastLoaded.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}</span>}
@@ -398,7 +402,7 @@ export default function AccountingDashboard(props) {
       </div>
 
       {/* v55.83-OM — period selector: default June 1 2026 onward; one-tap + custom. */}
-      <div className="flex gap-2 items-center flex-wrap mt-3 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2">
+      <div data-ov="dash-period" className="flex gap-2 items-center flex-wrap mt-3 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2">
         <span className="text-[11px] font-extrabold text-slate-200">Business:</span>
         {[['US', '🇺🇸 US (USD)'], ['EG', '🇪🇬 Egypt (EGP)']].map(function (bopt) {
           var bact = biz === bopt[0];
@@ -419,9 +423,9 @@ export default function AccountingDashboard(props) {
         <span className="text-[10px] text-slate-400">showing invoices dated {pFrom || 'the beginning'} → {pTo || 'today'} · click any card to see its invoices</span>
       </div>
 
-      <button onClick={function () { setShowLegend(!showLegend); }} className="mt-2 px-3 py-1.5 rounded text-[11px] font-extrabold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700">{showLegend ? '✕ Hide card definitions' : 'ℹ️ What does each card mean?'}</button>
+      <button data-ov="dash-legend" onClick={function () { setShowLegend(!showLegend); }} className="mt-2 px-3 py-1.5 rounded text-[11px] font-extrabold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700">{showLegend ? '✕ Hide card definitions' : 'ℹ️ What does each card mean?'}</button>
       {showLegend && (
-        <div className="mt-2 bg-white text-slate-900 rounded-lg p-3 text-[12px] leading-relaxed">
+        <div data-ov="dash-legend-text" className="mt-2 bg-white text-slate-900 rounded-lg p-3 text-[12px] leading-relaxed">
           <div className="font-extrabold mb-1">Every card, defined exactly (all: this business only, live invoices only — void/cancelled/archived and Wave-drafts never count):</div>
           <div><b>Open AR</b> — invoices DATED in the period whose balance is above zero TODAY (balance = total − everything ever paid). A fully-paid invoice can NEVER appear here.</div>
           {showPaidInPeriod && <div><b>Paid in period</b> — money RECEIVED during the period, counted by PAYMENT date (one line per invoice, installments summed). An invoice shows here even if dated before the period, and a 0.00 balance here is GOOD — fully collected. An invoice can appear in BOTH cards: paid something this period AND still owing.</div>}
@@ -560,7 +564,7 @@ export default function AccountingDashboard(props) {
       </Section>
 
       {isSuperAdmin && seeTotals && (
-        <div className="mt-4 bg-slate-950 text-slate-100 rounded-lg p-3 border border-slate-700 text-[11px]">
+        <div data-ov="dash-audit" className="mt-4 bg-slate-950 text-slate-100 rounded-lg p-3 border border-slate-700 text-[11px]">
           <div className="font-extrabold text-amber-300 mb-1">🔬 AR data audit (super-admin)</div>
           <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))' }}>
             <div>Invoices loaded: <b>{d.diag.total}</b> (Wave {d.diag.wave} · Hub {d.diag.hub})</div>

@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import WaveBusinessFilter from './WaveBusinessFilter';
 import AccountingDashboard from './AccountingDashboard';
+import { DashboardScreen, InvoicesScreen } from './NewScreenSwitch'; // 30 Dec 2026 — the super admin's old / new switch for Invoices and the dashboard
+import { useNewScreens } from '../lib/use-new-screens';
+import { NEW_INVOICES_REPLACES } from '../lib/new-screens';
 import { acctAccess, screenHub } from '../lib/accounting-access'; // v55.83-RE / RF
 import { canViewBank } from '../lib/bank-permissions';
 import CompanyProfileTab from './CompanyProfileTab';
@@ -184,6 +187,8 @@ export default function AccountingTab(props) {
     return function () { active = false; };
   }, [authUserId]);
   var mayViewWaveHistory = !!historyAccess && historyAccess.userId === authUserId;
+  // 30 Dec 2026 — the super admin's old / new switch (Invoices + dashboard). Only ever true for him, while he has the new screens on.
+  var newScreensOn = useNewScreens(props.isSuperAdmin === true || !!(props.userProfile && props.userProfile.role === 'super_admin'));
   var tabs = [
     ['dashboard', '📊 Dashboard'],
     ['books_home', '🏦 Books'], // v55.83-PB — ONE home: cash in/out, match queues, bills due
@@ -295,6 +300,9 @@ export default function AccountingTab(props) {
       {billTarget && <p className="font-bold mb-1" style={{ color: '#991b1b' }}>{noBillsAccess(billTarget)}</p>}
       <b>Accounting is locked for your account.</b> Ask an admin for <b>P1a · ClickBooks (KTC Hub) Access</b> and/or <b>P1b · Wave Hub Access</b> in Settings → 🏦 Banking & Accounting Access — every other accounting permission takes effect only with one of them.</div></div>;
   }
+  // 30 Dec 2026 (Max: "there's too much invoices ... one professional, precise place") — while the super admin has the new Invoices on,
+  // the three other invoice lines leave HIS strip: all three are inside the new screen. The screens stay (a saved link still opens them).
+  if (newScreensOn) { tabs = tabs.filter(function (tab) { return NEW_INVOICES_REPLACES.indexOf(tab[0]) < 0; }); }
   // v55.83-RF — never render a screen of a hub this user has no switch for (deep links, card jumps)
   if (sub === 'pnl' && !canOpenPnl && canOpenProfitability) { sub = 'profitability'; }
   var billRefused = sub === 'bills' && !hubAllows('bills') && !!billTarget; // never another screen without a word
@@ -325,7 +333,7 @@ export default function AccountingTab(props) {
           </div>;
         })}
       </AccountingNavigation>}
-      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'archived_books' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
+      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'archived_books' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3" style={newScreensOn && (sub === 'invoices' || sub === 'dashboard') && (!waveKey || waveKey === 'all') ? { display: 'none' } : undefined}>
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
       {/* v55.83-SO — the obvious way back after a quick jump, or after arriving from another part of the Hub */}
@@ -337,7 +345,7 @@ export default function AccountingTab(props) {
         <span className="text-[11px]" style={{ color: '#cbd5e1' }}>Your filters and place are kept.</span>
       </div>}
       {billRefused && <p role="status" className="mx-3 mt-3 px-3 py-2 text-[13px] font-bold" style={{ background: '#ffffff', color: '#991b1b', border: '1px solid #991b1b' }}>{noBillsAccess(billTarget)}</p>}
-      {alive('dashboard') && <div style={shown('dashboard')}><AccountingDashboard key={'acct-dash|' + waveKey} {...props} onOpenBankReview={function () { goFrom('review'); }} onGoInvoices={function () { goFrom('invoices'); }} /></div>}
+      {alive('dashboard') && <div style={shown('dashboard')}><DashboardScreen key={'acct-dash|' + waveKey} {...props} onOpenBankReview={function () { goFrom('review'); }} onGoInvoices={function () { goFrom('invoices'); }} onGoNew={goFrom} /></div>}
       {alive('books_home') && <div className="p-3" style={shown('books_home')}><BooksHomeTab {...props} onGo={goFrom} /></div>}
       {alive('waiting') && <div className="p-3" style={shown('waiting')}><WaitingTab {...props} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
       {sub === 'monthend' && <div className="p-3"><MonthEndTab /></div>}
@@ -359,7 +367,7 @@ export default function AccountingTab(props) {
       {alive('arhistory') && <div style={shown('arhistory')}><AccountingCustomerHistory key={'acct-arh|' + waveKey} {...props} onGo={goFrom} /></div>}
       {sub === 'ledger' && <CustomerLedger key={'acct-led|' + waveKey} {...props} />}
       {sub === 'customers' && <AccountingCustomersTab key={'acct-cus|' + waveKey} {...props} />}
-      {alive('invoices') && <div style={shown('invoices')}><AccountingInvoicesTab key={'acct-inv|' + waveKey} {...props} defaultMode="invoices" onOpenBankLine={mayOpenLine ? openPaymentLine : null} /></div>}
+      {alive('invoices') && <div style={shown('invoices')}><InvoicesScreen key={'acct-inv|' + waveKey} {...props} defaultMode="invoices" onOpenBankLine={mayOpenLine ? openPaymentLine : null} onGoNew={goFrom} /></div>}
       {sub === 'recon' && <NexttradeReconciliation {...props} />}
       {sub === 'customers_overview' && <CustomersOverviewTab {...props} onGo={goFrom} />}
       {sub === 'balances' && <OpenBalancesTab {...props} />}
