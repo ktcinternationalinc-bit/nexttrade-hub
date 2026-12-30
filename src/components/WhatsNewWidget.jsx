@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMU', date: '2026-12-30', label: 'Messages: more room for the messages on a small screen', items: [
+    { type: 'fix', text: 'On a laptop with a small screen, a message you opened from “My open items” had little room, because the red words “You are responsible” took a part of the window. There they are one line now. Press the line to read all of it.' },
+    { type: 'improvement', text: 'On a small screen the box to write in is lower too, so the messages and the buttons fit together.' },
+    'لو شاشة الكمبيوتر صغيرة، الرسالة اللي بتفتحها من «الحاجات المفتوحة عندي» كان مكانها ضيق. دلوقتي جملة «انت مسؤول عنها» بقت سطر واحد والرسائل بتبان أكتر. اضغط على السطر عشان تقرا الباقي.',
+  ] },
   { version: 'v55.83-AMS.1', date: '2026-12-30', label: 'Canada orders and invoice reminders', items: [
     { type: 'improvement', text: 'Direct Canada orders skip deposit and export paperwork. Select the customer in the Canada warehouse and check the Canada switch. You can change it for an individual order.' },
     'Confirm the shipment and departure date as usual. The invoicing team member gets a private Hub reminder when the order is created. Linking an invoice clears the reminder.',

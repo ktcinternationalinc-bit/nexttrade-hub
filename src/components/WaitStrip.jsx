@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, LBL } from './chat-look';
 import { onNowOpen, somethingOpen, isOpenNow, touched, lookAgain, waitsHere, allWaiting, showNext, moreWords, moreArabic, isQuiet, listBar } from '../lib/now-open';
 import { RESPONSIBLE } from '../lib/one-list';
+import { startsShort } from './ChatProblem'; // v55.83-AMU
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function useStore() {
@@ -84,12 +85,34 @@ function ListBar({ place, bar, w }) {
       </span>
       {w.n > 0 || w.hot ? press('next', 'NEXT ›', 'التالي', showNext) : null}
     </div>
-    {place === 'panel' && bar.resp && !bar.done ? <div data-one-list="responsible" style={{ flex: '0 0 auto', border: '2px solid ' + C.red, background: '#000000', color: C.body, padding: '7px 12px', font: '400 13px/1.4 ' + SANS }}>
-      <span style={Object.assign({}, LBL, { display: 'block', color: C.red, letterSpacing: '.08em' })}>{RESPONSIBLE.en}</span>
+    {place === 'panel' && bar.resp && !bar.done ? <YouAreResponsible /> : null}
+  </>);
+}
+// v55.83-AMU (Max 30 Dec 2026: "the display of the messages, that it could barely be seen depending on the computer"): on a window that is not high these words
+// are one line, so the messages under them keep their place. The line opens and folds with one press, like the box of a problem (ChatProblem.jsx).
+export function YouAreResponsible({ short }) {
+  var [folded, setFolded] = useState(function () { return short == null ? startsShort() : !!short; });
+  var head = Object.assign({}, LBL, { color: C.red, letterSpacing: '.06em' });
+  var box = { display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', flex: '0 0 auto', border: '2px solid ' + C.red, borderRadius: 0, background: '#000000', color: C.body, cursor: 'pointer' };
+  var turn = function () { setFolded(!folded); };
+  if (folded) {
+    return (
+      <button type="button" data-one-list="responsible" data-folded="1" aria-expanded="false" title={RESPONSIBLE.words} onClick={turn} style={Object.assign({}, box, { padding: '3px 12px', font: '600 12.5px/1.6 ' + SANS })}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><span style={head}>{RESPONSIBLE.en}</span> {RESPONSIBLE.short}</span>
+          <span dir="rtl" lang="ar" style={{ flex: '0 0 auto', font: '600 12px/1.6 ' + AR, color: C.sub }}>{RESPONSIBLE.shortAr}</span>
+          <span aria-hidden="true" style={{ flex: '0 0 auto', color: C.gold }}>▾</span>
+        </span>
+      </button>
+    );
+  }
+  return (
+    <button type="button" data-one-list="responsible" data-folded="0" aria-expanded="true" onClick={turn} style={Object.assign({}, box, { padding: '7px 12px', font: '400 13px/1.4 ' + SANS })}>
+      <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span style={head}>{RESPONSIBLE.en}</span><span aria-hidden="true" style={{ color: C.gold }}>▴</span></span>
       {RESPONSIBLE.words}
       <span dir="rtl" lang="ar" style={{ display: 'block', font: '600 12px/1.5 ' + AR, color: C.sub }}>{RESPONSIBLE.ar}</span>
-    </div> : null}
-  </>);
+    </button>
+  );
 }
 // Inside a box that lies over the screen (a list, a meeting, an agreement): how many wait behind it. asked = only when the person opened it.
 export function WaitLine({ of }) {

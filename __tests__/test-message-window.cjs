@@ -31,5 +31,11 @@ ok('the messages always keep a part of the height', HC.THREAD_LINES >= 120 && !!
 ok('when nothing more fits, the window itself scrolls: nothing is out of reach', /data-hub-chats="thread" style="[^"]*overflow-y:auto/.test(view));
 ok('the help lines go on a small window, the buttons stay', /max-height:820px/.test(HC.THREAD_CSS) && /close-words/.test(HC.THREAD_CSS) && /alert-words/.test(HC.THREAD_CSS) && !/close-window|close-chat/.test(HC.THREAD_CSS) && has(view, 'alert-words') && has(view, 'close-words') && has(view, 'close-window'));
 ok('the page really uses these rules', src('src/components/HubChats.jsx').includes('<style>{THREAD_CSS}</style>'));
+// v55.83-AMU: the words of the one list over a message are one line on a small window
+const WS = require('../src/components/WaitStrip.jsx'); const resp = p => renderToStaticMarkup(React.createElement(WS.YouAreResponsible, p || {}));
+ok('a small window: one line, English and Arabic, and the rest one press away', /data-folded="1"/.test(resp({ short: true })) && /You are responsible/.test(resp({ short: true })) && /until it is closed/.test(resp({ short: true })) && /dir="rtl"/.test(resp({ short: true })) && />This stays on your list/.test(resp({ short: true })) === false);
+ok('a high window: all of it', /data-folded="0"/.test(resp({ short: false })) && /A reply or Acknowledge does not close it/.test(resp({ short: false })));
+global.window = { innerHeight: 625 }; ok('a laptop starts with the one line', /data-folded="1"/.test(resp())); delete global.window; ok('without a window (on the server) nothing is folded there', /data-folded="0"/.test(resp()));
+ok('the box to write in and Urgent are lower only inside a conversation on a small window', /max-height:820px\).*\[data-hub-chats="thread"\] textarea.*urgent-choice/.test(HC.THREAD_CSS));
 ok('the name on the top left: KTC LIVE HUB', /<h1[^>]*><span className="text-emerald-400">KTC<\/span> LIVE HUB<\/h1>/.test(src('src/app/page.jsx')) && !/NEXTTRADE HUB<\/h1>/.test(src('src/app/page.jsx')));
 console.log('\n' + (n - bad) + ' passed, ' + bad + ' failed'); process.exit(bad ? 1 : 0);

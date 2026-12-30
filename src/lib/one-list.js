@@ -69,7 +69,7 @@ export var KINDS = {
   news: { group: 'news', chip: 'News', apart: true, todo: '' }
 };
 var ORDER = Object.keys(KINDS);
-export var RESPONSIBLE = { en: 'You are responsible', words: 'This stays on your list until the work is done and it is marked closed. A reply or Acknowledge does not close it.', ar: 'انت مسؤول عنها. هتفضل في قايمتك لحد ما الشغل يخلص وتتقفل. الرد أو Acknowledge مش بيقفلها.' };
+export var RESPONSIBLE = { en: 'You are responsible', words: 'This stays on your list until the work is done and it is marked closed. A reply or Acknowledge does not close it.', short: 'until it is closed', shortAr: 'انت مسؤول لحد ما تتقفل', ar: 'انت مسؤول عنها. هتفضل في قايمتك لحد ما الشغل يخلص وتتقفل. الرد أو Acknowledge مش بيقفلها.' };
 
 function low(v) { return String(v || '').toLowerCase(); }
 function plain(t) { return String(t || '').replace(/^KTC Hub · /, '').trim(); }
