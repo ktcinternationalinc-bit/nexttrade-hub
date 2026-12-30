@@ -155,7 +155,7 @@ export function alertLines(loops,from,last,now,minutes,works) {
 
 // ── one person ──
 const zoneOf=h=>/cairo/i.test(h?.time_zone||'') ? CAIRO : NEW_YORK;
-// The normal hours of a person: the own ones saved in the calendar ("Hours and days off"), otherwise those of the whole team. One pair for both, being on time
+// The normal hours of a person: the own ones a super admin saved in the calendar ("Hours and days off"), otherwise those of the whole team. One pair for both, being on time
 // and work outside of them.
 const clockAt=t=>{ const at=/^\d{2}:\d{2}/.exec(t||'')?.[0]; return at==='24:00' ? '00:00' : at; };
 const hoursOf=(raw,person)=>{ const h=raw.hours?.[person]; return clockAt(h?.from_time) && clockAt(h?.to_time) ? h : NORMAL; };

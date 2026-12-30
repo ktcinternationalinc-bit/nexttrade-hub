@@ -24,6 +24,9 @@ export function lengthWords(n) {
 // v55.83-AMM — the minutes a checked-in entry counts for when nobody said how long it takes (Max 29 Dec 2026: "we give 1 hour active time for
 // meetings by default or whatever meeting time is set", "visit to customer counts as 3 hours of active time"). The work grade counts with them and
 // the box "Check in" starts with them, so both say the same. A visit with a customer on it is a visit to a customer. kind = when it is not its type.
+// v55.83-AMN — the hours of the whole team (Max 29 Dec 2026: 3 PM to midnight in Egypt, "Same for all"). They count for everybody a super admin gave no other
+// hours. The calendar lists them and the work grade measures with them (NORMAL in grade5-rules.js): one place, so the two cannot differ.
+export var TEAM_HOURS = { time_zone: 'Africa/Cairo', from_time: '15:00', to_time: '00:00' };
 export var CUSTOMER_VISIT = 180; export var COUNTS = { meeting: 60, visit: 90, call: 15 };
 export function countedMinutes(ev, kind) { return cleanLength(ev && ev.length_min) || ((kind || (ev && ev.event_type)) === 'visit' && ev.customer_id ? CUSTOMER_VISIT : COUNTS[kind || (ev && ev.event_type)] || 60); }
 // what the box starts with: the server takes 1 to 480

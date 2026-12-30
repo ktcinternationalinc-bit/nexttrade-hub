@@ -246,7 +246,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
       stock:stockOf(rows.filter(r=>/egypt/i.test(r.country||'') && set.stock.some(name=>String(r.customer_name||'').toLowerCase().startsWith(name.toLowerCase())) && r.arrival_date>=qualityStart && r.arrival_date<=today),receipts,receiptLines)}};
 }
 
-// Own normal hours saved in the calendar ("Hours and days off"). Nobody has to: NORMAL holds for everybody else.
+// Own normal hours, saved in the calendar by a super admin ("Hours and days off"). NORMAL holds for everybody else.
 const savedHours=db=>readAll(()=>db.from('calendar_hours').select('person_id,time_zone,from_time,to_time,is_set').eq('is_set',true).order('person_id')).catch(()=>[]);
 
 // ── notes: "This is not right" and "Waiting for somebody else" ──

@@ -8,7 +8,7 @@ import { ASKED_KINDS, checkInMinutes, checksIn, isNotHeld, canBeOn, isHiddenDay,
 import CalendarEdit from './CalendarEdit';
 // v55.83-ALT — the new screen (Max 28 Dec 2026, calendar step 2): week, day, month and list, an entry from one line, who is free, search
 import CalendarNew from './CalendarNew';
-import { WhoIsFree, HoursBox } from './CalendarPeople';
+import { WhoIsFree, HoursBox, HoursCard } from './CalendarPeople';
 import CalendarWork, { MANAGERS } from './CalendarWork'; // v55.83-ALU: customer meetings and visits of a week, for managers
 import CalendarNotes from './CalendarNotes'; // v55.83-ALU: the notes box, with a ticket of a decision or an action
 import CalendarAsks, { asksCount, calendarAsks } from './CalendarAsks'; // v55.83-ALU: Yes or No, another time, and did it take place
@@ -67,7 +67,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const [search, setSearch] = useState(null); // null = closed
   const [adding, setAdding] = useState(null); // the box of a new entry: what stands in it already
   const [asking, setAsking] = useState(null); // who is free: { people, date }
-  const [hoursOpen, setHoursOpen] = useState(false);
+  const [hoursOpen, setHoursOpen] = useState(false); // true, or the person whose hours are opened
   const [workOpen, setWorkOpen] = useState(false);
   const [hours, setHours] = useState({ ready: false, read: false, hours: [], off: [], free: [] }); // ready = sql/calendar-screen.sql was run; until then nothing of it is shown
   // v55.83-ALV — what I chose for my own calendar (ready = sql/calendar-links.sql was run), and the days of orders that I switched on
@@ -591,6 +591,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   })();
   const waiting = visibleEvents.filter(e => !e._ticket && !e._order && isPostponed(e) && !e.completed && (e.created_by === focus || peopleOf(e).indexOf(focus) !== -1)).slice(-6);
   const tools = <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}><Btn mark="open-free" flex="1 1 190px" onClick={() => setAsking({ people: focus === myId ? [myId] : [myId, focus], date: selDate < today ? today : selDate })} ar="مين فاضي">Who is free</Btn>{hours.ready ? <Btn mark="open-hours" flex="1 1 190px" onClick={() => setHoursOpen(true)} ar="المواعيد والأجازات">Hours and days off</Btn> : null}{MANAGERS.includes(userProfile?.role) ? <Btn mark="open-work" flex="1 1 190px" onClick={() => setWorkOpen(true)} ar="زيارات العملاء">Customer visits</Btn> : null}{mine?.ready ? <Btn mark="open-links" flex="1 1 190px" onClick={() => setLinksOpen(true)} ar="الأوردرات والتليفون">Orders, phone, language</Btn> : null}</div>;
+  // v55.83-AMN — everybody reads the working hours here; only a super admin changes them
+  const hoursCard = hours.ready ? <HoursCard around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} onPick={p => setHoursOpen(p)} /> : null;
   const shownSides = calView === 'my' && focus !== myId ? [] : ['us', 'egypt'].filter(s => orderDays?.[s]?.list?.length);
   const troubleLines = calView === 'my' && focus !== myId ? [] : ['us', 'egypt'].filter(s => orderTrouble[s]);
   const waitCard = waiting.length ? <Card title="Needs a new day" ar="محتاج ميعاد" mark="waiting-card">{waiting.map(e => <div key={e.id} style={{ marginBottom: 10 }}><div dir="auto" style={{ font: '700 15px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{e.title}</div><div style={{ ...SMALL, marginBottom: 6 }}>It was on {whenWords(e)}</div>{mayChange(e, myId, userProfile?.role) ? <MiniBtn mark="waiting-day" gold onClick={() => openEditEvent(e, 'postpone')}>Give it a new day</MiniBtn> : null}</div>)}</Card> : null;
@@ -675,15 +677,15 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <div style={{ flex: '1 1 700px', minWidth: 0 }}><WeekView days={days} date={selDate} {...common} onDay={goDay} onHour={(date, time) => openNew({ date, time, clock: zone })} /><div style={{ marginTop: 10 }}><Legend both={both} clash orders={shownSides} /></div></div>
             <aside style={{ flex: '0 1 290px', minWidth: 0 }}>
               {nextOne ? <Card title="Next" ar="اللي جاي" tone={C.gold} mark="next-card"><button type="button" onClick={() => openEditEvent(nextOne.ev)} style={{ display: 'block', background: 'transparent', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}><span dir="auto" style={{ display: 'block', font: '700 17px/1.35 ' + SANS, color: C.text, overflowWrap: 'anywhere' }}>{nextOne.ev.title}</span><span style={{ display: 'block', font: '400 15px/1.55 ' + SANS, color: C.body }}>{dayWords(onClock(nextOne.from, zone).date)}<br />{fromWords(nextOne.from, zone)}</span></button><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>{joinButton(nextOne.ev)}<MiniBtn mark="next-open" onClick={() => openEditEvent(nextOne.ev)}>Open it</MiniBtn></div></Card> : null}
-              {asksCard}{clashCard}{waitCard}{tools}
+              {asksCard}{clashCard}{waitCard}{tools}{hoursCard}
             </aside>
           </div>
-        ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash orders={shownSides} /></div><div style={{ marginTop: 18 }}>{tools}</div></>
-          : view === 'list' ? <><ListView days={days} date={selDate} many={many} {...common} onMore={() => setMany(many + 30)} /><div style={{ marginTop: 18 }}>{tools}</div></>
+        ) : view === 'month' ? <><MonthView days={days} date={selDate} today={today} zone={zone} narrow={narrow} clash={clash} onDay={goDay} onOpen={openAny} /><div style={{ marginTop: 10 }}><Legend clash orders={shownSides} /></div><div style={{ marginTop: 18 }}>{tools}{hoursCard}</div></>
+          : view === 'list' ? <><ListView days={days} date={selDate} many={many} {...common} onMore={() => setMany(many + 30)} /><div style={{ marginTop: 18 }}>{tools}{hoursCard}</div></>
             : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'flex-start' }}>
                 <div style={{ flex: '1 1 460px', minWidth: 0 }}><DayStrip date={selDate} today={today} days={days} onDay={setSelDate} /><DayView list={days[selDate] || []} date={selDate} {...common} buttonsOf={buttonsOf} cardButtons={buttonsOf} /></div>
-                <aside style={{ flex: '1 1 260px', minWidth: 0, maxWidth: narrow ? 'none' : 420 }}>{asksCard}{clashCard}{waitCard}{tools}</aside>
+                <aside style={{ flex: '1 1 260px', minWidth: 0, maxWidth: narrow ? 'none' : 420 }}>{asksCard}{clashCard}{waitCard}{tools}{hoursCard}</aside>
               </div>
             )}
       {/* two round buttons of the Hub stand at the bottom, 16 to 64 px from the edges: the green phone on the left, the blue + on the right. The bar ends before both */}
@@ -691,7 +693,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
 
       {adding ? <CalendarNew me={myId} users={activeUsers} customers={customers} around={around} ready={hours.ready} zone={zone} today={today} preset={adding} onClose={() => setAdding(null)} onSaved={savedNew} /> : null}
       {asking ? <WhoIsFree around={around} users={activeUsers} me={myId} today={today} start={asking} now={now} ready={hours.ready} onClose={() => setAsking(null)} onTake={o => { setAsking(null); setAdding(o); }} /> : null}
-      {hoursOpen ? <HoursBox around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} zone={zone} events={events} now={now} onClose={() => setHoursOpen(false)} onSaved={words => { if (toast) toast.success(words); loadHours(); }} /> : null}
+      {hoursOpen ? <HoursBox start={typeof hoursOpen === 'string' ? hoursOpen : ''} around={around} users={activeUsers} me={myId} role={userProfile?.role} today={today} zone={zone} events={events} now={now} onClose={() => setHoursOpen(false)} onSaved={words => { if (toast) toast.success(words); loadHours(); }} /> : null}
 
       {linksOpen && mine ? <CalendarLinks mine={mine} lang={calLang} onLang={chooseLang} onMine={gotMine} trouble={orderTrouble} fmtWhen={iso => fmtET(iso, 'datetime')} onClose={() => setLinksOpen(false)} /> : null}
 

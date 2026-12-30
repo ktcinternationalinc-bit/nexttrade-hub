@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMN', date: '2026-12-30', label: 'Calendar: the working hours of everybody', items: [
+    { type: 'new', text: 'The Calendar now lists the working hours of everybody, on the clock of Cairo and of New York. They stand under the buttons in every view, and in “Hours and days off”.' },
+    { type: 'improvement', text: 'Only a super admin can change the working hours. Whoever gets other hours is told.' },
+    'التقويم بقى بيعرض مواعيد شغل كل واحد بتوقيت القاهرة ونيويورك. السوبر أدمن بس اللي يقدر يغيرها، واللي مواعيده تتغير بيوصله تنبيه.',
+    { superAdminOnly: true, text: 'To change somebody: left menu → Calendar → press the name under “Working hours” → From and To → “Save the hours”. “Back to the hours of the team” gives 3:00 PM to 12:00 AM Egypt time again. The work grade measures being on time and the extra credit with these hours, for the whole month. Until now everybody could change their own and a manager those of others; nobody had. No SQL. Max 29 Dec: “I can only change the working hours, but they should be listed there in the calendar.”' },
+  ] },
   { version: 'v55.83-AMM', date: '2026-12-29', label: 'Check in: the box starts with the length of the meeting', items: [
     { type: 'improvement', text: 'Calendar, “Check in” and “I am here”: the minutes now start with the length of the entry. If nobody set one, a visit to a customer starts with 3 hours, another visit with 1 hour 30 minutes and a meeting with 1 hour. You can still change the number before you press.' },
     { type: 'improvement', text: 'A visit to a customer with no end now takes 3 hours when the Hub looks who is free, and in the week.' },

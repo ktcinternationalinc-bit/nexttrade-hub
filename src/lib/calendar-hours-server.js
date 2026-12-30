@@ -1,5 +1,6 @@
 // v55.83-ALT — working hours and days off (Max 28 Dec 2026, calendar step 2).
-// Hours: each person sets their own; a manager and the owner can set them for others. Nobody has to: whoever gave none is never shown as off.
+// Hours: only a super admin sets them, for everybody (v55.83-AMN, Max 29 Dec 2026: "I can only change the working hours, but they should be listed there in the
+// calendar"). The work grade measures with them, so nobody moves their own. Whoever has none has the hours of the team (TEAM_HOURS) and is never shown as off.
 // They stand in calendar_hours (sql/calendar-screen.sql), which only the server reads and writes. Before the script was run everything answers
 // { ready: false } and the screen shows nothing of it.
 // Days off: there is ONE list in the Hub, "Weekly days off & vacation" of Attendance (attendance_calendar_30), which the work grades read too.
@@ -12,7 +13,7 @@ import { cleanClock, dayWords, onClock, NEW_YORK } from './meeting-clock';
 import { addDays } from './recurrence';
 import { isActiveUser } from './active-users';
 import { daysWords, entriesOnDays, hoursWords, rangesOf } from './calendar-time';
-import { notThere } from './calendar-rules';
+import { TEAM_HOURS, notThere } from './calendar-rules';
 import { OUTSIDE } from './alert-rules-server';
 import { tellPeople } from './calendar-change-server';
 
@@ -22,7 +23,7 @@ export var BACK_DAYS = 35; export var AHEAD_DAYS = 400; // what the calendar rea
 var ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var PAGE = 1000; var MOST = 5000;
 var WHY = { bad: 'Something is missing. Please open it again.', read: 'It could not be read. Nothing was changed. Please try again.', write: 'It could not be saved. Nothing was changed. Please try again.',
-  not_ready: 'Working hours are not switched on yet.', not_yours: 'Only a manager can set the hours of somebody else.', not_owner: 'Only a super admin can set days off. You can ask for them.', time: 'Choose from when to when.', clock: 'Say which clock it is: New York or Cairo.',
+  not_ready: 'Working hours are not switched on yet.', not_yours: 'Only a super admin can change the working hours.', not_owner: 'Only a super admin can set days off. You can ask for them.', time: 'Choose from when to when.', clock: 'Say which clock it is: New York or Cairo.',
   date: 'Choose the first and the last day.', end: 'The last day is before the first one.', far: 'Choose days from a month ago to a year from now.', many: 'That is too much at once. Choose fewer people or fewer days.', person: 'Choose somebody who works here now.',
   half: 'Only a part of the days was changed. Please look at them again.', log: 'The old days could not be written to the log, so nothing was changed. Please try again.' };
 function no(why) { return { ok: false, why: why, error: WHY[why] || WHY.write }; }
@@ -37,7 +38,6 @@ async function pages(make) {
 function time(v) { var m = String(v || '').match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/); return m && +m[1] < 24 && +m[2] < 60 ? ('0' + m[1]).slice(-2) + ':' + m[2] + ':00' : ''; }
 function isDay(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && addDays(v, 0) === v; }
 function works(u) { return isActiveUser(u) && OUTSIDE.indexOf(u.role) === -1; }
-export function mayFor(who, person) { return low(who.id) === person || who.role === 'admin' || who.role === 'super_admin' || who.role === 'owner'; }
 
 // Everything the calendar needs in one reading: { ok, ready, hours, off, free }. off = days off, neighbouring days joined; free = the free day of a
 // week, where one was marked. Only of people who work here now, and never who marked it.
@@ -63,17 +63,17 @@ function note(db, me, action, rows) { return ask(db.from('audit_log').insert(row
 var HOURS_TITLE = 'Your working hours in the calendar were changed'; var HOURS_AR = 'مواعيد شغلك في الكالندر اتغيرت.';
 function hoursTold(p, said) {
   return { to: [p], say: function (by) { return { id: 'hours', title: HOURS_TITLE, body: 'Open it to see them.\n' + HOURS_AR, inside: said + ' By ' + by + '.\n' + HOURS_AR, tag: 'calendar-hours', url: '/?cal=hours', subject: HOURS_TITLE,
-    html: html([said, 'By ' + by + '.', 'You can change them in the Hub: Calendar, then Hours and days off.']) }; } };
+    html: html([said, 'By ' + by + '.', 'You can see them in the Hub: Calendar, under Working hours.']) }; } };
 }
-// b = { person, clock, from, to } or { person, clear: true }
+// b = { person, clock, from, to } or { person, clear: true } = the hours of the team again
 export async function saveHours(db, who, b, env) {
-  var me = low(who && who.id); var p = low((b && b.person) || me); if (!ID.test(me) || !ID.test(p)) { return no('bad'); } if (!mayFor(who, p)) { return no('not_yours'); }
+  var me = low(who && who.id); var p = low((b && b.person) || me); if (!ID.test(me) || !ID.test(p)) { return no('bad'); } if (who.role !== 'super_admin') { return no('not_yours'); }
   var old = await ask(db.from('calendar_hours').select('*').eq('person_id', p).limit(1)); if (old.error) { return no(notThere(old.error) ? 'not_ready' : 'read'); } var was = (old.data || [])[0] || null;
   if (b.clear === true) {
     if (!was || was.is_set === false) { return { ok: true, same: true, told: 0 }; }
     var c = await ask(db.from('calendar_hours').update({ is_set: false, updated_by: me, updated_at: new Date().toISOString() }).eq('person_id', p).select('person_id')); if (c.error || !(c.data || []).length) { return no('write'); }
     await note(db, me, 'update', [{ table: 'calendar_hours', id: p, before: was, now: { is_set: false } }]);
-    return { ok: true, told: await tellPeople(db, me, [hoursTold(p, 'Your working hours were taken out of the calendar.')], env) };
+    var one = ((await people(db, [p])) || [])[0]; return { ok: true, told: await tellPeople(db, me, [hoursTold(p, one && one.role === 'super_admin' ? 'Your working hours were taken out of the calendar.' : 'Your working hours are again those of the whole team: ' + hoursWords(TEAM_HOURS) + '.')], env) };
   }
   var from = time(b.from); var to = time(b.to); if (!from || !to || from === to) { return no('time'); } if (!cleanClock(b.clock)) { return no('clock'); }
   if (was && was.is_set !== false && was.time_zone === b.clock && time(was.from_time) === from && time(was.to_time) === to) { return { ok: true, same: true, told: 0 }; }

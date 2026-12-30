@@ -1,5 +1,5 @@
 // v55.83-ALT — working hours and days off (calendar-hours-server.js). The person is always the one who is signed in, never an id from the page.
-//   GET → { ready, hours, off, free }     POST { action: 'hours' | 'off' | 'back', ... }     off and back: only a super admin, as in Attendance
+//   GET → { ready, hours, off, free }     POST { action: 'hours' | 'off' | 'back', ... }     all three only a super admin; everybody may read
 import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
 import { loadUserPermissions } from '../../../../lib/server-permissions';
 import { canUseModule } from '../../../../lib/assistant-guard';

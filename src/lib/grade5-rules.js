@@ -67,8 +67,9 @@ export const SHORT=2;
 export const ATT={signed:45,active:40,onTime:15};
 export const BONUS=10;                                  // an extra hour: 10 points of that day, at most 3 hours a day, 8 on the day off
 // The owner, 29 December 2026: "extra credit given to those actively working outside their normal hours". An active hour outside them is an extra hour too.
-// "normal hours are 3pm to 12 am egypt hours", and the same for all. They hold for everybody who saved no own hours in the calendar, always on the clock of Cairo.
-export const NORMAL={time_zone:'Africa/Cairo',from_time:'15:00',to_time:'00:00'};
+// "normal hours are 3pm to 12 am egypt hours", and the same for all. They hold for everybody a super admin gave no other hours in the calendar, always on the clock
+// of Cairo. They stand in calendar-rules.js, because the calendar lists them.
+export { TEAM_HOURS as NORMAL } from './calendar-rules';
 export const MOST=3;
 export const MOST_OFF=8;
 const inside=d=>d.signed+(d.away||0);

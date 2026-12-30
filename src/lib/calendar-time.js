@@ -2,10 +2,11 @@
 // calendar_events.length_min = minutes (sql/calendar-screen.sql); empty = nobody said how long it takes. A meeting or a visit without a length
 // counts as one hour, a visit to a customer as three (v55.83-AMM) and a call as half an hour when the Hub looks who is busy, and the screen says so. A task, a reminder and a deadline
 // make nobody busy, unless they have a length.
-// Working hours are what a person typed (nobody has to), days off are the marks of Attendance. Without them nothing is shown as off.
+// Working hours are what a super admin saved for somebody, days off are the marks of Attendance. Without them nothing is shown as off: the hours of the
+// whole team (TEAM_HOURS) are listed, but they close no time in "Who is free".
 // Pure: no browser, no database. SWC-safe: var + string concatenation only.
 import { CLOCKS, NEW_YORK, CAIRO, bothTimes, cleanClock, clockName, clockTime, dayWords, hasTime, momentOf, onClock, otherClock, startOf } from './meeting-clock';
-import { CUSTOMER_VISIT, cleanLength, hasLength, isCalledOff, isPostponed, lengthWords, peopleOf, saidNo } from './calendar-rules';
+import { CUSTOMER_VISIT, TEAM_HOURS, cleanLength, hasLength, isCalledOff, isPostponed, lengthWords, peopleOf, saidNo } from './calendar-rules';
 import { addDays } from './recurrence';
 
 export { cleanLength, hasLength, lengthWords };
@@ -137,6 +138,20 @@ export function standing(around, person, from, minutes, sure, not) {
   return { state: 'free', with: [] };
 }
 export function hoursWords(h) { return h ? clockTime(String(h.from_time).substring(0, 5)) + ' to ' + clockTime(String(h.to_time).substring(0, 5)) + ' ' + clockName(h.time_zone) : ''; }
+
+// v55.83-AMN — the list of the working hours. hours = the saved ones, users = [{ id, name, role }], date = the day whose clocks count (summer time).
+// Whoever has no hours of their own has those of the team; a super admin without saved hours has none and is not in the list.
+// → [{ id, name, own, h, cairo: '3:00 PM to 12:00 AM', newYork: '8:00 AM to 5:00 PM' }], the reader first, then by name.
+export function shownHours(hours, user) { return hoursFor(hours, user && user.id) || (!user || user.role === 'super_admin' ? null : TEAM_HOURS); }
+export function hoursOnClock(h, date, zone) {
+  var from = String(h.from_time).substring(0, 5); var to = String(h.to_time).substring(0, 5); var words = function (day, t) { return clockTime(onClock(momentOf(day, t, h.time_zone), zone).time); };
+  return words(date, from) + ' to ' + words(to <= from ? addDays(date, 1) : date, to);
+}
+export function hoursList(hours, users, me, date) {
+  var name = function (u) { return String(u.name || '').trim(); };
+  return (users || []).map(function (u) { var h = shownHours(hours, u); return h ? { id: u.id, name: name(u), own: h !== TEAM_HOURS, h: h, cairo: hoursOnClock(h, date, CAIRO), newYork: hoursOnClock(h, date, NEW_YORK) } : null; }).filter(Boolean)
+    .sort(function (a, b) { return (b.id === me) - (a.id === me) || a.name.localeCompare(b.name); });
+}
 
 function cut(ranges, a, b) { var out = []; ranges.forEach(function (r) { if (b <= r[0] || a >= r[1]) { out.push(r); return; } if (a > r[0]) { out.push([r[0], a]); } if (b < r[1]) { out.push([b, r[1]]); } }); return out; }
 function meet(x, y) { var out = []; x.forEach(function (r) { y.forEach(function (s) { var a = Math.max(r[0], s[0]); var b = Math.min(r[1], s[1]); if (b > a) { out.push([a, b]); } }); }); return out; }

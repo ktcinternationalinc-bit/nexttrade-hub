@@ -1,12 +1,12 @@
 'use client';
 // v55.83-ALT — two boxes of the calendar about people (Max 28 Dec 2026, step 2): who is free on a day, and the hours and days off.
-// Hours: each person sets their own; a manager can set them for others. Nobody has to: whoever gave none is never shown as off.
+// v55.83-AMN — the working hours stand on the calendar for everybody to read (HoursCard) and in the box; only a super admin changes them (Max 29 Dec 2026).
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { C, SANS, Btn, MiniBtn, Wrong, Label, FIELD, useSeen } from './chat-look';
 import { ClockPick } from './MeetingClock';
-import { FreeHours, PeoplePick, SMALL, TEXT } from './CalendarBits';
-import { LENGTHS, busyWith, daysWords, entriesOnDays, hoursFor, hoursWords, lengthWords, markedFree, offOn, rangeWords } from '../lib/calendar-time';
+import { Card, FreeHours, PeoplePick, SMALL, TEXT } from './CalendarBits';
+import { LENGTHS, busyWith, daysWords, entriesOnDays, hoursFor, hoursList, hoursWords, lengthWords, markedFree, offOn, rangeWords, shownHours } from '../lib/calendar-time';
 import { clockName, clockTime, dayWords, momentOf, onClock } from '../lib/meeting-clock';
 import { saveHours } from '../lib/calendar-change';
 import { askForDays, whoDecides, whoWords } from '../lib/days-off-ask';
@@ -56,14 +56,39 @@ export function WhoIsFree({ around, users, me, today, start, now, ready, onTake,
   );
 }
 
-// around.hours / off / free = what was read; events = all of the calendar; onSaved(words) = something changed: read it again.
+// Everybody's working hours, one line each, on both clocks. onPick(id) = a super admin pressed a line to change it; without it the lines are only read.
+export function HoursList({ around, users, me, today, chosen, onPick }) {
+  var say = useSay(); var cols = { display: 'grid', gridTemplateColumns: 'minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 1fr)', gap: 8, width: '100%', boxSizing: 'border-box', alignItems: 'center' };
+  var list = hoursList(around.hours, users, me, today); var time = { font: '400 13.5px/1.4 ' + SANS, color: C.text };
+  return say(
+    <div data-calendar="hours-list">
+      <div style={Object.assign({}, cols, { font: '700 12.5px/1.4 ' + SANS, color: C.sub, padding: '0 6px 6px' })}><span>Name</span><span>Cairo</span><span>New York</span></div>
+      {list.map(function (x) {
+        var kids = [<span key="n" dir="auto" style={{ font: '700 14px/1.4 ' + SANS, color: C.text, overflowWrap: 'anywhere', textDecoration: onPick ? 'underline' : 'none' }}>{x.id === me ? say.text('You') : x.name}</span>, <span key="c" style={time}>{x.cairo}</span>, <span key="y" style={time}>{x.newYork}</span>];
+        var look = Object.assign({}, cols, { padding: '9px 6px', minHeight: 44, borderTop: '1px solid ' + C.line, background: chosen === x.id ? C.goldDark : 'transparent', textAlign: 'left' });
+        return onPick ? <button key={x.id} type="button" data-calendar="hours-line" aria-pressed={chosen === undefined ? undefined : chosen === x.id} onClick={function () { onPick(x.id); }} style={Object.assign({}, look, { borderLeft: 0, borderRight: 0, borderBottom: 0, borderRadius: 0, margin: 0, cursor: 'pointer' })}>{kids}</button>
+          : <div key={x.id} data-calendar="hours-line" style={look}>{kids}</div>;
+      })}
+      {!list.length ? <div style={SMALL}>Nobody is in the list yet.</div> : null}
+    </div>
+  );
+}
+// on the calendar itself, in every view
+export function HoursCard({ around, users, me, role, today, onPick }) {
+  var say = useSay(); var top = role === 'super_admin';
+  return say(<Card title="Working hours" ar="مواعيد الشغل" mark="hours-card"><HoursList around={around} users={users} me={me} today={today} onPick={top ? onPick : null} /><div style={Object.assign({}, SMALL, { marginTop: 8 })}>{top ? 'Press a name to change the hours. Only a super admin can.' : 'Only a super admin can change them.'}</div></Card>);
+}
+
+// around.hours / off / free = what was read; events = all of the calendar; start = whose hours to open; onSaved(words) = something changed: read it again.
 // Days off are the marks of Attendance: a super admin sets them, everybody else asks for them (days-off-ask.js), and everybody sees them.
-export function HoursBox({ around, users, me, role, today, zone, now, events, onSaved, onClose }) {
-  var say = useSay(); var manager = role === 'admin' || role === 'super_admin' || role === 'owner'; var top = role === 'super_admin'; var [person, setPerson] = useState(me); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [asked, setAsked] = useState('');
-  var old = hoursFor(around.hours, person); var formOf = function (h) { return h ? { from: String(h.from_time).substring(0, 5), to: String(h.to_time).substring(0, 5), clock: h.time_zone } : { from: '', to: '', clock: zone }; };
-  var [f, setF] = useState(function () { return formOf(old); }); useEffect(function () { setF(formOf(hoursFor(around.hours, person))); setWrong(''); }, [person, around.hours]); // eslint-disable-line react-hooks/exhaustive-deps
+export function HoursBox({ around, users, me, role, start, today, zone, now, events, onSaved, onClose }) {
+  var say = useSay(); var top = role === 'super_admin'; var [person, setPerson] = useState(function () { var l = hoursList(around.hours, users, me, today); return start || (l[0] && l[0].id) || me; }); var [busy, setBusy] = useState(false); var [wrong, setWrong] = useState(''); var [asked, setAsked] = useState('');
+  // the form starts with the hours that count now: the saved ones, else those of the team
+  var userOf = function (p) { return (users || []).filter(function (x) { return x.id === p; })[0]; }; var old = hoursFor(around.hours, person); var formOf = function (p) { var h = shownHours(around.hours, userOf(p)); return h ? { from: String(h.from_time).substring(0, 5), to: String(h.to_time).substring(0, 5), clock: h.time_zone } : { from: '', to: '', clock: zone }; };
+  var kept = formOf(person); var [f, setF] = useState(kept); useEffect(function () { setF(formOf(person)); setWrong(''); }, [person, kept.from, kept.to, kept.clock]); // eslint-disable-line react-hooks/exhaustive-deps
+  var asItIs = f.from === kept.from && f.to === kept.to && f.clock === kept.clock; var isTop = (userOf(person) || {}).role === 'super_admin';
   var none = { from: '', to: '', people: [me] }; var [off, setOff] = useState(none); var ask = !top && whoDecides(users, me); var last = off.to || off.from;
-  var nameOf = function (p) { var u = (users || []).filter(function (x) { return x.id === p; })[0]; return u ? u.name : 'Somebody'; };
+  var nameOf = function (p) { var u = userOf(p); return u ? u.name : 'Somebody'; };
   var send = function (b, said, after) { if (busy) { return; } setBusy(true); setWrong(''); setAsked(''); saveHours(b).then(function (r) { setBusy(false); if (!r.ok) { setWrong(r.error || 'It could not be saved. Please try again.'); return; } if (after) { after(); } onSaved(r.same ? 'Nothing to change: it is so already.' : said + (r.told ? ' ' + (r.told === 1 ? '1 person is' : r.told + ' people are') + ' told.' : '')); }); };
   var request = function () {
     if (busy) { return; } setBusy(true); setWrong(''); setAsked('');
@@ -80,15 +105,17 @@ export function HoursBox({ around, users, me, role, today, zone, now, events, on
   return say(
     <Sheet mark="hours" title="Hours and days off" ar="مواعيد الشغل والأجازات" onClose={onClose}>
       <Wrong mark="hours-wrong">{wrong}</Wrong>
-      <div style={SMALL}>Nobody has to fill this in. Without hours nobody is shown as off.</div>
-      {manager ? <label style={{ display: 'block', marginTop: 14 }}><Label ar="مين">For whom</Label><select data-calendar="hours-person" value={person} onChange={function (e) { setPerson(e.target.value); }} style={FIELD}>{(users || []).map(function (u) { return <option key={u.id} value={u.id}>{(u.id === me ? 'You' : u.name) + (hoursFor(around.hours, u.id) ? ' · ' + hoursWords(hoursFor(around.hours, u.id)) : '')}</option>; })}</select></label> : null}
+      <Label ar="مواعيد الشغل">Working hours</Label><HoursList around={around} users={users} me={me} today={today} chosen={top ? person : undefined} onPick={top ? setPerson : null} />
+      <div data-calendar="hours-free" style={Object.assign({}, SMALL, { marginTop: 10 })}>The free day of the week comes from Attendance. If none is marked there, it is Sunday.</div>
+      {!top ? <div data-calendar="hours-who" style={Object.assign({}, SMALL, { marginTop: 4 })}>Only a super admin can change them.</div> : <div data-calendar="hours-form" style={{ marginTop: 20, borderTop: '1px solid ' + C.line, paddingTop: 16 }}>
+      <label style={{ display: 'block' }}><Label ar="مين">Change the hours of</Label><select data-calendar="hours-person" value={person} disabled={busy} onChange={function (e) { setPerson(e.target.value); }} style={FIELD}>{(users || []).map(function (u) { return <option key={u.id} value={u.id}>{u.id === me ? 'You' : u.name}</option>; })}</select></label>
       <div style={Object.assign({ display: 'flex', gap: 8, flexWrap: 'wrap' }, gap)}>
         <label style={{ flex: '1 1 130px' }}><Label ar="من">From</Label><input type="time" data-calendar="hours-from" value={f.from} disabled={busy} onChange={function (e) { set('from', e.target.value); }} style={FIELD} /></label>
         <label style={{ flex: '1 1 130px' }}><Label ar="لحد">To</Label><input type="time" data-calendar="hours-to" value={f.to} disabled={busy} onChange={function (e) { set('to', e.target.value); }} style={FIELD} /></label></div>
       <ClockPick dark value={f.clock} date={today} time={f.from} onChange={function (z) { set('clock', z); }} />
-      <div data-calendar="hours-free" style={Object.assign({}, SMALL, { marginTop: 10 })}>The free day of the week comes from Attendance. If none is marked there, it is Sunday.</div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}><Btn mark="hours-save" gold flex="1 1 170px" disabled={busy || !f.from || !f.to} onClick={function () { send({ action: 'hours', person: person, from: f.from, to: f.to, clock: f.clock }, 'The working hours are saved.'); }} ar="احفظ">{busy ? 'Saving…' : 'Save the hours'}</Btn>
-        {old ? <Btn mark="hours-clear" flex="1 1 150px" disabled={busy} onClick={function () { send({ action: 'hours', person: person, clear: true }, 'The working hours are taken out.'); }} ar="شيلها">Take them out</Btn> : null}</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}><Btn mark="hours-save" gold flex="1 1 170px" disabled={busy || asItIs || !f.from || !f.to} onClick={function () { send({ action: 'hours', person: person, from: f.from, to: f.to, clock: f.clock }, 'The working hours are saved.'); }} ar="احفظ">{busy ? 'Saving…' : 'Save the hours'}</Btn>
+        {old ? <Btn mark="hours-clear" flex="1 1 150px" disabled={busy} onClick={function () { send({ action: 'hours', person: person, clear: true }, isTop ? 'The working hours are taken out.' : 'The hours of the team count again.'); }} ar={isTop ? 'شيلها' : 'رجّع مواعيد الفريق'}>{isTop ? 'Take them out' : 'Back to the hours of the team'}</Btn> : null}</div>
+      <div style={Object.assign({}, SMALL, { marginTop: 8 })}>Whoever it is about is told. Hours you save here also count in “Who is free”.</div></div>}
 
       <div style={{ marginTop: 24, borderTop: '1px solid ' + C.line, paddingTop: 16 }}><Label ar="الأجازات">Days off</Label>
         {!list.length ? <div style={SMALL}>No days off to come.</div> : list.map(function (o) { return <div key={o.id} data-calendar="off-line" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderBottom: '1px solid ' + C.line, padding: '8px 0' }}><span dir="auto" style={Object.assign({}, TEXT, { flex: '1 1 0', minWidth: 0 })}><b style={{ color: C.text }}>{o.person_id === me ? say.text('You') : nameOf(o.person_id)}</b><br />{say.text(daysWords(o.first_day, o.last_day))}</span>{top ? <MiniBtn mark="off-back" disabled={busy} onClick={function () { send({ action: 'back', person: o.person_id, from: o.first_day < today ? today : o.first_day, to: o.last_day }, o.first_day < today ? 'These are workdays again, from today on.' : 'These are workdays again.'); }}>Take back</MiniBtn> : null}</div>; })}
