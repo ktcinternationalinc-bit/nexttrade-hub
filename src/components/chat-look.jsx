@@ -4,7 +4,8 @@
 import React, { useEffect, useState } from 'react';
 
 export var C = { bg: '#000000', panel: '#0b0f14', line: '#303a46', line2: '#5a6573', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#9aa6b4',
-  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff', mine: '#1c2530', theirs: '#11161d', goldDark: '#2b2203' };
+  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff', mine: '#1c2530', theirs: '#11161d', goldDark: '#2b2203',
+  news: '#7a1414' }; // news (v55.83-AMV): the dark red a conversation with a new message blinks in, and stays in for a person who asks for less movement; white words stand on it
 export var SANS = 'Inter, "Segoe UI", system-ui, sans-serif';
 export var AR = 'Tahoma, "Segoe UI", Arial, sans-serif';
 export var LBL = { font: '700 10.5px ' + SANS, letterSpacing: '.14em', textTransform: 'uppercase' };

@@ -2,7 +2,7 @@
 // "For all users. Is there a place for them that keeps open messages that have not been conceded and opened ... Should that be built."
 // PROVES, with the REAL route and server code on a pretend database, and the REAL screens running: 1. who sees what, and when a message leaves the
 // list; 2. the number on the tab = the lines of the list; 3. Messages; 4. Home: once each, until it is answered; 5. light on the database;
-// 6. nothing of one person stays for the next; 7. What's New and the runner list. Invented people only, no network, no live data.
+// 6. nothing of one person stays for the next; 7. what is not opened blinks in Messages (v55.83-AMV); What's New and the runner list. Invented people only, no network, no live data.
 //   node __tests__/test-messages-waiting.cjs
 const fs=require('fs'), path=require('path'), Module=require('module');
 const ROOT=process.env.HUB_ROOT || path.join(__dirname,'..'), rd=f=>fs.readFileSync(path.join(ROOT,f),'utf8').replace(/\r\n/g,'\n');
@@ -131,6 +131,25 @@ const enter=async p=>{ shown=p; draw(); await settle(); };
   check('as many as the list has lines',tab([],[],{},rows)==='1,-' && tab([],ask,{},[...rows,gRow])==='2,-'); check('only an agreement: the tab opens it',tab([],ask,{},[gRow])==='1,'+G1); check('not known yet: as before',tab([{id:C1,fresh:1,news:{n:1}}],[],{},null)==='1,-');
   check('answered here just now: its line is gone at once',T.stillWaits([...rows,gRow],{[G1]:true}).length===1 && T.stillWaits(null,{})===null); check('the page has one drawing of it in Messages and one on Home',(rd('src/components/HubChats.jsx').match(/<WaitingMessages /g)||[]).length===1 && (rd('src/components/PhoneAlerts.jsx').match(/<WaitingMessages /g)||[]).length===1);
   check('Home draws the box for everybody, without a condition',/<GetPhoneFeedLine \/>\{[^\n]*\}\n\s*<OneListHome>[^\n]*\n\s*<PhoneAlertsFeed onOpenLink/.test(rd('src/app/page.jsx')));
+
+  console.log('\n7. The conversation with something new blinks in Messages (v55.83-AMV, Max 30 Dec 2026)');
+  const blinks=()=>find('data-hub-blink','row',inPanel()).map(r=>r.props['data-id']||r.props['data-chat-id']).sort().join(), head=()=>find('data-hub-chats','head-new')[0], all=(...a)=>[...a].sort().join();
+  const poll=async()=>{ clock+=31000; timers.filter(t=>t.ms===30000).forEach(t=>t.fn()); await settle(); }, goList=async()=>{ HC.openChatsPanel(); draw(); await settle(); };
+  world(); await enter(DANA); check('Home stands still',rowsIn(home()).length===3 && !find('data-hub-blink','row',home()).length); await goList();
+  check('every conversation with a message that is not opened blinks; the one I opened and the answered one do not',blinks()===all(C1,C3) && ids(inPanel())===[C1,C3,C2].join(),blinks());
+  check('the number on top, which never scrolls away, blinks too',head().props['data-hub-blink']==='block' && clean(head())==='2 new',head()&&clean(head()));
+  write(C4,DANA,'My own words',clock); await poll(); check('what I wrote myself never makes it blink',blinks()===all(C1,C3),blinks());
+  write(C2,LEE,'And the second one?',clock); await poll(); check('somebody answers while the list is open: that conversation starts to blink by itself',blinks()===all(C1,C2,C3) && /Not opened · 3/.test(clean(inPanel())),blinks());
+  await press(inRow(inPanel(),C1,'open')); check('inside a conversation the number on top stands still',!inPanel() && find('data-hub-chats','thread').length===1 && !(head() && head().props['data-hub-blink']));
+  await poll(); await goList(); check('opened: it stands still, the others go on',blinks()===all(C2,C3) && /Opened, no answer yet · 1/.test(clean(inPanel())),[blinks(),clean(inPanel())]);
+  await press(inRow(inPanel(),C3,'ack')); check('acknowledged: it stands still, below',blinks()===C2 && find('data-hub-chats','row',inPanel()).some(r=>r.props['data-chat-id']===C3),blinks());
+  await press(inRow(inPanel(),C2,'ack')); check('nothing new left: nothing blinks, not the number either',blinks()==='' && !(head() && head().props['data-hub-blink']),blinks());
+  HC.closeChatsPanel(); await enter(0); world(); db.broken='users'; await enter(DANA); await goList(); check('the list of what waits is not known: the conversations blink as they stand',HC.waitingRows()===null && blinks()===all(C1,C3),blinks()); db.broken=''; await enter(0);
+  const css=rd('src/components/HubChats.jsx'), look=require(path.join(ROOT,'src/components/chat-look.jsx')).C, lum=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(v=>v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4).reduce((t,v,i)=>t+v*[0.2126,0.7152,0.0722][i],0), contrast=(a,b)=>{ const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p); return (x+0.05)/(y+0.05); };
+  check('it changes between dark red and black, and the words are easy to read on both',css.includes('@keyframes hub-chats-row{0%,55%{background:'+look.news+'}56%,100%{background:'+look.panel+'}}') && [look.news,look.panel].every(b=>[look.text,look.body,look.sub].every(t=>contrast(b,t)>=6.5)),[look.sub,look.body].map(t=>contrast(look.news,t)));
+  cur={h:[],i:0}; const still=find('data-wait','row',expand(R.createElement(W,{blink:true,rows:[{...rows[0],opened:false},{...rows[0],id:C2,opened:true}]}),'s')); check('for a person whose device asks for less movement it stays dark red',still[0].props.style.background===look.news && still[1].props.style.background===look.panel && /prefers-reduced-motion: reduce\)\{\[data-hub-blink\]\{animation:none\}\}/.test(css));
+  check("What's New says it",/version: 'v55\.83-AMV'[^\n]*blink/.test(rd('src/components/WhatsNewWidget.jsx')));
+
   const news=rd('src/components/WhatsNewWidget.jsx'), n0=news.indexOf("{ version: 'v55.83-ALW'"), mine=news.slice(n0,news.indexOf('{ version:',n0+5)); check("What's New says it in plain words, and the runner knows this test",n0>0 && /Messages waiting for you/.test(mine) && !/can read|private/i.test(mine) && rd('scripts/run-accounting-bank-regression.js').includes('test-messages-waiting.cjs'));
   console.log('\n'+pass+' passed, '+fail+' failed'); process.exit(fail?1:0);
 })().catch(e=>{ console.error(e); process.exit(1); });

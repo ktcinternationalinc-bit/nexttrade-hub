@@ -5,6 +5,8 @@
 // message-morning-server.js, the same rule as the list of 8 AM) and are only this person's own; they wait in the store of HubChats.
 //   Not opened             a message this person has not opened and not acknowledged, or an agreement that is not opened;
 //   Opened, no answer yet  opened, and still without a reply, an Acknowledge, or a yes or a no.
+// v55.83-AMV (Max 30 Dec 2026: "when there is a response...and i open the messagepanel.. the actuall conversation that has a new response should
+// also be blinking"): in Messages (blink) every line of the first part blinks until it is opened or acknowledged. Home keeps its lines still.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React from 'react';
 import { C, SANS, AR, LBL, Block } from './chat-look';
@@ -14,10 +16,11 @@ var PRESS = { borderRadius: 2, padding: '9px 14px', minHeight: 44, font: '700 12
 
 var MARKS = { Problem: C.red, Confirm: C.amber, Solved: C.green };
 // one line. say = the newest words of the conversation, mark = what the conversation says about a problem (both only in Messages)
-function WaitRow({ r, say, mark, busy, onOpen, onAck }) {
+function WaitRow({ r, say, mark, busy, onOpen, onAck, blink }) {
+  var news = !!blink && !r.opened;
   var off = busy ? { cursor: 'default', opacity: busy === r.id ? 1 : 0.55 } : null;
   return (
-    <div data-wait="row" data-id={r.id} data-kind={r.kind} data-opened={r.opened ? '1' : '0'} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '9px 12px', padding: '11px 14px', borderTop: '1px solid ' + C.line, background: C.panel, boxShadow: 'inset 4px 0 0 ' + (r.opened ? C.amber : C.red) }}>
+    <div data-wait="row" data-id={r.id} data-kind={r.kind} data-opened={r.opened ? '1' : '0'} data-hub-blink={news ? 'row' : undefined} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '9px 12px', padding: '11px 14px', borderTop: '1px solid ' + C.line, background: news ? C.news : C.panel, boxShadow: 'inset ' + (news ? 7 : 4) + 'px 0 0 ' + (r.opened ? C.amber : C.red) }}>
       <div style={{ flex: '999 1 230px', minWidth: 0, overflowWrap: 'anywhere' }}>
         <div dir="auto" data-wait="subject" style={{ font: '700 15px/1.35 ' + SANS, color: C.text, textAlign: 'left' }}>{r.no}</div>
         <div data-wait="who" style={{ font: '500 13px/1.45 ' + SANS, color: C.body, marginTop: 2 }}>{r.what}</div>
@@ -35,8 +38,8 @@ function WaitRow({ r, say, mark, busy, onOpen, onAck }) {
 }
 
 // rows = what waits; busy = the line whose Acknowledge is on its way, wrong = it could not be saved. sayOf(conversation) = its newest words,
-// markOf(conversation) = 'Problem', 'Confirm', 'Solved' or ''. Nothing waits: Messages says so (quiet), Home shows nothing here.
-export default function WaitingMessages({ rows, busy, wrong, onOpen, onAck, sayOf, markOf, quiet }) {
+// markOf(conversation) = 'Problem', 'Confirm', 'Solved' or ''. blink = what is not opened blinks. Nothing waits: Messages says so (quiet), Home shows nothing here.
+export default function WaitingMessages({ rows, busy, wrong, onOpen, onAck, sayOf, markOf, quiet, blink }) {
   var p = waitParts(rows); var n = (rows || []).length;
   var part = function (list, words, ar, color, mark) {
     return !list.length ? null : (
@@ -45,7 +48,7 @@ export default function WaitingMessages({ rows, busy, wrong, onOpen, onAck, sayO
           <Block color={color} mark="wait-part">{words} · {list.length}</Block>
           <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, color: C.sub }}>{ar}</span>
         </div>
-        {list.map(function (r) { return <WaitRow key={r.id} r={r} say={sayOf && r.kind === 'chat' ? sayOf(r.chat) : ''} mark={markOf && r.kind === 'chat' ? markOf(r.chat) : ''} busy={busy} onOpen={onOpen} onAck={onAck} />; })}
+        {list.map(function (r) { return <WaitRow key={r.id} r={r} say={sayOf && r.kind === 'chat' ? sayOf(r.chat) : ''} mark={markOf && r.kind === 'chat' ? markOf(r.chat) : ''} busy={busy} onOpen={onOpen} onAck={onAck} blink={blink} />; })}
       </div>
     );
   };

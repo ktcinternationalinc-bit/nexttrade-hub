@@ -6147,6 +6147,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
+              {/* v55.83-AMV — newest build (Messages: the conversation with a new message blinks; on AMU). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMU — newest build (Messages on a small screen: the words of the list are one line; on AMS.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMS.1 — Canada orders and private invoice reminders. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMS — work grades exclude the morning list. */}

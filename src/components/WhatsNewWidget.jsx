@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMV', date: '2026-12-30', label: 'Messages: the conversation with a new message blinks', items: [
+    { type: 'new', text: 'When you open Messages, every conversation with a new message now blinks in dark red, so you see at once which one to open. If several have something new, they all blink.' },
+    { type: 'improvement', text: 'It starts by itself when somebody writes while Messages is open, and stops when you open the conversation or press Acknowledge. What you write yourself never makes it blink. The number of new ones at the top of Messages blinks too.' },
+    'لما تفتح الرسائل، كل محادثة فيها رسالة جديدة بتنوّر وتطفي بالأحمر الغامق عشان تعرف تفتح أنهي واحدة، وبتقف لما تفتحها أو تدوس «تأكيد الاستلام».',
+    { superAdminOnly: true, text: 'Since “Messages waiting for you” came, a conversation with something new stood in that list, and the list did not blink; only the tab did. A conversation you opened and did not answer yet stays amber and still. No SQL. Max 30 Dec: “the actual conversation that has a new response should also be blinking.”' },
+  ] },
   { version: 'v55.83-AMU', date: '2026-12-30', label: 'Messages: more room for the messages on a small screen', items: [
     { type: 'fix', text: 'On a laptop with a small screen, a message you opened from “My open items” had little room, because the red words “You are responsible” took a part of the window. There they are one line now. Press the line to read all of it.' },
     { type: 'improvement', text: 'On a small screen the box to write in is lower too, so the messages and the buttons fit together.' },

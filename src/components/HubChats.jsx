@@ -235,7 +235,7 @@ export function topRoom(nav, win) {
 // v55.83-AKL: an iPhone enlarges the whole page, and pushes it to the side, when the letters of a box that is tapped are smaller than 16px
 // (globals.css makes every box of the Hub smaller than that). So on a phone the boxes of Messages have letters of 16px.
 var PHONE_BOXES = '@media (max-width:640px),(pointer:coarse){[data-hub-chats="host"] input,[data-hub-chats="host"] textarea,[data-hub-chats="host"] select{font-size:16px !important}}';
-var BLINK = '@keyframes hub-chats-blink{0%,55%{background:#ff7a70}56%,100%{background:#f5b800}}@keyframes hub-chats-row{0%,55%{background:#4a3700}56%,100%{background:#0b0f14}}@keyframes hub-chats-tab{0%,55%{background:#ff5d5d}56%,100%{background:#f5b800}}'
+var BLINK = '@keyframes hub-chats-blink{0%,55%{background:#ff7a70}56%,100%{background:#f5b800}}@keyframes hub-chats-row{0%,55%{background:#7a1414}56%,100%{background:#0b0f14}}@keyframes hub-chats-tab{0%,55%{background:#ff5d5d}56%,100%{background:#f5b800}}'
   + '[data-hub-blink="block"]{animation:hub-chats-blink 1.1s step-end infinite}[data-hub-blink="row"]{animation:hub-chats-row 1.1s step-end infinite}[data-hub-blink="tab"]{animation:hub-chats-tab 1.1s step-end infinite}'
   + '@media (prefers-reduced-motion: reduce){[data-hub-blink]{animation:none}}';
 
@@ -286,7 +286,7 @@ function ListRow({ row, me, nameOf, fmtWhen, onOpen, onName }) {
   return (
     <div data-hub-chats="row-line" style={{ display: 'flex', alignItems: 'stretch', background: C.panel, borderTop: '1px solid ' + C.line }}>
       <button type="button" data-hub-chats="row" data-chat-id={row.id} data-hub-blink={row.news ? 'row' : undefined} onClick={function () { onOpen(row.id); }}
-        style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, textAlign: 'left', gap: 10, alignItems: 'center', justifyContent: 'space-between', background: 'transparent', color: C.text, border: 0, borderRadius: 0, padding: '10px 14px', cursor: 'pointer', fontFamily: SANS }}>
+        style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, textAlign: 'left', gap: 10, alignItems: 'center', justifyContent: 'space-between', background: row.news ? C.news : 'transparent', color: C.text, border: 0, borderRadius: 0, padding: '10px 14px', cursor: 'pointer', fontFamily: SANS }}>
         <span style={{ minWidth: 0, flex: '1 1 auto' }}>
           <span dir="auto" data-hub-chats={top ? 'row-subject' : 'row-who'} style={Object.assign({}, cutLine, { font: (top ? '700 15px/1.3 ' : '700 14px/1.3 ') + SANS, color: top && !row.subject ? C.sub : C.text })}>{top ? row.subject || 'No subject' : people}</span>
           {top ? <span dir="auto" data-hub-chats="row-people" style={Object.assign({}, cutLine, { font: '600 13px/1.4 ' + SANS, color: C.sub, marginTop: 1 })}>{people}</span> : null}
@@ -320,7 +320,7 @@ export function ChatListView({ rows, me, nameOf, fmtWhen, known, onOpen, onNew, 
         {onAll ? <Btn mark="all-people" onClick={onAll} ar="رسائل الفريق" flex="1 1 auto">Team conversations</Btn> : null}
       </div>
       <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto' }}>
-        {waits ? <WaitingMessages rows={waits} busy={waitBusy} wrong={waitWrong} onOpen={onWaitOpen} onAck={onWaitAck} sayOf={says} markOf={function (id) { var b = by[id]; return !b ? '' : b.problem ? 'Problem' : b.solved ? (b.solved === 'confirm' ? 'Confirm' : 'Solved') : ''; }} quiet={known} /> : null}
+        {waits ? <WaitingMessages blink rows={waits} busy={waitBusy} wrong={waitWrong} onOpen={onWaitOpen} onAck={onWaitAck} sayOf={says} markOf={function (id) { var b = by[id]; return !b ? '' : b.problem ? 'Problem' : b.solved ? (b.solved === 'confirm' ? 'Confirm' : 'Solved') : ''; }} quiet={known} /> : null}
         {head(waits && waits.length ? 'Other open conversations' : 'Open', open.length)}
         {open.length ? open.map(line)
           : <div data-hub-chats="none-open" style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px', borderTop: '1px solid ' + C.line }}>{!known ? 'Reading your conversations…' : waits && waits.length ? 'No other open conversation.' : 'No open conversation. Press + New conversation to write to somebody.'}</div>}
@@ -1499,7 +1499,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
       <div data-hub-chats="panel" role="dialog" aria-modal="false" aria-label="Messages" onPointerDownCapture={function () { box.bySelf = false; }} onKeyDownCapture={function () { box.bySelf = false; }}
         style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: side ? 'min(1200px, 100vw)' : 'min(440px, 100vw)', zIndex: 950, background: C.panel, color: C.text, borderLeft: '1px solid ' + C.gold, display: 'flex', flexDirection: 'column', boxShadow: '-18px 0 60px rgba(0,0,0,0.6)', paddingTop: room.current, paddingBottom: 'env(safe-area-inset-bottom, 0px)', fontFamily: SANS }}>
         <div style={{ background: C.gold, color: '#000000', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? ' · ' + count + ' new' : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
+          <span style={Object.assign({}, LBL, { color: '#000000', fontSize: 12 })}>Messages{count ? <> · <span data-hub-chats="head-new" data-hub-blink={view === 'list' && !finding && !agreeing && others.length ? 'block' : undefined} style={{ padding: '3px 6px' }}>{count} new</span></> : ''} <span dir="rtl" lang="ar" style={{ font: '600 12px ' + AR, letterSpacing: 0, marginLeft: 6 }}>الرسائل</span></span>
           <button type="button" data-hub-chats="close-panel" onClick={closeChatsPanel} aria-label="Close Messages" style={{ background: '#000000', color: C.text, border: 0, borderRadius: 2, padding: '5px 10px', font: '700 12px ' + SANS, letterSpacing: '.08em', cursor: 'pointer' }}>CLOSE ✕</button>
         </div>
         <WaitStrip place="panel" />
