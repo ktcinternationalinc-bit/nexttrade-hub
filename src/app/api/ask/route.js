@@ -26,7 +26,14 @@ import { audit } from '../../../lib/audit-server';
 import { bothTimes, startOf, whenWords, cleanClock } from '../../../lib/meeting-clock'; // v55.83-ALK: every time on both clocks
 import { addEntry, changeEntry, todayOf } from '../../../lib/calendar-change-server'; // v55.83-ALQ: the assistant changes the calendar through the same door as the screen
 import { isCalledOff, isMine, peopleOf, repeats } from '../../../lib/calendar-rules';
+import { toolsFor } from '../../../lib/ask-usa-tools';
+import { makeLookups, todayNY } from '../../../lib/ask-usa-server'; // Max 30 Dec 2026: the assistant looks up USA and NT warehouse records itself, read-only
+import { modelsFrom, runAskLoop } from '../../../lib/ask-usa-loop';
+import { dressAnswer, lookupRules, streamAnswer, unprovenNote } from '../../../lib/ask-usa-answer';
 import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
+
+// A question may need several look-ups, and reading every pallet of the warehouse takes up to a minute (Max 30 Dec 2026)
+export const maxDuration = 300;
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -1382,7 +1389,7 @@ export async function POST(request) {
     var twilioConfigured = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
 
     // BUILD CONTEXT
-    var context = 'You are the AI Executive Assistant for KTC International (Kandil Trading Company), an Egyptian trading company.\n\n';
+    var context = 'You are the AI Executive Assistant for KTC International (Kandil Trading Company), a trading company with two separate businesses: Egypt and the USA.\n\n';
     // S22.7 — Include day-of-week on TODAY so Nadia never guesses the
     // current weekday (and by extension, "tomorrow", "Friday", etc.).
     var _todayDayName = '';
@@ -1437,6 +1444,8 @@ export async function POST(request) {
     } else {
       context += '\n';
     }
+    var askTools = toolsFor(askCtx, askScope); // only the look-ups this person's switches allow; each one checks again when it runs
+    context += lookupRules({ today: todayNY(), closed: askTools.closed, none: !askTools.open.some(function (t) { return t.name !== 'egypt_records'; }) }); // USA + NT warehouse by look-up, never mixed with Egypt
     context += 'CAPABILITIES:\n';
     context += '1. Answer business questions with real data\n';
     context += '2. Execute commands (tickets, meetings, reminders, rate requests)\n';
@@ -1871,51 +1880,20 @@ export async function POST(request) {
     }
     messages = normalized;
 
-    // v55.81 QA-19 (Max May 9 2026): fallback model chain. The whitepaper
-    // flagged that we have a single point of failure on Anthropic's Sonnet 4.
-    // If the primary call fails (outage, rate limit, transient 5xx), fall
-    // back to Haiku 4.5 so the user still gets *something* instead of a
-    // hard failure. Haiku is cheaper and faster but less capable; for the
-    // briefing path that's acceptable. The chain order matters: try the
-    // best model first, fall back on non-2xx responses or thrown errors.
-    // v55.82-X (Max May 12 2026): use current dateless-pinned model IDs
-    // per docs.claude.com. Env-var override lets ops swap models in
-    // Vercel without a code change.
-    var MODEL_CHAIN = (process.env.AI_MODEL_CHAIN
-      ? process.env.AI_MODEL_CHAIN.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
-      : ['claude-sonnet-4-6', 'claude-haiku-4-5']);
-    var response = null;
-    var lastErr = null;
-    var allAttemptErrors = []; // v55.82-Y — capture every attempt's error so users see why
-    var modelUsed = null;
-    for (var mIdx = 0; mIdx < MODEL_CHAIN.length; mIdx++) {
-      var tryModel = MODEL_CHAIN[mIdx];
-      try {
-        var r = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-          body: JSON.stringify({ model: tryModel, max_tokens: 2000, system: context, messages: messages }),
-        });
-        if (r.ok) { response = r; modelUsed = tryModel; break; }
-        // v55.82-Y — capture the FULL body (was: substring(0, 200)). When
-        // Anthropic returns a 400 because of a request-shape issue, the
-        // body has the actual reason — truncating to 200 chars often hid it.
-        var errBody = '';
-        try { errBody = await r.text(); } catch (_) {}
-        lastErr = 'HTTP ' + r.status + ' on ' + tryModel + ': ' + errBody.substring(0, 500);
-        allAttemptErrors.push(lastErr);
-        try { console.warn('[ask] model ' + tryModel + ' failed (' + r.status + '):', errBody.substring(0, 1000)); } catch (_) {}
-      } catch (e) {
-        lastErr = 'Threw on ' + tryModel + ': ' + (e && e.message);
-        allAttemptErrors.push(lastErr);
-        try { console.warn('[ask] model ' + tryModel + ' threw:', e && e.message); } catch (_) {}
-      }
-    }
-    if (!response) {
+    // Max 30 Dec 2026 — from here on the question is answered: the assistant may ask for look-ups (USA records, NT warehouse, Egypt), the
+    // server runs them with this person's own switches, and onStep tells the screen what is being read.
+    var answerChat = async function (onStep) {
+    var look = makeLookups({ db: supabase, userId: userId, ctx: askCtx, scope: askScope, env: process.env, fetchImpl: fetch, deadline: Date.now() + 145000 });
+    // v55.81 QA-19 / v55.82-Y: several models, the next one takes over when one fails, and every attempt's error is kept so people see
+    // why. Since 30 Dec 2026 the chain lives in ask-usa-loop.js (ASK_MODEL_CHAIN in Vercel changes it without a code change).
+    var MODEL_CHAIN = modelsFrom(process.env);
+    var response = await runAskLoop({ system: context, messages: messages, tools: askTools.open, run: look.run, apiKey: apiKey, fetchImpl: fetch, models: MODEL_CHAIN, onStep: onStep, budgetMs: 210000 });
+    var allAttemptErrors = response.errors;
+    if (!response.ok) {
       // v55.82-Y — surface ALL attempt errors, not just the last. If
       // Sonnet failed for one reason and Haiku failed for a different
       // reason, the user (and Vercel logs) sees both.
-      var combined = allAttemptErrors.length > 0 ? allAttemptErrors.join(' | ') : (lastErr || 'all models unavailable');
+      var combined = allAttemptErrors.length > 0 ? allAttemptErrors.join(' | ') : 'all models unavailable';
       // v55.83-A (Max May 13 2026) — special-case the billing error. When the
       // Anthropic account has run out of credit, all models will fail with
       // the same message: "Your credit balance is too low to access the
@@ -1933,16 +1911,17 @@ export async function POST(request) {
       }
       return Response.json({ answer: 'AI Error: ' + combined });
     }
-    if (modelUsed && modelUsed !== MODEL_CHAIN[0]) {
-      console.warn('[ask] served from fallback model: ' + modelUsed);
+    if (response.model && response.model !== MODEL_CHAIN[0]) {
+      console.warn('[ask] served from fallback model: ' + response.model);
     }
 
-    var data = await response.json();
-    var aiText = (data.content && data.content[0] && data.content[0].text) || 'No response';
+    var aiText = response.text + unprovenNote(response.unproven);
+    // the tables, the numbers that open a record and the list of places looked in go with the answer when the screen can draw them
+    var dressed = function (text) { return dressAnswer(text, look, body.tables === true); };
 
     // v55.81 QA-16: cross-device conversation log persistence. Fire-and-
     // forget so a log-write failure never affects the response.
-    try { persistConversationTurn(userId, body.agentKey, question, aiText); } catch (_) {}
+    try { persistConversationTurn(userId, body.agentKey, question, dressAnswer(aiText, look, false).answer); } catch (_) {}
 
     // AI MEMORY — fire-and-forget writer. Extract candidates from the user's
     // message and the AI response; persist any that qualify. Settings-gated.
@@ -1953,7 +1932,7 @@ export async function POST(request) {
         if (!memoryCtx || !memoryCtx.settings || !memoryCtx.settings.auto_capture_enabled) return;
         // Load team roster for target resolution
         var tm = await supabase.from('users').select('id, name, full_name, nickname').limit(50);
-        var candidates = await extractMemoryCandidates(question, aiText, currentUserProfile, (tm && tm.data) || [], memoryCtx.settings);
+        var candidates = await extractMemoryCandidates(question, dressAnswer(aiText, look, false).answer, currentUserProfile, (tm && tm.data) || [], memoryCtx.settings);
         if (candidates && candidates.length > 0) {
           await persistMemoryCandidates(supabase, candidates, userId, question, memoryCtx.settings);
         }
@@ -2001,14 +1980,14 @@ export async function POST(request) {
         // For send actions with draft_only, show draft for approval
         if ((actionData.type === 'send_email' || actionData.type === 'send_whatsapp') && actionData.draft_only) {
           actionData.draft_only = false;
-          return Response.json({ answer: cleanText.trim() || 'Draft ready. Say "Execute" or "Cancel".', pending_action: actionData });
+          return Response.json({ answer: dressAnswer(cleanText, look, false).answer.trim() || 'Draft ready. Say "Execute" or "Cancel".', pending_action: actionData });
         }
 
         // Assistant lock-down (8 Dec 2026): a change is never run here. It is checked against the person's own switches and, if
         // allowed, PROPOSED (pending_action = the Yes / No card; the Yes comes back as body.action → runConfirmedAction, checked again).
         if (isChangeAction(actionData.type)) {
           var cRule = changeRule(askCtx, actionData, userId);
-          var cLead = cleanText.trim() ? cleanText.trim() + '\n\n' : '';
+          var cLead = cleanText.trim() ? dressAnswer(cleanText, look, false).answer.trim() + '\n\n' : '';
           if (!cRule.ok) {
             audit(supabase, userId, 'assistant_action_refused', 'assistant', actionData.type, { at: 'proposal', reason: cRule.error });
             return Response.json({ answer: cLead + '⛔ ' + NOT_DONE + cRule.error, action_result: 'refused' });
@@ -2018,13 +1997,17 @@ export async function POST(request) {
         }
 
         // Quote requests and non-draft sends need approval
-        return Response.json({ answer: cleanText.trim() || 'Ready. Say "Execute" to confirm or "Cancel".', pending_action: actionData });
+        return Response.json({ answer: dressAnswer(cleanText, look, false).answer.trim() || 'Ready. Say "Execute" to confirm or "Cancel".', pending_action: actionData });
       } catch(parseErr) {
-        return Response.json({ answer: aiText });
+        return Response.json(dressed(aiText));
       }
     }
 
-    return Response.json({ answer: aiText });
+    return Response.json(dressed(aiText));
+    }; // answerChat
+
+    // the Home box asks for progress and gets one line per step; every other caller gets one JSON answer, as before
+    return body.progress === true ? streamAnswer(answerChat) : await answerChat(null);
   } catch (err) {
     console.error('[ask] error:', err);
     return Response.json({ answer: 'Error: ' + sanitizeErr(err) });

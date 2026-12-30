@@ -214,7 +214,7 @@ ok('Trims to last 80 messages',
 ok('Greeter path persists turn',
   /persistConversationTurn\(userId, body\.agentKey, question, gText\)/.test(ask));
 ok('Main /ask path persists turn',
-  /persistConversationTurn\(userId, body\.agentKey, question, aiText\)/.test(ask));
+  /persistConversationTurn\(userId, body\.agentKey, question, dressAnswer\(aiText, look, false\)\.answer\)/.test(ask)); // since 30 Dec 2026: the plain text, without the marks of the tables
 ok('Migration file v55.81-qa16-conversation-logs.sql exists',
   fs.existsSync(path.join(ROOT, 'migrations/v55.81-qa16-conversation-logs.sql')));
 ok('Migration creates conversation_logs table with composite PK',
@@ -325,16 +325,16 @@ ok('QA-18 marker present',
 // QA-19: Fallback model chain
 // =============================================================
 console.log('\nQA-19: fallback model chain');
+var askLoop = fs.readFileSync(path.join(ROOT, 'src/lib/ask-usa-loop.js'), 'utf8');
 // v55.82-X — model IDs refreshed to current dateless-pinned values;
 // chain now also accepts an env-var override. Either form acceptable.
 ok('MODEL_CHAIN defined for main /ask path',
-  /var MODEL_CHAIN = \['claude-sonnet-4-20250514', 'claude-haiku-4-5-20251001'\]/.test(ask) ||
-  /MODEL_CHAIN = [\s\S]{0,200}\['claude-sonnet-4-6', 'claude-haiku-4-5'\]/.test(ask));
+  /var MODEL_CHAIN = modelsFrom\(process\.env\)/.test(ask) && /ASK_MODELS = \['claude-[^\]]+', 'claude-[^\]]+'\]/.test(askLoop)); // since 30 Dec 2026 in ask-usa-loop.js
 ok('GMODEL_CHAIN defined for greeter path',
   /var GMODEL_CHAIN = \['claude-sonnet-4-20250514', 'claude-haiku-4-5-20251001'\]/.test(ask) ||
   /GMODEL_CHAIN = [\s\S]{0,200}\['claude-sonnet-4-6', 'claude-haiku-4-5'\]/.test(ask));
 ok('Loop iterates models on failure',
-  /for \(var mIdx = 0; mIdx < MODEL_CHAIN\.length; mIdx\+\+\)/.test(ask));
+  /while \(at < models\.length\)/.test(askLoop) && /clearTimeout\(timer\); at\+\+;/.test(askLoop));
 ok('Logs which model served the response when fallback used',
   /\[ask\] served from fallback model/.test(ask));
 ok('QA-19 marker present',

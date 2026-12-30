@@ -6147,7 +6147,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMQ — newest build (My open items: one alert and one list every morning; an order that loads within 24 hours with no order queue rings at once; on AMP). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMR — newest build (Ask the Hub: look-ups in the USA records and the NT warehouse; on AMQ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMQ — (My open items: one alert and one list every morning; an order that loads within 24 hours with no order queue rings at once; on AMP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMP — Warehouse sign-in on iPhone and iPad. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMO — Messages, Previous and Next above a conversation. */}
               {/* v55.83-AMN — (the calendar lists the working hours, only a super admin changes them; on AMM). The badge reads BUILD_HISTORY[0]. */}
@@ -11026,6 +11027,10 @@ function HubApp() {
                   money={nhMoney} also={nhAlso}
                   feedCounts={nhFeedCounts} cardTickets={dashTickets || []} cardInvoices={nhCardInvoices} fmtMoney={fE}
                   onOpenInvoice={function (v) { if (v && v.id) openFromFeed({ kind: 'invoice', id: v.id }, { title: 'Invoice ' + (v.order_number || ''), todo: '' }); }}
+                  canUsa={visibleTabs.some(i => i.id === 'accounting')} onOpenRecord={(t, name) => { // Ask the Hub: a number in an answer opens its record, Back brings the answer again
+                    if (t.kind === 'usa_invoice') { window.__ntOpenInvoiceEdit = t.id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: t.id })); }
+                    openFromFeed(t.kind === 'usa_invoice' ? { kind: 'acct', sub: 'invoices' } : t.kind === 'egypt_invoice' ? { kind: 'invoice', id: t.id } : t, { title: name || '', todo: '', back: { tab: 'dashboard', label: 'Ask the Hub' } });
+                  }}
                   oldHomeOpen={oldHomeOpen} onToggleOldHome={function () { setOldHomeOpen(function (o) { return !o; }); }} />
               );
             })()}

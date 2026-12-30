@@ -15,7 +15,7 @@ var throwIdx=route.indexOf("throw new Error('Unknown action type: ' + actionData
 ok(afIdx>0 && throwIdx>0 && afIdx < throwIdx,'update_ticket branch precedes the Unknown-action fallthrough');
 
 // SWC-safety of the added branch (no backticks/let/const inside it)
-var branch=route.substring(afIdx, route.indexOf("} else {", afIdx));
+var branch=afIdx<0?'':route.substring(afIdx, route.indexOf("} else {", afIdx));
 ok(!/`/.test(branch)&&!/\blet \b/.test(branch)&&!/\bconst /.test(branch),'added branch is SWC-safe (var + concat only)');
 
 ok(/version: 'v55\.83-AF'/.test(p('src/components/WhatsNewWidget.jsx')),'WhatsNew AF');

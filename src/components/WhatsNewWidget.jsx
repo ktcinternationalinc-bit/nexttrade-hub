@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMR', date: '2026-12-30', label: 'Ask the Hub: answers from the USA side and the NT warehouse', items: [
+    { type: 'new', text: '“Ask the Hub” on Home now looks things up in the USA records and in the NT warehouse: orders and releases, invoices with their product lines, what is paid and what is open, shipping and trucking bills, wires, bank lines, pallets and stock. Ask for example “What was the last order shipped to this customer, and is it paid?”' },
+    { type: 'new', text: 'The short answer comes first, then neat tables. Press a release, an invoice or a bill number and it opens. Under the answer stands where the Hub looked.' },
+    { type: 'improvement', text: 'A name does not have to be spelled right: the Hub takes the nearest one and says so, or offers the near names. You see only what your own switches in Settings allow; when something is missing, it says which switch.' },
+    'مربع «اسأل الـ Hub» في الصفحة الرئيسية بقى بيدور في سجلات أمريكا ومخزن NT: الطلبات والفواتير والمدفوع والمفتوح ومصاريف الشحن والبالتات والمخزون. الإجابة القصيرة الأول وبعدها جدول، ودوس على رقم الفاتورة أو الريليز عشان تفتحه.',
+    { superAdminOnly: true, text: 'USA and Egypt are never added together: each part of an answer says which business it is about. Every amount is counted by the Hub, not by the assistant, and a figure that stands in no record is pointed out under the answer. “Paid” comes only from recorded payments. Asking changes nothing. Not there yet: product lines of an order before it ships, the changes of a scan-in, and the separate OBSOLETE stock pallet by pallet; these need the Warehouse side. No SQL. Max 30 Dec: “Why can’t they get data from the U.S. side or go into the NT warehouse and do investigations like this?”' },
+  ] },
   { version: 'v55.83-AMQ', date: '2026-12-30', label: 'My open items: one alert and one list every morning', items: [
     { type: 'new', text: 'Every morning at 8 AM New York (3 PM Egypt) you get ONE alert instead of several: “You have 12 open items”. It opens one list with everything that is open for you: reminders and meetings of today, messages, agreements, tickets, bills, orders and invoices. Everybody gets it, from today.' },
     { type: 'new', text: 'Press a line and that record opens. On top of it are “Back to my list” and “Next”, so you go through your work one by one. On the computer the list comes by itself. “My open items” on Home opens it again all day.' },

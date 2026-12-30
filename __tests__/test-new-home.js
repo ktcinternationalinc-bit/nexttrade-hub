@@ -14,6 +14,7 @@ var fs = require('fs');
 var path = require('path');
 var Module = require('module');
 require('sucrase/register');
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'invented'; // an answer can open an invoice (InvoicePeek), which reads with the person's own sign-in
 
 var ROOT = path.join(__dirname, '..');
 var pass = 0, fail = 0;
@@ -195,7 +196,7 @@ async function main() {
   var cardsHtml = RDS.renderToStaticMarkup(React.createElement(NH.AnswerCards, { cards: c1, fmtMoney: function (n) { return '$' + n; } }));
   check('cards render: ticket with LATE, invoice OPEN with its open amount, PAID when nothing is owed, Open →', /data-card="ticket"/.test(cardsHtml) && /TKT-0012/.test(cardsHtml) && /LATE/.test(cardsHtml) && /INVOICE 2280/.test(cardsHtml) && /open \$1500/.test(cardsHtml) && /PAID/.test(cardsHtml) && /Open →/.test(cardsHtml));
   check('no cards → nothing rendered', RDS.renderToStaticMarkup(React.createElement(NH.AnswerCards, { cards: [] })) === '');
-  check('cards only for a real answer (not for a refusal or an error)', /answer && mode !== 'refused' && mode !== 'error' \? answerCards\(answer, props\.cardTickets, props\.cardInvoices\)/.test(src));
+  check('cards only for a real answer (not for a refusal or an error)', /answer && mode !== 'refused' && mode !== 'error' \? answerCards\(answer, props\.cardTickets, facts \? \[\] : props\.cardInvoices\)/.test(src));
   check('a card opens through the page (ticket editor / invoice with Back)', /props\.onOpenTicket\(t\)/.test(src) && /props\.onOpenInvoice\(v\)/.test(src));
 
   check('strip: no feed for this person → only Late tickets', NH.stripTiles(null, 2).map(function (t) { return t.key + '=' + t.n; }).join(',') === 'late=2');

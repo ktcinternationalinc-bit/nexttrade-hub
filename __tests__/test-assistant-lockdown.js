@@ -148,6 +148,7 @@ var realFetch = global.fetch;
 global.fetch = async function (url, init) {
   if (String(url).indexOf('anthropic.com') >= 0) {
     var b = JSON.parse(init.body); aiCalls.push(b);
+    if (Array.isArray(b.system)) { b.system = b.system.map(function (x) { return x.text; }).join(''); } // since 30 Dec 2026 the rules go as a block with a cache mark
     var next = aiReplies.length ? aiReplies.shift() : 'OK.';
     var content = typeof next === 'string' ? [{ type: 'text', text: next }] : next;
     var stop = content.some(function (c) { return c.type === 'tool_use'; }) ? 'tool_use' : 'end_turn';

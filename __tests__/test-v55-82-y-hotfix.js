@@ -36,7 +36,7 @@ ok('1d: Error body captures FULL response, not truncated to 200 chars',
   'truncating to 200 chars hid the actual Anthropic error message');
 
 ok('1e: All attempt errors surfaced when chain exhausts (not just last)',
-  /allAttemptErrors\s*=\s*\[\]/.test(askRoute) &&
+  /allAttemptErrors\s*=\s*response\.errors/.test(askRoute) &&
   /allAttemptErrors\.join\(' \| '\)/.test(askRoute) &&
   /gAllErrors\s*=\s*\[\]/.test(askRoute) &&
   /gAllErrors\.join\(' \| '\)/.test(askRoute));

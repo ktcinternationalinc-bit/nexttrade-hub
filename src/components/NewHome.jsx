@@ -14,6 +14,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { TILE_HINTS } from '../lib/work-feed-plain';
+import AskAnswer from './AskAnswer';
+import { dropAnswer, keepAnswer, keptAnswer, readAnswer } from '../lib/ask-answer-view';
 
 var C = { bg: '#000000', panel: '#0b0d10', panel2: '#14181d', line: '#303a46', line2: '#5a6573', text: '#ffffff', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff' };
@@ -38,10 +40,14 @@ export function dateLine(nowIso) {
   catch (e) { return ''; }
 }
 // The "Try saying" chips. send:true asks at once (a question); send:false only fills the box (a change still needs the person's words).
-export function tryChips(isSuper) {
+// canUsa: the person has the USA books open (Max 30 Dec 2026: Ask the Hub answers from the USA records and the NT warehouse too)
+export function tryChips(isSuper, canUsa) {
   if (isSuper) {
     return [
       { q: 'What is on my list today?', send: true },
+      { q: 'What shipped from the NT warehouse last week?', send: true },
+      { q: 'Which USA invoices are late?', send: true },
+      { q: 'Show me the last order for ', label: 'Show me the last order for …', send: false },
       { q: 'Who signed in today?', send: true },
       { q: 'Which tickets are late?', send: true },
       { q: 'Open a ticket for ', label: 'Open a ticket for …', send: false },
@@ -50,9 +56,10 @@ export function tryChips(isSuper) {
   return [
     { q: 'What is on my list today?', send: true },
     { q: 'Which of my tickets are late?', send: true },
+  ].concat(canUsa ? [{ q: 'Show me the last order for ', label: 'Show me the last order for …', send: false }] : []).concat([
     { q: 'Remind me tomorrow at 9 to ', label: 'Remind me tomorrow at 9 to …', send: false },
     { q: 'Open a ticket for ', label: 'Open a ticket for …', send: false },
-  ];
+  ]);
 }
 // what the box says under the input, per state
 export var STATUS = {
@@ -199,16 +206,20 @@ function Tag(props) {
 export function AskHubBox(props) {
   var isSuper = props.isSuperAdmin === true;
   var myId = props.userId || null;
+  // coming back from a record that an answer opened: the answer still stands here
+  var [was] = useState(function () { return keptAnswer(myId); });
   var [text, setText] = useState('');
-  var [mode, setMode] = useState('idle');
-  var [asked, setAsked] = useState('');
-  var [answer, setAnswer] = useState('');
+  var [mode, setMode] = useState(was ? 'answer' : 'idle');
+  var [asked, setAsked] = useState(was ? was.asked : '');
+  var [answer, setAnswer] = useState(was ? was.answer : '');
+  var [facts, setFacts] = useState(was ? was.facts : null); // { tables, links, lookedIn } when the answer came from look-ups
+  var [steps, setSteps] = useState([]); // what is being read right now, in plain words
   var [pending, setPending] = useState([]); // [{ pid, action, summary, state, result }]
-  var [history, setHistory] = useState([]); // [{ role: 'user'|'ai', text }] — the last few turns, sent for context
+  var [history, setHistory] = useState(was ? was.history : []); // [{ role: 'user'|'ai', text }] — the last few turns, sent for context
   var [micNote, setMicNote] = useState('');
   var recRef = useRef(null); var chunksRef = useRef([]); var streamRef = useRef(null); var timerRef = useRef(null);
   var inputRef = useRef(null);
-  var cards = useMemo(function () { return answer && mode !== 'refused' && mode !== 'error' ? answerCards(answer, props.cardTickets, props.cardInvoices) : []; }, [answer, mode, props.cardTickets, props.cardInvoices]);
+  var cards = useMemo(function () { return answer && mode !== 'refused' && mode !== 'error' ? answerCards(answer, props.cardTickets, facts ? [] : props.cardInvoices) : []; }, [answer, mode, facts, props.cardTickets, props.cardInvoices]); // an answer from look-ups opens its own records: a USA number never opens an Egypt invoice
 
   useEffect(function () { return function () { stopTracks(); if (timerRef.current) { clearTimeout(timerRef.current); } }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -225,15 +236,18 @@ export function AskHubBox(props) {
   async function ask(q) {
     var question = String(q || '').trim();
     if (!question || mode === 'thinking') { return; }
-    setAsked(question); setAnswer(''); setPending([]); setMode('thinking'); setText('');
+    setAsked(question); setAnswer(''); setFacts(null); setSteps([]); setPending([]); setMode('thinking'); setText(''); dropAnswer(myId);
     try {
       var res = await hubFetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: question, history: history.slice(-8), userId: myId }) });
-      var data = {}; try { data = await res.json(); } catch (eJ) { data = {}; }
+        body: JSON.stringify({ question: question, history: history.slice(-8), userId: myId, progress: true, tables: true }) });
+      var got = await readAnswer(res, function (t) { setSteps(function (l) { return l[l.length - 1] === t ? l : l.concat([t]).slice(-5); }); });
+      res = got; var data = got.data;
       var a = plainAnswer(data.answer || (res.ok ? '' : 'The Hub could not answer right now.'));
       var p = toPending(data.pending_actions);
-      setAnswer(a); setPending(p);
-      setHistory(function (h) { return h.concat([{ role: 'user', text: question }, { role: 'ai', text: a }]).slice(-10); });
+      var f = Array.isArray(data.tables) ? { tables: data.tables, links: data.links || {}, lookedIn: data.looked_in || [] } : null;
+      var h2 = history.concat([{ role: 'user', text: question }, { role: 'ai', text: data.answer_text ? plainAnswer(data.answer_text) : a }]).slice(-10);
+      setAnswer(f ? String(data.answer || '') : a); setFacts(f); setPending(p); setHistory(h2);
+      if (res.ok && f && !p.length) { keepAnswer(myId, { asked: question, answer: String(data.answer || ''), facts: f, history: h2 }); }
       setMode(!res.ok ? 'error' : data.action_result === 'refused' ? 'refused' : p.length ? 'confirm' : 'answer');
     } catch (e) { setAnswer('The Hub could not be reached. Check the connection and try again.'); setMode('error'); }
   }
@@ -344,7 +358,7 @@ export function AskHubBox(props) {
         <div style={{ padding: '0 16px 16px' }}>
           <div style={Object.assign({}, LBL, { marginBottom: 8 })}>Try saying</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {tryChips(isSuper).map(function (t) {
+            {tryChips(isSuper, props.canUsa === true).map(function (t) {
               return (
                 <button key={t.q} type="button" onClick={function () { if (t.send) { ask(t.q); } else { setText(t.q); try { inputRef.current && inputRef.current.focus(); } catch (e) { /* no focus */ } } }}
                   style={{ background: C.panel, color: '#e6ecf2', border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 12px', minHeight: 36, font: '500 13px Inter, sans-serif', textAlign: 'left', cursor: 'pointer' }}>{t.label || t.q}</button>
@@ -357,8 +371,14 @@ export function AskHubBox(props) {
       {asked && (
         <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
           <div style={{ fontSize: 13, color: C.mute }}>You asked: <span style={{ color: C.text }}>“{asked}”</span></div>
-          {mode === 'thinking' && <div style={{ fontSize: 15, color: C.sub }}>Looking it up…</div>}
-          {answer && (
+          {mode === 'thinking' && (
+            <div data-ask-hub="steps" aria-live="polite" style={{ fontSize: 15, color: C.sub, display: 'grid', gap: 4 }}>
+              {steps.length === 0 && <div>Looking it up…</div>}
+              {steps.map(function (t, i) { var now = i === steps.length - 1; return <div key={i + t} style={{ color: now ? C.text : C.mute, borderLeft: '3px solid ' + (now ? C.gold : C.line), paddingLeft: 10 }}>{t}{now ? '…' : ''}</div>; })}
+            </div>
+          )}
+          {answer && facts && <div data-ask-hub="answer"><AskAnswer answer={answer} tables={facts.tables} links={facts.links} lookedIn={facts.lookedIn} onOpenRecord={props.onOpenRecord} /></div>}
+          {answer && !facts && (
             <div data-ask-hub="answer" style={{ font: '500 15.5px/1.5 Inter, sans-serif', color: mode === 'refused' ? '#ffb3b3' : C.text, whiteSpace: 'pre-wrap', background: mode === 'refused' ? '#3a1114' : 'transparent', border: mode === 'refused' ? '2px solid ' + C.red : 0, padding: mode === 'refused' ? '12px 16px' : 0 }}>{answer}</div>
           )}
           {cards.length > 0 && <AnswerCards cards={cards} onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} />}
@@ -389,7 +409,7 @@ export function AskHubBox(props) {
           )}
           {!busy && (
             <div>
-              <button type="button" onClick={function () { setAsked(''); setAnswer(''); setPending([]); setMode('idle'); }} style={GHOST_BTN}>Ask something else</button>
+              <button type="button" onClick={function () { setAsked(''); setAnswer(''); setFacts(null); dropAnswer(myId); setPending([]); setMode('idle'); }} style={GHOST_BTN}>Ask something else</button>
             </div>
           )}
         </div>
@@ -418,7 +438,7 @@ export default function NewHome(props) {
       }} />
 
       <AskHubBox userId={up.id} isSuperAdmin={isSuper} lang={props.lang} cardTickets={props.cardTickets} cardInvoices={props.cardInvoices}
-        onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} />
+        onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} onOpenRecord={props.onOpenRecord} canUsa={props.canUsa} />
 
       {props.calendar || null}
 
