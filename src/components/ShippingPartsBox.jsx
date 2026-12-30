@@ -8,6 +8,7 @@
 // Wave never see it. A trucking bill later replaces only the trucking figure; the others stay.
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { shippingWarning } from '../lib/invoice-shipping-breakdown'; // Max 30 Dec 2026 — the soft $500 warning, one rule for both windows
 
 // Pure: what was TYPED for one release — nothing else. (Codex 17:40: this box is for entering costs. It shows NO margin and NO
 // "effective cost": the cost the report really uses also depends on bills that arrived and on a combined amount, and profit is
@@ -124,6 +125,7 @@ export default function ShippingPartsBox(props) {
           {m.bond !== null && <div className="text-[11px] text-slate-400">{'Bond / brokerage inside this charge: $' + fmt(m.bond) + ' — noted for information. The bond cost is already counted with the goods (per Houston container), so it is not counted a second time as a shipping cost.'}</div>}
         </div>; })}
       {data && <div className="text-[11px] font-bold mt-1" style={{ color: agg.complete ? '#86efac' : '#fde047' }}>{agg.complete ? ('Total of the parts: $' + fmt(agg.total) + (props.onTotal ? ' — the breakdown stays internal. A complete breakdown fills the “Our shipping cost” box above; after a Save here the total also becomes the shipping line of this invoice (one shipping line: its charge; none on “CNF, separate line”: a line is added; several: you set them). Save the invoice to keep that charge.' : '.')) : 'Type BOTH trucking and freight' + (rels.length > 1 ? ' for every release' : '') + ' (0 if there was none) and Save each: the total then goes into the “Our shipping cost” box above by itself.'}</div>}
+      {data && agg.complete && shippingWarning(Math.round(agg.total * 100), Number(props.charged) > 0 ? Math.round(Number(props.charged) * 100) : null, props.terms) && <div role="status" data-shipping-warning="1" className="text-[12px] font-extrabold mt-1 px-2 py-1" style={{ background: '#fbbf24', color: '#000000' }}>{'⚠ ' + shippingWarning(Math.round(agg.total * 100), Number(props.charged) > 0 ? Math.round(Number(props.charged) * 100) : null, props.terms) + ' You can still save.'}</div>}
       {data && !data.can_edit && <div className="text-[11px] text-slate-400">You can see these figures; changing them needs “Invoices: Edit” or “P&L: Edit Product Costs”.</div>}
       <div className="text-[10px] text-slate-500">Leave a part empty if you do not know it; 0 means there was none. While only ONE of trucking / freight is typed, a combined shipping amount (the box above, or one typed for the release) stays the cost — typing one part, also 0, never wipes it out; both parts typed replace it. A trucking bill replaces only the trucking figure, a freight bill only the freight figure. Empty + Save clears a figure. The “Our shipping cost (freight + trucking)” box above is the combined amount for invoices that are not broken down.</div>
     </div>}

@@ -12,6 +12,10 @@
 //   INSIDE THE HUB: a settled invoice shows "Settled — balance 0 as per settlement" (teal). It is not overdue, not red, not in
 //     Still owed / Open A/R, never chased by a reminder, and its warehouse order may close. The customer statement does not show
 //     it as owed, and the printed invoice says it was settled with balance 0.
+//   THE SECOND YES (Max, 30 Dec 2026: "it needs to send me, the super admin, a message that I need to confirm it ... it should be there until I
+//     complete it", "it should not be taken into consideration until you get that second approval from the super admin"): a switch holder who
+//     is not the super admin only ASKS. The question is a history row and nothing else: settled_at stays empty, so every screen and every total
+//     still counts the invoice as money to collect. settled_at is written only when a super admin confirms.
 //   WHO SEES WHAT: everyone sees only that it was settled (the invoice row holds ONE column, settled_at). The note, the settle
 //     amount and who settled it are in accounting_invoice_settlements, which the browser cannot read: they reach only the super
 //     admin and people with the "Mark invoices settled 🔒" switch, through /api/accounting/invoice-settle. The settle amounts add
@@ -71,6 +75,88 @@ export function parseSettleAmount(v) {
 }
 
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
+
+// What is still owed on an invoice: total - (paid in Wave + the payment rows of the Hub that are not void).
+export function isVoidPay(p) {
+  if (!p || p.voided === true) { return true; }
+  var st = String(p.sync_status || '').toLowerCase();
+  return st === 'void' || st === 'voided' || st === 'cancelled' || st === 'reversed' || st === 'deleted';
+}
+export function owedOn(inv, payments) {
+  var paid = Number(inv && inv.wave_imported_paid) || 0;
+  (payments || []).forEach(function (x) { if (!isVoidPay(x)) { paid += Number(x.amount) || 0; } });
+  return r2((Number(inv && inv.total_amount) || 0) - paid);
+}
+function goneInvoice(inv) { return ['void', 'voided', 'cancelled', 'archived', 'deleted'].indexOf(String((inv && inv.record_status) || '').toLowerCase()) !== -1; }
+
+// ── Asked, and not confirmed yet (Max 30 Dec 2026) ──
+export var SENT_BACK = 'Not confirmed: ';  // how the note of the closing row starts: the super admin said no
+export var TAKEN_BACK = 'Taken back: ';    // the person who asked took it back
+export var CONFIRM_DENIED = 'Only the super admin can confirm that an invoice is settled.';
+export var WAITS_WORDS = 'Until the super admin confirms it, this invoice still counts as money to collect.';
+function byTime(history) { return (history || []).filter(Boolean).slice().sort(function (a, b) { var x = String(a.created_at || ''); var y = String(b.created_at || ''); return x < y ? -1 : x > y ? 1 : 0; }); }
+
+// The question that waits for the super admin, or null: the newest history row says 'settle', the invoice is not marked settled, it is still a
+// live invoice and money is still owed on it (paid meanwhile = there is nothing left to settle, and the question goes away by itself).
+export function waitingRequest(inv, history, balance) {
+  if (!inv || isInvoiceSettled(inv) || goneInvoice(inv) || !(Math.round((Number(balance) || 0) * 100) > 0)) { return null; }
+  var rows = byTime(history); var last = rows[rows.length - 1];
+  return last && last.action === 'settle' ? last : null;
+}
+// The question behind a settlement that stands: the 'settle' row right before the newest one. null = a super admin marked it without being asked.
+export function askedBefore(history) {
+  var rows = byTime(history); var n = rows.length;
+  return n > 1 && rows[n - 1].action === 'settle' && rows[n - 2].action === 'settle' ? rows[n - 2] : null;
+}
+// Each history row in a word, oldest first: asked / confirmed / settled / sent_back / taken_back / undone
+export function historyKinds(inv, history) {
+  var rows = byTime(history);
+  var closing = function (h) { var t = String((h && h.note) || ''); return !h || h.action !== 'undo' ? '' : t.indexOf(SENT_BACK) === 0 ? 'sent_back' : t.indexOf(TAKEN_BACK) === 0 ? 'taken_back' : 'undone'; };
+  return rows.map(function (h, i) {
+    if (h.action !== 'settle') { return { row: h, kind: closing(h) }; }
+    if (i > 0 && rows[i - 1].action === 'settle') { return { row: h, kind: 'confirmed' }; }
+    var next = rows[i + 1]; var end = closing(next);
+    return { row: h, kind: (next && next.action === 'settle') || end === 'sent_back' || end === 'taken_back' || (!next && !isInvoiceSettled(inv)) ? 'asked' : 'settled' };
+  });
+}
+
+// Every question of these invoices as it stands now (ids = null: every invoice that was ever asked about):
+//   { ok, by: { invoice id: { state: 'open' | 'settled' | 'back' | 'over' | 'gone', at, who, no } } }
+//   open = it waits for the super admin. back = said no, taken back, or undone. over = nothing is owed any more, or the invoice was voided.
+// Read only. ok false = it could not be read, and nothing is known. The browser cannot read this table: server routes only.
+export async function settleRequestsNow(db, invoiceIds) {
+  var ids = null; if (invoiceIds) { ids = []; invoiceIds.forEach(function (x) { var s = String(x || '').toLowerCase(); if (s && ids.indexOf(s) === -1) { ids.push(s); } }); if (!ids.length) { return { ok: true, by: {} }; } }
+  var HIST_COLS = 'id, invoice_id, action, note, amount, actor_id, actor_name, created_at'; var rows = []; var i; var r;
+  if (ids) {
+    for (i = 0; i < ids.length; i += 100) {
+      r = await db.from('accounting_invoice_settlements').select(HIST_COLS).in('invoice_id', ids.slice(i, i + 100)).order('created_at', { ascending: false }).limit(1000);
+      if (!r || r.error) { return { ok: false, by: {} }; } rows = rows.concat(r.data || []);
+    }
+  } else {
+    for (i = 0; i < 20000; i += 1000) {
+      r = await db.from('accounting_invoice_settlements').select(HIST_COLS).order('created_at', { ascending: false }).range(i, i + 999);
+      if (!r || r.error) { return { ok: false, by: {} }; } rows = rows.concat(r.data || []); if ((r.data || []).length < 1000) { break; }
+    }
+  }
+  var newest = {}; byTime(rows).forEach(function (h) { newest[String(h.invoice_id).toLowerCase()] = h; });
+  var want = ids || Object.keys(newest).filter(function (k) { return newest[k].action === 'settle'; }); var invs = {}; var pays = {};
+  for (i = 0; i < want.length; i += 100) {
+    r = await db.from('accounting_invoices').select('id, invoice_number, total_amount, wave_imported_paid, record_status, settled_at').in('id', want.slice(i, i + 100)).limit(1000);
+    if (!r || r.error) { return { ok: false, by: {} }; } (r.data || []).forEach(function (v) { invs[String(v.id).toLowerCase()] = v; });
+  }
+  var asked = want.filter(function (k) { return invs[k] && !isInvoiceSettled(invs[k]) && newest[k] && newest[k].action === 'settle'; });
+  for (i = 0; i < asked.length; i += 50) {
+    r = await db.from('accounting_invoice_payments').select('accounting_invoice_id, amount, voided, sync_status').in('accounting_invoice_id', asked.slice(i, i + 50)).limit(1000);
+    if (!r || r.error) { return { ok: false, by: {} }; } (r.data || []).forEach(function (p) { var k = String(p.accounting_invoice_id).toLowerCase(); (pays[k] = pays[k] || []).push(p); });
+  }
+  var by = {};
+  want.forEach(function (k) {
+    var inv = invs[k]; var h = newest[k];
+    var state = !inv ? 'gone' : isInvoiceSettled(inv) ? 'settled' : !h || h.action !== 'settle' ? 'back' : waitingRequest(inv, [h], owedOn(inv, pays[k])) ? 'open' : 'over';
+    by[k] = { state: state, at: state === 'settled' ? inv.settled_at : h && (state === 'open' || state === 'back') ? h.created_at || null : null, who: h ? String(h.actor_name || '').trim() : '', no: inv ? String(inv.invoice_number || '') : '' };
+  });
+  return { ok: true, by: by };
+}
 
 // Can this invoice be marked settled right now? { ok: true, amount } or { ok: false, code, msg }.
 //   balance: the balance the Hub works out for it (total - Wave paid - Hub payments), before settling.

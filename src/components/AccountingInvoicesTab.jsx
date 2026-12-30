@@ -2,7 +2,7 @@
 // Approval: draft -> internal_review -> approved (Owner/Admin/Accounting Manager).
 // Proformas never touch balances until converted. Printable PDF via browser print.
 import { useAccountingRefresh } from './CategoryPicker';
-import { useState, useEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
 // v55.83-AIA — the last phone-alert link this browser tab already acted on. Kept outside the screen so that coming back to
 // Invoices, or changing a filter, never opens the same draft a second time.
 let askJumpHandled = 0;
@@ -29,6 +29,7 @@ import InvoicePeek from './InvoicePeek';
 import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs invoice saved under an invoice (counted nowhere)
 import { WHO_PAYS_PARTS, PAYER_WORDS, payerOf, payerFields, checkWhoPays, whoPaysGaps, whoPaysTermsProblem, ktcShippingCostText } from '../lib/invoice-who-pays';
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
+import InvoiceShippingBreakdown, { useInvoiceShipping, ReleaseNumbers, BreakdownButton } from './InvoiceShippingBreakdown'; // Max 30 Dec 2026 — the same, shown in the read-only window
 import InvoiceHistory from './InvoiceHistory';
 import PreloadAskBox, { PreloadAsksStrip, sendAsk } from './PreloadAskBox'; // Ask Max: optional second look at a Preload draft
 import CustomerDoesBox, { CustomerShippingOptions } from './CustomerDoesBox'; // v55.83-SCO — customer does their own trucking / freight
@@ -696,6 +697,7 @@ export default function AccountingInvoicesTab(props) {
     });
     toast.success('Copy opened as a NEW draft — give it its own number, change anything, then Save.');
   }
+  var viewShip = useInvoiceShipping(viewing && isInvoice() ? viewing : null); // Max 30 Dec 2026 — the order behind the release, and who may see the breakdown
   function readViewPayments(id) {
     return supabase.from('accounting_invoice_payments').select('*').eq('accounting_invoice_id', id).order('payment_date', { ascending: true })
       .then(function (r) { return r.error ? null : (r.data || []); }).catch(function () { return null; });
@@ -1411,7 +1413,8 @@ export default function AccountingInvoicesTab(props) {
         + '.sigwrap{display:flex;justify-content:space-between;margin-top:48px}.sig{width:45%}.sigline{border-top:1px solid #333;margin-top:40px;padding-top:4px;font-size:12px;color:#555}'
         + '</style></head><body>'
         + '<div class="head"><div>' + logoHtml + '<h1>' + esc(compName) + '</h1><div class="muted box">' + compLines + '</div></div>'
-        + '<div class="r"><h1>' + title + '</h1><div class="muted">#' + esc(num) + '</div><div class="muted box" style="margin-top:8px">Date: ' + esc(d1 || '') + '<br>' + d2label + ': ' + esc(d2 || '') + '</div></div></div>'
+        + '<div class="r"><h1>' + title + '</h1><div class="muted">#' + esc(num) + '</div><div class="muted box" style="margin-top:8px">Date: ' + esc(d1 || '') + '<br>' + d2label + ': ' + esc(d2 || '')
+        + (isInvoice() && String(row.release_number || '').trim() ? '<br>Release: ' + esc(String(row.release_number).trim()) : '') + '</div></div></div>' // Max 30 Dec 2026
         + '<div style="margin-top:18px" class="box"><b>Bill to:</b><br>' + esc(cust.company_name || '') + '<br>' + esc(cust.contact_name || '') + '<br>' + esc(cust.billing_address || '') + '<br>' + esc(cust.email || '') + '  ' + esc(cust.phone || '') + '</div>'
         + '<table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Line total</th></tr></thead>'
         + '<tbody>' + lines + '</tbody>'
@@ -1674,6 +1677,7 @@ export default function AccountingInvoicesTab(props) {
                   <Field label="Customer" value={custName(viewing.accounting_customer_id)} />
                   <Field label={isInvoice() ? 'Invoice date' : 'Date'} value={(isInvoice() ? viewing.invoice_date : viewing.proforma_date) || '—'} />
                   <Field label={isInvoice() ? 'Due date' : 'Valid until'} value={(isInvoice() ? viewing.due_date : viewing.valid_until) || '—'} />
+                  {isInvoice() && <Field label="Release number" value={<ReleaseNumbers releases={viewShip.releases} text={String(viewing.release_number || '').trim()} orders={viewShip.orders} />} />}
                   <Field label="Status" value={(isInvoice() ? invoiceLabel(viewing) : labelStatus(viewing.status)) + (isInvoice() ? ' · ' + vc.paymentStatus : (viewing.payment_status ? ' · ' + viewing.payment_status : '')) + (isInvoice() && invoiceClosedTag(viewing) ? ' · ' + invoiceClosedTag(viewing).label : '')} />
                   {isInvoice() && <Field label="Hub approval" value={approvalLabel(viewing)} />}
                   {isInvoice() && !localInvoice && viewing.wave_status && <Field label="Wave status" value={waveLabel(viewing)} />}
@@ -1686,10 +1690,17 @@ export default function AccountingInvoicesTab(props) {
                   <table className="w-full mb-2"><thead><tr className="text-slate-400 text-left"><th className="py-1">Description</th><th className="text-right">Qty</th><th className="text-right">Unit price</th><th className="text-right">Line total</th></tr></thead>
                     <tbody>{viewItems.length === 0 ? <tr><td colSpan={4} className="text-slate-500 italic py-1">No line items.</td></tr> : viewItems.map(function (it, i) {
                       var lt = (it.line_total != null && Number(it.line_total) !== 0) ? Number(it.line_total) : (Number(it.quantity) || 0) * (Number(it.unit_price) || 0);
-                      return <tr key={i} className="border-t border-slate-800"><td className="py-1">{it.description || (it.product_ref || '')}</td><td className="text-right">{it.quantity}</td><td className="text-right font-mono">{fmt(it.unit_price)}</td><td className="text-right font-mono">{fmt(lt)}</td></tr>;
+                      // Max 30 Dec 2026: a press on the shipping line (or its button) shows how it was broken down, under that line. Internal, screen only.
+                      var ship = viewShip.allowed && isTransportLine(it.description); var shipOpen = ship && viewShip.openAt === i;
+                      return <Fragment key={i}><tr className="border-t border-slate-800" onClick={ship ? function () { viewShip.toggle(i); } : undefined} style={ship ? { cursor: 'pointer' } : undefined}><td className="py-1">{it.description || (it.product_ref || '')}{ship && <BreakdownButton open={shipOpen} onClick={function (e) { e.stopPropagation(); viewShip.toggle(i); }} />}</td><td className="text-right">{it.quantity}</td><td className="text-right font-mono">{fmt(it.unit_price)}</td><td className="text-right font-mono">{fmt(lt)}</td></tr>
+                        {shipOpen && <tr><td colSpan={4} className="py-1"><InvoiceShippingBreakdown invoiceId={viewing.id} releases={viewShip.releases} items={viewItems} /></td></tr>}</Fragment>;
                     })}</tbody>
                   </table>
                 )}
+                {!viewLoading && viewShip.allowed && !viewItems.some(function (it) { return isTransportLine(it.description); }) && <div className="mb-2">
+                  <BreakdownButton first={true} open={viewShip.openAt === -1} onClick={function () { viewShip.toggle(-1); }} /> <span className="text-slate-300">No shipping line on this invoice.</span>
+                  {viewShip.openAt === -1 && <div className="mt-1"><InvoiceShippingBreakdown invoiceId={viewing.id} releases={viewShip.releases} items={viewItems} /></div>}
+                </div>}
 
                 <div className="flex justify-end"><div style={{ minWidth: '280px' }}>
                   {vc.adjustment !== 0 && <Row k="Subtotal" v={fmt(vc.lineSum)} />}
@@ -1701,7 +1712,7 @@ export default function AccountingInvoicesTab(props) {
                 </div></div>
                 {/* Settled (Max 10 + 11 Dec 2026): the mark for everyone; the note, amount and Settle / Undo for the super admin and switch holders */}
                 {isInvoice() && <div className="hub-light rounded-lg px-2 pb-2 mt-2" style={{ background: '#ffffff', color: '#0f172a' }}>
-                  <InvoiceSettleBox invoice={viewing} open={vc.balance} onChanged={function (j) { setViewing(Object.assign({}, viewing, { settled_at: j && j.action === 'settle' ? j.settled_at : null })); load(); }} />
+                  <InvoiceSettleBox invoice={viewing} open={vc.balance} onChanged={function (j) { setViewing(Object.assign({}, viewing, { settled_at: (j && j.settled_at) || null })); load(); }} />
                 </div>}
 
                 {isInvoice() && (

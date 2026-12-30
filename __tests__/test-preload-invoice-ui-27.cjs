@@ -123,6 +123,7 @@ function setup({ row = draft, write = true, confirm = true, accept = true, respo
   stubs['./CustomerDoesBox'] = component('CustomerDoesBox');
   stubs['./ShippingPartsBox'] = component('ShippingPartsBox');
   stubs['./InvoiceHistory'] = component('InvoiceHistory');
+  stubs['./InvoiceShippingBreakdown'] = { default: () => null, ReleaseNumbers: () => null, BreakdownButton: () => null, useInvoiceShipping: () => ({ releases: [], orders: {}, allowed: false, openAt: null, toggle() {} }) };
   stubs['./PreloadAskBox'] = component('PreloadAskBox');
   const form = component('AccountingInvoicesTab').default;
   function render(extra = {}) {

@@ -108,18 +108,22 @@ function audits() { return state.db.t.hub_audit_log || []; }
   var out = await call(HOLDER, { action: 'settle', invoice_id: I_OLD, amount: 700, note: 'n' });
   var gOld = await call(HOLDER, { action: 'get', invoice_id: I_OLD });
   check('2.6 an employee with the switch cannot settle an invoice dated before the history window (and gets no details of it)', out._status === 403 && out.code === 'window' && gOld.outside_window === true && !('history' in gOld));
+  // Max 30 Dec 2026: "it should not be taken into consideration until you get that second approval from the super admin"
   var s1 = await call(HOLDER, { action: 'settle', invoice_id: I_OPEN, amount: '3,900.00', note: 'Agreed short pay with the buyer' });
-  check('2.7 the switch holder settles it: the invoice is marked settled', s1.ok === true && s1.action === 'settle' && !!inv(I_OPEN).settled_at && inv(I_OPEN).settled_at === s1.settled_at, s1);
+  check('2.7 the switch holder only ASKS: the invoice is NOT marked settled', s1.ok === true && s1.action === 'settle' && s1.waiting === true && s1.settled_at === null && inv(I_OPEN).settled_at === null, s1);
+  var w1 = await call(SUPER, { action: 'get', invoice_id: I_OPEN });
+  var c1 = await call(SUPER, { action: 'confirm', invoice_id: I_OPEN, request_id: w1.waiting && w1.waiting.id });
+  check('2.7b the super admin confirms: now it is marked settled', w1.confirms === true && !!w1.waiting && c1.ok === true && !!inv(I_OPEN).settled_at && inv(I_OPEN).settled_at === c1.settled_at, [w1, c1]);
   var after = JSON.stringify(state.db.t.accounting_invoices.map(function (r) { return [r.total_amount, r.wave_imported_paid, r.balance_due, r.payment_status, r.amount_paid]; }));
   check('2.8 NO money column changed on any invoice (total, Wave paid, balance due, payment status, amount paid) and no payment row was added — the books, Wave and the tax reports still show it open', after === before && state.db.t.accounting_invoice_payments.length === 3);
-  var h1 = hist()[0];
-  check('2.9 the history row holds the typed settle amount, the balance left then, the note, who', hist().length === 1 && h1.action === 'settle' && h1.amount === 3900 && h1.balance_at_time === 4200 && h1.note === 'Agreed short pay with the buyer' && h1.actor_id === HOLDER && h1.actor_name === 'Hana Holder' && h1.invoice_id === I_OPEN, h1);
+  var h1 = hist()[0]; var h1c = hist()[1];
+  check('2.9 the history row holds the typed settle amount, the balance left then, the note, who asked; a second row holds who confirmed, with the same amount and note', hist().length === 2 && h1c.action === 'settle' && h1c.amount === 3900 && h1c.note === h1.note && h1c.actor_id === SUPER && h1.action === 'settle' && h1.amount === 3900 && h1.balance_at_time === 4200 && h1.note === 'Agreed short pay with the buyer' && h1.actor_id === HOLDER && h1.actor_name === 'Hana Holder' && h1.invoice_id === I_OPEN, h1);
   var a1 = audits().filter(function (a) { return a.action === 'invoice_settled'; });
-  check('2.10 one audit line names the invoice — the amount and the note are NOT in it (they stay with the super admin and switch holders)', a1.length === 1 && a1[0].actor_id === HOLDER && a1[0].entity_id === I_OPEN && JSON.stringify(a1[0].details).indexOf('3900') < 0 && JSON.stringify(a1[0].details).indexOf('short pay') < 0, a1);
+  check('2.10 one audit line names the invoice — the amount and the note are NOT in it (they stay with the super admin and switch holders)', a1.length === 1 && a1[0].actor_id === SUPER && a1[0].entity_id === I_OPEN && JSON.stringify(a1[0].details).indexOf('3900') < 0 && JSON.stringify(a1[0].details).indexOf('short pay') < 0, a1);
   var twice = await call(SUPER, { action: 'settle', invoice_id: I_OPEN, amount: 1, note: 'again' });
-  check('2.11 settling it a second time is refused; the first settlement stands', twice._status === 409 && twice.code === 'already' && hist().length === 1);
+  check('2.11 settling it a second time is refused; the first settlement stands', twice._status === 409 && twice.code === 'already' && hist().length === 2);
   var gS = await call(STAFF, { action: 'get', invoice_id: I_OPEN }); var gH = await call(SUPER, { action: 'get', invoice_id: I_OPEN });
-  check('2.12 a regular person still gets nothing from the server; the super admin reads the note, the amount and who', gS.can === false && !('settled' in gS) && gH.can === true && gH.settled && gH.settled.detail.amount === 3900 && gH.settled.detail.note === 'Agreed short pay with the buyer' && gH.settled.detail.actor_name === 'Hana Holder', gH);
+  check('2.12 a regular person still gets nothing from the server; the super admin reads the note, the amount and who', gS.can === false && !('settled' in gS) && gH.can === true && gH.settled && gH.settled.detail.amount === 3900 && gH.settled.detail.note === 'Agreed short pay with the buyer' && gH.settled.detail.actor_name === 'Max Demo' && gH.settled.asked_by === 'Hana Holder', gH);
   var bS = await call(STAFF, { action: 'bucket' });
   check('2.13 the Settle bucket answers "can: false" to a regular person — no rows, no total', bS.ok === true && bS.can === false && !bS.rows && !bS.by_currency, bS);
   await call(SUPER, { action: 'settle', invoice_id: I_EGP, amount: 12000, note: 'Pound invoice agreed' });
@@ -164,12 +168,12 @@ function audits() { return state.db.t.hub_audit_log || []; }
   var u0s = await call(STAFF, { action: 'undo', invoice_id: I_OPEN, note: 'x' });
   check('2.16 undo needs a reason, and the switch', u0._status === 409 && u0.code === 'note' && u0s._status === 403 && !!inv(I_OPEN).settled_at);
   var u1 = await call(HOLDER, { action: 'undo', invoice_id: I_OPEN, note: 'Customer paid after all' });
-  check('2.17 undo takes the mark off; BOTH history rows are kept; the undo row carries the amount it takes out of the bucket', u1.ok === true && !inv(I_OPEN).settled_at && hist().filter(function (h) { return h.invoice_id === I_OPEN; }).length === 2 && hist().filter(function (h) { return h.action === 'undo' && h.invoice_id === I_OPEN; })[0].amount === 3900 && audits().some(function (a) { return a.action === 'invoice_settle_undone'; }), hist());
+  check('2.17 undo takes the mark off; the rows before it are kept; the undo row carries the amount it takes out of the bucket', u1.ok === true && !inv(I_OPEN).settled_at && hist().filter(function (h) { return h.invoice_id === I_OPEN; }).length === 3 && hist().filter(function (h) { return h.action === 'undo' && h.invoice_id === I_OPEN; })[0].amount === 3900 && audits().some(function (a) { return a.action === 'invoice_settle_undone'; }), hist());
   var bU = await call(SUPER, { action: 'bucket' });
   check('2.18 after the undo the bucket no longer counts it', bU.by_currency.USD.total === 650 && bU.count === 1);
   var u2 = await call(HOLDER, { action: 'undo', invoice_id: I_OPEN, note: 'again' });
   check('2.19 undoing an invoice that is not settled is refused', u2._status === 409 && u2.code === 'not_settled');
-  var s2 = await call(HOLDER, { action: 'settle', invoice_id: I_PART, amount: 0, note: 'Written off by agreement' });
+  var s2 = await call(SUPER, { action: 'settle', invoice_id: I_PART, amount: 0, note: 'Written off by agreement' });
   check('2.20 a part-paid invoice can be settled with amount 0; its balance left (2000 − 500 Wave − 300 Hub = 1200) is recorded', s2.ok === true && hist().filter(function (h) { return h.invoice_id === I_PART; })[0].balance_at_time === 1200 && hist().filter(function (h) { return h.invoice_id === I_PART; })[0].amount === 0);
   // ── 2b. a failed history write: the answer must be TRUE (Codex 11 Dec 05:40) — never "nothing was changed" ──
   function hook(db, fn) { var orig = db.from; db.from = function (t) { var q = orig.call(db, t); var ex = q.exec; q.exec = function () { var r = fn(t, q, function () { return ex.call(q); }); return r === undefined ? ex.call(q) : r; }; return q; }; return function () { db.from = orig; }; }
@@ -223,7 +227,7 @@ function audits() { return state.db.t.hub_audit_log || []; }
     && rbOk.known && !rbOk.changed && /IS marked settled\.$/.test(rbOk.text), [rbHalf, rbNone, rbFail, rbOk]);
   var boxSrc = R('src/components/InvoiceSettleBox.jsx'); var routeSrc = R('src/app/api/accounting/invoice-settle/route.js');
   check('2.21m nowhere does the box or the route say "nothing was saved / nothing was changed" any more; a lost answer is read back',
-    !/nothing was (saved|changed)/i.test(boxSrc.replace(/\/\/[^\n]*/g, '')) && !/nothing was changed/i.test(routeSrc.replace(/\/\/[^\n]*/g, '')) && (boxSrc.match(/\.catch\(function \(\) \{ return readBack\(/g) || []).length === 2 && /\.then\(answer\)/.test(boxSrc));
+    !/nothing was (saved|changed)/i.test(boxSrc.replace(/\/\/[^\n]*/g, '')) && !/nothing was changed/i.test(routeSrc.replace(/\/\/[^\n]*/g, '')) && (boxSrc.match(/\.catch\(function \(\) \{ return readBack\(/g) || []).length === 3 && /\.then\(answer\)/.test(boxSrc));
   check('2.21n the box writes the invoice\'s own currency (EGP 12,000.00 / $5.00), the same way as the Settle bucket card — no dollar sign typed in by hand',
     BX.settleMoney(12000, 'EGP') === 'EGP 12,000.00' && BX.settleMoney(5, 'USD') === '$5.00' && BX.settleMoney(5) === '$5.00' && BX.settleCurrencyLabel('EGP') === 'EGP'
     && !/\$\{fmt\(|'\$' \+ fmt\(|Settle amount \$|Settled \$/.test(boxSrc) && (boxSrc.match(/settleMoney\([^)]*, cur\)/g) || []).length >= 4);

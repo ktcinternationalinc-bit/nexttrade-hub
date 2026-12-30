@@ -85,7 +85,7 @@ function openThing(x) {
   (x.ids || []).forEach(function (id) { markMyAlertOpened(id); });
   if (L.open) { L.open(x.open, x, leftIt); }
 }
-var OVER = ['record', 'messages', 'meeting', 'agreement', 'list', 'setup'];
+var OVER = ['record', 'messages', 'meeting', 'agreement', 'list', 'setup', 'invoice'];
 // The person opened something by another road (an alert, a link): the strip no longer speaks of what they had opened from the list.
 export function openedElsewhere() { if (L.cur) { L.cur = null; tell(); } }
 // What was opened from the list is closed again: the list comes back with what is still open. Not when they went on to another screen by the menu, or

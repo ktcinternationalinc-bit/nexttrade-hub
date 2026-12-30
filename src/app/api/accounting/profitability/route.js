@@ -16,7 +16,7 @@ import { NextResponse } from 'next/server';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 import { creditsPendingInWindow } from '../../../../lib/vendor-credits-server'; // v55.83-YD
 import { projectForWindow } from '../../../../lib/profitability-window'; // v55.83-UD: no bill records older than the window // v55.83-UD: employees see only their history window
-import { assertPermission } from '../../../../lib/server-permissions';
+import { assertPermission, userHasPermission } from '../../../../lib/server-permissions';
 import { createClient } from '@supabase/supabase-js';
 import { businessOfInvoice } from '../../../../lib/business-of';
 import { audit } from '../../../../lib/audit-server';
@@ -37,6 +37,7 @@ import { loadProfitabilityInput } from '../../../../lib/profitability-load-serve
 import { costEntry } from '../../../../lib/cost-entry-server';
 import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { loadInboundReportContextSafe } from '../../../../lib/profitability-inbound-report-server';
+import { ordersOfReleases, releaseList, shippingBreakdown } from '../../../../lib/invoice-shipping-breakdown-server'; // Max 30 Dec 2026
 
 var API_BUILD_MARKER = 'v55.83-SY-profitability';
 var PAGE = 1000; var MAX_ROWS = 40000;
@@ -96,7 +97,8 @@ export async function POST(req) {
     // The two shipping-breakdown actions of the invoice form (read the parts of a release, type one part) also work with the
     // invoicing permission 'invoices.edit' — the same one that already lets a person type the shipping cost on the invoice.
     // Every other action of this route still needs "P&L: View"; nothing else of the profit report opens to an invoicing user.
-    var partsAction = action === 'release_parts' || action === 'set_part_estimate';
+    // Max 30 Dec 2026 — 'shipping_breakdown' and 'release_orders' (the invoice window) read the same parts: the same two permissions
+    var partsAction = action === 'release_parts' || action === 'set_part_estimate' || action === 'shipping_breakdown' || action === 'release_orders';
     var invEd = null;
     if (partsAction) { invEd = await assertPermission(db, userId, 'invoices.edit', req); }
     var invEdOk = !!(invEd && invEd.ok === true);
@@ -187,6 +189,26 @@ export async function POST(req) {
       (rpQ.data || []).forEach(function (r1) { if (outRP[r1.release_key]) { outRP[r1.release_key][r1.part] = { amount: r1.amount === null || r1.amount === undefined ? null : Number(r1.amount), note: r1.note || null, updated_at: r1.updated_at || null }; } });
       var canRP = await assertPermission(db, userId, 'pnl.edit_costs', req);
       return NextResponse.json({ ok: true, parts: outRP, can_edit: !!(canRP && canRP.ok === true) || invEdOk, api_build_marker: API_BUILD_MARKER });
+    }
+    // Max, 30 Dec 2026 ("shouldn't it show me ... where the shipping was broken down, how it was broken down?") — READ ONLY, internal.
+    // Per release: what each part was expected to cost, what the bill says, and the bond as information. What a bill cost is sent only to a
+    // person who sees costs in Profitability or who may open bills; an unchecked bill only to a person who may open bills.
+    if (action === 'release_orders' || action === 'shipping_breakdown') {
+      var relSB = releaseList(body.releases);
+      if (!relSB.length) { return NextResponse.json({ ok: true, orders: {}, releases: [], api_build_marker: API_BUILD_MARKER }); }
+      // the number that opens the order, for a person who may open orders
+      var mayOrder = userHasPermission(pv.ctx, 'orders.monitor') && userHasPermission(pv.ctx, 'accounting.view'); var ordersSB = {};
+      if (mayOrder) { try { ordersSB = await ordersOfReleases(db, relSB.map(function (r) { return r.key; })); } catch (eOrd) { ordersSB = {}; } } // no link: the number still shows
+      if (action === 'release_orders') { return NextResponse.json({ ok: true, orders: ordersSB, api_build_marker: API_BUILD_MARKER }); }
+      var sbQ = await db.from('pl_release_part_estimates').select('release_key, part, amount, note').in('release_key', relSB.map(function (r) { return r.key; }));
+      if (sbQ.error) { return bad('The shipping parts could not be read (' + sbQ.error.message + ').', 503); }
+      var typedSB = {}; relSB.forEach(function (r) { typedSB[r.key] = {}; });
+      (sbQ.data || []).forEach(function (r) { if (typedSB[r.release_key]) { typedSB[r.release_key][r.part] = { amount: r.amount, note: r.note || null }; } });
+      var termsSB = null;
+      if (/^[0-9a-f-]{36}$/i.test(String(body.invoice_id || ''))) { var tSB = await db.from('pl_invoice_terms').select('shipping_terms').eq('invoice_id', body.invoice_id).maybeSingle(); termsSB = (tSB && tSB.data && tSB.data.shipping_terms) || null; }
+      var opensBills = userHasPermission(pv.ctx, 'accounting.clickbooks.access') && (userHasPermission(pv.ctx, 'bills.view') || userHasPermission(pv.ctx, 'bills.manage'));
+      var outSB = await shippingBreakdown(payrollFilteredDb(db, payZD), relSB, typedSB, { bills: pnlViewOk || opensBills, openBills: opensBills }, vwin.floor || null);
+      return NextResponse.json({ ok: true, releases: outSB, orders: ordersSB, terms: termsSB, can_type: invEdOk, api_build_marker: API_BUILD_MARKER });
     }
     if (action === 'inbound_trucking') {
       if (body.date_from && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.date_from))) { return bad('The start date is not a date.', 400); }

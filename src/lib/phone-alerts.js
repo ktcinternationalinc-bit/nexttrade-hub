@@ -118,6 +118,7 @@ export var OPEN_LINK = /^\/\?list=(egypt|bills_old|bills|messages|mine|own_[a-z0
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
 export var MEET_LINK = new RegExp('^/\\?meet=(' + UUID_TEXT + ')$', 'i'); // v55.83-ALK — <hub>/?meet=<calendar entry id> opens that meeting alone
+export var INVOICE_LINK = new RegExp('^/\\?inv=(' + UUID_TEXT + ')$', 'i'); // Max 30 Dec 2026 — <hub>/?inv=<invoice id> opens that invoice over any screen, its Settled question on top
 export var CAL_LINK = /^\/\?cal=(hours|(?:off-)?\d{4}-\d{2}-\d{2})$/i; // v55.83-ALT — the calendar: the box of the hours, or a day (off- = my own days off)
 export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
 export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
@@ -489,6 +490,9 @@ export function alertSubject(payload) {
   } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
     var wr = String(p.url || '').match(WIRE_LINK);
     s = wr ? 'WIRE:' + wr[1].toLowerCase() : '';
+  } else if (kind === 'settle_confirm') { // Max 30 Dec 2026 — SETL:<invoice id>
+    var st = String(p.url || '').match(INVOICE_LINK);
+    s = st ? 'SETL:' + st[1].toLowerCase() : '';
   } else if (kind === 'chat_line') { // v55.83-AIH — CHAT:<conversation id>
     var ch = String(p.url || '').match(CHAT_LINK);
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
@@ -514,7 +518,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) || OPEN_LINK.test(u) || MEET_LINK.test(u) || CAL_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) || BILLS_LINK.test(u) || ORDER_LINK.test(u) || WORK_LINK.test(u) || TICKETS_LINK.test(u) || SETUP_LINK.test(u) || OPEN_LINK.test(u) || MEET_LINK.test(u) || CAL_LINK.test(u) || INVOICE_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
@@ -682,6 +686,9 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   both_on: 'Done: your phone and your computer both get alerts',
   // v55.83-AKO
   answered: 'Done: it no longer waits for an answer',
+  // Max 30 Dec 2026 — an invoice that waited for the super admin's Yes
+  settle_settled: 'Confirmed: the invoice is marked settled', settle_back: 'Closed: it is not settled, the money is still looked for',
+  settle_over: 'Closed: nothing is owed on this invoice any more', settle_gone: 'Closed: the invoice is no longer there',
   // v55.83-AMF
   chat_gone: 'Closed: this conversation was removed', msg_gone: 'Closed: this message was removed' };
 
@@ -712,11 +719,14 @@ export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes
 //   setup  — alerts are not on in both places (v55.83-AKN): when a phone AND a computer of this person get alerts. Opening it is not enough.
 //   answered — a message without an answer for 48 hours (v55.83-AKO): when it no longer waits for this person (answered, acknowledged, or the
 //            conversation is closed); the manager's one when the manager's people have answered. Opening it is not enough.
+//   settle — an invoice marked settled that waits for the super admin (Max 30 Dec 2026: "it should be there until I complete it"): when it is
+//            confirmed, sent back or taken back, or nothing is owed any more. Opening it is not enough.
 //   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
 //            A meeting that starts soon (v55.83-ALK) also closes by itself: moved, called off, declined, or it started half an hour ago.
 export function alertCloses(what) {
   var w = String(what || '');
   if (w === 'canada_invoice') { return 'invoice'; }
+  if (w === 'settle_confirm') { return 'settle'; }
   if (w === 'preload_ask') { return 'answer'; }
   if (w === 'chat_line') { return 'read'; }
   if (w === 'wire_sign_1' || w === 'wire_sign_2') { return 'sign'; }
@@ -731,6 +741,7 @@ export function alertCloses(what) {
 export function alertWaitWords(what) {
   var c = alertCloses(what);
   if (c === 'invoice') { return 'This stays open until the Hub finds an invoice on this order.'; }
+  if (c === 'settle') { return 'It stays here until you confirm it or say no.'; }
   if (c === 'answer') { return 'You opened it. It still waits for an answer.'; }
   if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
   if (c === 'read') { return 'You opened it. It still has lines you have not read.'; }
@@ -747,6 +758,7 @@ export function alertWaitWords(what) {
 //   facts.places = where alerts reach this person now: { phone, computer } (v55.83-AKN)
 //   facts.answered = the messages of those alerts that no longer wait: { '<conversation>:<message>': true } (v55.83-AKO)
 //   facts.meetings = the alerts about a meeting that are over by themselves: { 'MEET:<id>:<start>': 'the words' } (v55.83-ALK)
+//   facts.settles = the invoices of those alerts as they are now: { invoice id: { state, at } } (invoice-settled.js settleRequestsNow)
 //   facts.chats = how far this person has read those conversations: [{ chat_id, read_line_id, read_at }] (v55.83-AIH)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
 // A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).
@@ -775,6 +787,10 @@ export function settleAlerts(list, facts) {
       var completed = f.canadaInvoices && f.canadaInvoices[a.subject];
       return completed ? Object.assign({}, a, { done_at: completed.at,
         done_how: completed.invoiced ? 'Invoice created' : 'Canada invoice reminder no longer applies' }) : a;
+    }
+    if (closes === 'settle') {
+      var sq = f.settles && f.settles[id.toLowerCase()];
+      return sq && sq.state !== 'open' && ALERT_DONE['settle_' + sq.state] ? Object.assign({}, a, { done_at: sq.at || a.at, done_how: ALERT_DONE['settle_' + sq.state] }) : a;
     }
     if (closes === 'sign') {
       var wid = id.toLowerCase();

@@ -27,6 +27,8 @@ export var RULE_NEXT_MAX = 10;
 export var ALERT_ROWS = [
   { kind: 'wire_sign_1', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 1st signature', ar: 'حوالة مستنية التوقيع الأول', note: 'only people allowed to sign', short: '1st signature' },
   { kind: 'wire_sign_2', mode: 'list', needs: 'sign', starts: true, name: 'A wire waits for the 2nd signature', ar: 'حوالة مستنية التوقيع التاني', note: 'never the first signer', short: '2nd signature' },
+  // Max 30 Dec 2026 — alone: the super admin only (settle-alert-server.js). OFF stops the ringing, never the line in My open items.
+  { kind: 'settle_confirm', mode: 'plus', alone: true, needs: 'invoice', starts: true, isNew: true, fixed: 'the super admin', name: 'An invoice is marked settled and needs your confirmation', ar: 'فاتورة اتعلّم عليها إنها اتسوّت ومحتاجة تأكيدك', note: 'it stays open until you confirm it or say no; until then the invoice still counts as money to collect', short: 'confirm settled' },
   { kind: 'preload_ask', mode: 'list', needs: 'invoice', starts: true, name: 'Ask Max on an invoice', ar: 'سؤال لماكس على فاتورة', note: 'only people who can open invoices; the answer buttons work for a super admin', short: 'Ask Max' },
   { kind: 'ticket_assigned', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the person it is given to', name: 'A ticket is given to someone', ar: 'تذكرة اتعينت لحد', note: '', short: 'given to someone' },
   { kind: 'ticket_reply', mode: 'plus', needs: 'ticket', starts: true, fixed: 'the people on that ticket', name: 'A reply on a ticket', ar: 'رد على تذكرة', note: '', short: 'a reply' },

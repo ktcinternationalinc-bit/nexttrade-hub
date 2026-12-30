@@ -1,6 +1,10 @@
 // /api/accounting/invoice-settle — Settled invoices (Max, 10 + 11 Dec 2026). The rule is in src/lib/invoice-settled.js.
 //   POST { action: 'get', invoice_id }                    → may this person settle? + the note, amount, who and history
-//   POST { action: 'settle', invoice_id, amount, note }   → mark settled (balance 0 as per settlement inside the Hub)
+//   POST { action: 'settle', invoice_id, amount, note }   → the super admin: mark settled (balance 0 as per settlement inside the Hub).
+//                                                          Everybody else with the switch: ASK for it. Only a history row is written, the
+//                                                          invoice stays as it is, and the super admin gets an alert (Max 30 Dec 2026)
+//   POST { action: 'confirm', invoice_id, request_id }    → the super admin says yes to what was asked: now it is settled
+//   POST { action: 'decline', invoice_id, request_id, note } → the super admin says no, or the person who asked takes it back
 //   POST { action: 'undo', invoice_id, note }             → take the mark off again (the history keeps both rows)
 //   POST { action: 'bucket' }                             → the Settle bucket card: every invoice settled now, with its amount
 // Who is calling comes from the verified sign-in token (a different body.user_id is refused). Only the super admin or a person
@@ -17,7 +21,9 @@ import { audit } from '../../../../lib/audit-server';
 import { businessOfInvoice } from '../../../../lib/business-of';
 import { egyptAllowedCtx, EGYPT_REFUSED } from '../../../../lib/egypt-access';
 import { canSettleInvoices, INVOICE_SETTLE_DENIED, SETTLE_SQL_MISSING, isSettleSqlMissing, settleRefusal, undoRefusal, settleFields,
-  UNSETTLE_FIELDS, cleanSettleNote, currentSettlements, settleBucket, isInvoiceSettled } from '../../../../lib/invoice-settled';
+  UNSETTLE_FIELDS, cleanSettleNote, currentSettlements, settleBucket, isInvoiceSettled, owedOn, waitingRequest, askedBefore, historyKinds,
+  SENT_BACK, TAKEN_BACK, CONFIRM_DENIED } from '../../../../lib/invoice-settled';
+import { alertSettle } from '../../../../lib/settle-alert-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,11 +36,6 @@ function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, pro
 function fail(msg, st, extra) { return NextResponse.json(Object.assign({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, extra || {}), { status: st || 400 }); }
 function okJson(o) { return NextResponse.json(Object.assign({ ok: true, api_build_marker: API_BUILD_MARKER }, o)); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
-function isVoidPay(p) {
-  if (!p || p.voided === true) { return true; }
-  var st = String(p.sync_status || '').toLowerCase();
-  return st === 'void' || st === 'voided' || st === 'cancelled' || st === 'reversed' || st === 'deleted';
-}
 async function fetchAll(buildQ) {
   var out = []; var from = 0;
   while (out.length < MAX_ROWS) {
@@ -51,9 +52,7 @@ async function fetchAll(buildQ) {
 async function balanceOf(db, inv) {
   var p = await db.from('accounting_invoice_payments').select('amount, voided, sync_status').eq('accounting_invoice_id', inv.id);
   if (p.error) { throw p.error; }
-  var paid = Number(inv.wave_imported_paid) || 0;
-  (p.data || []).forEach(function (x) { if (!isVoidPay(x)) { paid += Number(x.amount) || 0; } });
-  return r2((Number(inv.total_amount) || 0) - paid);
+  return owedOn(inv, p.data);
 }
 // Max 11 Dec 2026 (board rule 8): the USA and Egypt businesses are two systems, never one list or one total. The business of an
 // invoice is the Hub's one rule (businessOfInvoice); the customer's tag decides only an invoice with no business of its own.
@@ -97,7 +96,7 @@ export async function POST(req) {
   var userId = who.userId;
   var db = admin();
   var action = String((body && body.action) || '');
-  if (action !== 'get' && action !== 'settle' && action !== 'undo' && action !== 'bucket') { return fail('Unknown action.'); }
+  if (['get', 'settle', 'confirm', 'decline', 'undo', 'bucket'].indexOf(action) === -1) { return fail('Unknown action.'); }
   try {
     var ctx = await loadUserPermissions(db, userId);
     var can = !ctx.readError && canSettleInvoices(ctx.isSuperAdmin, ctx.mp, ctx.deny);
@@ -153,7 +152,7 @@ export async function POST(req) {
       if (action === 'get') { return okJson({ can: true, outside_window: true }); }
       return fail('This invoice is outside your history window — ask the super admin.', 403, { code: 'window' });
     }
-    var hr = await db.from(HIST).select('id, invoice_id, action, note, amount, balance_at_time, actor_name, created_at').eq('invoice_id', id).order('created_at', { ascending: true });
+    var hr = await db.from(HIST).select('id, invoice_id, action, note, amount, balance_at_time, actor_id, actor_name, created_at').eq('invoice_id', id).order('created_at', { ascending: true });
     if (hr.error) {
       if (isSettleSqlMissing(hr.error)) { return action === 'get' ? okJson({ can: true, sql_missing: true, message: SETTLE_SQL_MISSING }) : fail(SETTLE_SQL_MISSING, 409, { code: 'sql_missing' }); }
       throw hr.error;
@@ -161,18 +160,54 @@ export async function POST(req) {
     var hist = hr.data || [];
     var standing = currentSettlements(hist)[0] || null;
     var balance = await balanceOf(db, inv);
+    var asked = waitingRequest(inv, hist, balance); // the question that waits for the super admin, or null
+    var isMine = function (h) { return !!h && String(h.actor_id || '').toLowerCase() === String(userId).toLowerCase(); };
 
     if (action === 'get') {
-      return okJson({ can: true, balance: balance, settled: isInvoiceSettled(inv) ? { settled_at: inv.settled_at, detail: standing ? shapeHist(standing) : null } : null, history: hist.map(shapeHist) });
+      var before = isInvoiceSettled(inv) ? askedBefore(hist) : null;
+      return okJson({ can: true, confirms: ctx.isSuperAdmin === true, balance: balance,
+        settled: isInvoiceSettled(inv) ? { settled_at: inv.settled_at, detail: standing ? shapeHist(standing) : null, asked_by: before ? before.actor_name || '' : '' } : null,
+        waiting: asked ? Object.assign(shapeHist(asked), { id: String(asked.id), mine: isMine(asked) }) : null,
+        history: historyKinds(inv, hist).map(function (x) { return Object.assign(shapeHist(x.row), { kind: x.kind }); }) });
     }
 
     var note = cleanSettleNote(body.note);
     var whoName = await personName(db, userId);
     var nowIso = new Date().toISOString();
 
-    if (action === 'settle') {
-      var ref = settleRefusal(inv, balance, note, body.amount);
+    // the answer to what was asked: only the question that was on the screen (somebody may have taken it back and asked anew with another amount)
+    if (action === 'confirm' || action === 'decline') {
+      if (action === 'confirm' && ctx.isSuperAdmin !== true) { return fail(CONFIRM_DENIED, 403, { code: 'confirm' }); }
+      if (isInvoiceSettled(inv)) { return fail('This invoice is already marked settled — refresh the list.', 409, { code: 'already' }); }
+      if (!asked) { return fail('Nothing waits for a confirmation on this invoice any more — open it again.', 409, { code: 'no_request' }); }
+      if (String(body.request_id || '') !== String(asked.id)) { return fail('This request was changed while it was on your screen. Open the invoice again and look at it once more.', 409, { code: 'changed' }); }
+    }
+    if (action === 'decline') {
+      if (ctx.isSuperAdmin !== true && !isMine(asked)) { return fail('Only the super admin, or the person who asked, can take this off.', 403, { code: 'not_yours' }); }
+      if (!note) { return fail('Write a short reason first.', 409, { code: 'note' }); }
+      var full = cleanSettleNote((ctx.isSuperAdmin === true ? SENT_BACK : TAKEN_BACK) + note);
+      var dec = await db.from(HIST).insert({ invoice_id: id, action: 'undo', note: full, amount: r2(asked.amount), balance_at_time: balance, actor_id: userId, actor_name: whoName || null });
+      if (dec.error && !rowLanded(hist, await historyNow(db, id), 'undo', full)) { return fail('Not saved (' + dec.error.message + ').', 500, { code: 'unconfirmed' }); }
+      await audit(db, userId, ctx.isSuperAdmin === true ? 'invoice_settle_sent_back' : 'invoice_settle_taken_back', 'accounting_invoices', id, { invoice_number: inv.invoice_number || null });
+      return okJson({ action: 'decline', settled_at: null });
+    }
+
+    if (action === 'settle' || action === 'confirm') {
+      if (action === 'confirm') { note = cleanSettleNote(asked.note); }
+      var ref = settleRefusal(inv, balance, note, action === 'confirm' ? asked.amount : body.amount);
       if (!ref.ok) { return fail(ref.msg, 409, { code: ref.code }); }
+      if (ctx.isSuperAdmin !== true) {
+        // ASK: one history row. settled_at is not touched, so nothing in the Hub takes it into account until the super admin says yes.
+        if (asked) { return fail('It already waits for the super admin to confirm it.', 409, { code: 'waiting' }); }
+        var askIns = await db.from(HIST).insert({ invoice_id: id, action: 'settle', note: note, amount: ref.amount, balance_at_time: balance, actor_id: userId, actor_name: whoName || null });
+        if (askIns.error && !rowLanded(hist, await historyNow(db, id), 'settle', note)) {
+          var noTable = isSettleSqlMissing(askIns.error);
+          return fail(noTable ? SETTLE_SQL_MISSING : 'Not saved (' + askIns.error.message + ').', noTable ? 409 : 500, { code: noTable ? 'sql_missing' : 'unconfirmed' });
+        }
+        await audit(db, userId, 'invoice_settle_asked', 'accounting_invoices', id, { invoice_number: inv.invoice_number || null });
+        var told = await alertSettle(db, inv, userId, whoName, process.env);
+        return okJson({ action: 'settle', waiting: true, settled_at: null, told: told.people });
+      }
       // only an invoice that is not settled yet: two people pressing at once → one wins, the other is told
       var up = await db.from('accounting_invoices').update(settleFields(nowIso)).eq('id', id).is('settled_at', null).select('id');
       if (up.error) { if (isSettleSqlMissing(up.error)) { return fail(SETTLE_SQL_MISSING, 409, { code: 'sql_missing' }); } throw up.error; }
@@ -183,7 +218,7 @@ export async function POST(req) {
         var why = sqlGone ? SETTLE_SQL_MISSING : 'Not saved (' + ins.error.message + ').';
         if (!sqlGone && rowLanded(hist, await historyNow(db, id), 'settle', note)) {
           await audit(db, userId, 'invoice_settled', 'accounting_invoices', id, { invoice_number: inv.invoice_number || null });
-          return okJson({ action: 'settle', settled_at: nowIso, recovered: true });
+          return okJson({ action: action, settled_at: nowIso, recovered: true });
         }
         // put it back: no mark without its history — then read the invoice again and say what is TRUE now
         await db.from('accounting_invoices').update(UNSETTLE_FIELDS).eq('id', id).eq('settled_at', nowIso).select('id');
@@ -194,7 +229,7 @@ export async function POST(req) {
       }
       // the audit line names the invoice only: the amount and the note stay with the super admin and the switch holders
       await audit(db, userId, 'invoice_settled', 'accounting_invoices', id, { invoice_number: inv.invoice_number || null });
-      return okJson({ action: 'settle', settled_at: nowIso });
+      return okJson({ action: action, settled_at: nowIso });
     }
 
     // undo
@@ -223,6 +258,6 @@ export async function POST(req) {
   } catch (e) {
     if (isSettleSqlMissing(e)) { return fail(SETTLE_SQL_MISSING, 409, { code: 'sql_missing' }); }
     // a settle / undo that broke half-way may or may not have saved: never "nothing was changed" — the box reads the invoice back
-    return fail('Something went wrong on the server (' + ((e && e.message) || 'error') + '). Refresh and check before trying again.', 500, (action === 'settle' || action === 'undo') ? { code: 'unconfirmed' } : {});
+    return fail('Something went wrong on the server (' + ((e && e.message) || 'error') + '). Refresh and check before trying again.', 500, action !== 'get' && action !== 'bucket' ? { code: 'unconfirmed' } : {});
   }
 }

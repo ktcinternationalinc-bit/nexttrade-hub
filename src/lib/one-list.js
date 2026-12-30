@@ -42,6 +42,7 @@ export var KINDS = {
   plan: { group: 'day', chip: 'Meeting', todo: '' },
   urgent: { group: 'say', chip: 'Urgent', color: 'red', todo: 'Read it and press Acknowledge' },
   sign: { group: 'say', chip: 'To sign', todo: 'Check it and sign' },
+  settle: { group: 'say', chip: 'Settled?', todo: 'Confirm it, or say no' },
   ask: { group: 'say', chip: 'Question', todo: 'Answer it' },
   invite: { group: 'say', chip: 'Invitation', todo: 'Say if you can come' },
   time: { group: 'say', chip: 'Other time', todo: 'Move it or keep it' },
@@ -95,6 +96,7 @@ function ticketOf(subject) { var m = String(subject || '').match(/^TKT:([0-9a-f-
 //   me        this person
 //   others    { ticket: true | false } of the tickets an alert told this person about and somebody else has: still open? null = not known now
 //   lists     { subject: { title, url } } of the ticket lists of somebody else, or of the team, that still have something in them, or null
+//   settles   the invoices somebody marked settled and that wait for this person's Yes (the super admin only): [{ id, no, who, at }], null, or undefined
 //   ended     agreements this person wrote and that ended, until they saw it: [{ id, chat, subject, ended, at }], or null
 //   asks      { calendar entry: { what: 'come' | 'time' | '', title, sub } } of the entries an alert told this person about and that ask who comes: it waits for
 //             their yes or no, for their word about another time, or for nothing any more. null = not known now
@@ -137,6 +139,10 @@ export function thingsOf(facts, nowMs) {
   });
   if (!f.agrees) { miss('agreements'); }
   (f.agrees || []).forEach(function (r) { put('agree:' + low(r.id), { kind: 'agree', title: r.title || 'An agreement', sub: r.sub, at: ms(r.at), open: { to: 'agreement', id: low(r.id), chat: low(r.chat) } }); });
+
+  // invoices marked settled: they stay here until they are confirmed or sent back, however old their alert is
+  if (f.settles === null) { miss('settles'); }
+  (f.settles || []).forEach(function (s) { put('settle:' + low(s.id), { kind: 'settle', title: (s.no ? 'Invoice ' + s.no : 'An invoice') + ': is it settled?', sub: (s.who ? s.who + ' says' : 'Somebody says') + ' nobody should look for this money any more. It still counts as owed.', at: ms(s.at), open: { to: 'link', url: '/?inv=' + low(s.id) } }); });
 
   // the calendar of today
   if (!f.today) { miss('day'); }
@@ -186,6 +192,11 @@ export function thingsOf(facts, nowMs) {
     if (w === 'test' || w === 'chat_line' || w === 'messages_wait' || w === 'my_items' || w === 'bills_new' || w === 'egypt_invoices' || w === 'team_message') { return; } // all of them: above. Messages to the team: the page has them (teamThings)
     if (w === 'wire_sign_1' || w === 'wire_sign_2') { if (!a.done_at) { say(a.subject, 'sign'); } return; }
     if (w === 'preload_ask') { if (!a.done_at) { say(a.subject, 'ask'); } return; }
+    if (w === 'settle_confirm') { // above, from the invoices themselves; its alert only where that could not be read
+      var sk = 'settle:' + low(String(a.subject || '').replace(/^SETL:/, ''));
+      if (by[sk]) { by[sk].ids.push(a.id); by[sk].rang = Math.max(by[sk].rang, base.rang); } else if (!a.done_at && f.settles === null) { base.unsure = true; say(sk, 'settle'); }
+      return;
+    }
     if (w === 'canada_invoice') {
       var orderId = orderOf(a.url);
       if (!a.done_at && orderId) {
@@ -336,7 +347,7 @@ export function startsIn(start, nowMs) {
   if (!start) { return ''; } var left = Math.round((start - nowMs) / 60000);
   return left >= 1 ? 'Starts in ' + left + (left === 1 ? ' minute' : ' minutes') : left > -1 ? 'Starts now' : left <= -60 ? 'It was ' + agoOf(start, nowMs) : 'Started ' + -left + (left === -1 ? ' minute ago' : ' minutes ago');
 }
-export var LOST_WORDS = { messages: 'your messages', agreements: 'the agreements', day: 'your calendar of today', tickets: 'your tickets', tasks: 'the order tasks', own: 'some of your orders and bills', calendar: 'the invitations in the calendar', bills: 'the bills', invoices: 'the invoices' };
+export var LOST_WORDS = { settles: 'the invoices to confirm', messages: 'your messages', agreements: 'the agreements', day: 'your calendar of today', tickets: 'your tickets', tasks: 'the order tasks', own: 'some of your orders and bills', calendar: 'the invitations in the calendar', bills: 'the bills', invoices: 'the invoices' };
 export function lostWords(lost) {
   var l = (lost || []).map(function (k) { return LOST_WORDS[k] || k; }); if (!l.length) { return ''; }
   return 'The Hub could not read ' + (l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]) + ' right now. It looks again by itself.';
@@ -367,7 +378,7 @@ export function listNow(lines, nowMs, from) {
 // long ago comes back because of it: an alert whose work could not be looked up makes a new line only when it rang after since (the last answer; on
 // a page that has just opened, the last two days).
 export var UNSURE_MS = 2 * 86400000;
-var LOST_KINDS = { messages: ['unread', 'problem', 'mine', 'confirm'], agreements: ['agree'], day: ['plan', 'meeting'], tickets: ['today', 'late', 'tomorrow', 'nodate', 'given', 'watch'], tasks: ['task', 'soon'], own: ['order', 'soon', 'bill'], calendar: ['invite', 'time'], bills: ['bill', 'newbill', 'oldbills'], invoices: ['invoice'] };
+var LOST_KINDS = { settles: ['settle'], messages: ['unread', 'problem', 'mine', 'confirm'], agreements: ['agree'], day: ['plan', 'meeting'], tickets: ['today', 'late', 'tomorrow', 'nodate', 'given', 'watch'], tasks: ['task', 'soon'], own: ['order', 'soon', 'bill'], calendar: ['invite', 'time'], bills: ['bill', 'newbill', 'oldbills'], invoices: ['invoice'] };
 export function keepLost(before, now, lost, since) {
   var was = {}; (before || []).forEach(function (x) { was[x.key] = x; });
   var out = (now || []).map(function (x) {

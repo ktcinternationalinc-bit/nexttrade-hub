@@ -69,7 +69,7 @@ function hub(more={}) {
     app_settings:[{key:'work_feed_assignments',value:{version:1,tasks}}],
     hub_owner:[{person_id:BOSS}],hub_push_subscriptions:Object.keys(names).map(id=>({id:'dev-'+names[id],user_id:id,endpoint:'https://push.example/'+names[id],p256dh:'x',auth:'y',active:true,device_label:'iPhone'})),
     hub_loop_events:[],hub_alert_marks:[],hub_alert_rules:[],hub_own_alerts:[],hub_chats:[],hub_chat_lines:[],hub_chat_members:[],hub_agreements:[],hub_agreement_answers:[],calendar_events:[],
-    work_order_facts_32:[],work_delivery_24:[],warehouse_reference_index_24:[],accounting_invoices:[],order_alerts:[],vendor_bills:[],vendor_bill_lines:[],expense_categories:[],company_categories:[],company_bill_links:[],wire_package_lines:[],recurring_bills:[],accounting_audit_log:[],hub_audit_log:[],
+    work_order_facts_32:[],work_delivery_24:[],warehouse_reference_index_24:[],accounting_invoices:[],order_alerts:[],vendor_bills:[],vendor_bill_lines:[],expense_categories:[],company_categories:[],company_bill_links:[],wire_package_lines:[],recurring_bills:[],accounting_audit_log:[],hub_audit_log:[],accounting_invoice_settlements:[],
     tickets:[],ticket_comments:[],wire_packages:[],preload_invoice_asks_1:[],preload_invoice_drafts_27:[],invoices:[],treasury:[],egypt_bank_transactions:[],checks:[],...more});
 }
 let made=0; const id=()=>'10000000-0000-4000-8000-'+String(++made).padStart(12,'0');

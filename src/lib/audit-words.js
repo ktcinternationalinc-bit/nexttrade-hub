@@ -271,6 +271,9 @@ export function describeAudit(row, ctxIn) {
     case 'invoice_shipping_terms_set': s = 'Set the shipping terms of ' + (on || 'an invoice'); changeLines({ from: d.from, to: d.to }).forEach(fact); break;
     // ── invoices, customers, company money ──
     case 'invoice_settled': s = 'Marked ' + (on || ('invoice ' + (d.invoice_number || ''))).trim() + ' settled'; break; // Max 10 + 11 Dec 2026 — the amount and note are not in the audit line
+    case 'invoice_settle_asked': s = 'Asked the super admin to confirm that ' + (on || ('invoice ' + (d.invoice_number || ''))).trim() + ' is settled'; break;
+    case 'invoice_settle_sent_back': s = 'Did not confirm that ' + (on || ('invoice ' + (d.invoice_number || ''))).trim() + ' is settled'; break;
+    case 'invoice_settle_taken_back': s = 'Took back the request to settle ' + (on || ('invoice ' + (d.invoice_number || ''))).trim(); break;
     case 'invoice_settle_undone': s = 'Undid the settlement of ' + (on || ('invoice ' + (d.invoice_number || ''))).trim(); break;
     case 'invoice_delete': s = 'Deleted ' + (on || ('invoice ' + (d.name || ''))).trim(); fact(d.released_bank_lines ? d.released_bank_lines + ' bank line(s) freed' : null); break;
     case 'invoice_totals_recomputed': s = 'Recalculated the totals of ' + (d.invoice ? 'invoice ' + d.invoice : (on || 'an invoice')); changeLines({ before: d.before, after: d.after }).forEach(fact); fact(d.why ? 'Why: ' + d.why : null); break;

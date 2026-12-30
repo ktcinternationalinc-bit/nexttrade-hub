@@ -21,6 +21,8 @@ import { myTickets, listsStillOpen, ticketList } from './ticket-reminders-server
 import { addDays, dueWords, isDone, isSunday, listSubject as listTicketsOf } from './ticket-reminders';
 import { agreementsForMe } from './agreements-server';
 import { isActiveUser } from './active-users';
+import { settleRequestsNow } from './invoice-settled';
+import { settleConfirmers } from './settle-alert-server';
 import { dayStart } from './work-quality';
 import { etDateStr } from './et-time';
 import { asksFor, isOver, timesFor } from './calendar-results';
@@ -140,6 +142,14 @@ export async function calendarToday(db, me, nowMs) {
 }
 async function devicesOfMe(db, me) { var r = await ask(db.from(PUSH_TABLE).select('user_id, device_label, active').eq('user_id', me).eq('active', true).limit(50)); return r.error || !Array.isArray(r.data) ? null : placesOn(r.data); }
 function sumWords(b) { return [String(b.vendor_name || '').trim().substring(0, 80) || 'No vendor', (Number(b.total_amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (b.currency || 'USD'), b.release_number ? 'Release ' + String(b.release_number) : ''].filter(Boolean).join(' · '); }
+// The invoices somebody marked settled that wait for this person's Yes: only for whoever confirms them (settle-alert-server.js), else undefined.
+async function settlesFor(db, me, ctx) {
+  if (!ctx || ctx.isSuperAdmin !== true) { return undefined; }
+  var to = await keep('settlers', 600000, function () { return settleConfirmers(db).then(function (s) { return s.ok ? s.people : null; }); });
+  if (to && to.indexOf(me) === -1) { return undefined; } if (!to) { return null; }
+  var r = await settleRequestsNow(db, null); if (!r.ok) { return null; }
+  return Object.keys(r.by).filter(function (id) { return r.by[id].state === 'open'; }).map(function (id) { return { id: id, no: r.by[id].no, who: r.by[id].who, at: r.by[id].at }; });
+}
 // Tickets an alert told this person about and somebody else has: { id: still open? }, or null. A private one is not shown.
 async function ticketsOf(db, ids) {
   if (!ids.length) { return {}; }
@@ -157,7 +167,8 @@ export async function myOneList(db, me, ctx, nowMs) {
   var isMine = function (kind) { return keep('to:' + kind, 600000, function () { return peopleOf(db, kind, rules[kind]); }).then(function (to) { return to === null ? null : to.map(low).indexOf(me) !== -1; }); };
   var got = await Promise.all([orNull(listAlerts(db, me, nowMs)), myMessages(db, me, nowMs), orNull(calendarToday(db, me, nowMs)), orNull(myTickets(db, me, nowMs)), orNull(agreementsForMe(db, me)),
     on('bills_new') && canGet('bills', ctx) ? isMine('bills_new') : false, on('egypt_invoices') && canGet('egypt', ctx) ? isMine('egypt_invoices') : false,
-    on('setup_both') ? orNull(devicesOfMe(db, me)) : none, on('tickets_closed') && canGet('ticket', ctx) ? orNull(ticketList(db, me, false, 'closed', '', nowMs)) : none]);
+    on('setup_both') ? orNull(devicesOfMe(db, me)) : none, on('tickets_closed') && canGet('ticket', ctx) ? orNull(ticketList(db, me, false, 'closed', '', nowMs)) : none,
+    settlesFor(db, me, ctx).catch(function () { return null; })]);
   var alerts = got[0]; if (!alerts) { return { ok: false }; }
   var tickets = got[3];
   if (tickets && !canGet('ticket', ctx)) { tickets = { today: [], late: [], soon: [], nodate: [], open: tickets.open }; } // the Tickets screen is switched off for this person: it would only be a closed door
@@ -186,7 +197,7 @@ export async function myOneList(db, me, ctx, nowMs) {
   var closed = got[8]; var yesterday = addDays(today, -1);
   var messagesOn = on('messages_wait'); // switched off: the messages stand in Messages and on Home, not in this list
   var t = thingsOf({ alerts: alerts, chats: messagesOn ? got[1].chats : [], agrees: messagesOn ? got[1].agrees : [], today: got[2], tickets: tickets, tasks: tasks, own: own, bills: more[2],
-    egypt: got[6] === null ? null : more[3], me: me, others: more[4], lists: more[5], asks: more[6], setup: got[7],
+    egypt: got[6] === null ? null : more[3], settles: got[9], me: me, others: more[4], lists: more[5], asks: more[6], setup: got[7],
     closed: closed === undefined ? undefined : closed === null || !closed.ok ? null : closed.rows.filter(function (r) { return r.day === yesterday && !r.looked; }).length,
     newBills: lostBills ? null : bills ? bills.fresh.slice(0, BILLS_SHOWN).map(function (b) { return { id: b.id, no: String(b.bill_number || '').substring(0, 40), sub: sumWords(b) }; }) : undefined, days: isSunday(yesterday) ? daysWords(days) : '',
     oldBills: lostBills ? null : bills ? { n: bills.old.length, oldest: last && last.created_at ? dueWords(etDateStr(new Date(last.created_at))) : '' } : undefined,

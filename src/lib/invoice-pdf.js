@@ -1,7 +1,7 @@
 // v55.83-XY — A COPY OF THE CUSTOMER INVOICE AS A PDF, made on the server (Max, 23 Nov 2026: "please attach a copy of the invoice").
 // The Hub had no way to make a PDF on the server: the invoice "Print / Save PDF" page is built in the browser and the browser makes
 // the file. This is a small PDF writer of its own (no package to install). It writes the SAME content as that print page
-// (AccountingInvoicesTab printDoc): company, INVOICE number / date / due date, bill-to, the lines (description, quantity, unit price,
+// (AccountingInvoicesTab printDoc): company, INVOICE number / date / due date / release number, bill-to, the lines (description, quantity, unit price,
 // line total), subtotal / discount when they differ from the total, total, amount paid, balance due, notes, terms.
 // NEVER anything internal: it is given only the invoice, its lines, the customer and the company profile — no shipping cost, no
 // margin, no "inside the shipping" breakdown, no SKU / product reference, and never the customs invoice.
@@ -62,6 +62,7 @@ export function buildInvoicePdf(input) {
   var total = Math.round((Number(inv.total_amount) || 0) * 100) / 100; var paid = Math.round((Number(input.paid) || 0) * 100) / 100; var balance = Math.round((total - paid) * 100) / 100;
   var notes = T(inv.notes || co.default_invoice_notes || ''); var terms = T(inv.terms || co.default_payment_terms || '');
   var dateS = T(String(inv.invoice_date || '').substring(0, 10)); var dueS = T(String(inv.due_date || '').substring(0, 10));
+  var release = T(String(inv.release_number || '').replace(/\s+/g, ' ').trim()); // Max 30 Dec 2026: the release number stands on the invoice itself
   if (bad) { return { ok: false, reason: 'the invoice has a letter the PDF cannot show ("' + bad + '")' }; }
   if (!number) { return { ok: false, reason: 'the invoice has no number' }; }
 
@@ -77,6 +78,7 @@ export function buildInvoicePdf(input) {
       txt(L, y, 16, true, coName); txt(400, y, 20, true, 'INVOICE'); y -= 16;
       var yl = y; coLines.forEach(function (ln) { wrap(ln, 320, 9).forEach(function (w1) { txt(L, yl, 9, false, w1); yl -= 11; }); });
       var yr = y - 4; txt(400, yr, 10, true, 'No. ' + number); yr -= 13; if (dateS) { txt(400, yr, 9, false, 'Date: ' + dateS); yr -= 11; } if (dueS) { txt(400, yr, 9, false, 'Due: ' + dueS); yr -= 11; }
+      if (release) { wrap('Release: ' + release, R - 400, 9).forEach(function (w1) { txt(400, yr, 9, false, w1); yr -= 11; }); }
       y = Math.min(yl, yr) - 12; txt(L, y, 9, true, 'Bill to'); y -= 12;
       billTo.forEach(function (ln) { wrap(ln, 330, 10).forEach(function (w1) { txt(L, y, 10, false, w1); y -= 12; }); });
       y -= 12;

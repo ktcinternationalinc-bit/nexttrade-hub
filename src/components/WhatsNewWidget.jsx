@@ -32,6 +32,14 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMW', date: '2026-12-30', label: 'Invoices: release number, how the shipping was broken down, and Settled waits for a Yes', items: [
+    { type: 'new', text: 'When you open an invoice to look at it, the release number stands at the top. Press it to open the order. The printed invoice and the PDF show the release number too, under the dates.' },
+    { type: 'new', text: 'Press “How it was broken down” on the shipping line. For shipping, trucking and anything else you see what was expected, the actual cost with the bill number, and what the customer is charged. It is for us only: it is never printed and never sent to the customer.' },
+    { type: 'new', text: 'If the shipping charge is less than $500 above what the shipping and trucking cost, a yellow note says so, here and where you type the shipping. It stops nothing: you can still save.' },
+    { type: 'improvement', text: '“Settled, stop looking for this money” now asks the super admin first. Until the super admin confirms it, the invoice still counts as money to collect everywhere. You can take your request back.' },
+    'لما تفتح أي فاتورة هتلاقي رقم الـ Release فوق، وبيتطبع على الفاتورة كمان. ودوس على «How it was broken down» عند سطر الشحن عشان تشوف الشحن متقسم إزاي: المتوقع، والتكلفة الفعلية، واللي العميل بيدفعه. و«Settled» بقت محتاجة موافقة السوبر أدمن الأول، ولحد ما يوافق الفاتورة لسه محسوبة فلوس مطلوبة.',
+    { superAdminOnly: true, text: 'When somebody marks an invoice settled you get an alert, and it stays under “Waiting for your signature or your answer” in My open items until you press “Confirm: it is settled” or “No, keep looking for this money”. When you mark one yourself it is settled at once. No SQL.' },
+  ] },
   { version: 'v55.83-AMT', date: '2026-12-30', label: 'Work grades: the corrections of 30 December', items: [
     { superAdminOnly: true, text: 'Only you see this for now. CRM: when you write a note about a customer, you can press what happened: “Spoke with the customer”, “Sent something”, “No answer” or “Only a plan”. It stands in front of your words, so everybody sees it at once. You do not have to choose: the note is saved without it too.' },
     { superAdminOnly: true, text: 'في الـ CRM، وانت بتكتب ملاحظة عن عميل، تقدر تختار حصل إيه: «اتكلمت مع العميل» أو «بعتله حاجة» أو «مردش» أو «لسه خطة». الاختيار بيظهر قبل كلامك. ولو مش عايز تختار، الملاحظة بتتحفظ عادي.' },

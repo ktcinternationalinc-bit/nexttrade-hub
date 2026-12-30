@@ -234,7 +234,7 @@ export function keepAddressTap() {
     if (window.location.pathname !== '/') { return ''; }
     var m = String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/);
     // v55.83-AIG — a ticket (<hub>/?tkt=<id>) and a wire (<hub>/?wire=<id>) are record links too
-    var m2 = m ? null : String(window.location.search || '').match(/[?&](tkt|wire|chat|meet)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); // v55.83-AIH: + a conversation
+    var m2 = m ? null : String(window.location.search || '').match(/[?&](tkt|wire|chat|meet|inv)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); // v55.83-AIH: + a conversation
     if (!m && !m2 && /[?&]bills=check(?:&|$)/i.test(String(window.location.search || ''))) { m2 = ['', 'bills', 'check']; } // v55.83-AIJ: the bills that wait to be checked
     if (!m && !m2) { m2 = String(window.location.search || '').match(/[?&](order)=([1-9][0-9]{0,9})(?:&|$)/i) || String(window.location.search || '').match(/[?&](work)=(today)(?:&|$)/i); } // an order, or My tasks (task alerts)
     if (!m && !m2) { var tl = listLink('/' + String(window.location.search || '')); if (tl) { m2 = ['', 'tickets', tl.list + (tl.of ? '&of=' + tl.of : '')]; } } // v55.83-AJG: a ticket list

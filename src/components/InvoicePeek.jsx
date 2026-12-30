@@ -11,6 +11,8 @@ import ProformaPeek from './ProformaPeek';
 import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
 import InvoiceSettleBox from './InvoiceSettleBox'; // Max 10 + 11 Dec 2026 — Settled: balance 0 as per settlement; note + amount for permitted people only
 import { isInvoiceSettled, SETTLED_BALANCE_TEXT, SETTLED_COLOURS } from '../lib/invoice-settled';
+import InvoiceShippingBreakdown, { useInvoiceShipping, BreakdownButton } from './InvoiceShippingBreakdown'; // Max 30 Dec 2026 — how the shipping was broken down
+import { isTransportLine } from '../lib/profitability';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -25,6 +27,8 @@ export default function InvoicePeek(props) {
   var s1 = useState(null); var d = s1[0]; var setD = s1[1];
   var s2 = useState(null); var err = s2[0]; var setErr = s2[1];
   var s3 = useState(0); var reloadN = s3[0]; var setReloadN = s3[1]; // Settled: read the invoice again after a settle / undo
+
+  var ship = useInvoiceShipping(d ? d.inv : null);
 
   useEffect(function () {
     if (!invoiceId) { return; }
@@ -54,6 +58,8 @@ export default function InvoicePeek(props) {
     }).catch(function (e) { setErr((e && e.message) || 'Could not load the invoice.'); });
   }, [invoiceId, reloadN]); // eslint-disable-line
 
+  // the Settled mark, and the question behind it. settleFirst (Max 30 Dec 2026) = the invoice was opened to answer that question: it stands on top
+  var settleBox = d ? <InvoiceSettleBox invoice={d.inv} open={d.open} onChanged={function () { setReloadN(function (n) { return n + 1; }); if (props.onChanged) { props.onChanged(invoiceId); } }} /> : null;
   if (!invoiceId) { return null; }
   return <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', zIndex: 95, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
     <div onClick={function (e) { e.stopPropagation(); }} className="rounded-xl p-4" style={{ background: '#ffffff', border: '1px solid #e2e8f0', maxWidth: 720, width: '100%', maxHeight: '85vh', overflowY: 'auto' }}>
@@ -72,6 +78,7 @@ export default function InvoicePeek(props) {
             className="px-2 py-1 rounded-lg text-xs font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff' }}>{String(d.inv.approval_status || '').trim().toLowerCase() === 'approved' ? 'Open in Invoices' : '✏ Edit invoice'}</button>}
           <button onClick={onClose} className="px-2 py-1 rounded-lg text-xs font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
         </div>
+        {props.settleFirst && <div className="mb-3">{settleBox}</div>}
         <div className="flex gap-2 flex-wrap mb-2">
           <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#eef2ff', color: '#312e81' }}>Original ${fmt(d.inv.total_amount)}</span>
           <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#ecfdf5', color: '#064e3b' }}>Paid ${fmt(d.paid)}</span>
@@ -85,11 +92,14 @@ export default function InvoicePeek(props) {
             <th className="py-1 pr-2 text-right font-semibold">Unit</th><th className="py-1 text-right font-semibold">Total</th></tr></thead>
           <tbody style={{ color: '#0f172a' }}>
             {d.items.map(function (it) {
-              return <tr key={it.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                <td className="py-1 pr-2">{it.description || '—'}</td>
+              // Max 30 Dec 2026: a press on the shipping line shows how it was broken down (internal, screen only)
+              var isShip = ship.allowed && isTransportLine(it.description); var shipOpen = isShip && ship.openAt === it.id;
+              return <React.Fragment key={it.id}><tr onClick={isShip ? function () { ship.toggle(it.id); } : undefined} style={{ borderBottom: '1px solid #f1f5f9', cursor: isShip ? 'pointer' : undefined }}>
+                <td className="py-1 pr-2">{it.description || '—'}{isShip && <BreakdownButton open={shipOpen} onClick={function (e) { e.stopPropagation(); ship.toggle(it.id); }} />}</td>
                 <td className="py-1 pr-2 text-right tabular-nums">{Number(it.quantity) || 0}</td>
                 <td className="py-1 pr-2 text-right tabular-nums">${fmt(it.unit_price)}</td>
-                <td className="py-1 text-right font-bold tabular-nums">${fmt(it.line_total)}</td></tr>;
+                <td className="py-1 text-right font-bold tabular-nums">${fmt(it.line_total)}</td></tr>
+                {shipOpen && <tr><td colSpan={4} className="py-1"><InvoiceShippingBreakdown invoiceId={d.inv.id} releases={ship.releases} items={d.items} /></td></tr>}</React.Fragment>;
             })}
           </tbody>
         </table>}
@@ -102,7 +112,7 @@ export default function InvoicePeek(props) {
             <span className="font-extrabold tabular-nums" style={{ color: '#064e3b' }}>+${fmt(p.amount)}</span></div>;
         })}
         {d.inv.notes && <div className="text-[10px] mt-2" style={{ color: '#64748b' }}>Notes: {d.inv.notes}</div>}
-        <InvoiceSettleBox invoice={d.inv} open={d.open} onChanged={function () { setReloadN(function (n) { return n + 1; }); if (props.onChanged) { props.onChanged(invoiceId); } }} />
+        {!props.settleFirst && settleBox}
         <ProformaLinkBox kind="invoice" docId={invoiceId} light={true} readOnly={true}
           onOpenProforma={function (pid) { if (props.onOpenProforma) { props.onOpenProforma(pid); } else { setPeekPf(pid); } }} />
       </div>}

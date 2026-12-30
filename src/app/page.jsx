@@ -81,7 +81,7 @@ import MyTasks from '../components/MyTasks'; // My tasks: a person's own open ta
 import AlertsMessages, { showEveryMessage } from '../components/AlertsMessages'; // v55.83-AIJ — Alerts & messages: the owner's own sign-in only
 import TicketListBox, { TicketListStrip } from '../components/TicketLists'; // v55.83-AJG — the four daily ticket lists: due tomorrow, due today, overdue, closed by somebody else
 import { listLink, linkOf } from '../lib/ticket-reminders';
-import { CAL_LINK } from '../lib/phone-alerts'; // v55.83-ALT
+import { CAL_LINK, INVOICE_LINK } from '../lib/phone-alerts'; // v55.83-ALT
 import OpenListBox from '../components/OpenLists'; // v55.83-AKZ — the daily lists of work that is still open: own alerts, new bills, Egypt invoices with no transaction
 import { openLink, openLinkOf } from '../lib/open-lists';
 import { GetPhoneFeedLine, openGetPhone, openSetup } from '../components/GetPhoneApp'; // v55.83-AKH — the phone app on Home: the line on top of the feed, and the link under Also here
@@ -2435,6 +2435,10 @@ function HubApp() {
     openHubLink(link);
   };
   const [invoiceOver, setInvoiceOver] = useState(null); // v55.83-AKS: the invoice of an agreement, shown over Messages
+  // Max 30 Dec 2026: an invoice somebody marked settled, opened from its alert or from My open items (<hub>/?inv=<id>): that invoice alone, with the
+  // question on top. Nothing covers it until it is closed; then the list comes back.
+  const [invoiceAsked, setInvoiceAsked] = useState('');
+  useEffect(() => { nowOpen('invoice', invoiceAsked); }, [invoiceAsked]);
   // v55.83-AKR — the bill a message is about (its button in Messages): that one bill in Accounting → Bills. Bills decides what this person may see.
   const openBillHere = (id, back) => {
     setSidebarOpen(false); setFeedReturn(null);
@@ -2529,7 +2533,7 @@ function HubApp() {
   const oneListCall = (b) => hubFetch('/api/one-list', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
   const openWaiting = (o, x, left) => { byList.current = true; try { openOfList(o, x, left); } finally { byList.current = false; } };
   const openOfList = (o, x, left) => {
-    setSidebarOpen(false); setMeetingOpen(''); setTicketBox(null); setTicketBack(null); setOpenListBox(null); setInvoiceOver(null);
+    setSidebarOpen(false); setMeetingOpen(''); setTicketBox(null); setTicketBack(null); setOpenListBox(null); setInvoiceOver(null); setInvoiceAsked('');
     if (o.to === 'team') { showTeamMessage(o.id, left); return; }
     if (o.to === 'chat') { openRecordAlert('chat', o.id); return; }
     if (o.to === 'agreement') { openAskHere(o.id, o.chat); return; }
@@ -2594,6 +2598,12 @@ function HubApp() {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(rec[1], rec[2]); return;
     }
+    const asked = String(link || '').match(INVOICE_LINK);
+    if (asked) {
+      if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?inv=' + asked[1].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      if (!accountingScreenVisible('invoices', { isSuper: isSuperAdmin, mp: modulePerms, role: userProfile?.role })) return;
+      alertOpenedHere('/?inv=' + asked[1].toLowerCase()); setSidebarOpen(false); setInvoiceOver(null); nowOpen('invoice', asked[1].toLowerCase()); setInvoiceAsked(asked[1].toLowerCase()); return;
+    }
     const cal = String(link || '').match(CAL_LINK); // v55.83-ALT
     if (cal) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', String(link)); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
@@ -2629,7 +2639,7 @@ function HubApp() {
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
     if (!userProfile?.id) return;
-    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat|meet)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
+    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat|meet|inv)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     boxThenOpen('/?' + m[1].toLowerCase() + '=' + m[2].toLowerCase());
@@ -6147,7 +6157,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMT — newest build (work grades: the corrections agreed on 30 December; what happened, in a customer note, for the owner only; on AMV). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMW — newest build (invoices: release number, how the shipping was broken down, Settled waits for the super admin; on AMT). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMT — (work grades: the corrections agreed on 30 December; what happened, in a customer note, for the owner only; on AMV). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMV — (Messages: the conversation with a new message blinks; on AMU). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMU — (Messages on a small screen: the words of the list are one line; on AMS.1). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMS.1 — Canada orders and private invoice reminders. The badge reads BUILD_HISTORY[0]. */}
@@ -6547,6 +6558,7 @@ function HubApp() {
       {/* v55.83-AKS (Max 26 Dec 2026: "I want you to be able to attach an invoice") — an invoice that goes with an agreement, over Messages and its box.
           Only for people who have Accounting → Invoices. */}
       {invoiceOver ? <div data-hub-over="invoice" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceOver} onClose={() => setInvoiceOver(null)} /></div> : null}
+      {invoiceAsked && userProfile?.id ? <div data-hub-over="invoice-asked" style={{ position: 'fixed', inset: 0, zIndex: 990 }}><InvoicePeek invoiceId={invoiceAsked} settleFirst onClose={() => setInvoiceAsked('')} onChanged={listAgain} /></div> : null}
       {/* v55.83-ALK (Max 27 Dec 2026: "you get an alert before 15 minutes before the meeting") — that meeting alone, with Check in */}
       {meetingOpen && userProfile?.id ? <MeetingBox id={meetingOpen} me={userProfile.id} role={userProfile.role} users={teamUsers} onClose={() => setMeetingOpen('')} onSaid={saidInCalendar} onWrite={chatsAreReady() ? (ev) => { setMeetingOpen(''); openNewMessage(meetingMessage(ev, userProfile.id)); } : null} onCalendar={visibleTabs.some(t => t.id === 'calendar') ? openInCalendar : null}
         extra={<EventFrom eventId={meetingOpen} me={userProfile.id} nameOf={(id) => (teamUsers.find(u => u.id === id) || {}).name} fmtWhen={(iso) => fmtET(iso, 'datetime')} onMessage={(c, l) => { setMeetingOpen(''); openChatHere(c, l); }}

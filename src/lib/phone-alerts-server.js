@@ -13,6 +13,7 @@ import { isCalendarAlert, startOfAlert, soonOver, earlyOver } from './meeting-so
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 import { completedCanadaInvoices } from './canada-invoice-alerts-server';
+import { settleRequestsNow } from './invoice-settled'; // Max 30 Dec 2026
 import { reasonsFor } from './device-reason-server'; // v55.83-AMJ: why a device is not on
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
 
@@ -85,13 +86,14 @@ export async function alertFacts(db, userId, list) {
     try { facts.canadaInvoices = await completedCanadaInvoices(db, list); } catch (e) { /* still waiting */ }
   }
   var meets = (list || []).filter(function (a) { return a && !a.done_at && isCalendarAlert(a.what) && startOfAlert(a); }).slice(0, 60); // v55.83-ALK
-  var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = [];
+  var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = []; var settles = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
     var closes = alertCloses(a.what);
     if (closes === 'setup') { setup = true; } // v55.83-AKN
     if (closes === 'answered' && userId) { late.push(id); } // v55.83-AKO
+    if (closes === 'settle' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { settles.push(id); }
     if (closes === 'answer' && /^[1-9][0-9]{0,14}$/.test(id) && orders.indexOf(Number(id)) === -1) { orders.push(Number(id)); }
     // a team message is named by its id in the messages table (a uuid): anything else is left out, so one odd name cannot spoil the read
     if (closes === 'ack' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && msgs.indexOf(id) === -1) { msgs.push(id); }
@@ -101,6 +103,7 @@ export async function alertFacts(db, userId, list) {
     if (closes === 'read' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && chatIds.indexOf(id.toLowerCase()) === -1) { chatIds.push(id.toLowerCase()); }
   });
   if (setup) { var mine = await devicesOf(db, [userId]); if (mine.ok) { facts.places = placesOn(mine.subs); } }
+  if (settles.length) { try { var sr = await settleRequestsNow(db, settles); if (sr.ok) { facts.settles = sr.by; } } catch (eS) { /* not known: they keep waiting */ } }
   if (late.length) { try { facts.answered = await answeredNow(db, userId, late, Date.now()); } catch (e0) { /* not known */ } }
   if (meets.length) {
     try {
