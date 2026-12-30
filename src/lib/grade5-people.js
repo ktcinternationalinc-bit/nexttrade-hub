@@ -3,8 +3,8 @@
 import { etDay, dayStart, dayEnd, isSunday, qualityStart, freeTicket, deadlineScore, average } from './work-quality';
 import { dayOff, monday, shift, rolloutDate, dailyScore } from './supervisor-time';
 import { momentOf, CAIRO, NEW_YORK } from './meeting-clock';
-import { HOUR_MS, HOUR, FULL, PART, NORMAL, MOST_OFF, MEETINGS, POINTS, STRIKE, DAY_SCORE, OKAY, UPDATES, updatesScore, gone, clamp, onTime, dayOffPoints, productivityDay, owedDays, weeksOf, meetingWeek, ignored, grade, oldDayScore, shown, word } from './grade5-rules';
-import { DUTIES, said, excuseKey, weightOf, groupOf, nameOf, linePoints, inPeriod, paused, orderLines, billLines, wireLine, egyptLines, liveLines, followLine, calendarOf, calendarLine, updateKey, updateLine, monthDays } from './grade5-jobs';
+import { HOUR_MS, HOUR, FULL, PART, NORMAL, MOST_OFF, MEETINGS, POINTS, STRIKE, DAY_SCORE, OKAY, UPDATES, updatesScore, gone, clamp, onTime, dayOffPoints, productivityDay, owedDays, weeksOf, meetingWeek, ignored, struck, grade, oldDayScore, shown, word } from './grade5-rules';
+import { DUTIES, said, excuseKey, weightOf, groupOf, nameOf, linePoints, inPeriod, paused, orderLines, billLines, wireLine, egyptLines, liveLines, followLine, calendarOf, calendarLine, updateKey, updateLine, monthDays, lastOf, firstDay } from './grade5-jobs';
 
 const MINUTE=60000, total=list=>list.reduce((a,b)=>a+b,0);
 const datesOf=(from,to)=>{ const out=[]; for(let d=from;d<=to;d=shift(d,1)) out.push(d); return out; };
@@ -41,14 +41,21 @@ export function countedOnce(counts,acts) {
   return out;
 }
 // Every action gets a moment: the one from the log, otherwise spread evenly over the time the person was active. pieces = {all,warehouse}
+// The same record saved again that day has one moment, the first: ten saves of one record never spread the work of the others over the day.
 export function placed(counts,acts,pieces,warehouseKind=()=>false) {
-  const out=[], times=new Map();
-  for(const a of [...acts].sort((a,b)=>a.at-b.at)) { if(!times.has(a.kind)) times.set(a.kind,[]); times.get(a.kind).push(a.at); }
+  const out=[], times=new Map(), known=new Set();
+  for(const a of [...acts].sort((a,b)=>a.at-b.at)) {
+    const key=a.kind+'|'+a.ref;
+    if(a.ref!=null && known.has(key)) continue;
+    known.add(key);
+    if(!times.has(a.kind)) times.set(a.kind,[]);
+    times.get(a.kind).push(a.at);
+  }
   for(const [kind,n] of Object.entries(counts)) {
     if(!(n>0) || !POINTS[kind]) continue;
-    const known=times.get(kind), over=known ? null : warehouseKind(kind) && pieces.warehouse?.length ? pieces.warehouse : pieces.all, length=over ? total(over.map(([a,b])=>b-a)) : 0;
+    const list=times.get(kind), over=list ? null : warehouseKind(kind) && pieces.warehouse?.length ? pieces.warehouse : pieces.all, length=over ? total(over.map(([a,b])=>b-a)) : 0;
     for(let i=0;i<n;i++) {
-      if(known) { out.push({at:known[Math.floor(i*known.length/n)],kind}); continue; }
+      if(list) { out.push({at:list[Math.floor(i*list.length/n)],kind}); continue; }
       let left=(i+.5)/n*length, at=over?.[0]?.[0]??0;
       for(const [a,b] of over||[]) { if(left<=b-a) { at=a+left; break; } left-=b-a; }
       out.push({at,kind});
@@ -159,7 +166,8 @@ const zoneOf=h=>/cairo/i.test(h?.time_zone||'') ? CAIRO : NEW_YORK;
 // The normal hours of a person: the own ones a super admin saved in the calendar ("Hours and days off"), otherwise those of the whole team. One pair for both, being on time
 // and work outside of them.
 const clockAt=t=>{ const at=/^\d{2}:\d{2}/.exec(t||'')?.[0]; return at==='24:00' ? '00:00' : at; };
-const hoursOf=(raw,person)=>{ const h=raw.hours?.[person]; return clockAt(h?.from_time) && clockAt(h?.to_time) ? h : NORMAL; };
+// raw.hours = {person: [{from,...hours}]}, the oldest first: new hours count from their day, the days before it keep the hours they had. Without from: always.
+export const hoursOf=(raw,person,date)=>{ const h=[raw.hours?.[person]].flat().findLast(h=>h && (!h.from || h.from<=date)); return clockAt(h?.from_time) && clockAt(h?.to_time) ? h : NORMAL; };
 const startOfDay=(h,date)=>momentOf(date,clockAt(h.from_time),zoneOf(h));
 // The same hours around one day, from clock to clock: in the night when a clock changes they are an hour longer or shorter. An end at or before the start is
 // on the next day. They are never shorter than a full day, so nobody makes normal work extra with short hours.
@@ -167,8 +175,16 @@ export function normalHours(h,date,least=FULL.signed) {
   const next=clockAt(h.to_time)<=clockAt(h.from_time) ? 1 : 0;
   return [-1,0,1].map(n=>[startOfDay(h,shift(date,n)),momentOf(shift(date,n+next),clockAt(h.to_time),zoneOf(h))]).map(([a,b])=>[a,Math.max(b,a+least*HOUR_MS)]);
 }
+const offices=new Map(), office=date=>{ if(!offices.has(date)) { if(offices.size>800) offices.clear(); offices.set(date,[momentOf(date,'09:00',NEW_YORK),momentOf(date,'17:00',NEW_YORK)]); } return offices.get(date); };
+// When a message has to be answered that day: 9 to 5 in New York. For somebody with own hours the part of it both share, and when they share nothing the own ones.
+export function answerHours(raw,person,date) {
+  const h=hoursOf(raw,person,date);
+  if(h===NORMAL) return [office(date)];
+  const own=union(normalHours(h,date,0)), both=cut(own,...office(date));
+  return both.length ? both : cut(own,dayStart(date),dayEnd(date));
+}
 export function personDays(raw,set,member,{from,last,now}) {
-  const id=member.id, usual=hoursOf(raw,id), seven=(set.seven||[]).includes(id), signs=raw.signs?.[id]||[], active=raw.active?.[id]||[], events=raw.calendars.get(id), rows=new Map(member.days.map(d=>[d.date,d]));
+  const id=member.id, seven=(set.seven||[]).includes(id), signs=raw.signs?.[id]||[], active=raw.active?.[id]||[], events=raw.calendars.get(id), rows=new Map(member.days.map(d=>[d.date,d]));
   const work=new Map(), acts=new Map(), put=(map,date,x)=>{ if(!map.has(date)) map.set(date,[]); map.get(date).push(x); };
   for(const r of raw.rows||[]) if(r.person===id && r.date>=from && r.date<=last) put(work,r.date,r);
   for(const a of raw.acts||[]) if(a.who===id) put(acts,etDay(a.at),a);
@@ -190,7 +206,7 @@ export function personDays(raw,set,member,{from,last,now}) {
     return {counts:once,slots,kept:total(slots.map(s=>s.kept)),blocks:slots.length};
   };
   for(const date of datesOf(from>begin ? from : begin,last)) {
-    const row=rows.get(date), fixed=set.times?.[date]?.[id], start=dayStart(date), end=dayEnd(date), mine=events.filter(e=>e.date===date);
+    const row=rows.get(date), fixed=set.times?.[date]?.[id], start=dayStart(date), end=dayEnd(date), mine=events.filter(e=>e.date===date && !e.out), usual=hoursOf(raw,id,date);
     let signed=(row?.logged||0)/3600, worked=row?.active==null ? null : row.active/3600;
     // The recording began in the middle of 15 December 2026: the whole day comes from the older list, as active as the rest of it.
     if(fixed && signed>0) { const whole=Math.max(signed,Math.min(8,(Date.parse(fixed[1])-Date.parse(fixed[0]))/HOUR_MS)); if(worked!=null) worked=worked/signed*whole; signed=whole; }
@@ -214,6 +230,8 @@ export function personDays(raw,set,member,{from,last,now}) {
       const normal=normalHours(usual,date,seven ? PART.signed : FULL.signed), hours=cover=>Math.max(0,lengthOf(without([...busy,...spans],cover))-idle*lengthOf(without(twice,cover)))/HOUR_MS;
       day.beyond=hours(normal);
       day.apart=hours([...normal,...after([...cut(signs,start,end),...spans],FULL.signed*HOUR_MS)]);
+      const was=[...cut(signs,start,end),...spans];                          // the normal hours somebody was there: the hours outside count as far as these were worked
+      day.covered=(lengthOf(was)-lengthOf(without(was,normal)))/HOUR_MS;
     }
     // On time: the first sign-in of the day, or the first visit. A visit written down after it began counts from the moment it was written.
     // Somebody who was still signed in from the day before is on time.
@@ -227,7 +245,7 @@ export function personDays(raw,set,member,{from,last,now}) {
   }
   if(!seven) return {days:out,free,extra,all:out};
   // 7 days a month of 5 hours: the best ones count, at least one in every full week. A week belongs to the month of its Saturday.
-  const there=out.filter(d=>!d.vacation && !d.missed), owed=out.filter(d=>!d.vacation).length, need=Math.round(7*owed/31);
+  const there=out.filter(d=>!d.vacation && !d.missed), owed=out.filter(d=>!d.vacation).length, need=Math.round(7*owed/Number(lastOf(from).slice(8,10)));
   const fullDay=date=>(rows.get(date)?.logged||0)>=5*3600;
   const weeks=weeksOf(from,last).map(w=>[...w,shift(w[5],1)]).filter(w=>!w.some(d=>(d<from || d>last) && fullDay(d)) && !w.slice(0,6).every(d=>member.calendar?.vacation?.[d]));
   const days=owedDays(there,need,weeks), rest=there.filter(d=>!days.some(x=>x.date===d.date));
@@ -240,14 +258,18 @@ export function gradePerson(raw,set,member,lines,period) {
   const at=Math.min(now,end), later=Math.min(now,close);                    // how things stood at the end, and until the month is closed
   // ── customer updates ── whoever answers for them owes 4 every workday. A day the owner took off the list is left out.
   const owes=date=>date>=UPDATES.from && ownersOn(set,'crm',date).includes(id) && counts(updateKey(id,date));
-  const told=date=>{ const list=(raw.updates||[]).filter(u=>u.who===id && u.date===date).map(({at,customer,name})=>({at,customer,name})); return {date,line:updateKey(id,date),list,score:updatesScore(list.length)}; };
+  // A missed day has its own minus: it is shown and left out of the average.
+  const told=date=>{ const list=(raw.updates||[]).filter(u=>u.who===id && u.date===date).map(({at,customer,name,same})=>({at,customer,name,...(same ? {same} : {})})); return {date,line:updateKey(id,date),list,score:updatesScore(list.length)}; };
   const updates=days.filter(d=>d.date && owes(d.date)).map(d=>({...told(d.date),missed:!!d.missed}));
+  // ── the end of the month before ── its days after its last Saturday belong to the first week of this month, for what was never done
+  const first=firstDay(from), early0=first<from ? personDays(raw,set,member,{from:first,last:shift(from,-1),now}).all.filter(d=>d.date) : [];
+  for(const d of early0) if(d.missed) missed.add(d.date);
   // ── own jobs ──
   const pauses=l=>raw.waiting?.get(excuseKey(l.line));
   // On a day off nobody has to work: only what was really done counts.
-  const entries=raw.calendars.get(id).filter(e=>!e.guest && !(['never','late'].includes(e.state) && dayOff(member,e.date))), calendar=entries.filter(e=>e.date>=from && e.date<=last);
+  const entries=raw.calendars.get(id).filter(e=>!e.guest && !e.out && !(['never','late'].includes(e.state) && dayOff(member,e.date))), calendar=entries.filter(e=>e.date>=first && e.date<=last);
   const own=[...liveLines(q.items,{firstLook:raw.firstLook,orders:raw.orderById,missed,no:set.no}),
-    ...updates.filter(u=>!u.missed).map(u=>updateLine(id,u)),
+    ...[...early0.filter(d=>!d.missed && owes(d.date)).map(d=>told(d.date)),...updates.filter(u=>!u.missed)].map(u=>updateLine(id,u)),
     ...calendar.filter(e=>!weekly || e.kind==='call').map(e=>calendarLine(e,weekly ? 'calls' : 'calendar',missed)).filter(Boolean)];
   const mine=t=>[...lines(t).filter(l=>l.who===id),...own].filter(l=>counts(l.line)).map(l=>pauses(l) ? {...l,pauses:pauses(l)} : l);
   const start=dayStart(from), jobs=[], show=[], stood=mine(at), early=stood.filter(l=>l.only!=='ignored' && l.k!=='bills_second' && l.start!=null && l.points==null && l.done!=null && l.done<=at && l.due>l.start);
@@ -265,56 +287,58 @@ export function gradePerson(raw,set,member,lines,period) {
   }
   for(const d of days) if(!d.fast) d.fast=all.find(x=>x.date===d.date)?.fast;
   // ── ignored jobs ── every Saturday that is over
-  const there=new Map(days.filter(d=>d.date && !d.missed).map(d=>[d.date,1-gone(d)]));
+  const there=new Map([...early0,...days].filter(d=>d.date && !d.missed).map(d=>[d.date,1-gone(d)]));
   const saturdays=weeksOf(from,to).filter(w=>dayEnd(w[5])<=now), ends=saturdays.map(w=>dayEnd(w[5]));
-  const table=mine(later).filter(l=>l.only!=='quality' && DUTIES[l.k]?.ignored!==false && (l.points!=null ? l.skip || l.done!=null : true) && inPeriod(l,start,end))
+  const table=mine(later).filter(l=>l.only!=='quality' && DUTIES[l.k]?.ignored!==false && (l.points!=null ? l.skip || l.done!=null : true) && inPeriod(l,dayStart(first),end))
     .filter(l=>l.points!=null || l.done!=null || l.due<at).map(l=>({k:groupOf(l.k),w:weightOf(l.k),line:l.line,label:l.label,url:l.url,due:l.due+(l.points!=null ? 0 : paused(l.pauses,l.done??later)),done:l.done!=null && l.done<=later ? l.done : null,half:l.half,skip:l.skip,part:there.get(l.day)??1}));
   const groups=groupsOf(set,id,last,table.map(l=>l.k)), sum=total([...groups.values()]);
-  const share=saturdays.map(w=>w.filter(d=>!dayOff(member,d)).length/w.filter(d=>!isSunday(d)).length), left=ignored(table,ends,dayStart(qualityStart),seven ? [] : share,sum,later);
+  const share=saturdays.map(w=>w.filter(d=>!dayOff(member,d)).length/w.filter(d=>!isSunday(d)).length), left=ignored(table,ends,dayStart(qualityStart),seven ? [] : share,sum,later,first>qualityStart ? dayStart(first) : -Infinity);
   // ── meetings ── the week of a Saturday, with the Sunday before it
   const weeks=weekly ? saturdays.map((w,i)=>{
-    const list=entries.filter(e=>e.kind!=='call' && e.date>=shift(w[0],-1) && e.date<=w[5]), need=Math.round((set.weekly??MEETINGS)*share[i]);
-    return {from:w[0],to:w[5],...meetingWeek(list.map(e=>e.state),need),list:list.map(e=>({id:e.id,date:e.date,kind:e.kind,title:e.title,state:e.state}))};
+    const week=e=>!e.guest && e.kind!=='call' && e.date>=shift(w[0],-1) && e.date<=w[5], list=entries.filter(week), out=raw.calendars.get(id).filter(e=>e.out && week(e)), need=Math.round((set.weekly??MEETINGS)*share[i]);
+    return {from:w[0],to:w[5],...meetingWeek(list.map(e=>e.state),need),list:[...list,...out].sort((a,b)=>a.date<b.date ? -1 : a.date>b.date ? 1 : 0).map(e=>({id:e.id,line:'ev'+e.id,date:e.date,kind:e.kind,title:e.title,state:e.out ? 'out' : e.state,made:e.made}))};
   }) : [];
   // ── messages and alerts ──
   const works=date=>seven ? all.some(d=>d.date===date) : !dayOff(member,date) && !isSunday(date);
-  const minutes=(a,b)=>{ let n=0; for(let d=etDay(a);d<=etDay(b);d=shift(d,1)) { const s=dayStart(d), l=seven ? cut(raw.signs?.[id]||[],Math.max(a,s),Math.min(b,dayEnd(d))) : works(d) ? cut([[s+9*HOUR_MS,s+17*HOUR_MS]],a,b) : []; n+=lengthOf(l)/MINUTE; } return n; };
+  const minutes=(a,b)=>{ let n=0; for(let d=etDay(a);d<=etDay(b);d=shift(d,1)) { const l=seven ? cut(raw.signs?.[id]||[],Math.max(a,dayStart(d)),Math.min(b,dayEnd(d))) : works(d) ? cut(answerHours(raw,id,d),a,b) : []; n+=lengthOf(l)/MINUTE; } return n; };
   const loops=raw.loops?.[id]||[], opened=r=>{ const m=/^answer\|(\d+)\|/.exec(r.line); return r.line.startsWith('team|') || (!!m && loops.some(e=>e.kind==='chat_opened' && Number(e.from)<Number(m[1]) && Number(e.line)>=Number(m[1]) && etDay(e.at)<=r.date)); };
   const messages=[...messageLines(q.responses,from,last,etDay(at),opened),...alertLines(loops,from,last,at,minutes,works)].filter(m=>counts(m.line));
   const team=(q.responses||[]).filter(r=>r.weight!=null && r.date>=from && r.date<=last), inside=list=>(list||[]).filter(x=>(x.date??x[0])>=from && (x.date??x[0])<=etDay(at));
   const bad=inside(q.bad).filter(b=>b.kind!=='ticket_reopened'), problems=inside(q.problems), given=inside(q.ratings), ratings=given.filter(r=>r.date<=last);
   const scoreOf=r=>r.points/5+5, fresh=r=>!!set.switched && Date.parse(r.at??0)>=Date.parse(set.switched), points=r=>fresh(r) ? DAY_SCORE[scoreOf(r)] : oldDayScore(scoreOf(r));
-  const f={jobs,updates:updates.map(u=>u.list.length),tickets:ticketsPart(q.tickets,from,last),answers:messages.map(m=>m.score),good:total(inside(q.good).map(([,n])=>n)),cost:total(bad.map(b=>({bill_reopened:5,invoice_reopened:10}[b.kind]??5))),mistakes:bad.length,
+  const f={jobs,updates:updates.filter(u=>!u.missed).map(u=>u.list.length),owed:updates.length,struck:struck(problems.map(p=>[p.date,p.cost])),tickets:ticketsPart(q.tickets,from,last),answers:messages.map(m=>m.score),good:total(inside(q.good).map(([,n])=>n)),cost:total(bad.map(b=>({bill_reopened:5,invoice_reopened:10}[b.kind]??5))),mistakes:bad.length,
     problems:total(problems.map(p=>p.cost))/STRIKE.problem,unopened:total(messages.map(m=>m.unopened)),unanswered:total(messages.map(m=>m.unanswered))+total(team.map(r=>r.weight)),
     over:seven ? over||0 : days.length ? total([...free.values()].map(([h,a])=>dayOffPoints(Math.min(MOST_OFF,h),a)))/days.length : 0,
     more:days.length ? total(extra.map(productivityDay))/days.length : 0,
     meetings:total(weeks.map(w=>w.points)),meetingPlus:total(weeks.map(w=>w.plus)),ignored:left.points,own:ratings.map(points),workdays:monthDays(to),months:1};
   const g=grade(days,f);
-  return {id,hours:hoursOf(raw,id),grade:g,days,extra,f,free:Object.fromEntries(free),lines:show,updates,updatesToday:today>last && today>=from && today<=to && works(today) && owes(today) ? told(today) : null,tickets:ticketLines(q.tickets,from,last),ignored:left,groups:[...groups].map(([k,w])=>({k,w,name:nameOf(k)})),weeks,messages,bad,problems,
-    ratings:given.map(r=>({...r,...(fresh(r) ? {open:true} : {}),...(r.date>last ? {later:true} : {}),score:scoreOf(r),worth:points(r)/monthDays(to)})),responseFailed:!!q.responseFailed};
+  return {id,hours:hoursOf(raw,id,last),grade:g,first,days,extra,f,free:Object.fromEntries(free),lines:show,updates,updatesToday:today>last && today>=from && today<=to && works(today) && owes(today) ? told(today) : null,tickets:ticketLines(q.tickets,from,last),ignored:left,groups:[...groups].map(([k,w])=>({k,w,name:nameOf(k)})),weeks,messages,bad,problems,
+    ratings:given.map(r=>({...r,...(fresh(r) ? {open:true} : {}),...(r.date>last ? {later:true} : {}),score:scoreOf(r),worth:points(r)/monthDays(to)}))};
 }
 
 // ── the whole team ──
+// raw.lacks(id) = what could not be read for this person: ['messages','hours','manager','warehouse']. Such a grade is not final and has no place.
+// An entry of the calendar the owner took off the list (ev + its number) has no point, no minus and no time, for nobody.
 export function gradeTeam(raw,set,{from,to,now,close=Infinity}) {
   const today=etDay(now), last=to<today ? to : shift(today,-1);             // today counts when it is over
   if(last<from) return {from,to,last,people:[]};
   const period={from,to,now,today,last,end:dayEnd(to),close}, kept=new Map();
   const lines=t=>{ if(!kept.has(t)) kept.set(t,teamLines(raw,set,t)); return kept.get(t); };
-  raw={...raw,calendars:new Map(raw.people.map(p=>[p.id,calendarOf(raw.events||[],p.id,raw.noted,raw.came)]))};
+  raw={...raw,calendars:new Map(raw.people.map(p=>[p.id,calendarOf(raw.events||[],p.id,raw.proof,raw.came).map(e=>raw.excused?.has('ev'+e.id) ? {...e,out:true} : e)]))};
   const people=raw.people.filter(p=>set.team.includes(p.id) || p.id===set.manager).map(p=>gradePerson(raw,set,p,lines,period)).filter(p=>p.grade);
   // The manager: 80% the own grade, 20% the average of the team.
   const boss=people.find(p=>p.id===set.manager), team=people.filter(p=>(set.managed||set.team).includes(p.id) && p!==boss);
+  for(const p of people) { p.lacks=raw.lacks?.(p.id)||[]; p.final=p.grade.final && !p.lacks.length; }
+  // As long as one grade of the team is not final, the own work of the manager stands alone and the team's part waits: leaving that person out would quietly
+  // change the team.
   for(const p of people) {
     p.total=p.grade.total;
-    if(p===boss && team.length) { p.team=average(team.map(x=>x.grade.total)); p.total=SHARE*p.grade.total+(1-SHARE)*p.team; }
+    if(p===boss && team.length) {
+      if(team.every(x=>x.final)) { p.team=average(team.map(x=>x.grade.total)); p.total=SHARE*p.grade.total+(1-SHARE)*p.team; } else { p.teamOpen=true; p.final=false; }
+    }
     p.shown=shown(p.total);
     p.word=word(p.total);
   }
   return {from,to,last,people};
 }
 export const SHARE=.8;
-// Best to worst, for the owner only (the server decides who is the owner). Equal grades share a place.
-export function ranked(people) {
-  const list=[...people].sort((a,b)=>b.total-a.total || a.name?.localeCompare(b.name));
-  return list.map(p=>({...p,place:list.findIndex(x=>x.shown===p.shown)+1}));
-}

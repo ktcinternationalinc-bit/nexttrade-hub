@@ -8,6 +8,7 @@ import { stageRank } from './order-lifecycle';
 import { etDay, dayStart, dayEnd, addHours, qualityStart, isSunday } from './work-quality';
 import { onClock, momentOf, startOf, CAIRO, NEW_YORK } from './meeting-clock';
 import { NOTE_OUT, cleanLength, countedMinutes } from './calendar-rules';
+import { isPlan, ownWords } from './crm-note-kind';
 import { shift } from './supervisor-time';
 import { DAY, HOUR_MS, JOB, VISIT, HALF, UPDATES, jobPoints } from './grade5-rules';
 
@@ -15,6 +16,7 @@ const MONTHS=['January','February','March','April','May','June','July','August',
 export const said=date=>MONTHS[date.slice(5,7)-1].slice(0,3)+' '+Number(date.slice(8,10));     // Dec 14
 
 // ── the responsibilities ── group = counted together among the ignored jobs. ignored:false = never straight off the grade.
+// of = the responsibility this one was cut out of. Its parts share one weight, so cutting a responsibility in three never makes it cost three times as much.
 export const DUTIES={
   deposits:{name:'Deposits answered on pending orders',limit:'Before the loading day'},
   payments:{name:'Customer payments matched to invoices',limit:'24 hours after the money arrives'},
@@ -40,8 +42,10 @@ export const DUTIES={
   egypt_statement:{name:'Egypt bank statement loaded and matched',limit:'7 days after the end of the month',group:'egypt_bank'},
   egypt_stock:{name:'Egypt stock entered',limit:'14 days after the shipment arrives'}
 };
+// What the Hub could not read: such a grade is not final, and the month stays open.
+export const LACKS={messages:'the messages and alerts',hours:'the normal hours in the calendar',manager:'the list of managers',warehouse:'the Warehouse numbers'};
 export const GROUPS={bills:'Bills validated and on a wire',egypt_entries:'Egypt transactions entered and tied',egypt_bank:'Egypt checks and bank statement'};
-export const weightOf=k=>DUTIES[k]?.w??1;
+export const weightOf=k=>{ const d=DUTIES[k]; return (d?.w??1)/(d?.of ? Object.values(DUTIES).filter(x=>x.of===d.of).length : 1); };
 export const groupOf=k=>DUTIES[k]?.group??k;
 export const nameOf=(k,own)=>DUTIES[k]?.name??GROUPS[k]??own??k;
 
@@ -253,19 +257,24 @@ export function liveLines(items,{firstLook,orders,missed,no=[]}) {
 // One update = words about one customer, written that day. Several entries about the same customer on one day are one update.
 // What counts: a note on the customer, an e-mail or visit noted there, and what came out of a call, visit or meeting, written on the day it was.
 // What does not: a plan for later, a changed phone number, a new customer without a word, and lines the Hub writes by itself.
+// What was only planned does not count either, when the person says so in the form (crm-note-kind.js).
 const AUTO=/^(\S+ pipeline stage changed:|(opened whatsapp chat|phone call)$)/i;
-export const tells=text=>{ const t=String(text||'').replace(/\s+/g,' ').trim(); return t.length>=UPDATES.words && t!==NOTE_OUT && !AUTO.test(t); };
+export const tells=text=>{ const t=ownWords(text).replace(/\s+/g,' ').trim(); return t.length>=UPDATES.words && t!==NOTE_OUT && !AUTO.test(t) && !isPlan(text); };
 // writers = who wrote a note, from the record of changes: the note itself did not always say it.
+// same = how many customers got the same words from this person that day. One notice to four customers can be honest: the owner sees it, nothing is taken off.
 export function updatesOf({notes=[],contacts=[],remarks=[],events=[]},writers=new Map()) {
-  const by=new Map(events.map(e=>[e.id,e])), out=[], seen=new Set();
+  const by=new Map(events.map(e=>[e.id,e])), out=[], seen=new Map(), alike=new Map();
   const all=[...notes.map(n=>({who:n.created_by??writers.get(n.id),customer:n.customer_id,stamp:n.created_at,text:n.note_text})),...contacts.map(c=>({who:c.contacted_by,customer:c.customer_id,stamp:c.created_at,text:c.notes})),
     ...remarks.filter(r=>by.has(r.event_id) && onDay(r.created_at,by.get(r.event_id).event_date)).map(r=>({who:r.author_id,customer:by.get(r.event_id).customer_id,stamp:r.created_at,text:r.note_text,date:by.get(r.event_id).event_date}))];
   for(const {text,stamp,...u} of all.sort((a,b)=>Date.parse(a.stamp)-Date.parse(b.stamp))) {
     const at=Date.parse(stamp), date=u.date??etDay(at), key=u.who+'|'+u.customer+'|'+date;
-    if(!u.who || !u.customer || !tells(text) || seen.has(key)) continue;
-    seen.add(key);
-    out.push({who:u.who,customer:u.customer,date,at});
+    if(!u.who || !u.customer || !tells(text)) continue;
+    if(!seen.has(key)) { seen.set(key,{who:u.who,customer:u.customer,date,at}); out.push(seen.get(key)); }
+    const plain=u.who+'|'+date+'|'+ownWords(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    if(!alike.has(plain)) alike.set(plain,new Set());
+    alike.get(plain).add(seen.get(key));
   }
+  for(const list of alike.values()) if(list.size>1) for(const u of list) u.same=Math.max(u.same||0,list.size);
   return out;
 }
 export const updateKey=(person,date)=>'crm5|'+person+'|'+date;
@@ -299,28 +308,36 @@ const kindOf=e=>byTitle(e) ? 'meeting' : typeOf(e);
 const owner=e=>e.assigned_to||e.created_by, off=e=>!!e.cancelled_at || /^cancell?ed$/i.test(e.status||'') || /^(cancell?ed|postponed|not_held)$/i.test(e.event_status||'');
 // The calendar of one person: what they had to check in, and in which state. enteredOn = the day a moment falls on, in New York or in Cairo.
 const onDay=(stamp,date)=>!!stamp && [etDay(Date.parse(stamp)),onClock(Date.parse(stamp),CAIRO).date].includes(date);
-// Entered on its day = checked in that day, or marked as held or written about that day. noted = the entries with a note of that day.
+// Entered on its day = checked in that day, or marked as held or written about that day, always by the person the entry is for: when somebody else checks in,
+// that is the time of the other one only. proof = who did what about an entry. noted, wrote = "entry|person":
+//   noted = wrote a note about it on its day      wrote = wrote a real note about it, whenever      held = Map entry -> [[person, moment]] of "It took place"
+// Added to the calendar after its day = 'new' with the customer and what came of it (in the entry or in an own note), without them 'bare': nobody can tell
+// whether it took place, so it is missing.
 // came = [{event_id,person,checked_at,ends_at}]: every person checks in for himself, and says there how long it is. ends_at = then, or when "I left" was pressed.
 // The time of an entry (span): from its planned hour, without one from the check-in. How long: until "I left", else the length in the calendar, else what
 // was said at the check-in, else countedMinutes. Whoever checked in at the entry of somebody else (guest) gets that time and nothing else: no plus and no
 // minus, those belong to the person the entry is for. Whoever did not check in, while somebody else did, gets no time.
-export function calendarOf(events,person,noted=new Set(),came=[]) {
+export const VISIT_BOX=Date.parse('2026-12-29T23:37:00Z');                  // until then the box at the check-in began with 60 minutes for every visit
+export function calendarOf(events,person,proof={},came=[]) {
   const own=new Map(came.filter(c=>c.person===person).map(c=>[c.event_id,c])), here=e=>{ const c=own.get(e.id); return onDay(c?.checked_at,e.event_date) ? c : null; };
   const timeOf=(e,kind,entered)=>{
     const c=here(e), planned=startOf(e), at=Date.parse(c?.checked_at||entered), said=c?.ends_at ? Date.parse(c.ends_at)-at : 0, left=said%60000!==0, from=Number.isFinite(planned) ? planned : at;
-    const old=kind==='visit' && e.event_date<'2027-01-01' && said===HOUR_MS;  // the box at the check-in began with 60 minutes for every visit until v55.83-AMM
+    const old=kind==='visit' && said===HOUR_MS && at<VISIT_BOX;               // nobody typed that hour
     return {span:[from,from+(left ? said : cleanLength(e.length_min)*60000||(old ? 0 : said)||countedMinutes(e,kind)*60000)],...(said>0 ? {here:[at,at+said]} : {})};
   };
   // A repeating meeting also puts its call on the calendar: one entry, not two.
   const twin=e=>e.series_id && typeOf(e)==='call' && events.some(m=>m.event_date===e.event_date && typeOf(m)==='meeting' && m.series_id && owner(m)===owner(e));
   const list=events.filter(e=>kindOf(e) && owner(e)===person && !off(e) && !twin(e)).map(e=>{
-    const day=e.event_date, kind=kindOf(e), made=etDay(Date.parse(e.created_at)), seen=!!here(e) || onDay(e.checked_in_at,day) || (!!e.completed && !e.checked_in_at && (noted.has(e.id) || onDay(e.updated_at,day)));
-    const other=!here(e) && !!e.checked_in_at && !!e.checked_in_by && e.checked_in_by!==person;
+    const day=e.event_date, kind=kindOf(e), made=etDay(Date.parse(e.created_at)), other=!here(e) && !!e.checked_in_at && !!e.checked_in_by && e.checked_in_by!==person, key=e.id+'|'+person;
+    // Marked as held without a check-in: by whom stands in the record of changes. Where the record says nothing, it counts for the owner of the entry.
+    const pressed=proof.held?.get(e.id)||[];
+    const seen=!!here(e) || (onDay(e.checked_in_at,day) && !other) || (!!e.completed && (proof.noted?.has(key) || pressed.some(([who,at])=>who===person && onDay(at,day)) || (!e.checked_in_at && !pressed.length && onDay(e.updated_at,day))));
+    const full=!!e.customer_id && ([e.description,e.meeting_notes].some(tells) || !!proof.wrote?.has(key));
     return {id:e.id,date:day,kind,title:String(e.title||'').trim().slice(0,60),repeats:!!e.series_id,...(byTitle(e) ? {named:typeOf(e)??'task'} : {}),time:e.event_time||'',made,written:Date.parse(e.created_at),seen,at:seen ? Date.parse(e.checked_in_at||e.updated_at) : null,span:null,...(seen && !other ? timeOf(e,kind,e.checked_in_at||e.updated_at) : {}),
-      state:made>day ? 'new' : seen ? (made===day ? 'today' : 'on') : e.checked_in_at || e.completed ? 'late' : 'never'};
+      state:made>day ? (full ? 'new' : 'bare') : seen ? (made===day ? 'today' : 'on') : (e.checked_in_at && !other) || e.completed ? 'late' : 'never'};
   }).sort((a,b)=>a.date<b.date ? -1 : a.date>b.date ? 1 : 0);
   // One meeting that stands on the calendar twice, once as a follow-up, counts once: the best of the two.
-  const best=e=>['on','today','late','new','never'].indexOf(e.state);
+  const best=e=>['on','today','late','new','bare','never'].indexOf(e.state);
   const twice=(e,o)=>e.time && e.time===o.time && e.date===o.date && e.kind!=='call' && o.kind!=='call' && (e.named || o.named);
   const guest=events.filter(e=>kindOf(e) && owner(e)!==person && !off(e) && !e.declined_by?.includes(person)).flatMap(e=>{
     const at=here(e)?.checked_at||(e.checked_in_by===person && onDay(e.checked_in_at,e.event_date) ? e.checked_in_at : null);
@@ -330,12 +347,15 @@ export function calendarOf(events,person,noted=new Set(),came=[]) {
 }
 // A planned meeting, visit or call as a job. Added to the calendar after its day: no line at all.
 export function calendarLine(e,k,missed) {
-  if(e.state==='new' || (e.named==='task' && !e.seen)) return null;           // a task owes no check-in, so its title never costs anything
+  if(e.state==='new' || e.state==='bare' || (e.named==='task' && !e.seen)) return null;           // a task owes no check-in, so its title never costs anything
   const at=momentOf(e.date,'22:00',NEW_YORK), base={k,line:'ev'+e.id,label:e.kind[0].toUpperCase()+e.kind.slice(1)+' on '+said(e.date)+(e.title ? ' · '+e.title : '')+(e.state==='late' ? ', entered later' : ''),url:'/?meet='+e.id,at,due:at};
   if(e.state==='late') return {...base,points:VISIT.late,done:at+DAY};
   if(e.state==='never') return {...base,points:VISIT.never,done:null,skip:true,day:e.date,...(missed.has(e.date) ? {only:'quality'} : {})};
   return {...base,points:VISIT.on,done:at};
 }
-// The workdays of the whole calendar month of a date, Monday to Saturday.
-export const monthDays=date=>workdaysIn(date.slice(0,8)+'01',shift(shift(date.slice(0,8)+'28',7).slice(0,8)+'01',-1)).length;
+// The last day of the calendar month of a date, and its workdays, Monday to Saturday.
+export const lastOf=date=>shift(shift(date.slice(0,8)+'28',7).slice(0,8)+'01',-1);
+export const monthDays=date=>workdaysIn(date.slice(0,8)+'01',lastOf(date)).length;
+// A week belongs to the month of its Saturday, also for what was never done. So a month begins with the Sunday before the Monday of its first Saturday.
+export const firstDay=from=>{ let d=from.slice(0,8)+'01'; while(new Date(d+'T12:00:00Z').getUTCDay()!==6) d=shift(d,1); d=shift(d,-6); return d<qualityStart ? qualityStart : d<from ? d : from; };
 export const workdaysIn=(from,to)=>{ const out=[]; for(let d=from;d<=to;d=shift(d,1)) if(!isSunday(d)) out.push(d); return out; };

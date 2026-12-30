@@ -3,8 +3,8 @@
 // The new work grade of a month, 0 to 10. The owner sees everybody from the best to the worst grade, a manager the own people by name, everybody else only themselves.
 // All numbers come from /api/grades, which decides who may see what. This page only shows them and sends the answers.
 import { Fragment, useEffect, useState } from 'react';
-import { WEIGHTS, WORDS, QUALITY, UPDATES, BONUS, MOST, DAY_SCORE, oldDayScore, updatesScore } from '../lib/grade5-rules';
-import { DUTIES, said, monthDays } from '../lib/grade5-jobs';
+import { WEIGHTS, WORDS, QUALITY, UPDATES, BONUS, FEW, FULL, PART, MEETING, MOST, STRIKE, DAY_SCORE, oldDayScore, updatesScore } from '../lib/grade5-rules';
+import { DUTIES, LACKS, said, monthDays } from '../lib/grade5-jobs';
 import { labels } from '../lib/work-grades';
 import { CAIRO, NEW_YORK, clockName, clockTime, onClock } from '../lib/meeting-clock';
 import { problemState } from '../lib/work-quality'; // v55.83-AME: how much of a problem came back
@@ -29,7 +29,11 @@ const TONES=[C.green,C.green,C.blue,C.amber,C.red];
 const toneOf=word=>TONES[WORDS.findIndex(([,w])=>w===word)]??C.grey;
 
 // A word only stands for a grade that can be trusted.
-const Word=({p})=>p.waiting ? <span style={block(C.amber)}>Warehouse numbers missing</span> : !p.final ? <span style={block(C.grey)}>Not enough to grade yet</span> : <span style={block(toneOf(p.word))}>{p.word}</span>;
+const MISSING={messages:'Messages not read',hours:'Normal hours not read',manager:'Manager list not read',warehouse:'Warehouse numbers missing'};
+const Word=({p})=>p.lacks ? <span style={block(C.amber)}>{p.lacks.length>1 ? 'Numbers missing' : MISSING[p.lacks[0]]}</span> : p.teamOpen ? <span style={block(C.blue)}>Waits for the team</span> : !p.final ? <span style={block(C.grey)}>Not enough to grade yet</span> : <span style={block(toneOf(p.word))}>{p.word}</span>;
+// The number underneath the quarter that always stays, and how it moved in a week: whether somebody gets better, also when the grade cannot show it yet.
+const Under=({p})=>p.under ? <div style={{color:C.sub,fontSize:13,marginTop:5}}>Underneath <span style={{whiteSpace:'nowrap'}}>{one(p.under.now)}{p.under.before!=null && <b style={{color:p.under.now>p.under.before ? C.green : p.under.now<p.under.before ? C.red : C.sub}}> {plus(p.under.now-p.under.before)} in a week</b>}</span></div> : null;
+const andOf=list=>list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list.join('');
 const one=n=>n==null ? '–' : n.toFixed(1).replace('-','−');
 const plus=n=>(n>0 ? '+' : n<0 ? '−' : '')+Math.abs(n).toFixed(1);
 const times=(n,word)=>n+' '+word+(n===1 ? '' : 's');
@@ -41,7 +45,7 @@ const moment=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:
 const when=t=>{ const s=moment.format(t); return s.endsWith('12:00 AM') ? moment.format(t-1) : s; };     // the end of a day reads 11:59 PM of that day
 const more={deposit:'Deposits answered',bill_issue_decision:'Decisions about bills',bill_lines_saved:'Bill lines saved',bill_duplicate_dismissed:'Double bills checked',vendor_credit:'Vendor credits',invoice_approved:'Invoices approved',
   invoice_confirmed:'Invoices confirmed',call:'Calls checked in',visit:'Visits checked in',papers_sent:'Papers sent',history_reconciled:'Older payments matched',wire_check_run:'Wire checks',shipping_terms:'Shipping terms set',extra_answered:'Questions about extra costs answered'};
-const states={on:'Planned, entered that day',today:'Entered that day',late:'Entered later',never:'Not entered',new:'Added after its day'};
+const states={on:'Planned, entered that day',today:'Entered that day',late:'Entered later',never:'Not entered',new:'Added after its day',bare:'Added after its day, without the customer or what came of it: missing',out:'Taken off by you: missing'};
 const mistakes={bill_reopened:'A checked bill was opened again',invoice_reopened:'An approved invoice was opened again',check_failed:'A check was sent back'};
 
 export async function askGrades(body,query='') {
@@ -88,7 +92,7 @@ function Line({l,right,sub,below,ctx,person}) {
     {below}
     {ask==='wrong' && <div style={{marginTop:8}}><Say label="What is wrong?" send="Send" onDone={close} go={words=>save({action:'wrong',month:data.month,line:l.line,name,words})}/></div>}
     {ask==='waiting' && <div style={{marginTop:8}}><Say label="For whom are you waiting, and why?" send="Stop the clock" onDone={close} go={words=>save({action:'waiting',month:data.month,line:l.line,name,words})}/></div>}
-    {ask==='off' && <div style={{marginTop:8}}><Say label="Why does it not count?" send="Take it off" onDone={close} go={note=>save({action:'excuse',line:l.line,name,note,counts:false})}/></div>}
+    {ask==='off' && <div style={{marginTop:8}}><Say label={l.off??'Why does it not count?'} send="Take it off" onDone={close} go={note=>save({action:'excuse',line:l.line,name,note,counts:false})}/></div>}
     {waits && <Waiting n={waits} ctx={ctx}/>}
     {wrong && <Wrong n={wrong} answer={answer} ctx={ctx}/>}
   </li>;
@@ -118,6 +122,7 @@ function Lines({items,right,sub,ctx,person,first=8}) {
 }
 
 // How the grade adds up, to the last point.
+const Below=({p})=>p.under ? <p style={{margin:'10px 0 0',color:C.sub}}>Underneath, without the quarter that always stays, this month stands at <b style={{color:C.text}}>{one(p.under.now)}</b>.{p.under.before!=null && <> A week ago it was {one(p.under.before)}: <b style={{color:p.under.now>=p.under.before ? C.green : C.red}}>{p.under.now===p.under.before ? 'no change' : plus(p.under.now-p.under.before)}</b>.</>} The grade begins to rise when this number is above the quarter.</p> : null;
 function Sum({p,self}) {
   const n=p.numbers, rows=Object.entries(WEIGHTS).map(([k,w])=>[k[0].toUpperCase()+k.slice(1),one(p.parts[k])+' × '+w+'%',p.parts[k]*w/100]), scores=n.up-n.meetingPlus-n.down;
   if(n.missed) rows.push(['Missed days without an excuse',one(n.missedDays)+' × '+one(n.dayWorth),-n.missed]);
@@ -128,18 +133,19 @@ function Sum({p,self}) {
   if(rest>.35) rows.push(['A quarter of what was earned always stays','',rest]);
   if(rest<-.35) rows.push(['The highest grade','',rest]);
   const last={...cell,fontWeight:750,color:C.text};
-  return <table style={table}><tbody>
+  return <><table style={table}><tbody>
     {rows.map(([name,how,points],i)=><tr key={name}><td style={{...cell,...left}}>{name}</td><td style={{...cell,color:C.sub,whiteSpace:'nowrap'}}>{how}</td><td style={{...cell,color:points<0 ? C.red : C.text,width:80}}>{i<3 ? one(points) : plus(points)}</td></tr>)}
     {p.team!=null && <><tr><td style={{...last,...left}}>Own work</td><td style={cell}/><td style={last}>{one(p.own)}</td></tr><tr><td style={{...cell,...left}}>Average of the team</td><td style={{...cell,color:C.sub}}>{one(p.own)} × 80% + {one(p.team)} × 20%</td><td style={cell}>{one(p.team)}</td></tr></>}
     <tr><td style={{...last,...left,borderBottom:0}}>Together, out of 100</td><td style={{...cell,borderBottom:0,color:C.sub}}>shown as {one(p.shown)} out of 10</td><td style={{...last,borderBottom:0,fontSize:17}}>{one(p.total)}</td></tr>
-  </tbody></table>;
+  </tbody></table><Below p={p}/></>;
 }
 function QualityPart({p,ctx}) {
-  const [open,setOpen]=useState(''), q=p.quality, extra=q.share||0, of=w=>Math.round(w*(1-extra/100)), rows=[...(extra>0 ? [['Customer updates',Math.round(extra),q.updates]] : []),['Own jobs, on time',of(QUALITY.jobs),q.jobs],['Tickets',of(QUALITY.tickets),q.tickets],['Messages and alerts answered',of(QUALITY.answers),q.answers],['Work done right',of(QUALITY.correct),q.correct]];
-  const notes=[extra>0 && extra<UPDATES.share-.05 && 'Customer updates are '+UPDATES.share+'% of a whole month. The rule began on '+said(UPDATES.from)+', so here they are '+one(extra)+'%.',q.there<100 && 'Quality counts for the days somebody was there: '+q.there+'%.',q.extra>0 && 'Extra credit '+plus(q.extra)+' for the daily log, days planned ahead and jobs finished early.',q.lost>0 && 'Problems, unopened and unanswered messages '+plus(-q.lost)+'.',
+  const [open,setOpen]=useState(''), q=p.quality, extra=q.share||0, of=w=>Math.round(w*(1-extra/100)), rows=[...(extra>0 ? [['Customer updates',Math.round(extra),q.updates]] : []),['Own jobs, on time',of(QUALITY.jobs),q.jobs],['Tickets',of(QUALITY.tickets),q.tickets],['Messages and alerts answered',of(QUALITY.answers),q.answers],['Work done right',of(QUALITY.correct),q.correct,q.checks>0 && q.good+' of '+times(q.checks,'check')]];
+  const notes=[extra>0 && extra<UPDATES.share-.05 && 'Customer updates are '+UPDATES.share+'% of a whole month. The rule began on '+said(UPDATES.from)+', so here they are '+one(extra)+'%.',q.there<100 && 'Quality counts for the days somebody was there: '+q.there+'%.',q.extra>0 && 'Extra credit '+plus(q.extra)+' for the daily log, days planned ahead and jobs finished early.',q.checks>0 && q.checks<FEW && 'Work done right: '+times(q.checks,'check')+' so far, so it weighs '+one(q.correctWeight)+' instead of '+QUALITY.correct+'. From '+FEW+' checks on it counts in full.',
+    q.lost>0 && 'Problems, unopened and unanswered messages '+plus(-q.lost)+'. All problems of one day together never cost more than '+STRIKE.day+' points of it.',
     q.free!=null && p.parts.quality<q.free-.05 && 'Quality is never more than 40 above Productivity: '+one(q.free)+' becomes '+one(p.parts.quality)+'.'].filter(Boolean);
   return <><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:1,background:C.line,border:'1px solid '+C.line,marginBottom:10}}>
-    {rows.map(([name,w,x])=><div key={name} style={{background:'#000',padding:'9px 11px'}}><div style={{color:C.sub,fontSize:13}}>{name} · {w}%</div><b style={{fontSize:20,fontVariantNumeric:'tabular-nums'}}>{x==null ? 'None' : one(x)}</b></div>)}</div>
+    {rows.map(([name,w,x,from])=><div key={name} style={{background:'#000',padding:'9px 11px'}}><div style={{color:C.sub,fontSize:13}}>{name} · {w}%</div><b style={{fontSize:20,fontVariantNumeric:'tabular-nums'}}>{x==null ? 'None' : one(x)}</b>{x!=null && from && <span style={{color:C.sub,fontSize:13}}> · {from}</span>}</div>)}</div>
     {notes.map(n=><p key={n} style={{margin:'0 0 6px',color:C.sub}}>{n}</p>)}
     {p.duties.length>0 && <table style={{...table,tableLayout:'fixed',marginTop:6}}><thead><tr><th style={{...head,...left}}>Responsibility</th><th style={{...head,width:86}}>In time</th><th style={{...head,width:70}}>Score</th></tr></thead><tbody>
       {[...p.duties].sort((a,b)=>a.score-b.score).map(d=><Fragment key={d.k}><tr><td style={{...cell,...left}}>{d.lines.length ? <button type="button" aria-expanded={open===d.k} style={{...plain,fontWeight:700}} onClick={()=>setOpen(open===d.k ? '' : d.k)}>{open===d.k ? '− ' : '+ '}{d.name}</button> : d.name}<div style={{color:C.sub,fontSize:13}}>{DUTIES[d.k]?.limit}</div></td>
@@ -151,22 +157,27 @@ function QualityPart({p,ctx}) {
 function Updates({p,ctx}) {
   const {days,today}=p.updates, {data,onOpen}=ctx;
   const customers=u=>u.list.length>0 && <div style={{display:'grid',gridTemplateColumns:'74px minmax(0,1fr) 64px',maxWidth:460,gap:'6px 10px',alignItems:'center',margin:'6px 0 2px'}}>{u.list.map((c,i)=><Fragment key={i}><span style={{color:C.sub,whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{clock.format(c.at)}</span><span style={{color:C.text,overflowWrap:'anywhere'}}>{c.name||'A customer'}</span><span>{c.name && <button type="button" style={small} aria-label={'Open '+c.name} onClick={()=>onOpen(c.url)}>Open</button>}</span></Fragment>)}</div>;
-  return <><p style={{margin:'0 0 8px',color:C.sub}}>{UPDATES.day} customers every workday, {updatesScore(1)} points each. A day without one is 0. Several notes about one customer on one day are one update.</p>
+  const alike=u=>{ const n=Math.max(0,...u.list.map(c=>c.same||0)); return n>1 && <div style={{margin:'6px 0 2px'}}><span style={block(C.amber)}>Same words to {n} customers</span><span style={{color:C.sub}}> Only you see this. It costs nothing by itself.</span></div>; };
+  return <><p style={{margin:'0 0 8px',color:C.sub}}>{UPDATES.day} customers every workday, {updatesScore(1)} points each. A day without one is 0. A missed day is left out, it has its own minus. Several notes about one customer on one day are one update.</p>
     {today && <div style={{borderLeft:'3px solid '+(today.n>=UPDATES.day ? C.green : C.gold),padding:'2px 0 2px 12px',margin:'0 0 12px'}}><b>Today so far: {today.n} of {UPDATES.day}</b><span style={{color:C.sub}}> · counts when the day is over</span>{customers(today)}</div>}
-    <ul style={list}>{[...days].reverse().map(u=><Line key={u.line} l={{line:u.line,label:day(u.date),skip:true}} right={u.score+' of 100'} sub={u.missed ? 'Missed day, no update' : u.n ? u.n+(u.n>UPDATES.day ? ' updates, '+UPDATES.day+' are enough' : ' of '+UPDATES.day) : 'No update'} below={customers(u)} ctx={ctx} person={p.id}/>)}</ul>
+    <ul style={list}>{[...days].reverse().map(u=><Line key={u.line} l={{line:u.missed ? undefined : u.line,label:day(u.date),skip:true}} right={u.missed ? '–' : u.score+' of 100'} sub={u.missed ? 'Missed day, not counted here' : u.n ? u.n+(u.n>UPDATES.day ? ' updates, '+UPDATES.day+' are enough' : ' of '+UPDATES.day) : 'No update'} below={<>{customers(u)}{alike(u)}</>} ctx={ctx} person={p.id}/>)}</ul>
     {!days.length && !today && <p style={{margin:0,color:C.sub}}>{data.closed ? 'Nothing was due.' : 'Nothing yet.'}</p>}</>;
 }
 function Undone({p,ctx}) {
   const soon=p.ignored.soon.flatMap(g=>g.jobs), costs=[...new Map(p.ignored.weeks.flatMap(g=>g.jobs.map(j=>[j.line,{...j,g:g.name}]))).values()];
-  return <>{p.ignored.weeks.length>0 && <><table style={{...table,tableLayout:'fixed',marginBottom:12}}><thead><tr><th style={{...head,...left}}>Every Saturday</th><th style={{...head,width:110}}>Not done</th><th style={{...head,width:76}}>Points</th></tr></thead><tbody>
+  const {from,next}=ctx.data.weeks||{}, notes=[from && 'The first week began on '+day(from)+': a week belongs to the month of its Saturday, so nothing is lost between two months and nothing counts twice.',next && 'What was due from '+day(next)+' on counts in the first week of the next month.'].filter(Boolean);
+  return <>{notes.map(n=><p key={n} style={{margin:'0 0 8px',color:C.sub}}>{n}</p>)}{p.ignored.weeks.length>0 && <><table style={{...table,tableLayout:'fixed',marginBottom:12}}><thead><tr><th style={{...head,...left}}>Every Saturday</th><th style={{...head,width:110}}>Not done</th><th style={{...head,width:76}}>Points</th></tr></thead><tbody>
     {p.ignored.weeks.map(w=><tr key={w.k+w.week}><td style={{...cell,...left}}>{w.name}<span style={{color:C.sub}}> · week {w.week+1}</span></td><td style={cell}>{w.bad} of {w.n}</td><td style={{...cell,color:C.red}}>{plus(w.points)}</td></tr>)}</tbody></table>
     <Lines items={costs} ctx={ctx} person={p.id} right={()=>''} sub={l=>l.g+' · '+timing(l)}/></>}
     {soon.length>0 && <div style={{marginTop:14}}><b style={{color:C.amber}}>Costs nothing yet · {soon.length}</b><p style={{margin:'2px 0 6px',color:C.sub}}>Late, but less than 7 days. Finished in those 7 days they never come off the grade.</p><Lines items={soon} ctx={ctx} person={p.id} first={5} right={()=>''} sub={timing}/></div>}</>;
 }
 function Week({p,ctx}) {
-  return p.weeks.map(w=><div key={w.from} style={{borderTop:'1px solid '+C.line,padding:'9px 0'}}><b>{said(w.from)} to {said(w.to)}</b> · {w.need} needed · <b style={{color:w.points+w.plus<0 ? C.red : C.green}}>{plus(w.points+w.plus)}</b>{w.missing>0 && <span style={{color:C.sub}}> · {w.missing} missing</span>}
-    {w.list.map(m=><div key={m.id} style={{display:'flex',flexWrap:'wrap',gap:'4px 10px',alignItems:'center',marginTop:6}}><span style={{color:C.sub}}>{day(m.date)} · {m.kind}{m.title ? ' · '+m.title : ''}</span><b>{states[m.state]}</b><button type="button" style={small} onClick={()=>ctx.onOpen('/?meet='+m.id)}>Open</button></div>)}</div>);
+  return p.weeks.map(w=><div key={w.from} style={{borderTop:'1px solid '+C.line,padding:'9px 0'}}><b>{said(w.from)} to {said(w.to)}</b> · {w.need} needed · <b style={{color:w.points+w.plus<0 ? C.red : C.green}}>{plus(w.points+w.plus)}</b><span style={{color:C.sub}}>{[[w.late,'entered later'],[w.added,w.added===1 ? 'added after its day' : 'added after their day'],[w.missing,'missing']].filter(([n])=>n>0).map(([n,what])=>' · '+n+' '+what).join('')}</span>
+    <ul style={list}>{w.list.map(m=><Line key={m.id} l={meetLine(m,ctx.self)} right="" sub={day(m.date)+' · '+states[m.state]} ctx={ctx} person={p.id}/>)}</ul></div>);
 }
+// A meeting the owner takes off is missing, and its time does not count either. Where it is missing already there is nothing to take off. The person has no
+// "This is not right" here: a line the owner agrees with is taken off, and that would make the meeting missing.
+const meetLine=(m,self)=>({line:self || !['on','today','late','new'].includes(m.state) ? undefined : m.line,label:m.kind[0].toUpperCase()+m.kind.slice(1)+(m.title ? ' · '+m.title : ''),url:'/?meet='+m.id,off:'Why? Then it is missing'});
 const linkOf=line=>{ const m=/^alert\|(TKT|WIRE):([0-9a-f-]{36})/i.exec(line); return m ? '/?'+m[1].toLowerCase()+'='+m[2].toLowerCase() : undefined; };
 const waited=n=>n<60 ? times(n,'minute') : one(n/60)+' hours';
 function Answers({p,ctx}) {
@@ -178,9 +189,12 @@ function Tickets({p,ctx}) {
 }
 const dayLine={bill:/^bill (.+)$/};
 function Right({p,ctx}) {
-  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',cost:{bill_reopened:5,invoice_reopened:10}[b.kind]??5,url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
-    .map((b,i)=><Line key={b.line+i} l={b} right={'−'+Math.round(b.cost)} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
+  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
+    .map((b,i)=><Line key={b.line+i} l={b} right={b.cost==null ? 'Mistake' : '−'+Math.round(b.cost)} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
 }
+const fullDay=d=>(d.part ? PART : FULL).signed;
+// Why the hours outside count only in part: the normal hours of that day were not all worked.
+export const coveredWords=d=>d.beyond>0 && d.covered<fullDay(d)-.05 ? ' They count as far as the normal hours were worked that day, here '+one(d.covered)+' of '+fullDay(d)+'.' : '';
 function Days({p}) {
   const [open,setOpen]=useState('');
   return <div className="g5-daybox" style={{overflowX:'auto'}}>{p.owed>0 && <p style={{margin:'0 0 8px'}}><span style={block(C.red)}>{times(p.owed,'day')} of 5 hours missing so far</span></p>}<table className="g5-days" style={table}><thead><tr>{['Day','Hours','Attendance','Productivity','Extra'].map((h,i)=><th key={h} className={i===4 ? 'g5-word' : undefined} style={{...head,...(i ? {} : left)}}>{h}</th>)}</tr></thead><tbody>
@@ -188,7 +202,7 @@ function Days({p}) {
       d.missed ? <tr key={d.date}><td style={{...cell,...left}}>{day(d.date)}</td><td colSpan={4} style={{...cell,...left}}><span style={block(C.red)}>Missed, no excuse</span></td></tr> :
       <Fragment key={d.date}><tr><td style={{...cell,...left}}><button type="button" aria-expanded={open===d.date} style={{...plain,fontWeight:700,whiteSpace:'nowrap'}} onClick={()=>setOpen(open===d.date ? '' : d.date)}>{open===d.date ? '− ' : '+ '}{day(d.date)}</button>{d.off && <div style={{color:C.green,fontSize:13}}>Day off, extra</div>}{!d.off && d.onTime<100 && <div style={{color:C.amber,fontSize:13}}>Late{d.first ? ' · '+begun(p.hours,d.first) : ''}</div>}</td>
         <td style={cell}>{one(d.signed)} h{d.away>0 && ' + '+one(d.away)+' away'}{d.worked!=null && <div style={{color:C.sub,fontSize:13}}>{one(d.worked)} active</div>}{d.beyond>0 && <div style={{color:C.green,fontSize:13}}>{one(d.beyond)} outside</div>}</td><td style={cell}>{d.off ? plus(d.a) : one(d.a)}{d.bonus>0 && <div style={{color:C.green,fontSize:13}}>+{one(d.bonus)} extra</div>}</td><td style={cell}>{d.off ? plus(d.p) : one(d.p)}</td><td className="g5-word" style={{...cell,color:C.sub,fontSize:13}}>{[d.log && 'Log',d.planned && 'Planned',d.fast?.early>0 && d.fast.early+' early'].filter(Boolean).join(' · ')||'–'}</td></tr>
-      {open===d.date && <tr><td colSpan={5} style={{...cell,...left,paddingLeft:18}}>{(d.bonus>0 || d.beyond>0) && <p style={{margin:'0 0 6px'}}><b style={{color:C.green}}>+{one(d.bonus)}</b> for this day: {one(d.bonus/BONUS)} extra hours, above 8 or outside the normal hours.{d.beyond>0 && ' Active outside the normal hours'+(p.hours ? ', '+p.hours : '')+': '+one(d.beyond)+' h.'} An hour gives {BONUS} and counts once, at most {MOST} a day.</p>}{d.slots.length ? <><div style={{color:C.sub,fontSize:13}}>New York time</div>{d.slots.map(s=><div key={s.at} style={{display:'grid',gridTemplateColumns:'84px minmax(0,1fr) 92px',gap:8,padding:'3px 0'}}><span style={{color:C.sub}}>{clock.format(s.at)}</span><span>{Object.entries(s.what).map(([k,n])=>n+' '+(more[k]??labels[k]??k)).join(', ')||'At a visit or a meeting'}</span><span style={{textAlign:'right'}}>{one(s.kept)}{s.raw>s.kept && <span style={{color:C.sub}}> of {one(s.raw)}</span>}</span></div>)}
+      {open===d.date && <tr><td colSpan={5} style={{...cell,...left,paddingLeft:18}}>{(d.bonus>0 || d.beyond>0) && <p style={{margin:'0 0 6px'}}><b style={{color:C.green}}>+{one(d.bonus)}</b> for this day: {one(d.bonus/BONUS)} extra hours, above 8 or outside the normal hours.{d.beyond>0 && ' Active outside the normal hours'+(p.hours ? ', '+p.hours : '')+': '+one(d.beyond)+' h.'}{coveredWords(d)} An hour gives {BONUS} and counts once, at most {MOST} a day.</p>}{d.slots.length ? <><div style={{color:C.sub,fontSize:13}}>New York time</div>{d.slots.map(s=><div key={s.at} style={{display:'grid',gridTemplateColumns:'84px minmax(0,1fr) 92px',gap:8,padding:'3px 0'}}><span style={{color:C.sub}}>{clock.format(s.at)}</span><span>{Object.entries(s.what).map(([k,n])=>n+' '+(more[k]??labels[k]??k)).join(', ')||'At a visit or a meeting'}</span><span style={{textAlign:'right'}}>{one(s.kept)}{s.raw>s.kept && <span style={{color:C.sub}}> of {one(s.raw)}</span>}</span></div>)}
         <p style={{color:C.sub,margin:'6px 0 0'}}>{one(d.kept)} points of {d.part ? 12.5 : 20} for a full day, spread over {times(d.blocks,'different hour')}. At most 5 points count in any 60 minutes. Work without a recorded minute stands at a time the person was active.{d.off ? ' Work on a day off only adds: it is shared over the workdays so far.' : ''}</p></> : <span style={{color:C.sub}}>No recorded work.</span>}</td></tr>}</Fragment>)}
   </tbody></table></div>;
 }
@@ -210,7 +224,9 @@ export function Person({p,ctx}) {
   const part=(name,number,children,open)=><details open={open} style={wide}><summary style={{cursor:'pointer',display:'flex',flexWrap:'wrap',gap:10,fontWeight:750,fontSize:16}}><span style={{flex:'1 1 160px'}}>{name}</span><span style={{fontVariantNumeric:'tabular-nums'}}>{number}</span></summary><div style={{marginTop:12}}>{children}</div></details>;
   const waiting=data.notes.filter(n=>n.person===p.id && n.kind==='waiting' && !data.notes.some(x=>x.answers===n.id));
   return <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)'}}>
-    {p.waiting && <p style={{margin:'0 0 12px'}}><span style={block(C.amber)}>Waits for the Warehouse numbers</span><span style={{color:C.sub}}> The Warehouse does not answer right now, so its work is missing here. It costs nothing and is counted as soon as it answers.</span></p>}
+    {p.lacks && <p style={{margin:'0 0 12px'}}><span style={block(C.amber)}>Not final</span><span style={{color:C.sub}}> The Hub could not read {andOf(p.lacks.map(k=>LACKS[k]))} right now, so {p.lacks.length>1 ? 'they are' : 'that is'} missing here. This grade has no place until then, and the month cannot close without it.</span></p>}
+    {!p.lacks && p.teamOpen && <p style={{margin:'0 0 12px'}}><span style={block(C.blue)}>Waits for the team</span><span style={{color:C.sub}}> This is the own work alone. The average of the team is 20% of a manager’s grade, and one grade of the team is not final yet. Until then it has no place.</span></p>}
+    {!p.lacks && !p.teamOpen && !p.final && <p style={{margin:'0 0 12px'}}><span style={block(C.grey)}>Not enough to grade yet</span><span style={{color:C.sub}}> Too little can be measured so far. The number is shown, but it has no place.</span></p>}
     <div style={wide}><h4 style={title}>How this grade is made</h4><Sum p={p} self={self}/></div>
     {waiting.length>0 && <div style={wide}><h4 style={title}>Waiting for somebody else</h4>{waiting.map(n=><Waiting key={n.id} n={n} name={n.name} ctx={ctx}/>)}</div>}
     {part('Quality',one(p.parts.quality),<QualityPart p={p} ctx={ctx}/>)}
@@ -238,9 +254,9 @@ function Ranking({data,open,setOpen,ctx}) {
     {people.map(p=><div key={p.id} role="rowgroup" style={{borderTop:'1px solid '+C.line}}>
       <div role="row" className={'g5-row'+(owner ? ' g5-first' : '')} style={{background:open===p.id ? '#141b24' : undefined}}>
         {owner && <div role="cell" style={{color:C.gold,fontWeight:750,fontSize:17}}>{p.place??'–'}</div>}
-        <div role="cell"><button type="button" aria-expanded={open===p.id} style={{...plain,fontWeight:750,fontSize:15}} onClick={()=>setOpen(open===p.id ? null : p.id)}>{open===p.id ? '− ' : '+ '}{p.name}</button><div className="g5-under"><Word p={p}/></div>
+        <div role="cell"><button type="button" aria-expanded={open===p.id} style={{...plain,fontWeight:750,fontSize:15}} onClick={()=>setOpen(open===p.id ? null : p.id)}>{open===p.id ? '− ' : '+ '}{p.name}</button><div className="g5-under"><Word p={p}/><Under p={p}/></div>
           {asked(p)>0 && <div style={{marginTop:4}}><span style={block(C.gold)}>{times(asked(p),'question')}</span></div>}</div>
-        <div role="cell" className="g5-right" style={{fontSize:26,lineHeight:1,fontWeight:750,color:p.final ? C.text : C.grey}}>{one(p.shown)}</div><div role="cell" className="g5-word"><Word p={p}/></div>
+        <div role="cell" className="g5-right" style={{fontSize:26,lineHeight:1,fontWeight:750,color:p.final ? C.text : C.grey}}>{one(p.shown)}</div><div role="cell" className="g5-word"><Word p={p}/><Under p={p}/></div>
         {number(p.parts.quality)}{number(p.parts.productivity)}{number(p.parts.attendance)}{number(-p.numbers.missed,true)}{number(p.numbers.ignored,true)}{number(p.numbers.meetings+p.numbers.meetingPlus,true)}{number(p.numbers.up-p.numbers.meetingPlus-p.numbers.down,true)}
       </div>
       {open===p.id && <div style={{padding:'12px 0 2px'}}><Person p={p} ctx={ctx}/></div>}</div>)}
@@ -258,8 +274,8 @@ export function Settings({data,save}) {
       <button type="button" disabled={busy || String([...managed].sort())===String([...s.managed].sort())} style={{...button,...primary}} onClick={()=>go({managed})}>Save the team</button></div>
     <h4 style={title}>Meetings and visits every week</h4><div style={{display:'flex',gap:8,alignItems:'center',marginBottom:16}}><select aria-label="Meetings a week" value={s.weekly} disabled={busy} style={field} onChange={e=>go({weekly:Number(e.target.value)})}>{Array.from({length:11},(x,i)=><option key={i}>{i}</option>)}</select><span style={{color:C.sub}}>for whoever answers for meetings</span></div>
     <h4 style={title}>Normal hours</h4><p style={{margin:'0 0 8px',color:C.sub}}>Active work outside your normal hours: +{BONUS} for the day per hour, at most {MOST}. Being on time is measured from the first of them.</p>
-    <p style={{margin:'0 0 8px'}}><b>{teamHours}</b> for everybody, unless you gave somebody other hours. Only a super admin can. To change them: open Calendar, press the name under “Working hours”, choose from and to, press “Save the hours”.</p>
-    {people.some(n=>s.hours?.[n.id]) ? <table style={{...table,tableLayout:'fixed',marginBottom:16}}><tbody>{people.filter(n=>s.hours?.[n.id]).map(n=><tr key={n.id}><td style={{...cell,...left}}>{n.name}, own hours</td><td style={{...cell,...left,width:'56%'}}>{s.hours[n.id]}</td></tr>)}</tbody></table> : <p style={{margin:'0 0 16px',color:C.sub}}>Nobody has other hours.</p>}
+    <p style={{margin:'0 0 8px'}}><b>{teamHours}</b> for everybody, unless you gave somebody other hours. Only a super admin can. To change them: open Calendar, press the name under “Working hours”, choose from and to, press “Save the hours”. New hours count from the next day, the days before keep the old ones.</p>
+    {people.some(n=>s.hours?.[n.id]) ? <table style={{...table,tableLayout:'fixed',marginBottom:16}}><tbody>{people.filter(n=>s.hours?.[n.id]).map(n=><tr key={n.id}><td style={{...cell,...left}}>{n.name}, own hours</td><td style={{...cell,...left,width:'56%'}}>{s.hours[n.id]}</td></tr>)}</tbody></table> : <p style={{margin:'0 0 16px',color:s.hoursUnread ? C.amber : C.sub}}>{s.hoursUnread ? 'The saved hours could not be read right now.' : 'Nobody has other hours.'}</p>}
     <h4 style={title}>{UPDATES.day} customer updates every workday</h4><p style={{margin:'0 0 8px',color:C.sub}}>Whoever is ticked owes them. They are {UPDATES.share}% of that person’s Quality. A change counts from {day(s.nextUpdates)}, the days before it stay as they are.</p>
     <div style={{display:'flex',flexWrap:'wrap',gap:'8px 18px',alignItems:'center',marginBottom:16}}>{people.map(n=><label key={n.id} style={{display:'flex',gap:8,alignItems:'center',cursor:'pointer'}}><input type="checkbox" checked={callers.includes(n.id)} onChange={e=>setCallers(e.target.checked ? [...callers,n.id] : callers.filter(x=>x!==n.id))}/>{n.name}</label>)}
       <button type="button" disabled={busy || String([...callers].sort())===String([...(s.duties.crm||[])].sort())} style={{...button,...primary}} onClick={()=>go({duty:'crm',people:callers})}>Save who owes updates</button></div>
@@ -296,7 +312,7 @@ export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
       {all && <span style={block(C.gold)}>Only you see this order</span>}
       <button type="button" disabled={loading} style={{...small,marginLeft:'auto'}} onClick={()=>load(month)}>{loading ? 'Reading…' : 'Refresh'}</button></div>
     <div style={{display:'flex',flexWrap:'wrap',gap:8,margin:'8px 0'}}>{data.months.map(m=><button key={m} type="button" aria-pressed={m===data.month} style={m===data.month ? {...button,...primary} : button} onClick={()=>{ setMonth(m); load(m); }}>{monthName(m)}</button>)}</div>
-    <p style={{margin:'0 0 12px',color:C.sub}}>{data.last>=data.from ? day(data.from)+' to '+day(data.last)+'. ' : ''}{data.official ? '' : 'December is practice: it counts for nobody, January is the first official month. '}{all && people.some(p=>p.waiting) ? 'The Warehouse does not answer right now: the order is not final, so nobody has a place. ' : ''}{data.closed ? 'Closed on '+day(data.closed.at.slice(0,10))+(data.closed.note ? ', calculated again: “'+data.closed.note+'”' : '')+'.' : data.last>=data.to ? 'Late entries still count until '+when(data.close)+'.' : 'Today counts when it is over.'}</p>
+    <p style={{margin:'0 0 12px',color:C.sub}}>{data.last>=data.from ? day(data.from)+' to '+day(data.last)+'. ' : ''}{data.official ? '' : 'December is practice: it counts for nobody, January is the first official month. '}{all && data.lacks?.length ? 'The Hub could not read '+andOf(data.lacks.map(k=>LACKS[k]))+' right now: nobody has a place until then. ' : ''}{data.closed ? 'Closed on '+day(data.closed.at.slice(0,10))+(data.closed.note ? ', calculated again: “'+data.closed.note+'”' : '')+'.' : data.last>=data.to ? 'Late entries still count until '+when(data.close)+'.' : 'Today counts when it is over.'}</p>
     {error && <p role="alert" style={{color:C.red}}>{error}</p>}
     {!people.length ? <p style={{color:C.sub}}>Nothing yet. The first day counts when it is over.</p> : self ? <>
       <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:14,marginBottom:14}}><span style={{fontSize:46,fontWeight:750,lineHeight:1,fontVariantNumeric:'tabular-nums'}}>{one(me.shown)}</span><Word p={me}/><span style={{color:C.sub}}>{data.last<data.to ? 'so far, out of 10' : 'out of 10'}</span></div>
@@ -304,6 +320,7 @@ export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
     {questions.length>0 && <div style={{...box,borderColor:C.gold,marginTop:14}}><h4 style={title}>Your answer is needed · {questions.length}</h4>{questions.map(n=><Wrong key={n.id} n={n} name={nameOf(n.person)+' · '+(n.name||'The whole grade')} ctx={ctx}/>)}</div>}
     <div style={{marginTop:14}}>
       {all && data.late.length>0 && <Fold label={'Bills entered long after their date · '+data.late.length}><p style={{margin:'0 0 8px',color:C.sub}}>Dated more than 30 days before somebody entered them. Nobody loses points for this. It shows which vendors or people sit on bills.</p><ul style={list}>{data.late.map(b=><li key={b.line} style={{borderTop:'1px solid '+C.line,padding:'8px 0',display:'flex',flexWrap:'wrap',gap:'4px 12px',alignItems:'center'}}><b style={{flex:'1 1 200px'}}>{b.label}</b><span style={{color:C.sub}}>dated {said(b.date)}, entered {said(b.made)}</span><b>{b.days} days</b><button type="button" style={small} onClick={()=>onOpen('/?bill='+b.line.slice(1))}>Open</button></li>)}</ul></Fold>}
+      {all && data.afterwards?.length>0 && <Fold label={'Meetings added after their day · '+data.afterwards.length}><p style={{margin:'0 0 8px',color:C.sub}}>Nobody can check whether these took place. With the customer and a few words they cost {-MEETING.added} instead of {-MEETING.missing}, without them they are missing.{data.closed ? '' : ' “Does not count” makes one missing and takes its time away, until '+when(data.close)+'.'}</p><ul style={list}>{data.afterwards.map(m=><Line key={m.person+m.id} l={meetLine(m)} right="" sub={m.name+' · '+day(m.date)+', added '+day(m.made)+' · '+(m.state==='new' ? 'with the customer and words' : 'without the customer or words: missing')} ctx={ctx} person={m.person}/>)}</ul></Fold>}
       {all && data.excused.length>0 && <Fold label={'Taken off the list · '+data.excused.length}><ul style={list}>{data.excused.map(e=><Excused key={e.line} e={e} save={save}/>)}</ul></Fold>}
       {all && <Fold label="Settings"><Settings key={data.settings.version} data={data} save={save}/></Fold>}
       {all && data.closed && <Fold label="Calculate this month again"><p style={{margin:'0 0 8px',color:C.sub}}>The month is closed. The old result stays and the new one takes its place.</p><Say label="Why?" send="Calculate again" go={note=>save({action:'again',month:data.month,version:data.closed.version,note})}/></Fold>}

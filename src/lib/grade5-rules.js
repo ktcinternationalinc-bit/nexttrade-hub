@@ -27,7 +27,7 @@ export const JOB={on:2,day:-1,week:-2,month:-4,old:-6,skipped:-4};
 export const VISIT={on:2,late:-2,never:-4};                                // entered that day, entered on a later day, never entered
 export const jobPoints=late=>late<=0 ? JOB.on : late<=1 ? JOB.day : late<=7 ? JOB.week : late<=30 ? JOB.month : JOB.old;
 export const EVEN=40;                                                       // plus and minus in balance = 40 of 100
-export const FEW=5;                                                         // a responsibility with 1 job counts one fifth, from 5 jobs on in full
+export const FEW=5;                                                         // a responsibility with 1 job counts one fifth, from 5 jobs on in full; the same for checked work
 export function jobScore(list) {
   if(!list.length) return null;
   const mean=(total(list)+JOB.on)/(list.length+1);                         // one good result is built in
@@ -46,18 +46,19 @@ export const dutyScore=list=>list.length ? total(list.map(x=>x.w*x.score))/total
 
 // ── 3 meetings or visits a week ──
 // 'on' = on the calendar before its day and entered that day, 'today' = not planned before and entered that day, 'late' = entered on a later day,
-// 'never' = planned and never entered, 'new' = added to the calendar after its day. Straight on and off the grade, added up over the month.
+// 'never' = planned and never entered, 'new' = added to the calendar after its day, with the customer and what came of it, 'bare' = added like that
+// without them: it is missing. Straight on and off the grade, added up over the month.
 export const MEETINGS=3;
-export const MEETING={missing:-4,late:-2,on:1,today:.5,most:5,month:12};
+export const MEETING={missing:-4,late:-2,added:-3,on:1,today:.5,most:5,month:12};
 export function meetingWeek(list,need=MEETINGS) {
   const count=(...kinds)=>list.filter(x=>kinds.includes(x)).length;
-  const on=Math.min(need,count('on','today')), late=Math.min(need-on,count('late','new')), missing=need-on-late;
+  const on=Math.min(need,count('on','today')), late=Math.min(need-on,count('late')), added=Math.min(need-on-late,count('new')), missing=need-on-late-added;
   const planned=Math.min(MEETING.most,count('on')), other=Math.min(MEETING.most-planned,count('today'));
-  return {need,on,late,missing,points:MEETING.missing*missing+MEETING.late*late+0,plus:MEETING.on*planned+MEETING.today*other};
+  return {need,on,late,added,missing,points:MEETING.missing*missing+MEETING.late*late+MEETING.added*added+0,plus:MEETING.on*planned+MEETING.today*other};
 }
 
 // ── attendance ──
-export const STRIKE={unopened:15,unanswered:10,problem:50};
+export const STRIKE={unopened:15,unanswered:10,problem:50,day:100};         // day = all problems of one day together never take more than this
 export const FULL={signed:8,worked:6,points:20,presence:4,hours:6};
 export const PART={signed:5,worked:3.75,points:12.5,presence:3,hours:4};    // somebody who owes 7 days a month of 5 hours
 export const SLOPE=.5;                                                      // the last half hour before 5 hours leads from 0 to the full points
@@ -86,7 +87,10 @@ export const pace=(hours,active,f=FULL)=>active==null ? 1 : hours>0 ? Math.min(1
 // extraActive = the active hours after the full day, when the Hub measured them. Without them the pace of the whole day is used.
 // beyond = the active hours outside the own normal hours; apart = those of them in the first 8 hours of the day. The others are
 // hours above 8 as well and count once. Activity not measured: nobody knows whether the hours were work.
-export const extraHours=d=>d.missed || d.worked==null ? 0 : Math.min(MOST,Math.max(longDay(d)+(d.apart||0),d.beyond||0));
+// The owner, 30 December 2026 ("Build them"): hours outside count as far as the normal hours of that day were worked. A day moved to other hours is an
+// ordinary day, a full day and two hours at night is a day with two extra hours. covered = the normal hours somebody was there.
+export const coverage=d=>d.covered==null ? 1 : clamp(d.covered/fullOf(d).signed,0,1);
+export const extraHours=d=>d.missed || d.worked==null ? 0 : Math.min(MOST,Math.max(longDay(d)+(d.apart||0)*coverage(d),(d.beyond||0)*coverage(d)));
 function longDay(d) {
   const f=fullOf(d), raw=inside(d), more=Math.max(0,raw-f.signed);
   if(d.extraActive!=null) return Math.min(MOST,more,d.extraActive/(f.worked/f.signed));
@@ -104,6 +108,12 @@ export const attendanceDay=d=>{ const x=attendanceParts(d); return x.plus-x.minu
 // 5 minutes late are fine, then it goes down evenly to 0 at an hour and 5 minutes. late = hours after the start.
 export const onTime=late=>clamp(1-(late-5/60),0,1);
 
+// What the problems of one person cost, [[date,points]]: all of one day together never more than STRIKE.day.
+export function struck(rows) {
+  const by=new Map();
+  for(const [date,points] of rows) by.set(date,(by.get(date)||0)+points);
+  return total([...by.values()].map(x=>Math.min(STRIKE.day,x)));
+}
 // A week belongs to the month of its Saturday, so no week is cut in two. Monday to Saturday; days before the period are included.
 export function weeksOf(from,to) {
   const out=[], iso=t=>new Date(t).toISOString().slice(0,10);
@@ -153,15 +163,19 @@ export const MARGIN=40;                                          // Quality is n
 export const OKAY=100;
 export const withPerfect=list=>list.length ? (total(list)+OKAY)/(list.length+1) : null;
 export function quality(f,days) {
-  const own=duties(f.jobs), good=f.good||0, cost=f.cost||0;
-  const parts={jobs:dutyScore(own),tickets:f.tickets??null,answers:withPerfect(f.answers||[]),correct:good+(f.mistakes??cost/5)>=5 ? 100*good/(good+cost) : null};
+  // Work done right = what was right of everything that was checked. One check says little: its weight grows until there are FEW of them.
+  const own=duties(f.jobs), good=f.good||0, wrong=f.mistakes??(f.cost||0)/5, checks=good+wrong;
+  const parts={jobs:dutyScore(own),tickets:f.tickets??null,answers:withPerfect(f.answers||[]),correct:checks>0 ? 100*good/checks : null}, weights={...QUALITY,correct:QUALITY.correct*Math.min(1,checks/FEW)};
   let sum=0, weight=0;
-  for(const k of Object.keys(QUALITY)) if(parts[k]!=null) { sum+=parts[k]*QUALITY[k]; weight+=QUALITY[k]; }
-  // f.updates = the customer updates of each workday that had to have them. In the month the rule began, only its own days weigh.
-  const updates=f.updates?.length ? average(f.updates.map(updatesScore)) : null, share=updates==null ? 0 : UPDATES.share/100*Math.min(1,f.updates.length/days.length), four=weight ? sum/weight : null;
+  for(const k of Object.keys(QUALITY)) if(parts[k]!=null) { sum+=parts[k]*weights[k]; weight+=weights[k]; }
+  // f.updates = the customer updates of each day somebody was there and owed them, f.owed = all days that owed them: a missed day has its own minus, and it
+  // does not make this part smaller. In the month the rule began, only its own days weigh.
+  const updates=f.updates?.length ? average(f.updates.map(updatesScore)) : null, share=updates==null ? 0 : UPDATES.share/100*Math.min(1,(f.owed??f.updates.length)/days.length), four=weight ? sum/weight : null;
   const base=updates==null ? four : four==null ? updates : four*(1-share)+updates*share, there=mean(days,presence), extra=mean(days,extraDay);
-  const lost=days.length ? Math.min(100,((f.problems||0)*STRIKE.problem+(f.unopened||0)*STRIKE.unopened+(f.unanswered||0)*STRIKE.unanswered)/days.length) : 0;
-  return {parts:{...parts,updates},share,own,base,there,extra,lost,nothing:base==null,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
+  const lost=days.length ? Math.min(100,((f.struck??(f.problems||0)*STRIKE.problem)+(f.unopened||0)*STRIKE.unopened+(f.unanswered||0)*STRIKE.unanswered)/days.length) : 0;
+  // Customer updates or a few checks alone say too little about a month: such a grade is shown and is not final.
+  const thin=parts.jobs==null && parts.tickets==null && parts.answers==null && checks<FEW;
+  return {parts:{...parts,updates},checks,weights,share,own,base,there,extra,lost,nothing:base==null,thin,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
 }
 
 // ── ignored jobs ──
@@ -170,31 +184,42 @@ export function quality(f,days) {
 // job = {k,w,due,done,half,skip,part}: done null = open; half = the first of two steps is done, counts half; skip = can never be done any more, counts once.
 // part = how much of that day somebody was there (1 = 2 hours or more), so coming for some minutes never costs more than staying away.
 // share = the part of each week somebody was scheduled. sum = all weights of the person together.
+// What can never be done any more counts once, in its own week and against the jobs of that week: the same miss costs the same in every week of the month.
+// One responsibility never takes more than its part of the 12. since = the end of the Saturday before the first one: a week belongs to the month of its
+// Saturday, also its days in the month before.
 export const WEEK=12;
 export const MONTH=48;
 export const GRACE=7;
 export const LEAST=3;
-export function ignored(jobs,ends,start=-Infinity,share=[],sum=null,now=Infinity) {
+export function ignored(jobs,ends,start=-Infinity,share=[],sum=null,now=Infinity,since=-Infinity) {
   const by=new Map();
   for(const j of jobs) { if(!by.has(j.k)) by.set(j.k,[]); by.get(j.k).push(j); }
   const all=sum??total([...by.values()].map(l=>l[0].w??1)), lines=[], wait=[];
   let points=0, waiting=0;
   for(const [k,list] of by) ends.forEach((end,week)=>{
-    let n=0, bad=0, soon=0;
-    const what=[], warn=[];
+    const what=[], warn=[], before=week ? ends[week-1] : since, most=WEEK*(list[0].w??1)/all*(share[week]??1);
+    let n=0, own=0, bad=0, once=0, soon=0, cost=0;
     for(const j of list) {
       const due=Math.max(j.due,start), ready=j.done!=null && j.done<=end, grace=due+GRACE*DAY;
       if(due>end) { if(ready) n++; continue; }
       n++;
-      if(j.skip) { if(!week || due>ends[week-1]) { bad+=j.part??1; what.push(j); } continue; }
+      if(due>before) own++;
+      if(j.skip) { if(due>before) { once+=j.part??1; what.push(j); } continue; }
       if(ready || (j.done!=null && j.done<=grace)) continue;
       const part=j.half!=null && j.half<=end ? .5 : 1;
       if(j.done==null && now<=grace) { soon+=part; warn.push(j); } else { bad+=part; what.push(j); }
     }
-    const one=-WEEK*(list[0].w??1)/all*(share[week]??1)/Math.max(LEAST,n);
-    waiting+=one*soon;
-    if(soon) wait.push({k,week,n:soon,points:one*soon,jobs:warn});
-    if(bad) { points+=one*bad; lines.push({k,week,bad,n,points:one*bad,jobs:what}); }
+    const one=-most/Math.max(LEAST,n);
+    if(bad || once) {
+      cost=Math.max(-most,one*bad-most/Math.max(LEAST,own)*once);
+      points+=cost;
+      lines.push({k,week,bad:bad+once,n:bad ? n : own,points:cost,jobs:what});
+    }
+    if(soon) {
+      const more=Math.max(one*soon,-most-cost);
+      waiting+=more;
+      wait.push({k,week,n:soon,points:more,jobs:warn});
+    }
   });
   return {points:Math.max(-MONTH,points),waiting,lines,wait};
 }
@@ -211,8 +236,8 @@ export const shown=grade=>grade<=0 ? 0 : Math.min(10,Math.max(1,Math.round(grade
 export const WORDS=[[10,'Far above standards'],[8,'Above standards'],[6,'Meets standards'],[5,'Below standards'],[0,'Far below standards']];
 export const word=grade=>WORDS.find(([from])=>shown(grade)>=from)[1];
 
-// days = the scheduled days: {missed,part,signed,worked,away,awayActive,extraActive,beyond,apart,onTime,counts,hours,log,planned,fast}.
-// f = {jobs,updates,tickets,answers,good,cost,mistakes,problems,unopened,unanswered,over,more,meetings,meetingPlus,ignored,own,workdays,months}.
+// days = the scheduled days: {missed,part,signed,worked,away,awayActive,extraActive,beyond,apart,covered,onTime,counts,hours,log,planned,fast}.
+// f = {jobs,updates,owed,tickets,answers,good,cost,mistakes,problems,unopened,unanswered,struck,over,more,meetings,meetingPlus,ignored,own,workdays,months}.
 // over, more = the extra attendance and the extra productivity of days off, shared over the scheduled days. They only add.
 // own = the owner's day scores, workdays = all workdays of the calendar month, so one day weighs the same on the 5th and on the 30th.
 export function grade(days,f,weights=WEIGHTS) {
@@ -230,9 +255,10 @@ export function grade(days,f,weights=WEIGHTS) {
   const own=(f.own||[]).map(x=>x/(f.workdays||n)), up=total(own.filter(x=>x>0))+meetingPlus, down=-total(own.filter(x=>x<0));
   const att=(a+zero)*weights.attendance/sum, work=(q.score*(weights.quality||0)+p*(weights.productivity||0))/sum;
   const earned=work+att, stays=KEEP*(work*here+att), minus=missed+below-meetings-left+down;
+  // under = the number without the quarter that always stays. It shows whether somebody gets better, also when the grade cannot show it yet.
   const came=days.some(d=>!d.missed && inside(d)>0), floor=Math.max(stays,came ? LOWEST : 0);
   return {total:Math.min(HIGHEST,Math.max(floor,earned-minus)+up),parts:{quality:q.score,productivity:p,attendance:a},q,
-    earned,minus,stays,up,down,missed,missedDays,dayWorth,below,here,meetings,meetingPlus,ignored:left,hidden:Math.max(0,floor-(earned-minus)),final:!q.nothing};
+    earned,minus,stays,up,down,missed,missedDays,dayWorth,below,here,meetings,meetingPlus,ignored:left,hidden:Math.max(0,floor-(earned-minus)),under:earned-minus+up,final:!q.nothing && !q.thin};
 }
 
 // Somebody who owes 7 days a month: days = the days with a sign-in, need = the full days owed, weeks = lists of dates.

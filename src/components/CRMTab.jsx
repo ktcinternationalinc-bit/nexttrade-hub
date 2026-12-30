@@ -12,6 +12,7 @@ import EmailComposer from './EmailComposer';
 import CustomerMeetings from './CustomerMeetings'; // v55.83-ALU: the meetings and visits of a customer, read from the calendar
 import CrmActivityPanel, { CrmClientHistory, CrmPeopleContext, usePeopleMap, pageRows } from './CrmActivityPanel'; // v55.83-RJ
 import { crmAuthorName } from '../lib/crm-people-ids';
+import { NOTE_KINDS, withKind, seesKinds } from '../lib/crm-note-kind'; // v55.83-AMT: what happened with the customer
 import { fE, fmt } from '../lib/utils';
 
 const DEFAULT_CATEGORIES = ['Pool', 'Leather'];
@@ -299,13 +300,14 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
 
   const handleAddNote = async () => {
     if (!f.noteText?.trim() || !sel) return;
+    const words = withKind(f.noteKind, f.noteText);
     try {
-      await saveClientNote(sel.id, f.noteText);
+      await saveClientNote(sel.id, words);
       await logActivity(myId, 'Added note to client: ' + sel.name, 'crm');
       if (sel.assigned_rep && sel.assigned_rep !== myId) {
         const { notify } = await import('../lib/notify');
         notify('crm_note_added', [sel.assigned_rep], `New Note: ${sel.name}`,
-          `<p>A note was added to client <strong>${sel.name}</strong>:</p><p style="color:#64748b;font-style:italic;">"${(f.noteText || '').slice(0, 200)}"</p>`, myId);
+          `<p>A note was added to client <strong>${sel.name}</strong>:</p><p style="color:#64748b;font-style:italic;">"${words.slice(0, 200)}"</p>`, myId);
       }
       setShowNote(false); setF({}); loadClientData(sel); loadAllNotes();
     } catch (err) { toast ? toast.error(err.message) : toast ? toast.error(err.message) : alert(err.message); }
@@ -744,6 +746,12 @@ export default function CRMTab({ toast, customers, invoices, user, userProfile, 
       {showNote && (
         <div className="bg-blue-50 rounded-lg p-3 mb-3 border border-blue-200">
           <textarea value={f.noteText||''} onChange={e=>setF({...f,noteText:e.target.value})} placeholder="Note / ملاحظة..." rows={3} className="w-full px-3 py-2 rounded border text-sm mb-2" />
+          {/* v55.83-AMT: what happened, one choice. It stands in front of the words of the note. None chosen = the note alone, as before. */}
+          {seesKinds(userProfile?.role) && <div role="group" aria-label="What happened" className="flex flex-wrap items-center gap-2 mb-2">
+            <span className="text-xs font-semibold text-slate-800">What happened? / حصل إيه؟</span>
+            {NOTE_KINDS.map(k => <button key={k.name} type="button" aria-pressed={f.noteKind === k.name} onClick={() => setF({...f, noteKind: f.noteKind === k.name ? '' : k.name})}
+              className="px-3 py-1.5 rounded text-xs font-bold" style={f.noteKind === k.name ? { background: '#facc15', color: '#000', border: '1px solid #facc15' } : { background: '#000', color: '#fff', border: '1px solid #64748b' }}>{f.noteKind === k.name ? '✓ ' : ''}{k.name} / {k.ar}</button>)}
+          </div>}
           <div className="flex gap-2">
             <button onClick={handleAddNote} className="px-3 py-1.5 bg-blue-500 text-white rounded text-xs font-semibold">Save</button>
             <button onClick={()=>setShowNote(false)} className="px-3 py-1.5 border border-slate-200 rounded text-xs">Cancel</button>
