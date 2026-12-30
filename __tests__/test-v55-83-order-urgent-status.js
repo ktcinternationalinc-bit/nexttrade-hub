@@ -2,7 +2,7 @@
 //   6a  a load date is in and Pre-load / Shipping In Process is still open → one load-date item naming the stage(s) and the exact fields;
 //       urgent once the load date has come (or the 30-hour rule is missed); also when the load date has come and the order is not Shipped
 //   6b  shipped, but fields still open from Shipping In Process through End Stage → "shipped on <date> — still open: …"
-//   Canada domestic (warehouse switch): only Customer Email and all paperwork + Final Payment count; no 6a / 6b items
+//   Canada domestic (Warehouse resolved flag): retain the customer, shipment and Hub invoice.
 //   The warehouse's own open_items list wins when its copy sends it; without it the Hub's mirror is used.
 // Real modules (sucrase), made-up releases only (the repo is public). Run: node __tests__/test-v55-83-order-urgent-status.js
 require('sucrase/register');
@@ -85,28 +85,28 @@ check('04b: before Shipped the warehouse lists Pre-load, Shipping In Process and
   ob1b.source === 'warehouse+hub' && ob1b.items.slice(0, 2).map(function (i) { return i.key; }).join() === 'booking_number,item_shipped_scanned_out'
   && !ob1b.items.some(function (i) { return i.stage === 'post_loading_documentation'; }) && ob1b.items.some(function (i) { return i.stage === 'end_stage' && i.key === 'final_payment'; })
   && !ob1b.items.some(function (i) { return i.stage === 'shipping_in_process' && i.key !== 'booking_number'; }), ob1b.items.map(function (i) { return i.stage + ':' + i.key; }));
-var ob3 = OBS({ id: 1, status: 'shipping_in_process', canada_domestic: 1 }, { rows: {}, items: [] });
+var ob3 = OBS({ id: 1, status: 'shipping_in_process', canada_domestic: 1, customer_name: 'Fixture' }, { rows: {}, items: [] });
 var ob4 = OBS({ id: 1, status: 'end_stage', canada_domestic: true, open_items: [{ stage: 'post_loading_documentation', key: 'customer_email_all_paper_work', label: 'Customer Email and all paperwork completed' }, { stage: 'end_stage', key: 'final_payment', label: 'Final Payment' }] }, { rows: {} });
-check('05: Canada domestic: the Hub mirror lists only the Shipped step, Customer Email and all paperwork and Final Payment; the warehouse list (which already leaves the rest out) is used as sent',
-  ob3.canada_domestic === true && ob3.items.map(function (i) { return i.key; }).sort().join() === 'customer_email_all_paper_work,final_payment,item_shipped_scanned_out,shipped_date'
-  && ob4.source === 'warehouse' && ob4.canada_domestic === true && ob4.items.map(function (i) { return i.key; }).join() === 'customer_email_all_paper_work,final_payment', [ob3.items, ob4.items]);
+check('05: Canada domestic keeps actual shipment facts and drops stale Warehouse paperwork and final payment boxes',
+  ob3.canada_domestic === true && ob3.items.map(function (i) { return i.key; }).sort().join() === 'item_shipped_scanned_out,shipped_date'
+  && ob4.source === 'warehouse' && ob4.canada_domestic === true && ob4.items.length === 0, [ob3.items, ob4.items]);
 
 // ════ 2. Canada domestic in the Hub's two checklists ════
 var cdOrder = { id: 5, status: 'shipped', canada_domestic: true, warehouse_name: 'usa', is_bonded_order: 1, country: 'Egypt' };
 var sipC = NM.stageChecklist('shipping_in_process', { order: cdOrder, rows: {} });
 var postC = NM.stageChecklist('post_loading_documentation', { order: cdOrder, rows: {} });
 var endC = NM.stageChecklist('end_stage', { order: cdOrder, rows: {} });
-check('06: Orders screen (Now → Next): on a Canada domestic order every Shipping In Process field is N/A “not needed: Canada domestic order”; the bonded details are not asked for',
-  sipC.length > 5 && sipC.every(function (i) { return i.state === 'na' && i.why === 'not needed: Canada domestic order'; }) && !sipC.concat(postC).some(function (i) { return i.state === 'not_sent'; }), sipC.filter(function (i) { return i.state !== 'na'; }));
+check('06: Orders screen (Now → Next): on a Canada domestic order every Shipping In Process field is N/A “not needed: Canada domestic inland order”; the bonded details are not asked for',
+  sipC.length > 5 && sipC.every(function (i) { return i.state === 'na' && i.why === 'not needed: Canada domestic inland order'; }) && !sipC.concat(postC).some(function (i) { return i.state === 'not_sent'; }), sipC.filter(function (i) { return i.state !== 'na'; }));
 var shpC = NM.stageChecklist('shipped', { order: cdOrder, rows: {} });
-check('07: … Post Load keeps only “Customer Email and all paperwork completed”, End Stage only “Final Payment”; the Shipped step (scan-out, shipped date) stays needed', shpC.length === 2 && shpC.every(function (i) { return i.state !== 'na'; }) && postC.filter(function (i) { return i.state !== 'na'; }).map(function (i) { return i.key; }).join() === 'customer_email_all_paper_work'
-  && endC.filter(function (i) { return i.state !== 'na'; }).map(function (i) { return i.key; }).join() === 'final_payment', [postC, endC]);
+check('07: Canada domestic keeps scan-out and date only after loading', shpC.length === 2 && shpC.every(function (i) { return i.state !== 'na'; })
+  && postC.concat(endC).every(function (i) { return i.state === 'na'; }), [postC, endC]);
 var nmC = NM.nextMove({ order: cdOrder, items: [] }, {}, {});
 check('08: the Now → Next answer says it is a Canada domestic order (the screen shows one line)', nmC.canada_domestic === true && NM.nextMove({ order: { status: 'shipped' }, items: [] }, {}, {}).canada_domestic === false);
 var riC = L.requirementItems({ order: cdOrder, rows: {}, deposit: { status: 'missing' }, invoice: { state: 'awaiting' } });
 var applying = riC.filter(function (i) { return i.applies; }).map(function (i) { return i.key; }).sort().join();
-check('09: the Hub checklist on a Canada domestic order: only the two warehouse fields and the Shipped step apply, plus the Hub’s own deposit and KTC invoice checks (unchanged)',
-  applying === 'customer_email_all_paper_work,deposit,final_payment,item_shipped_scanned_out,ktc_invoice_created,shipped_date' && riC.filter(function (i) { return i.key === 'booking_number'; })[0].why === 'not needed: Canada domestic order', applying);
+check('09: the Hub checks the customer, the actual shipment and the KTC invoice on Canada domestic orders',
+  applying === 'customer,item_shipped_scanned_out,ktc_invoice_created,shipped_date' && riC.filter(function (i) { return i.key === 'booking_number'; })[0].why === 'not needed: Canada domestic inland order', applying);
 var riN = L.requirementItems({ order: { id: 6, status: 'shipped', country: 'United States' }, rows: {}, deposit: { status: 'missing' }, invoice: { state: 'awaiting' } });
 check('10: an order without the switch keeps every field', riN.filter(function (i) { return i.applies; }).length > 20);
 
@@ -191,7 +191,7 @@ var ev46 = evalOf({ id: 46, status: 'post_loading_documentation', release_number
 var k46 = 'order_paperwork:' + SOURCE + ':46:1002-9246';
 var r46 = feed([ev46], { checks: [k46] });
 var ev46b = evalOf({ id: 47, status: 'post_loading_documentation', release_number: '1002-9247', shipped_date: '2026-12-09', canada_domestic: '1' }, { shipped: { item_shipped_scanned_out: 'yes' }, post_loading_documentation: { customer_email_all_paper_work: 'no' } });
-check('31: Canada domestic: no shipped-still-open item (also when its two fields are open — the order is not on the urgent list); one on the feed clears',
+check('31: Canada domestic: no shipped-still-open item (also with old paperwork boxes — the order is not on the urgent list); one on the feed clears',
   !item(r46, 'order_paperwork', '1002-9246') && r46.resolved.indexOf(k46) >= 0 && !item(feed([ev46b]), 'order_paperwork', '1002-9247'), r46);
 var ev48 = evalOf({ id: 48, status: 'shipped', release_number: '1002-9248', shipped_date: '' }, Object.assign({}, rowsLate, { shipped: { item_shipped_scanned_out: '' } }));
 var f48 = item(feed([ev48]), 'order_paperwork', '1002-9248');
@@ -274,9 +274,9 @@ check('36: the feed names: “Urgent: load date set, order status not up to date
   && /\{ key: 'order_paperwork', label: 'Shipped orders with items still open', job: 'Order management', live: true, needs: ORDER_MANAGE,/.test(TSRC)
   && T.ORDER_FEED_KEYS.join() === 'order_no_invoice,order_paperwork,order_preload,order_load_stage,order_scan_stage');
 check('37: the plain-language help says what each item means and when it leaves the list (cancelled or Canada domestic included)',
-  /order_load_stage: 'Orders with a load date while Pre-load or Shipping In Process is still open, or not Shipped after it\. Urgent once the date comes\.'/.test(PSRC) && /It also leaves when the order is cancelled or set to Canada domestic\./.test(PSRC) && /order_paperwork: 'Shipped orders with items still open in Nextrade\. Each row names the shipped date and every open item, stage by stage\.'/.test(PSRC));
+  /order_load_stage: 'Orders with a load date while Pre-load or Shipping In Process is still open, or not Shipped after it\. Urgent once the date comes\.'/.test(PSRC) && /It also leaves when the order is cancelled or set to Canada domestic inland order\./.test(PSRC) && /order_paperwork: 'Shipped orders with items still open in Nextrade\. Each row names the shipped date and every open item, stage by stage\.'/.test(PSRC));
 var OMT = fs.readFileSync(path.join(root, 'src/components/OrderMonitorTab.jsx'), 'utf8');
-check('38: the Orders screen shows one plain line on a Canada domestic order', /\{m\.canada_domestic && <div data-next-canada="1"[^>]*>Canada domestic order — only the Shipped step, “Customer Email and all paperwork completed” \(Post Load\) and “Final Payment” \(End Stage\) are needed; the rest shows as N\/A\.<\/div>\}/.test(OMT));
+check('38: Orders explains the direct shipment and invoice for Canada domestic orders', /data-next-canada="1"[^>]*>Canada domestic inland order · Ship directly to the customer and issue the KTC invoice in the Hub\. No deposit or export paperwork required\./.test(OMT));
 
 console.log(pass + ' passed, ' + fail + ' failed');
 if (fail) { process.exit(1); }

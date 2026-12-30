@@ -4,7 +4,7 @@
 // orders are not in them) and gives one line for each order whose status does not fit its load date. It is about how things stand NOW, so
 // the period of that screen never hides one. Each line knows which question the order page puts on top (point, see alert-point.js).
 // Pure: no network, no clock of its own. SWC-safe: var + string concatenation only.
-import { stageRank } from './order-lifecycle';
+import { canadaDomestic, stageRank } from './order-lifecycle';
 
 var WALL = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -18,7 +18,7 @@ export function loadPassed(scheduled, nowMs) {
   return m[4] ? day + ' ' + m[4] + ':' + m[5] < now : day < now.substring(0, 10);
 }
 
-export function notShippedInTime(r, nowMs) { var rank = stageRank(r && r.stage); return rank >= 0 && rank < stageRank('shipped') && loadPassed(r.scheduled, nowMs); }
+export function notShippedInTime(r, nowMs) { var rank = stageRank(r && r.stage); return !canadaDomestic(r) && rank >= 0 && rank < stageRank('shipped') && loadPassed(r.scheduled, nowMs); }
 
 export var STATUS_TITLES = {
   late_not_shipped: 'The load date passed, but it is not marked Shipped',
@@ -35,7 +35,7 @@ function missing(list) {
 export function wrongStatus(rows, nowMs, source) {
   var ship = stageRank('shipped'); var sip = stageRank('shipping_in_process');
   return (rows || []).map(function (r) {
-    if (!r || !r.id) { return null; }
+    if (!r || !r.id || canadaDomestic(r)) { return null; }
     var rank = stageRank(r.stage);
     if (rank < 0 || rank >= ship) { return null; }
     var passed = notShippedInTime(r, nowMs);

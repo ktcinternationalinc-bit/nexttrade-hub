@@ -222,6 +222,7 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
       }
     }
 
+    const canada = canadaDomestic(order);
     const invoiceState = invoice?.state;
     const invoiceFlags = invoice?.blocking_flags || [];
     const matchesNeedReview = invoiceState === 'current' && invoiceFlags.length > 0
@@ -230,19 +231,18 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
       ? ['has an invoice match that needs review', 'Check the existing matches before issuing an invoice.']
       : Object.hasOwn(invoiceIssues, invoiceState) ? invoiceIssues[invoiceState] : null;
     if (!invoiceReviewed(evaluation)) {
-      const paperworkStatus = customerPaperwork?.status === 'done' ? ' Warehouse marks the customer paperwork complete.'
+      const paperworkStatus = canada ? '' : customerPaperwork?.status === 'done' ? ' Warehouse marks the customer paperwork complete.'
         : customerPaperwork ? ' Warehouse has no completed customer-paperwork checkbox.' : ' Customer-paperwork status is unavailable.';
       const openInvoice = invoiceIssue && !invoiceFlags.length && !matchesNeedReview ? invoiceFix(invoice) : null;
       add('order_no_invoice', invoiceIssue ? 'shipped and ' + invoiceIssue[0] + '.' + paperworkStatus : null,
         invoiceIssue ? [openInvoice ? 'Press “Open the invoice →” — it opens in the invoice editor.' : 'Open the Order report and check its linked invoices and any match warnings.',
           invoiceFlags.length ? 'Resolve any invoice-link warning before issuing an invoice.' : invoiceIssue[1]] : [],
-        shipped && invoice?.state === 'current' && invoiceFlags.length === 0, false, customerPaperwork?.status === 'done', openInvoice);
+        shipped && invoice?.state === 'current' && invoiceFlags.length === 0, false, !canada && customerPaperwork?.status === 'done', openInvoice);
     }
 
-    const canada = canadaDomestic(order) || evaluation.open_by_stage?.canada_domestic === true;
     // 6b (Max 11 Dec) — shipped, but fields are still open from Shipping In Process through End Stage (Closed is the close section)
     const openAfter = shipped && !canada ? openIn(evaluation, ['shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage']) : [];
-    const docs = evaluation.client_docs;
+    const docs = canada ? null : evaluation.client_docs;
     const clientDue = shipped && docs && ['pending','overdue'].includes(docs.state) && docs.due_at;
     if (clientDue && !openAfter.some(item => item.key === 'customer_email_all_paper_work' || item.label === 'Customer Email and all paperwork completed')) {
       openAfter.push({key:'customer_email_all_paper_work', stage:'post_loading_documentation', section:'post_loading_documentation', label:'Customer Email and all paperwork completed'});
@@ -263,7 +263,7 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
         (stagesOf(openAfter).length > 1 ? 'Fill in, section by section: ' : 'In ' + (STAGE_WORDS[stagesOf(openAfter)[0]] || 'that section') + ', fill in: ') + openWords(openAfter) + (stagesOf(openAfter).length > 1 ? '. Press Submit after each section.' : '. Then press Submit.')]
         .concat(unknownAfter.length && evaluation.open_by_stage ? ['Also check in Nextrade — the Hub cannot see these here: ' + checkWords(unknownAfter) + '.'] : [])
         .concat(bondedMissing ? ['Bonded Houston order: also check its ' + bondedMissing + ' bonded details (BOL, seal photo, container, AES ITN, seal number, inspector, sign-off date, owner name) at the top of the Nextrade order page. They are not sent to the Hub.'] : []),
-      (canada && !clientDue) || (shipped && !openAfter.length && !unknownAfter.length && !evidenceFailed), docs?.state === 'overdue' || wrongStatus || openAfter.some(item => item.stage === 'shipping_in_process' || item.stage === 'shipped'), false, paperworkFix);
+      canada || (shipped && !openAfter.length && !unknownAfter.length && !evidenceFailed), docs?.state === 'overdue' || wrongStatus || openAfter.some(item => item.stage === 'shipping_in_process' || item.stage === 'shipped'), false, paperworkFix);
 
     // 6a + note 7 (Max 11 Dec) — a load date is in and Pre-load / Shipping In Process is still open (a warning from the day the load date is
     // entered, urgent once it has come or the 30-hour rule is missed); or the load date has come and the order is still not Shipped.

@@ -231,8 +231,8 @@ test('a shipped 1001- order that is not ticked: where to tick it, and no order n
   for(const stage of LATE.filter(s=>s!=='closed')) for(const typed of ['','1711','AMERICA 1893',release]) {
     const note=referenceNote(release,none(stage),typed);
     assert.equal(note.tone,typed==='AMERICA 1893'||typed===release?'stop':'wait');
-    assert.match(note.en,/not ticked as Canadian and has no America number/);
-    assert.match(note.en,/Customer in Canada: open the order in the Warehouse, turn on “Canada domestic” at the top and press Check again/);
+    assert.match(note.en,/not marked for domestic inland delivery and has no America number/);
+    assert.match(note.en,/Customer in Canada: open the order in the Warehouse, turn on “Canada domestic inland order” at the top and press Check again/);
     assert.match(note.en,/The America number box there stays locked/);
     assert.match(note.en,/Another country: ask your manager/);
     assert.equal(note.use,''); assert.equal(note.again,true);
@@ -346,8 +346,8 @@ test('the real form: a shipped order that is not ticked waits for the tick, then
   const wait=async()=>{render();t.mock.timers.tick(350);await settle();};
   const use='Use '+release+' as the invoice number';
   type('Release #',release); await wait();
-  assert.ok(render().content.includes('turn on “Canada domestic” at the top'));
-  assert.ok(render().content.includes('مش متعلّم عليه إنه كندي'),'the Arabic is on the form too');
+  assert.ok(render().content.includes('turn on “Canada domestic inland order” at the top'));
+  assert.ok(render().content.includes('شغّل “Canada domestic inland order” من فوق'),'the Arabic instructions name the same switch');
   assert.equal(render().input('Invoice #').value||'','');
   assert.ok(!render().button(use),'no button before the tick');
   // typed by hand it is refused as well, and so is an AMERICA number that was never given

@@ -20,19 +20,17 @@ function txt(v) { return v === null || v === undefined ? '' : String(v).trim(); 
 function lc(v) { return txt(v).toLowerCase(); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 function has(v) { var t = txt(v); return t !== '' && t !== '0' && t !== '0000-00-00' && !/^0000-00-00/.test(t); }
-// v55.83 (Max 11 Dec, order-stages note 1) — a "Canada domestic" order (the warehouse's per-order switch, feed.orders[i].canada_domestic)
-// needs only Post Load "Customer Email and all paperwork completed", End Stage "Final Payment" and the Shipped step (scan-out + shipped
-// date: the warehouse still lists them, 11 Dec); every other warehouse field is not needed. Absent (an older warehouse copy) = not Canada
-// domestic. The Hub's own checks (deposit, KTC invoice) are unchanged.
-export var CANADA_DOMESTIC_KEEP = ['customer_email_all_paper_work', 'final_payment', 'item_shipped_scanned_out', 'shipped_date'];
-export var CANADA_DOMESTIC_WHY = 'not needed: Canada domestic order';
+// The Warehouse resolves Canada domestic per order. A release prefix or country alone never grants an exemption.
+// The Hub checks the actual invoice and outstanding balances separately from these Warehouse fields.
+export var CANADA_DOMESTIC_KEEP = ['customer', 'customer_id', 'item_shipped_scanned_out', 'shipped_date'];
+export var CANADA_DOMESTIC_WHY = 'not needed: Canada domestic inland order';
 export function canadaDomestic(order) { var v = order ? order.canada_domestic : null; if (v === true || v === 1) { return true; } var t = lc(v); return t === '1' || t === 'true' || t === 'yes'; }
 
 // v55.83-ALB (Max 26 Dec 2026: "if they're ticked for Canada, then you can use the release number as the America reference number ... only for
 // the Canada ticked numbers") — takes back AKW, which stopped asking every shipped 1001- order. A ticked order is not asked (above). An order
 // that shipped from Canada without a number and without the tick is asked again, and the line says where the tick is: its box is locked.
 // A closed order keeps its tick as it is in the Warehouse, so it gets no such words.
-export var TICK_WORDS = 'customer in Canada: turn on “Canada domestic” on the order, nobody types in this box';
+export var TICK_WORDS = 'customer in Canada: turn on “Canada domestic inland order” on the order, nobody types in this box';
 export function needsCanadaTick(order, shippingRow) {
   var o = order || {};
   return /^1001-/.test(txt(o.release_number)) && stageRank(o.status) >= R_SHIPPED && lc(o.status) !== 'closed' && !canadaDomestic(o) && !has((shippingRow || {}).america_reference);
@@ -78,10 +76,11 @@ export function requirementItems(ctx) {
   var items = [];
   var canada = canadaDomestic(o);
   function add(stage, key, label, applies, status, why) {
-    if (canada && applies && key !== 'deposit' && key !== 'ktc_invoice_created' && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { applies = false; why = CANADA_DOMESTIC_WHY; }
+    if (canada && key !== 'ktc_invoice_created' && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { applies = false; why = CANADA_DOMESTIC_WHY; }
     items.push({ stage: stage, key: key, label: label, applies: applies, status: applies ? status : 'na', why: why || null });
   }
   // Pre-load
+  if (canada) { add('pending', 'customer', 'Customer', true, has(o.customer_id) || has(o.customer_name) ? 'done' : 'missing'); }
   var dep = ctx.deposit || {};
   add('preload', 'deposit', 'Deposit', dep.status !== 'not_required' || !dep.note, dep.status === 'received' || (dep.status === 'not_required' && !!dep.note) ? 'done' : 'missing', dep.words || null);
   // Shipping In Process
@@ -104,7 +103,7 @@ export function requirementItems(ctx) {
   add('shipping_in_process', 'acid_received', 'ACID Received', acid !== 'no', acid === 'unknown' ? 'missing' : selDone(sip.acid_received), acidWhy);
   add('shipping_in_process', 'acid_number', 'ACID Number', acid !== 'no', acid === 'unknown' ? 'missing' : fieldDone(sip.acid_number), acidWhy);
   // Shipped (unchanged)
-  add('shipped', 'item_shipped_scanned_out', 'Items Shipped and Scanned Out', true, selDone(shp.item_shipped_scanned_out));
+  add('shipped', 'item_shipped_scanned_out', 'Items Shipped and Scanned Out', true, canada && lc(shp.item_shipped_scanned_out) !== 'yes' ? 'missing' : selDone(shp.item_shipped_scanned_out));
   add('shipped', 'shipped_date', 'Shipped Date', true, fieldDone(o.shipped_date));
   // Post-loading documentation
   var preDocs = has(post.pre_shipping_docs) ? post.pre_shipping_docs : sip.pre_shipping_docs; // moved here; the old value still counts
@@ -113,7 +112,7 @@ export function requirementItems(ctx) {
   add('post_loading_documentation', 'ktc_report_sent', 'KTC Report Sent', true, selDone(post.ktc_report_sent));
   add('post_loading_documentation', 'customer_email_all_paper_work', 'Customer Email and all paperwork completed', true, selDone(post.customer_email_all_paper_work));
   var inv = ctx.invoice || {};
-  add('post_loading_documentation', 'ktc_invoice_created', 'KTC Invoice Created', true, inv.state === 'current' ? 'done' : 'missing', 'checked from the Hub invoice');
+  add(canada ? 'shipped' : 'post_loading_documentation', 'ktc_invoice_created', 'KTC Invoice Created', true, inv.state === 'current' ? 'done' : 'missing', 'checked from the Hub invoice');
   add('post_loading_documentation', 'obsolete_report', 'Obsolete Report Updated', !!ctx.obsolete, selDone(post.obelete_report_updated), ctx.obsolete ? 'applies: obsolete goods on this order' : 'no obsolete goods on this order');
   // End stage
   add('end_stage', 'final_bl_draft_to_customer', 'Final BL Draft submitted to customer and approved', true, selDone(end.final_bl_draft_to_customer));
@@ -208,7 +207,7 @@ export function depositState(pre, hub, invoicePayments, links, importedPaid) {
 // sip = Shipping In Process row · history = [{ changed_to, created_at }] (New York local times as stored) · nowMs = Date.now()
 export function deadlineState(order, sip, history, nowMs, untracked) {
   var o = order || {}; var rank = stageRank(o.status);
-  if (o.status === 'cancelled' || rank === R_CLOSED) { return { state: 'not_applicable' }; }
+  if (o.status === 'cancelled' || rank === R_CLOSED || canadaDomestic(o)) { return { state: 'not_applicable' }; }
   var sched = sip && has(sip.load_date) ? String(sip.load_date) : null;
   if (rank >= R_SHIPPED) { return { state: 'shipped', scheduled: sched }; }
   if (!sched) { return { state: 'no_schedule', words: 'No load date and time yet — the 30-hour rule cannot be checked' }; }
@@ -240,7 +239,11 @@ export function closureCheck(order, items, invoice, bills, exw, blockers, overri
   if (o.status === 'closed') { return { eligible: false, already: true, missing: [] }; }
   if (o.status === 'cancelled') { return { eligible: false, missing: ['the order is cancelled'] }; }
   if (stageRank(o.status) < R_SHIPPED) { miss.push('not shipped yet'); }
-  (items || []).forEach(function (it) { if (it.applies && it.status !== 'done' && it.status !== 'na' && stageRank(it.stage) <= R_END) { miss.push(STAGE_LABEL[it.stage] + ': ' + it.label); } });
+  var canada = canadaDomestic(o);
+  (items || []).forEach(function (it) {
+    if (canada && it.key === 'ktc_invoice_created') { return; } // checked below, once
+    if (it.applies && it.status !== 'done' && it.status !== 'na' && stageRank(it.stage) <= R_END) { miss.push(STAGE_LABEL[it.stage] + ': ' + it.label); }
+  });
   var inv = invoice || {};
   if (inv.state !== 'current') { miss.push('no current KTC invoice'); }
   // a Settled invoice (Max 11 Dec 2026: "it shows as the order is closed") is not waited for: balance 0 as per settlement
@@ -265,10 +268,13 @@ export function closureCheck(order, items, invoice, bills, exw, blockers, overri
 export function evaluateOrder(input, nowMs) {
   var x = input || {}; var o = x.order || {}; var rows = x.rows || {};
   var invoice = invoiceState(o, x.invoices || []);
-  var deposit = depositState(rows.preload, x.depositHub, x.invoicePayments, x.depositLinks, x.importedPaid);
+  var canada = canadaDomestic(o);
+  var deposit = canada
+    ? depositState(null, { status: 'not_required', note: 'Canada domestic inland order' })
+    : depositState(rows.preload, x.depositHub, x.invoicePayments, x.depositLinks, x.importedPaid);
   var items = requirementItems({ order: o, rows: rows, obsolete: !!x.obsolete, invoice: invoice, deposit: deposit, untracked: x.untracked || {} });
   // Not Applicable chosen by a person on one item (override 'item_na') counts as N/A, with the reason kept
-  (x.itemOverrides || []).forEach(function (ov) { items.forEach(function (it) { if (it.key === ov.item_key && it.status !== 'done') { it.status = 'na'; it.applies = false; it.why = 'set N/A by ' + (ov.by_name || 'a person') + ': ' + (ov.reason || ''); } }); });
+  (canada ? [] : x.itemOverrides || []).forEach(function (ov) { items.forEach(function (it) { if (it.key === ov.item_key && it.status !== 'done') { it.status = 'na'; it.applies = false; it.why = 'set N/A by ' + (ov.by_name || 'a person') + ': ' + (ov.reason || ''); } }); });
   var deadline = deadlineState(o, rows.shipping_in_process, x.history, nowMs, x.untracked || {});
   var rank = stageRank(o.status);
   function group(stages) { var g = items.filter(function (it) { return stages.indexOf(it.stage) >= 0 && it.applies; }); var d = g.filter(function (it) { return it.status === 'done'; }).length; return { done: d, total: g.length, na: items.filter(function (it) { return stages.indexOf(it.stage) >= 0 && !it.applies; }).length }; }
@@ -290,6 +296,7 @@ export function evaluateOrder(input, nowMs) {
   else if (loadPassed(deadline, nowMs)) { readiness = { key: 'wait', words: 'Load date passed — not marked Shipped' }; }
   else if (shippedOutstanding) { readiness = { key: 'wait', words: 'Shipped — outstanding requirements' }; }
   else if (closure.eligible) { readiness = { key: 'done', words: 'Ready to close' }; }
+  else if (canada && rank >= R_SHIPPED && closure.missing.length) { readiness = { key: 'wait', words: 'Shipped — closing checks open' }; }
   else if (outstanding.length) { readiness = { key: 'wait', words: outstanding.length + ' requirement' + (outstanding.length === 1 ? '' : 's') + ' outstanding' }; }
   else { readiness = { key: 'prog', words: 'On track' }; }
   return { order: o, stage: o.status, stage_label: STAGE_LABEL[o.status] || o.status, stage_rank: rank, items: items, outstanding: outstanding,
@@ -301,6 +308,11 @@ function loadPassed(deadline, nowMs) { return (deadline.state === 'reached' || d
 function nextAction(o, deposit, deadline, invoice, outstanding, closure, nowMs) {
   var rank = stageRank(o.status);
   if (o.status === 'closed' || o.status === 'cancelled') { return null; }
+  if (canadaDomestic(o)) {
+    if (outstanding.some(function (it) { return it.key === 'customer'; })) { return 'Select the customer in Nextrade'; }
+    if (rank < R_SHIPPED) { return 'Ship directly to the customer, then record scan-out and the shipped date in Nextrade'; }
+    if (invoice.state === 'cancelled_only') { return 'Review the cancelled KTC invoice and issue a replacement if needed'; }
+  }
   if (deposit.blocked && rank < R_SHIPPED) { return deposit.status === 'partial' ? 'Collect / match the rest of the deposit' : 'Collect the deposit and match it to this order (or its invoice)'; }
   if (deposit.status === 'unknown') { return 'Enter the deposit amount in Nextrade (Pre-load), or mark it not required in the Hub with a note'; }
   if (loadPassed(deadline, nowMs)) { return 'If the load left, mark the order Shipped in Nextrade. If it did not, change the load date in Shipping In Process'; }

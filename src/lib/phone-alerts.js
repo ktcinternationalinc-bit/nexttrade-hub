@@ -473,6 +473,8 @@ export function alertSubject(payload) {
   if (kind === 'preload_ask' || kind === 'preload_answer') {
     var m = String(p.url || '').match(/^\/\?ask=([1-9][0-9]{0,14})$/);
     s = m ? 'ASK:' + m[1] : '';
+  } else if (kind === 'canada_invoice') {
+    s = ORDER_LINK.test(p.url) && p.url === '/?order=' + p.id ? 'CAINV:' + p.id : '';
   } else if (kind === 'team_message') {
     s = p.id !== undefined && p.id !== null && String(p.id) !== '' ? 'MSG:' + String(p.id).substring(0, 80) : '';
   } else if (kind === 'test') {
@@ -714,6 +716,7 @@ export var ALERT_SLEEP_WORDS = 'Sleeping. This box will not come back. It closes
 //            A meeting that starts soon (v55.83-ALK) also closes by itself: moved, called off, declined, or it started half an hour ago.
 export function alertCloses(what) {
   var w = String(what || '');
+  if (w === 'canada_invoice') { return 'invoice'; }
   if (w === 'preload_ask') { return 'answer'; }
   if (w === 'chat_line') { return 'read'; }
   if (w === 'wire_sign_1' || w === 'wire_sign_2') { return 'sign'; }
@@ -727,6 +730,7 @@ export function alertCloses(what) {
 // The line under an alert this person opened but that still waits, or '' (v55.83-AIG: a wire says "signature").
 export function alertWaitWords(what) {
   var c = alertCloses(what);
+  if (c === 'invoice') { return 'This stays open until the Hub finds an invoice on this order.'; }
   if (c === 'answer') { return 'You opened it. It still waits for an answer.'; }
   if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
   if (c === 'read') { return 'You opened it. It still has lines you have not read.'; }
@@ -767,6 +771,11 @@ export function settleAlerts(list, facts) {
     if (a.slept_at && alertSleeps(a.what)) { return a; } // v55.83-AJK: a sleeping alert is closed only by the Hub's own line (myAlertList)
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
     var closes = alertCloses(a.what);
+    if (closes === 'invoice') {
+      var completed = f.canadaInvoices && f.canadaInvoices[a.subject];
+      return completed ? Object.assign({}, a, { done_at: completed.at,
+        done_how: completed.invoiced ? 'Invoice created' : 'Canada invoice reminder no longer applies' }) : a;
+    }
     if (closes === 'sign') {
       var wid = id.toLowerCase();
       var w = wires[wid];

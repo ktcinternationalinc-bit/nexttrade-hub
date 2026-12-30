@@ -84,8 +84,11 @@ for (const capabilities of [null,undefined,{}, {requirement_columns:null}]) {
   assert.equal(docs({stages:{capabilities}, now:after}).state,'review');
 }
 assert.equal(docs({stages:{capabilities:{requirement_columns:[field]}}}).state,'pending');
-assert.equal(docs({order:{canada_domestic:true},post:{[field]:'no'},now:after}).state,'overdue');
-assert.equal(docs({order:{canada_domestic:true},post:yes}).state,'on_time');
+for (const post of [undefined, {[field]:'no'}, yes]) {
+  const domestic = facts({order:{canada_domestic:true},post,now:after});
+  assert.deepEqual(domestic.client_docs, {state:'na',value:'na',due_at:null});
+  assert.equal(domestic.ship_at, ship);
+}
 for (const value of ['na','N/A',' NA ']) assert.equal(done({post:{[field]:value}}).state,'na');
 
 assert.equal(done({now:due}).state,'on_time');

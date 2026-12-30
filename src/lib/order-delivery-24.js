@@ -1,4 +1,4 @@
-import { stageRank } from './order-lifecycle';
+import { canadaDomestic, stageRank } from './order-lifecycle';
 import { localTime } from './work-shipping-deadline';
 
 const shipped = stageRank('shipped');
@@ -108,6 +108,11 @@ export function deliveryFacts24(o, stagesByStatus, history, nowMs, prior = null)
     ship.state = event.day === load ? 'on_time' : 'late';
   }
   result.ship_day = ship;
+  // Keep the actual shipment and mark papers inapplicable for the stored observation as well.
+  if (canadaDomestic(o)) {
+    result.client_docs = { state: 'na', value: 'na', due_at: null };
+    return result;
+  }
   // A late Shipped update is still useful for the same-day check, but it
   // cannot restart the customer's 48-hour clock on a different day.
   const start = event && event.day === reported ? event.ms : null;

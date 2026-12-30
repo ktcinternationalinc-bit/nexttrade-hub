@@ -1,6 +1,6 @@
 // What the Hub sees on each warehouse order every 15 minutes. Only a change is written down, never a full copy.
 // Needed because the warehouse does not record when a load date, the deposit answer or a box was filled.
-import { stageRank, hasTime } from './order-lifecycle';
+import { canadaDomestic, stageRank, hasTime } from './order-lifecycle';
 import { localTime } from './work-shipping-deadline';
 
 const preload=stageRank('preload'), inProcess=stageRank('shipping_in_process'), shipped=stageRank('shipped');
@@ -37,7 +37,7 @@ function depositValue(row) {
 // boxes of a bonded load), without the paperwork, which has its own task, and without the end stage.
 // 'x' = the Hub cannot see all of them, so the order is not graded on this.
 export function orangeOpen(open) {   // the open boxes themselves, or null when the Hub cannot see all of them
-  if(!open || open.source==='hub') return null;
+  if(!open || (open.source==='hub' && !open.canada_domestic)) return null;
   const mine=i=>['preload','shipping_in_process','shipped','post_loading_documentation'].includes(i.stage) && !paperwork.includes(i.key);
   return open.unknown?.some(mine) ? null : open.items.filter(mine);
 }
@@ -48,6 +48,7 @@ export function orangeValue(open) {
 
 // For the owner's own alerts (own-alerts.js): is the 7512 T&E number still open? The other boxes are counted by orangeValue. 'x' = the Hub cannot see it.
 export function teOpen(open) {
+  if(open?.canada_domestic) return [];
   if(!open || open.source==='hub') return null;
   const te=i=>i.key==='cbp_form_7501_number', list=open.items.filter(te);
   return !list.length && open.unknown?.some(te) ? null : list;
@@ -62,7 +63,7 @@ const queueLines=o=>Number.isInteger(o.queue_lines) && o.queue_lines>=0 ? {queue
 // v55.83-AKC — the same facts for one order on the screen: an alert about it says what is still missing (alert-point.js). null = the Hub cannot see it.
 export function alertFacts(ev,rows) {
   const show=list=>list && list.map(i=>({label:i.label,section:i.section}));
-  return {boxes:show(orangeOpen(ev.open_by_stage)),te:show(teOpen(ev.open_by_stage)),deposit:depositValue(rows?.preload),queue:queueLines(ev.order).queue===undefined ? null : ev.order.queue_lines};
+  return {boxes:show(orangeOpen(ev.open_by_stage)),te:show(teOpen(ev.open_by_stage)),deposit:canadaDomestic(ev.order) ? 'na' : depositValue(rows?.preload),queue:queueLines(ev.order).queue===undefined ? null : ev.order.queue_lines};
 }
 
 export function orderFacts(all) {
@@ -88,10 +89,11 @@ export function orderFacts(all) {
       continue;
     }
     const day=/^[1-9]\d{3}-\d\d-\d\d/.test(o.shipped_date||'') ? o.shipped_date.slice(0,10) : '';
-    if(rank>=shipped && day<'2026-12-01') continue;
+    const canada=canadaDomestic(o);
+    if(rank>=shipped && day<'2026-12-01' && !(canada && !day)) continue;
     const moves=history.get(id)||[], moment=(r,reached)=>{ const at=reached ? crossing(moves,r,now) : null; return at===null ? '' : new Date(at).toISOString(); };
     out.push({id,facts:{
-      stage:o.status,load:loadValue(latest.get(id+'/shipping_in_process')),deposit:depositValue(latest.get(id+'/preload')),
+      stage:o.status,load:canada ? '' : loadValue(latest.get(id+'/shipping_in_process')),deposit:canada ? 'na' : depositValue(latest.get(id+'/preload')),
       left:moment(preload,rank>=preload),sip:moment(inProcess,rank>=inProcess),ship:moment(shipped,rank>=shipped),
       shipday:rank>=shipped ? day : '',ended:'',orange:rank>=shipped ? orangeValue(ev.open_by_stage) : '',
       ...(rank>=shipped ? {te:teValue(ev.open_by_stage)} : {}),...queueLines(o)

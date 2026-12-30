@@ -12,6 +12,7 @@ import { answeredNow } from './answer-waiting'; // v55.83-AKO
 import { isCalendarAlert, startOfAlert, soonOver, earlyOver } from './meeting-soon'; // v55.83-ALK
 import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
+import { completedCanadaInvoices } from './canada-invoice-alerts-server';
 import { reasonsFor } from './device-reason-server'; // v55.83-AMJ: why a device is not on
 import { armRing, deviceTells } from './alert-receipts-server'; // v55.83-AJA: a phone reports back that the alert arrived, for the person who sent it
 
@@ -80,6 +81,9 @@ export async function noteRing(db, people, payload, per, actorId, ring) {
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
   var facts = { asks: [], acks: [], wires: [], wires_asked: [], chats: [], places: null, answered: {}, meetings: {} };
+  if ((list || []).some(function (a) { return a && !a.done_at && a.what === 'canada_invoice'; })) {
+    try { facts.canadaInvoices = await completedCanadaInvoices(db, list); } catch (e) { /* still waiting */ }
+  }
   var meets = (list || []).filter(function (a) { return a && !a.done_at && isCalendarAlert(a.what) && startOfAlert(a); }).slice(0, 60); // v55.83-ALK
   var setup = false; var orders = []; var msgs = []; var wireIds = []; var chatIds = []; var late = [];
   (list || []).forEach(function (a) {

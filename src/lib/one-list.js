@@ -186,6 +186,14 @@ export function thingsOf(facts, nowMs) {
     if (w === 'test' || w === 'chat_line' || w === 'messages_wait' || w === 'my_items' || w === 'bills_new' || w === 'egypt_invoices' || w === 'team_message') { return; } // all of them: above. Messages to the team: the page has them (teamThings)
     if (w === 'wire_sign_1' || w === 'wire_sign_2') { if (!a.done_at) { say(a.subject, 'sign'); } return; }
     if (w === 'preload_ask') { if (!a.done_at) { say(a.subject, 'ask'); } return; }
+    if (w === 'canada_invoice') {
+      var orderId = orderOf(a.url);
+      if (!a.done_at && orderId) {
+        orderLine(orderId, 'order', { no: (words.title.match(/^Canada(?: domestic inland)? order (.*) was created$/) || [])[1],
+          why: a.body, how: pointHow('invoice'), point: 'invoice', base: base });
+      }
+      return;
+    }
     if (w === 'setup_both') { if (!a.done_at && (by.setup || f.setup === undefined)) { say('setup', 'setup'); } return; }
     if (w === 'answer_late') { if (!a.done_at && /:team$/i.test(a.subject)) { say(a.subject, 'people'); } return; }
     if (w === 'meeting_soon' || w === 'calendar_reminder') {

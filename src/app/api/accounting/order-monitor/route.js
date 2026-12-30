@@ -17,7 +17,7 @@ import { assertPermission } from '../../../../lib/server-permissions';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { audit } from '../../../../lib/audit-server';
 import { sendAlertEmail } from '../../../../lib/notify-server';
-import { evaluateOrder, releasesOf, alertEmail, stageRank, ALERT_RECIPIENTS_DEFAULT, reconcileReleases } from '../../../../lib/order-lifecycle';
+import { canadaDomestic, evaluateOrder, releasesOf, alertEmail, stageRank, ALERT_RECIPIENTS_DEFAULT, reconcileReleases } from '../../../../lib/order-lifecycle';
 import { relKey, isTransportLine } from '../../../../lib/profitability';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts
 import { warehouseFeedConfig, feedIdentityProblem } from '../../../../lib/warehouse-feed-config'; // v55.83-UU — approved warehouse addresses only
@@ -30,6 +30,7 @@ import { referenceBadges } from '../../../../lib/america-reference-25';
 import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
 import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-delivery-24';
 import { alertFacts, observeOrderFacts } from '../../../../lib/work-order-facts';
+import { observeCanadaInvoices } from '../../../../lib/canada-invoice-alerts-server';
 import { checkProblems } from '../../../../lib/problem-check-server'; // v55.83-AKP
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
@@ -273,7 +274,7 @@ function archiveOut(row, extra) { return Object.assign({ ok: true, id: row.id, o
 function rowOf(ev, reviews, archives) {
   var o = ev.order;
   return { id: o.id, release_number: o.release_number, customer: o.customer_name, country: o.country, warehouse: o.warehouse_name, stage: ev.stage, stage_label: ev.stage_label,
-    ship_day: ev.ship_day || null, client_docs: ev.client_docs || null,
+    canada_domestic: canadaDomestic(o), ship_day: ev.ship_day || null, client_docs: canadaDomestic(o) ? null : ev.client_docs || null,
     america_match: ev.america_match || null,
     scheduled: ev.deadline.scheduled || null, shipped_date: o.shipped_date || null, deadline: { state: ev.deadline.state, hours_left: ev.deadline.hours_left === undefined ? null : Math.round(ev.deadline.hours_left * 10) / 10, short_notice: !!ev.deadline.short_notice },
     readiness: ev.readiness, ...(reviews ? { invoice_review: reviewFor(reviews, archives, 'main', o.id, o.release_number, ev.invoice_release_linked) } : {}),
@@ -324,6 +325,10 @@ async function runDeadline(db, kind) {
     try { await observeOrderTiming(db, all); } catch (error) { console.warn('Delivery timing unavailable'); }
     try { await observeOrderFacts(db, all); } catch (error) { console.warn('Order facts unavailable'); }
     var summary = { orders: all.orders.length, alerting: Object.keys(alerting).length, new_alerts: newOnes, emails_sent: sent, email_failures: sendErr, resolved: resolved, alerts_enabled: enabled, source: all.cfg.source };
+    // Same live order snapshot for the Warehouse ping and the 15-minute fallback.
+    // Private Hub alerts have no connection to the deadline email settings.
+    try { summary.canada_invoices = await observeCanadaInvoices(db, all); }
+    catch (error) { summary.canada_invoices = { retry: true }; console.warn('Canada invoice alerts will retry'); }
     await db.from('order_review_runs').update({ finished_at: new Date().toISOString(), ok: sendErr === 0, summary: summary, error: sendErr ? sendErr + ' alert email(s) failed' : null }).eq('id', run.data.id);
     return { ok: true, summary: summary };
   } catch (e) {

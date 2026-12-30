@@ -59,6 +59,7 @@ export var ALERT_ROWS = [
   { kind: 'task_started', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task starts (for example: a load date was typed)', ar: 'مهمة بدأت', note: 'once per task, in the daytime; who is responsible is set in Tasks and rules', short: 'task started' },
   { kind: 'task_due_soon', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task', name: 'A task is due in 2 hours', ar: 'مهمة فاضل عليها ساعتين', note: 'once per task, in the daytime', short: 'task due soon' },
   { kind: 'task_late', mode: 'plus', needs: 'work', starts: false, isNew: true, fixed: 'the people responsible for that task, and you', name: 'A task is late', ar: 'مهمة اتأخرت', note: 'once per task, in the daytime', short: 'task late' },
+  { kind: 'canada_invoice', mode: 'plus', alone: true, needs: 'invoice', starts: true, isNew: true, fixed: 'the designated Canada invoicing account only', name: 'A new Canada domestic inland order needs an invoice', ar: 'طلب شحن بري داخلي جديد في كندا محتاج فاتورة', note: 'One private Hub alert when the order is created. It closes when the Hub finds an invoice.', short: 'Canada inland invoice' },
 ];
 // The one list of alerts. The database checks only the shape of a name, so a later alert is one line here and needs no database
 // change; a name that is not here is refused when saving and passed over when reading.

@@ -60,11 +60,12 @@ export function stageChecklist(stage, ctx) {
   var end = rows.end_stage || {}; var cls = rows.closed || {};
   var hub = {}; (c.items || []).forEach(function (it) { hub[it.key] = it; });
   var bonded = bondedUsa(o);
-  var canada = canadaDomestic(o); // Max 11 Dec: only Customer Email and all paperwork + Final Payment count on a Canada domestic order
+  var canada = canadaDomestic(o);
   var out = [];
   function add(key, label, section, st, extra) {
     var it = Object.assign({ key: key, label: label, section: section }, st, extra || {});
     if (canada && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { it.state = 'na'; it.why = CANADA_DOMESTIC_WHY; delete it.answer; out.push(it); return; }
+    if (canada && key === 'item_shipped_scanned_out' && it.state === 'na') { it.state = 'answered'; it.answer = 'N/A'; delete it.why; }
     // a person's "N/A" on the Hub's Orders report (kept with a reason) counts as N/A here too
     var h = hub[HUB_KEY[key] || key];
     if (it.state !== 'done' && h && h.status === 'na' && /^set N\/A by /.test(String(h.why || ''))) { it.state = 'na'; it.why = h.why; }
@@ -135,6 +136,7 @@ export function isOpenState(state) { return state === 'missing' || state === 'an
 
 // Where a Hub checklist item that is still open in a stage already reached is entered
 export function hubItemSection(it, deposit) {
+  if (it.key === 'customer') { return 'order_details'; }
   if (it.key === 'deposit') { return deposit && deposit.status === 'unknown' ? 'preload' : 'hub'; }
   if (it.key === 'ktc_invoice_created') { return 'hub'; }
   if (it.key === 'shipped_date') { return 'shipped'; }
@@ -157,6 +159,24 @@ export function nextMove(ev, rows, opts) {
     return out;
   }
   if (rank < 0) { out.note = 'Nextrade sent a stage the Hub does not know (' + (txt(st) || 'blank') + ') — check the order in Nextrade.'; return out; }
+  // Canada domestic skips export stages. Do not send a user into Post Load to create a Hub invoice.
+  if (out.canada_domestic) {
+    var beforeShip = rank < stageRank('shipped');
+    out.next = beforeShip ? { stage: 'shipped', label: 'Ship to customer', section: 'shipped' }
+      : { stage: 'invoice', label: 'KTC invoice', section: 'hub' };
+    out.needs = (e.items || []).filter(function (it) {
+      return it.applies && (!beforeShip || it.key !== 'ktc_invoice_created');
+    }).map(function (it) {
+      return { key: it.key, label: it.label, state: it.status === 'waiting' ? 'missing' : it.status, section: hubItemSection(it) };
+    });
+    out.counts.done = out.needs.filter(function (it) { return it.state === 'done'; }).length;
+    out.counts.open = out.needs.length - out.counts.done;
+    if (!beforeShip && !out.counts.open) {
+      out.next = null;
+      out.note = 'Canada domestic inland order · Shipped directly to the customer. KTC invoice recorded.';
+    }
+    return out;
+  }
   var nextStage = STAGES[rank + 1];
   out.next = { stage: nextStage, label: STAGE_WORDS[nextStage], section: nextStage };
   out.needs = stageChecklist(nextStage, ctx);

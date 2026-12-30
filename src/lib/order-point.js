@@ -1,7 +1,7 @@
 // v55.83-AKC — an alert about an order, answered from the order as it is NOW: pointNow(key, report) gives the problem, what is still missing
 // and the steps to finish it, each with the button that opens the right place. key = alertPoint(alert) from alert-point.js; report = what the
 // order-monitor route answers for one order. Used by the Orders screen only. Pure. SWC-safe: var + string concatenation only.
-import { stageRank } from './order-lifecycle';
+import { canadaDomestic, stageRank } from './order-lifecycle';
 import { isOpenState } from './order-next-move';
 import { EMAIL_BOX, POINTS } from './alert-point';
 
@@ -48,6 +48,12 @@ export function pointNow(key, report) {
   if (!p) { return null; }
   if (r.stage === 'cancelled') { return out('done', [], [], 'The order is cancelled. Nothing is left to do.'); }
   if (rank < 0) { return out('unknown'); }
+  if (canadaDomestic(r)) {
+    if (key === 'invoice_docs') { return pointNow('invoice', r); }
+    if (['docs', 'deposit', 'te', 'in_process', 'load_date', 'left_pending'].indexOf(key) >= 0) {
+      return out('done', [], [], 'This check does not apply to a Canada domestic inland order.');
+    }
+  }
   if (key === 'invoice_docs' || key === 'invoice' || key === 'docs') {
     var b = key === 'invoice' ? { still: [], steps: [] } : docsSide(r);
     // the papers cannot go out without the invoice: also when the alert asks about the papers only, the invoice comes first

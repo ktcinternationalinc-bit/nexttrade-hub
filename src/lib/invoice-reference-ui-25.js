@@ -76,12 +76,12 @@ export function referenceNote(release, result, number) {
         'أوردر كندي من غير رقم America. رقم الفاتورة هو رقم الأوردر ' + ltr(own.invoice_number) + '.', { use: typed === own.invoice_number ? '' : own.invoice_number });
   }
   if (canadian && result.stage === 'closed') {
-    return say('wait', 'This order is not ticked as Canadian and has no America number. It is closed, so nobody can tick it any more. Ask your manager which invoice number to use.',
-      'الأوردر ده مش متعلّم عليه إنه كندي ومالوش رقم America. وهو مقفول، فمحدش يقدر يعلّم عليه دلوقتي. اسأل مديرك تستخدم رقم فاتورة إيه.');
+    return say('wait', 'This order is not marked for domestic inland delivery and has no America number. It is closed, so nobody can tick it any more. Ask your manager which invoice number to use.',
+      'الأوردر ده مش متعلّم عليه إنه شحن بري داخلي في كندا ومالوش رقم America. وهو مقفول، فمحدش يقدر يعلّم عليه دلوقتي. اسأل مديرك تستخدم رقم فاتورة إيه.');
   }
   if (canadian && stageRank(result.stage) >= stageRank('shipped')) {
-    return say('wait', 'This order is not ticked as Canadian and has no America number. Customer in Canada: open the order in the Warehouse, turn on “Canada domestic” at the top and press Check again. The America number box there stays locked. Another country: ask your manager.',
-      'الأوردر ده مش متعلّم عليه إنه كندي ومالوش رقم America. لو العميل في كندا: افتح الأوردر في المخزن، شغّل “Canada domestic” من فوق واضغط Check again. خانة رقم America هناك هتفضل مقفولة. لو بلد تانية: اسأل مديرك.', { again: true });
+    return say('wait', 'This order is not marked for domestic inland delivery and has no America number. Customer in Canada: open the order in the Warehouse, turn on “Canada domestic inland order” at the top and press Check again. The America number box there stays locked. Another country: ask your manager.',
+      'الأوردر ده مش متعلّم عليه إنه شحن بري داخلي في كندا ومالوش رقم America. لو العميل في كندا: افتح الأوردر في المخزن، شغّل “Canada domestic inland order” من فوق واضغط Check again. خانة رقم America هناك هتفضل مقفولة. لو بلد تانية: اسأل مديرك.', { again: true });
   }
   if (result.stage === 'pending') {
     return say('wait', 'This order has no America number yet. The Warehouse gives it by itself at Pre-Load Ready. The box there is locked on purpose, nobody types in it.',

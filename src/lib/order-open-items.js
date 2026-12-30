@@ -9,11 +9,11 @@
 //      gets [] meaning "not worked out": the mirror is used.
 //   2. when the warehouse copy does not send it, or does not say it was worked out (capabilities.order_stage_fields not true): the Hub's
 //      mirror of the same rule (order-next-move stageChecklist). A field the Hub cannot see is "unknown": never open, never done.
-// A "Canada domestic" order (feed.orders[i].canada_domestic) only needs Post Load "Customer Email and all paperwork completed", End Stage
-// "Final Payment" and the Shipped step; the warehouse leaves the rest out of its list and the Hub's mirror marks it not needed.
+// Older Warehouse lists may still include export fields for Canada domestic orders. Only customer and shipment
+// facts belong on that Warehouse checklist. The Hub checks the actual invoice separately.
 // Pure: no database, no clock. SWC-safe (var + concatenation).
 import { stageChecklist } from './order-next-move';
-import { canadaDomestic, stageRank, needsCanadaTick, TICK_WORDS } from './order-lifecycle';
+import { canadaDomestic, CANADA_DOMESTIC_KEEP, stageRank, needsCanadaTick, TICK_WORDS } from './order-lifecycle';
 
 export var OPEN_STAGES = ['preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
 var SECTIONS = ['order_details', 'preload', 'shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage', 'closed'];
@@ -46,11 +46,13 @@ export function warehouseOpenItems(order, trusted) {
   var raw = order ? order.open_items : null;
   if (trusted !== true || !Array.isArray(raw)) { return null; }
   if (LISTED_STATUSES.indexOf(txt(order.status)) < 0 || Number(order.is_draft) === 1) { return null; }
+  var canada = canadaDomestic(order);
   var seen = {}; var out = [];
   raw.slice(0, 300).forEach(function (it) {
     if (!it || typeof it !== 'object') { return; }
     var stage = txt(it.stage); var key = txt(it.key).substring(0, 80); var label = txt(it.label).substring(0, 160);
     if (OPEN_STAGES.indexOf(stage) < 0 || (!key && !label)) { return; }
+    if (canada && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { return; }
     var section = SECTIONS.indexOf(txt(it.section)) >= 0 ? txt(it.section) : sectionForKey(key, stage);
     var id = key || label;
     if (seen[id]) { return; }

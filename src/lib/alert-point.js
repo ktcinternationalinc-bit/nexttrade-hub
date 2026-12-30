@@ -29,6 +29,7 @@ export var POINTS = {
 
 export function alertPoint(alert) {
   var a = alert || {}; var s = String(a.subject || '');
+  if (a.what === 'canada_invoice') { return 'invoice'; }
   var task = s.match(/^TASK:[^:]*:[^:]*:([a-z0-9_-]+)$/i);
   if (task) { return Object.prototype.hasOwnProperty.call(TASK_POINT, task[1]) ? TASK_POINT[task[1]] : ''; }
   if (/^OWN:/.test(s)) {
