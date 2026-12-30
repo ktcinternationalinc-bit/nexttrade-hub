@@ -11,7 +11,7 @@ import { canGet, mayGet, ownerId } from './alert-rules-server';
 import { loadUserPermissions } from './server-permissions';
 import { devicesOf, ringPeople } from './phone-alerts-server';
 import { alertSubject, taskPush } from './phone-alerts';
-import { dueShown, etDay } from './work-quality';
+import { dayStart, dueShown, etDay } from './work-quality';
 
 export const taskKinds=['task_started','task_due_soon','task_late'];
 export const soonMs=2*3600000;
@@ -47,7 +47,10 @@ export async function taskLinks(db,item,ids) {
   return [...groups];
 }
 
-export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
+// one (v55.83-AMQ) = the one alert of the morning is ON: what started, came near or became late before 8 AM of this day is on that list. It is written down
+// (the list reads it there), and no phone rings for it one by one.
+const rangAt=(kind,item)=>kind==='task_started' ? item.start : kind==='task_due_soon' ? item.by-soonMs : item.by;
+export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false,one=false) {
   const on=taskKinds.filter(k=>rules[k]?.on && rules[k].on_since);
   if(!on.length) return 0;
   const people=await readCalendars(db), [work,{ownView}]=await Promise.all([openWork(db,people,[],now),readSettings(db)]);
@@ -70,9 +73,10 @@ export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
     const [devices,links]=await Promise.all([devicesOf(db,to),taskLinks(db,{...item,ownView},to)]);
     if(tooLate()) break;
     if(!devices.ok || !(await claim(db,mark,kind,'TASK:'+item.task,to))) continue;
+    const quietly=one && kind!=='task_due_soon' && rangAt(kind,item)<dayStart(today)+8*3600000;   // less than 2 hours left always rings
     const event=now+'-'+count;                                            // several links, one alert: opened by one of them is opened
     for(const [link,ids] of links)
-      await ringPeople(db,ids,{...taskPush(kind,{...item,by:dueShown(item.by)},link,now),event},env,{subs:devices.subs.filter(s=>ids.includes(s.user_id))});
+      await ringPeople(db,ids,{...taskPush(kind,{...item,by:dueShown(item.by)},link,now),event,...(quietly ? {inlist:true} : {})},env,{subs:quietly ? [] : devices.subs.filter(s=>ids.includes(s.user_id))});
     count++;
   }
   return count;

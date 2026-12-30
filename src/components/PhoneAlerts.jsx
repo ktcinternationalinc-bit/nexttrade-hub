@@ -28,7 +28,7 @@ import { askForPhone, openByItself, feedLink, placesLeft } from '../lib/get-app'
 import { GetPhoneTab, GetPhoneBox, PlacesBox, ComputerBox, PhoneCode, lastAsked, noteAsked, sayPlaces, onOpenGetPhone, onOpenSetup } from './GetPhoneApp';
 import { useChats, showMessageBox, tappedMessageWaits, openWaiting, ackWaiting } from './HubChats'; // v55.83-AJF: the messages of a conversation have their own boxes there
 import { useHeld, useWaits, useQuiet } from './WaitStrip'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
-import { nowOpen, isQuiet, popUp } from '../lib/now-open';
+import { nowOpen, isQuiet, onTheList, popUp } from '../lib/now-open';
 import WaitingMessages from './WaitingMessages'; // v55.83-ALW: the messages that still wait stand in this box until they are answered
 import { alertsBeside, waitParts } from '../lib/side-tabs';
 
@@ -128,7 +128,7 @@ export function alertForLink(list, url, f) {
 }
 export function showAlertBox(url, tapped) {
   var u = alertOpens(url);
-  if (!u) { return Promise.resolve(false); }
+  if (!u || openLink(u) === 'mine') { return Promise.resolve(false); } // v55.83-AMQ: the one alert of the morning has no box of its own: it opens the list
   var chat = u.match(/^\/\?chat=([0-9a-f-]{36})$/);
   if (chat) { return showMessageBox(chat[1]).then(function (shown) { if (shown) { alertsBox.front = null; tellAlerts(); } return shown; }); } // a message has its own box, with the words in it
   if (alertsBox.openedUrls.some(function (x) { return x.url === u && Date.now() - x.at < 15000; })) { return Promise.resolve(true); } // the same link by a second road: that record was just opened
@@ -178,6 +178,8 @@ export function sleepMyAlert(id) {
   };
   return Promise.resolve().then(function () { return c({ action: 'alert_sleep', id: id }); }).then(function (j) { return j && j.ok ? true : undo(); }).catch(undo);
 }
+// v55.83-AMQ — the one alert of the morning rang and its list was not looked at yet: its number, else 0 (OneList.jsx asks, so the list comes within a minute)
+export function morningRang() { var a = (alertsBox.list || []).filter(function (x) { return x && x.what === 'my_items' && !x.opened_at; })[0]; return a ? Number(a.id) || 0 : 0; }
 // for the tests: start again with nothing known
 export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.maySleep = false; alertsBox.slept = {}; alertsBox.later = {}; alertsBox.again = {}; alertsBox.front = null; alertsBox.frontAt = 0; alertsBox.why = null; alertsBox.chosen = null; tellAlerts(); }
 
@@ -743,7 +745,10 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen, ticketLists, openLists, 
   // they ask for comes: the one that was tapped, or NEXT. The others are counted there and nothing about them changes.
   var held = useHeld('alert-box'); var waiting = due.filter(function (x) { return x !== front && !(alertsBox.asking && x.what === 'setup_both'); });
   var byTheClock = function (x) { return !!meetingWaits(x) || isCalendarAlert(x.what); }; // a meeting in 15 minutes, a reminder at its time
-  if (useQuiet()) { due = due.filter(byTheClock); waiting = waiting.filter(byTheClock); } // v55.83-ALX: everything else stands in the one list; a tapped alert (front) shows its box as before
+  // v55.83-AMQ: while the one list is on the screen, or the person goes through it, nothing else comes; and what was on it already does not come once more
+  // as a box. A meeting at its time always comes, and a tapped alert (front) shows its box as before.
+  var quiet = useQuiet(); var comes = function (x) { return byTheClock(x) || !(quiet || onTheList(x.at)); };
+  due = due.filter(comes); waiting = waiting.filter(comes);
   var nextUp = waiting.filter(function (x) { return meetingWaits(x); })[0] || waiting[0] || null;
   useWaits('alerts', waiting.length, nextUp ? (meetingWaits(nextUp) ? soonTitle(nextUp, now + alertsBox.skew) : nextUp.title || '').replace(/^KTC Hub · /, '') : '', !!nextUp && !!meetingWaits(nextUp), function () { putInFront(nextUp.id); });
   if (front) { due = [front].concat(due.filter(function (x) { return x.id !== front.id; })); }
@@ -1049,7 +1054,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         if (!pick) { return; }
         // v55.83-AKC: its box comes in front (it used to go straight to the record). A tap that said which alert it was goes before this guess.
         if (alertsBox.front && Date.now() - alertsBox.frontAt < 15000) { return; }
-        if (alertsBox.later[pick.id] > Date.now() || isQuiet()) { return; } // v55.83-ALX: with the one list the list comes
+        if (alertsBox.later[pick.id] > Date.now() || isQuiet() || onTheList(pick.at)) { return; } // v55.83-AMQ: it stands in the one list
         putInFront(pick.id);
       });
     };

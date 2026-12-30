@@ -19,7 +19,7 @@ import { createPortal } from 'react-dom';
 import { teamMessageProgress, teamMessageLevel } from '../lib/team-messages';
 import { cleanLine, CHAT_LINE_MAX, keyForSend, CHAT_KEPT_KEY_MS } from '../lib/chats';
 import { useChats, replyToTeamMessage } from './HubChats';
-import { openTurn, popUp } from '../lib/now-open';
+import { onTheList, openTurn, popUp } from '../lib/now-open';
 import { useHeld, useWaits, useQuiet } from './WaitStrip'; // v55.83-ALP: it waits while the person is in something they opened
 
 // v55.83-ALX — OPEN beside a message to the team in the one list: that message comes now
@@ -130,10 +130,11 @@ export default function TeamMessagePopup({ messages, acks, teamUsers, myId, fmtW
   // v55.83-ALP: the person opened something: it does not cover that. It is counted there, and NEXT brings it (asked) once: put off or closed, or
   // something else opened, it waits again and needs NEXT again. The one that was closed for now is not the next one until its time is up.
   var held = useHeld(); var [asked, setAsked] = useState(null); var [closed, setClosed] = useState(null);
-  // v55.83-ALX: a person with the one list finds it there; only an urgent one comes by itself, and the one they open there
+  // v55.83-AMQ: while the one list is there it waits, and what stands on it already does not come once more; an urgent one comes by itself, and the one they open there
   var quiet = useQuiet(); var isAsked = function (m) { return !!asked && m.id === asked.id && asked.turn === openTurn(); }; var urgent = function (m) { return m.priority === 'urgent'; };
-  var a = (held || quiet ? list.filter(isAsked)[0] || (held ? null : list.filter(urgent)[0]) : list[0]) || null;
-  var waits = list.filter(function (m) { return m !== a && !(closed && m.id === closed.id && closed.until > nowMs) && (!quiet || urgent(m)); }); var first = waits[0] || null;
+  var rests = function (m) { return quiet || onTheList(m.created_at); };
+  var a = (held ? list.filter(isAsked)[0] : list.filter(isAsked)[0] || list.filter(function (m) { return urgent(m) || !rests(m); })[0]) || null;
+  var waits = list.filter(function (m) { return m !== a && !(closed && m.id === closed.id && closed.until > nowMs) && (!rests(m) || urgent(m)); }); var first = waits[0] || null;
   useEffect(function () {
     var show = function (id) { setHiddenUntil(0); setClosed(null); setLater(function (prev) { var n = Object.assign({}, prev); delete n[id]; return n; }); setAsked({ id: id, turn: openTurn() }); };
     wanted.show = show; return function () { if (wanted.show === show) { wanted.show = null; } };

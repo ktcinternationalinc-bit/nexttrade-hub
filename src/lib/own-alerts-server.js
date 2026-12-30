@@ -2,7 +2,7 @@
 // 10-minute job as every other alert, alert-watch-server.js). The clocks are the ones of Tasks and rules, on the facts the 15-minute
 // order check writes down (work_order_facts_32): nothing here asks the Warehouse, and nothing changes an order or a bill.
 import { ruleItems, orderFacts, billFacts, readIn } from './work-quality-server';
-import { firstDone, etDay, isSunday, addHours, dayEnd } from './work-quality';
+import { firstDone, etDay, isSunday, addHours, dayEnd, dayStart, loadMoment } from './work-quality';
 import { nyLocalToUtcMs } from './order-lifecycle';
 import { shift } from './supervisor-time';
 import { MARKS_TABLE } from './alert-rules';
@@ -11,7 +11,7 @@ import { devicesOf, ringPeople } from './phone-alerts-server';
 import { loadPayrollBills } from './payroll-bills';
 import { alertSubject } from './phone-alerts';
 import { openMark, openPush } from './open-lists';
-import { OWN_TABLE, OWN_NOW, OWN_COLS, OWN_MAX, OWN_OLD_MAX, OWN_PASS_WITHIN_MS, whenRow, isOwnKind, newOwnKey, checkOwn, checkOwnRule, ownOf, ownNeeds, ownLine, ownPush, ownMark, heldMark, ownWords, ownChangeWords, sameAlert } from './own-alerts';
+import { OWN_TABLE, OWN_NOW, OWN_COLS, OWN_MAX, OWN_OLD_MAX, OWN_PASS_WITHIN_MS, whenRow, isOwnKind, newOwnKey, checkOwn, checkOwnRule, ownOf, ownNeeds, ownLine, ownPush, ownMark, heldMark, loadsWords, ownWords, ownChangeWords, sameAlert } from './own-alerts';
 import { randomInt } from 'node:crypto';
 
 const atOnce=20;                       // alerts rung in one run; the rest 10 minutes later
@@ -84,6 +84,16 @@ function pressedAt(order,item) {
   const pressed=order.shippedDay===etDay(order.shipped??0) ? order.shipped : order.sent??order.shipped, byDate=order.shippedDay ? dayEnd(order.shippedDay) : null;
   return pressed!=null && item.start===(byDate==null ? pressed : Math.min(pressed,byDate)) ? pressed : null;
 }
+// v55.83-AMQ (Max 30 Dec 2026, about an order whose load date was typed at 10 AM for 10 AM the same day: "there should be an alert if something's loading
+// within 24 hours and there is no order queue"): the last 24 hours before the loading hour, the Sunday between not counted. In them an order with nothing in
+// the order queue rings at once, whatever the hours of the alert say, and once more when it rang about it days before.
+const lastDay=24*3600000;
+export function loadsSoon(order,now) {
+  const v=order.load?.at(-1)?.value, loading=v ? loadMoment(v) : null;
+  if(!Number.isFinite(loading)) return null;
+  let from=loading-lastDay; if(isSunday(etDay(from))) from-=lastDay;
+  return now>=from ? {loading,from} : null;
+}
 // Every record that is still open for this rule: {ref,label,url,start,by,...}. by = when the alert is due, also in the future.
 // late = when its time really ended (by is never before the Hub saw the box), and never before Shipped was pressed. found = it was so before the Hub first knew about it: true, but
 // it may come for many orders at the same time. early = its beginning is not known. mark = the name of this start, when it is not start.
@@ -103,6 +113,8 @@ export function ownItems(alert,rule,facts,now) {
       if(rule.when==='shipped') { item.mark=pressedAt(order,i); item.late=Math.max(Math.min(i.by,addHours(i.start,rule.hours,rule.sunday===true)),item.mark??0); }
       else item.early=i.start<=facts.since;
       item.found=!!item.early || told>=(item.late??i.by);
+      const soon=rule.not==='queue' && rule.when==='load_date' ? loadsSoon(order,now) : null;
+      if(soon) { item.by=Math.max(i.start,soon.from); item.late=item.by; item.mark='h24-'+soon.loading; item.loads=loadsWords(soon.loading,now); item.found=false; }
     }
     byRef.set(ref,item);
   }
@@ -129,7 +141,9 @@ const readMarks=async (db,marks)=>new Map((await readIn(new Set(marks),part=>db.
 // alerts. Even if ... the change was after the fact, he still has to get it if it's still happening, if it's still open"): everything that is still
 // open and did not ring for the first time today comes as ONE list, once a day, until it is done. That is what was late before the alert was
 // switched on, what was held back, and what somebody opened and did not finish. Answers how many alerts went out.
-export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
+// one (v55.83-AMQ) = the one alert of the morning is ON: no list of an alert rings by itself, and what fell due before 8 AM of this day is on the list of the
+// morning: it is written down, and no phone rings for it. An order that loads within 24 hours always rings.
+export async function ringOwn(db,list,env,now,claim,tooLate=()=>false,one=false) {
   const on=list.filter(a=>a.on && a.on_since && !quiet(a.rule,now));
   if(!on.length) return 0;
   const facts=await ownFacts(db,on.map(a=>a.rule));
@@ -148,8 +162,8 @@ export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
   }
   // The list of an alert: once a day, when something on it is not new today.
   const news=new Set(found.filter(f=>!marks.has(f.held) && !(marks.has(f.mark) && etDay(marks.get(f.mark))<today)).map(f=>f.mark));
-  const lists=late.filter(({a,items})=>whenRow(a.rule.when).group!=='time' && !marks.has(openMark(a.alert,today)) && items.some(i=>!news.has(ownMark(a.alert,a.rule,i))));
-  let count=0, owner=null, ownerMay=new Map();
+  const lists=one ? [] : late.filter(({a,items})=>whenRow(a.rule.when).group!=='time' && !marks.has(openMark(a.alert,today)) && items.some(i=>!news.has(ownMark(a.alert,a.rule,i))));
+  let count=0, owner=null, ownerMay=new Map(); const eight=dayStart(today)+8*3600000;
   const toOf=async a=>{   // who gets it now; null = not known who may open it: 10 minutes later
     if(!may.has(a.alert)) may.set(a.alert,await mayHave(db,ownNeeds(a.rule),a.people));
     const can=may.get(a.alert);
@@ -166,9 +180,9 @@ export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
     if(count>=atOnce || tooLate()) break;
     const to=await toOf(a);
     if(!to) continue;
-    const devices=await devicesOf(db,to), push=ownPush(a.alert,a.rule,item);
+    const quietly=one && !item.loads && item.by<eight, devices=await devicesOf(db,to), push=quietly ? {...ownPush(a.alert,a.rule,item),inlist:true} : ownPush(a.alert,a.rule,item);
     if(!devices.ok || tooLate() || !(await claim(db,mark,a.alert,alertSubject(push),to))) continue;   // written down as rung only when there is still time to ring
-    await ringPeople(db,to,push,env,{subs:devices.subs});
+    await ringPeople(db,to,push,env,{subs:quietly ? [] : devices.subs});
     count++;
   }
   for(const {a,items} of lists) {

@@ -73,7 +73,8 @@ export function waitParts(rows) {
 // not as completed either: it was opened, but the message still waits. The alert of 8 AM is about the same list. The alert to a manager
 // about somebody else's message stays.
 export function alertsBeside(list, waiting) {
-  var rows = waiting || []; if (!rows.length) { return list || []; }
+  list = (list || []).filter(function (a) { return !(a && a.what === 'my_items'); }); // v55.83-AMQ: MY OPEN ITEMS stands above them, with its number
+  var rows = waiting || []; if (!rows.length) { return list; }
   var on = {}; rows.forEach(function (r) { on[String(r.chat).toLowerCase()] = true; });
   return (list || []).filter(function (a) {
     if (!a) { return false; }

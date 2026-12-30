@@ -22,7 +22,6 @@ import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './a
 import { RemoveAsk, BringBack } from './ChatDelete'; // v55.83-AMF
 import { REMOVED } from '../lib/chat-removed';
 import OwnAlerts from './OwnAlerts'; // v55.83-AIP
-import { OneListTeam } from './OneList'; // v55.83-ALX
 
 // v55.83-AKQ — from Messages straight to box 3, on the conversations (Max 26 Dec 2026: "I'll go into someone's drop down and see their
 // conversations"). want = it was pressed and is not shown yet.
@@ -214,7 +213,7 @@ export function MessageCard({ one, nameOf, fmtWhen, onEarlier, onOpenKey, busy, 
 }
 
 var LOST = 'The Hub could not be reached. Check the internet connection and try again.';
-export default function AlertsMessages({ call, fmtWhen, listCall }) {
+export default function AlertsMessages({ call, fmtWhen }) {
   var when = useCallback(function (v) { try { return v && fmtWhen ? fmtWhen(v) : ''; } catch (e) { return ''; } }, [fmtWhen]);
   var [view, setView] = useState(null);         // box 1 as the server says it is: { me, rows, people, gone, names }
   var [viewError, setViewError] = useState('');
@@ -309,7 +308,6 @@ export default function AlertsMessages({ call, fmtWhen, listCall }) {
         <Btn mark="refresh" onClick={refresh} disabled={listBusy && !list}>Refresh</Btn>
       </div>
 
-      {listCall ? <OneListTeam call={listCall} /> : null}{/* v55.83-ALX: who has the one list (a trial) */}
 
       <OwnAlerts go={go} nameOf={nameOf} take={take} when={when} turn={turn} />
 

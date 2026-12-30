@@ -10,9 +10,10 @@ export var OPEN_QUIET_MS = 5 * 60 * 1000;  // after that the boxes come once not
 
 // on = what is open: 'record' (an order, a bill, a wire, a ticket …), 'messages', 'agreement', 'meeting', 'list', 'setup', and the box of an
 // alert or a message that was tapped ('alert-box', 'message-box'). waits = what waits, by kind.
-// v55.83-ALX: quiet = this person has the one list (OneList.jsx): the boxes do not come by themselves, except what cannot wait; bar = what the strip
-// says then: { n, words, ar, done, list: shows the list, next: opens the next thing }.
-var box = { on: {}, touched: 0, waits: {}, listeners: [], turn: 0, quiet: false, bar: null, ended: '', up: {} };
+// v55.83-AMQ: quiet = the one list (OneList.jsx) is on the screen, has to come first, or the person goes through it: the boxes do not come by themselves,
+// except what cannot wait; bar = what the strip says while the person goes through it: { n, words, title, ar, done, resp, list: shows the list, next: opens
+// the next thing }; listed = when the list was looked at last: what was there by then stands in the list and does not come once more as a box.
+var box = { on: {}, touched: 0, waits: {}, listeners: [], turn: 0, quiet: false, bar: null, listed: 0, ended: '', up: {} };
 function tell() { box.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 export function onNowOpen(fn) { box.listeners.push(fn); return function () { box.listeners = box.listeners.filter(function (x) { return x !== fn; }); }; }
 
@@ -61,10 +62,12 @@ export function allWaiting() {
 export function showNext() { var w = nextOne(); if (box.bar && !(w && w.hot)) { box.bar.next(); return; } if (w && w.show) { w.show(); } }
 export function setQuiet(on) { if (box.quiet !== !!on) { box.quiet = !!on; tell(); } }
 export function isQuiet() { return box.quiet; }
+export function setListed(at) { var v = Number(at) || 0; if (box.listed !== v) { box.listed = v; tell(); } }
+export function onTheList(at) { var t = typeof at === 'number' ? at : Date.parse(at); return box.listed > 0 && isFinite(t) && t <= box.listed; } // at and listed: the Hub's clock
 // A box that comes by itself says that it is on the screen (id) or gone (''): the list does not take its place. Nothing else asks for it.
 export function popUp(kind, id) { var was = box.up[kind]; if (id) { box.up[kind] = id; } else { delete box.up[kind]; } if (was && !id && box.quiet) { tell(); } }
 export function somePopUp() { return Object.keys(box.up).length > 0; }
-export function setBar(b) { var say = function (x) { return x ? [x.n, x.more, x.words, x.ar, x.done].join('|') : ''; }; var was = say(box.bar); box.bar = b || null; if (say(box.bar) !== was) { tell(); } }
+export function setBar(b) { var say = function (x) { return x ? [x.n, x.more, x.words, x.title, x.ar, x.done, x.resp].join('|') : ''; }; var was = say(box.bar); box.bar = b || null; if (say(box.bar) !== was) { tell(); } }
 export function listBar() { return box.bar; }
 export function moreWords(n) { return n + (n === 1 ? ' more waits for you' : ' more wait for you'); }
 export function moreArabic(n) { return n === 1 ? 'لسه حاجة واحدة مستنياك' : 'لسه ' + n + ' مستنيينك'; }

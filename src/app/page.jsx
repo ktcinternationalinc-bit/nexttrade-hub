@@ -70,7 +70,7 @@ import { freshAtStart } from '../lib/hub-fresh'; // v55.83-ALQ.2: a phone may br
 import HubLoading, { ListsLoading } from '../components/HubLoading'; // the ONE loading screen (Max 27 Dec 2026)
 import { mayOpen, mustWaitForLists, MENU_WAIT_MS, OLD_HOME_WAIT_MS } from '../lib/first-screen';
 import NotificationBell from '../components/NotificationBell';
-import OneList, { OneListHome, openedElsewhere, listAgain } from '../components/OneList'; // v55.83-ALX — one list of what waits (a trial, off until the owner turns it on for somebody)
+import OneList, { OneListHome, openedElsewhere, listAgain, showList } from '../components/OneList'; // v55.83-AMQ — My open items: one list of everything that is open for the person
 import TeamMessagePopup, { showTeamMessage } from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
@@ -2537,7 +2537,7 @@ function HubApp() {
     const from = tab === 'accounting' || tab === 'tickets' ? 'dashboard' : tab;
     const back = { tab: from, y: 0, label: from === 'dashboard' ? 'Home' : 'where you were', note: '' };
     if (o.to === 'bill') { openBillHere(o.id, back); return; }
-    if (o.to === 'order') { hereBecause('/?order=' + o.id, { title: o.why || x.title, body: '', point: o.point, from: 'Waiting for you' }); openRecordAlert('order', o.id, back); return; }
+    if (o.to === 'order') { hereBecause('/?order=' + o.id, { title: o.why || x.title, body: '', point: o.point, from: 'My open items' }); openRecordAlert('order', o.id, back); return; }
     const rec = String(o.url || '').match(/^\/\?(tkt|wire|bills|work)=([0-9a-f-]{36}|check|today)$/i);
     if (rec) { // with back: a second press on the same line opens it again; closing a ticket brings them back to the screen they were on
       if (rec[1].toLowerCase() === 'tkt') setReturnToTabAfterTicket(tab === 'tickets' ? null : tab);
@@ -2573,6 +2573,7 @@ function HubApp() {
     const ol = openLink(link); // v55.83-AKZ
     if (ol) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', openLinkOf(ol)); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      if (ol === 'mine') { alertOpenedHere('/?list=mine'); setSidebarOpen(false); showList(); return; } // v55.83-AMQ: the one alert of the morning opens the list itself
       showOpenList(ol); return;
     }
     if (/^\/\?bills=check$/i.test(String(link || ''))) { // v55.83-AIJ
@@ -6146,6 +6147,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
+              {/* v55.83-AMQ — newest build (My open items: one alert and one list every morning; an order that loads within 24 hours with no order queue rings at once; on AMP). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMP — Warehouse sign-in on iPhone and iPad. The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMO — Messages, Previous and Next above a conversation. */}
               {/* v55.83-AMN — (the calendar lists the working hours, only a super admin changes them; on AMM). The badge reads BUILD_HISTORY[0]. */}
@@ -6524,7 +6526,7 @@ function HubApp() {
           right there, or ... remind me later") — an alert that waits for this person pops up over every screen: Open it / Remind me
           later. It sits under the team message box above, which keeps its own Acknowledge. */}
       <PhoneAlertsPopup onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} answerOf={answerInAlert} ticketLists={ticketLists} openLists={openLists} />
-      <OneList me={userProfile?.id || ''} call={oneListCall} ackCall={openListCall} onOpen={openWaiting} team={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)} maySleep={!!isSuperAdmin} />
+      <OneList me={userProfile?.id || ''} call={oneListCall} onOpen={openWaiting} team={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)} maySleep={!!isSuperAdmin} name={userProfile?.name || ''} />
       {ticketListBox}
       <OpenListBox box={openListBox} call={openListCall} seen={openListSeen.current} onOpen={(row, data) => openFromList(openListBox.list, row, data)} onClose={() => setOpenListBox(null)} />
       {/* v55.83-AIH (Max 21 Dec 2026: "If I send them a message, they can respond to it ... message back and forth until the conversation
@@ -10967,7 +10969,7 @@ function HubApp() {
                 a separate place that talks about phone alerts ... so I can find my phone alerts also on my dashboard"). Every alert the
                 Hub sent this person, NEW until opened, with Open on the ones about a record. Nothing shows until the Hub has answered. */}
             <GetPhoneFeedLine />{/* v55.83-AKH — Max 25 Dec 2026: "There should be a link about it somewhere ... on their feed". Gone when a phone of theirs rings. */}
-            <OneListHome ackCall={openListCall}>{/* v55.83-ALX: in its place for a person who has the one list */}
+            <OneListHome>{/* v55.83-AMQ: MY OPEN ITEMS with the number, on top of the phone alerts */}
               <PhoneAlertsFeed onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
             </OneListHome>
             {(() => {
@@ -15547,7 +15549,7 @@ function HubApp() {
         {tab === 'mytasks' && <SafeSection label="My tasks"><MyTasks onOpen={openFromGrade} /></SafeSection>}
 
         {tab === 'alertsmessages' && isSuperAdmin && alertsOwner && (
-          <SafeSection label="Alerts & messages"><AlertsMessages listCall={oneListCall} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
+          <SafeSection label="Alerts & messages"><AlertsMessages fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
             call={(b) => hubFetch('/api/alerts-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} /></SafeSection>
         )}
 

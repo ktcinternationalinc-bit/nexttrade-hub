@@ -185,7 +185,8 @@ function makeDb() {
   check('the door: Acknowledge is for the signed-in person only', route.indexOf('ackLine(db, me, body.id, body.line)') > 0 && route.indexOf('var me = who.userId;') > 0 && /not_saved: \[/.test(route) && rd('src/lib/chats-server.js').indexOf("db.from(ALERT_RECORD).update") < 0);
 
   console.log('\n3. The other pop-ups and alerts stay as they were');
-  var kinds = AR.ALERT_ROWS.map(function (r) { return r.kind; }).concat(['answer', 'ticket_reply', 'reminder', 'own_abcdefgh', 'something_new_later']).filter(function (x, n, a) { return a.indexOf(x) === n; });
+  var kinds = AR.ALERT_ROWS.map(function (r) { return r.kind; }).concat(['answer', 'ticket_reply', 'reminder', 'own_abcdefgh', 'something_new_later']).filter(function (x, n, a) { return a.indexOf(x) === n && x !== 'my_items'; }); // v55.83-AMQ: the alert of the morning is no box: it brings the list itself
+  check('the one alert of the morning has no box of its own', ids(PA.alertsToPop([{ id: 1, what: 'my_items', at: iso(T0), title: 'You have 3 open items' }], { nowMs: T0, chats: true })).length === 0);
   var list = kinds.map(function (w, n) { return { id: n + 1, what: w, at: iso(T0), title: w }; }).concat([{ id: 900, what: 'chat_line', at: iso(T0) }, { id: 901, what: 'team_message' }, { id: 902, what: 'test' }]);
   var before = ids(PA.alertsToPop(list, { nowMs: T0 })); var after = ids(PA.alertsToPop(list, { nowMs: T0, chats: true }));
   check('every kind of alert still pops up: both signatures, Ask Max, tickets, bills, tasks, his own alerts (' + kinds.length + ' kinds)', kinds.length >= 13 && ['wire_sign_1', 'wire_sign_2', 'preload_ask', 'ticket_assigned', 'ticket_reply', 'ticket_late', 'bill_check', 'task_late'].every(function (w) { return kinds.indexOf(w) !== -1; }) && after.length === kinds.length && kinds.every(function (w, n) { return after.indexOf(n + 1) !== -1; }));

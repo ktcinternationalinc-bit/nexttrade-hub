@@ -49,6 +49,7 @@ function database(t) {
         return {data:null,error:null};
       }
       let rows=t[real];
+      if(name==='hub_alert_rules_now' && !rows.some(r=>r.kind==='my_items')) rows=rows.concat([{id:0,kind:'my_items',is_on:false,people:null,next_people:[],on_since:null,next_since:null,replaces:0,changed_by:null,changed_at:null}]);   // v55.83-AMQ: these are the alerts of before; the one alert of the morning (ON for everybody) has its own test, test-my-morning.cjs
       if(VIEWS[name]) { const [,k,v]=VIEWS[name]; rows=rows.filter(r=>!rows.some(x=>x[k]===r[k] && Number(x[v])>Number(r[v]))); }
       rows=rows.filter(r=>tests.every(f=>f(r)));
       for(const [k,up] of [...sorts].reverse()) rows=[...rows].sort((a,b)=>(a[k]>b[k] ? 1 : a[k]<b[k] ? -1 : 0)*(up ? 1 : -1));

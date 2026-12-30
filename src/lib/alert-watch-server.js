@@ -19,6 +19,7 @@ import { setupMorning } from './setup-reminder-server'; // v55.83-AKN — alerts
 import { openMorning, dailyStillOpen } from './open-lists-server'; // v55.83-AKZ — new bills, and Egypt invoices with no transaction
 import { answerLate } from './answer-late-server'; // v55.83-AKO — a message nobody answered for 48 hours
 import { messagesMorning } from './message-morning-server'; // v55.83-ALI — every morning: the messages that still wait for an answer
+import { myMorning, passMine } from './my-morning-server'; // v55.83-AMQ — the one alert of the morning, with one list
 import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
@@ -27,6 +28,7 @@ export var WAKE_MAX_MS = 8000;     // v55.83-AJK: closing sleeping alerts gets t
 export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 export var PASS_AT_ONCE = 30;      // the same for alerts passed on
+export var BEFORE_LIST_MS = 9000;  // v55.83-AMQ: the list of the morning waits this long at most for the other alerts of the run
 var NIGHT_MARGIN_MS = 10000;      // and nothing is begun in the last seconds before 8 PM: the phone would ring after it
 var LATE_PAGE = 60; var LATE_PAGES = 40;    // late tickets are looked through page by page
 var RANG_PAGE = 500; var RANG_PAGES = 6;    // the history lines of the last day too
@@ -59,7 +61,7 @@ async function passOn(db, rules, env, now, late) {
   var since = new Date(now - Math.max.apply(null, withNext.map(function (k) { return rules[k].within_ms || PASS_WITHIN_MS; }))).toISOString();
   var rang = await rangSince(db, since);
   if (!rang) { return 0; }
-  rang = rang.filter(function (e) { return e && e.data && withNext.indexOf(e.data.what) !== -1; });
+  rang = rang.filter(function (e) { return e && e.data && e.data.inlist !== true && withNext.indexOf(e.data.what) !== -1; }); // v55.83-AMQ: what stands in the list of the morning is passed on with that list (passMine)
   var subjects = toPassOn(rang, [], rules, now).map(function (p) { return p.subject; }).filter(function (s, i, a) { return a.indexOf(s) === i; }); // none is 2 hours old: no more reading
   var mayOf = {}; var passed = 0;
   for (var g = 0; g < subjects.length && passed < PASS_AT_ONCE && !late(); g += SUBJECTS_AT_ONCE) {
@@ -272,11 +274,11 @@ function lateTo(t, rule, who, may, daily) {
 
 // 4 · v55.83-AIP — the owner's own alerts: ringing, and passing on. Read and rung beside the others, never before them: whatever happens
 // here, the alerts above have their full time.
-async function ownAlerts(db, env, now, tooLate) {
+async function ownAlerts(db, env, now, tooLate, one) {
   var none = function () { return 0; };
   var own = await readOwn(db); // not there yet, or not readable: nothing of his own rings
   if (!own.list.some(function (a) { return a.on; })) { return { any: false, passed: 0, rang: 0 }; }
-  var both = await Promise.all([passOn(db, asRules(own.list), env, now, tooLate).catch(none), ringOwn(db, own.list, env, now, claim, tooLate).catch(none)]);
+  var both = await Promise.all([passOn(db, asRules(own.list), env, now, tooLate).catch(none), ringOwn(db, own.list, env, now, claim, tooLate, one).catch(none)]);
   return { any: true, passed: both[0], rang: both[1] };
 }
 
@@ -298,26 +300,32 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
     var has = Object.keys(saved.rules).length > 0;
     var rules = withStarts(saved.rules); // v55.83-AJG: the four daily ticket lists are ON from the start
     var ring = function (m, to, push) { return ringOnce(db, m, to, push, env, null, tooLate); };
-    var morning = ticketMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
-    var setup = setupMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
+    // v55.83-AMQ: the one alert of the morning takes the place of the daily lists: they do not ring by themselves while it is ON (rules.my_items)
+    var one = rules.my_items.on === true; var zero = Promise.resolve(0);
+    var morning = one ? zero : ticketMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
+    var setup = one ? zero : setupMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
     var silent = answerLate(db, rules, now, ring, tooLate).catch(function () { return 0; });
-    var open = openMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
-    var letters = messagesMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
+    var open = one ? zero : openMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
+    var letters = one ? zero : messagesMorning(db, rules, now, ring, tooLate).catch(function () { return 0; });
     var others = !has ? [] : [
       passOn(db, rules, env, now, tooLate).catch(function () { return 0; }),
       newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
       lateTickets(db, saved.rules.ticket_late, env, now, tooLate, rules.tickets_late.on).catch(function () { return 0; }),
-      taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
+      taskAlerts(db, saved.rules, env, now, claim, tooLate, one).catch(function () { return 0; }),
     ];
-    var mine = inTime(ownAlerts(db, env, now, tooLate), Math.max(1000, WATCH_WAIT_MS - 5000 - (Date.now() - began))).catch(function () { return { any: true, passed: 0, rang: 0, slow: true }; });
-    var done = await Promise.all(others); var own = await mine; var lists = await morning; var asked = await setup; var unanswered = await silent; var daily = await open; var waiting = await letters;
+    var mine = inTime(ownAlerts(db, env, now, tooLate, one), Math.max(1000, WATCH_WAIT_MS - 5000 - (Date.now() - began))).catch(function () { return { any: true, passed: 0, rang: 0, slow: true }; });
+    // what rings or is written down in this run stands on the list too, so the list is counted after it (at most 9 seconds later)
+    var before = Promise.race([Promise.all(others.concat([mine])), new Promise(function (go) { var t = setTimeout(go, BEFORE_LIST_MS); if (t && t.unref) { t.unref(); } })]);
+    var list = one ? before.then(function () { return Promise.all([myMorning(db, rules, now, ring, tooLate), passMine(db, rules, now, ring, tooLate).catch(function () { return 0; })]); }).catch(function () { return [0, 0]; }) : Promise.resolve([0, 0]);
+    var done = await Promise.all(others); var own = await mine; var listed = await list; var lists = await morning; var asked = await setup; var unanswered = await silent; var daily = await open; var waiting = await letters;
     if (waiting) { out.messages = waiting; }
+    if (listed[0]) { out.mine = listed[0]; }
     if (daily) { out.open = daily; }
     if (lists) { out.lists = lists; }
     if (asked) { out.setup = asked; }
     if (unanswered) { out.answers = unanswered; }
-    if (!has && !own.any && !lists && !asked && !unanswered && !daily && !waiting) { out.note = 'no_rules'; return out; }
-    out.passed = (done[0] || 0) + own.passed; out.bills = done[1] || 0; out.late = done[2] || 0;
+    if (!has && !own.any && !lists && !asked && !unanswered && !daily && !waiting && !listed[0] && !listed[1]) { out.note = 'no_rules'; return out; }
+    out.passed = (done[0] || 0) + own.passed + listed[1]; out.bills = done[1] || 0; out.late = done[2] || 0;
     if (done[3]) { out.tasks = done[3]; }
     if (own.rang) { out.own = own.rang; }
     if (own.slow) { out.note = 'own_slow'; }

@@ -3,6 +3,7 @@
 // next one. The rules are in lib/message-walk.js. It also stands there while a conversation is still being read, so two presses in a row work.
 import React from 'react';
 import { C, SANS, AR } from './chat-look';
+import { listBar } from '../lib/now-open';
 
 export var WALK_CSS = '[data-hub-chats="walk"] button:focus-visible{outline:3px solid #ffffff;outline-offset:-4px}@media (max-height:820px){[data-hub-chats="walk"] button{min-height:38px !important}}';
 
@@ -14,7 +15,7 @@ function Step({ mark, to, onGo, say, children }) {
 }
 // at = walkAt(…); onGo(id) opens that conversation
 export default function ChatWalk({ at, onGo }) {
-  if (!at || at.of < 2) { return null; }
+  if (!at || at.of < 2 || listBar()) { return null; } // v55.83-AMQ: while they go through the one list, its own strip has the NEXT
   var ar = { display: 'block', font: '500 11.5px ' + AR, letterSpacing: 0, marginTop: 1 };
   return (
     <div data-hub-chats="walk" role="navigation" aria-label="Previous and next conversation" style={{ flex: '0 0 auto', display: 'flex', alignItems: 'stretch', borderBottom: '1px solid ' + C.gold, background: '#000000' }}>

@@ -145,6 +145,13 @@ function stamp(ms, withHour) {
   if (withHour) { o.hour = 'numeric'; o.minute = '2-digit'; }
   return new Intl.DateTimeFormat('en-US', o).format(ms);
 }
+// v55.83-AMQ: "loads today at 10:00 AM", "loads tomorrow at 9:00 AM", "should have loaded on Tue, Dec 29 at 9:00 AM" (New York time)
+export function loadsWords(loading, now) {
+  var day = function (ms) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(ms); };
+  var hour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(loading).replace(/[\u202f\u00a0]/g, ' ');
+  var d = day(loading); var word = d === day(now) ? 'today' : d === day(now + 86400000) ? 'tomorrow' : 'on ' + stamp(loading, false);
+  return (loading < now ? 'should have loaded ' : 'loads ') + word + ' at ' + hour;
+}
 // What the alert says. The phone gets the order or bill number and what is not done: never a customer, an amount or anything typed by
 // a person. The owner's own words are read inside the Hub only (inside). item = { ref, label, url, start, by, early }
 // early = it was already so when the Hub first looked: the real beginning is not known.
@@ -174,9 +181,10 @@ export function ownPush(alert, rule, item) {
     return p;
   }
   var label = safeLabel(w.group, String(x.label || 'An order').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 60));
-  p.title = ('KTC Hub · ' + label + ': ' + NOTS[r.not].say).substring(0, 120);
+  p.title = ('KTC Hub · ' + label + (x.loads ? ' ' + x.loads : '') + ': ' + NOTS[r.not].say).substring(0, 120);
   p.body = (r.when === 'load_date' ? (x.early ? 'Its load date was already in on ' : 'Its load date is in since ') + stamp(x.start, true) : r.when === 'loading' ? 'Its loading hour has passed'
     : r.when === 'shipped' ? 'It shipped ' + stamp(Number(x.start) - 1000, false) : 'It is in the Hub since ' + stamp(x.start, true)) + '. Open it to finish it.';
+  if (x.loads) { p.body = 'It has no order queue, so there are no release notes for the warehouse. Open it and fill the order queue now.\nالطلبية قربت تتحمل ومفيش order queue. افتحها واملأها دلوقتي.'; }
   if (r.words) { p.inside = r.words + ' · ' + p.body; }
   p.url = x.url || '/';
   return p;

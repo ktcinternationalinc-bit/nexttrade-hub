@@ -104,7 +104,7 @@ const L='message-morning-server', BREAKS=[
   ['a reply answers an agreement',L,'asks.forEach(function (a) {\n      var at','[].forEach(function (a) {\n      var at'],['an agreement stands there twice',L,'!(c.deals[m.id] && isAsk[low(c.deals[m.id])]) && ',''],['agreements that are over ask on',L,'a && !a.ended && ','a && '],
   ['agreements not known: silent',L,'if (!asks) { out[p] = null; return; }','if (!asks) { asks = []; }'],['the newest first',L,'return a.at - b.at ||','return b.at - a.at ||'],['opened is said too early',L,'>= r.last','>= r.at'],['only the last message is acknowledged',L,'r.lines.slice(-ACK_AT_ONCE)','r.lines.slice(-1).concat([])'],
   ['a failed Acknowledge says saved',L,"if (!d.ok && !wrong) { wrong = d.why; }",''],['conversations are counted, not messages',L,'r.lines.length); }, 0)','1); }, 0)'],['the subject goes to the phone','open-lists',"'From ' + fromWords(o.from) + '. Open","'From ' + fromWords(o.from) + ' PRIVATE. Open"],
-  ['deals are not known','answer-waiting','if (l.agreement_id) { asks[l.id] = l.agreement_id; }',''],['the link is not one of the Hub','phone-alerts','bills|messages|own_','bills|own_'],
+  ['deals are not known','answer-waiting','if (l.agreement_id) { asks[l.id] = l.agreement_id; }',''],['the link is not one of the Hub','phone-alerts','bills|messages|mine|own_','bills|mine|own_'],
 ];
 (async()=>{
   let pass=0, fail=0; const check=(n,v,info)=>{ if(v) { pass++; console.log('  ✓ '+n); } else { fail++; console.log('  ✗ '+n+(info===undefined?'':'  → '+JSON.stringify(info).slice(0,1500))); } };
@@ -113,7 +113,7 @@ const L='message-morning-server', BREAKS=[
   bad=await rules({heavy:true,...copy({})}); check('and the unbroken copy passes',!bad.length,bad);
 
   // the 10-minute job, the switch and the names
-  const w=rd('src/lib/alert-watch-server.js'); check('the 10-minute job runs it, waits for it, and says how many',/var letters = messagesMorning\(db, rules, now, ring, tooLate\)\.catch/.test(w) && w.includes('var waiting = await letters;') && w.includes('out.messages = waiting') && w.includes('&& !daily && !waiting)'));
+  const w=rd('src/lib/alert-watch-server.js'); check('the 10-minute job runs it, waits for it, and says how many',/var letters = one \? zero : messagesMorning\(db, rules, now, ring, tooLate\)\.catch/.test(w) && w.includes('var waiting = await letters;') && w.includes('out.messages = waiting') && w.includes('&& !daily && !waiting &&'));
   const A=require('../src/lib/alert-rules'), rowA=A.alertRow('messages_wait'); check('one switch on Alerts & messages, ON from the start, always to the person concerned: no other names',rowA.starts && rowA.alone && rowA.daily && A.checkChange({kind:'messages_wait',on:false,people:null,next:[]},{}).ok && !A.checkChange({kind:'messages_wait',on:true,people:[LEE],next:[]},{}).ok && /[؀-ۿ]/.test(rowA.ar));
   check('a name in All messages',/messages_wait: 'messages waiting'/.test(rd('src/lib/all-messages.js')));
 

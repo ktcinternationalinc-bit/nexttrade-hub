@@ -36,7 +36,7 @@ import { managesPerson } from '../lib/chat-problem';
 import { issuesIn } from '../lib/problem-check'; // v55.83-AKP
 import { CHANGE_QUIET_MS } from '../lib/agreement-extras'; // v55.83-AKS
 import { MESSAGES_TAB_CSS, tabState, stillWaits } from '../lib/side-tabs'; // v55.83-ALD
-import { nowOpen, somethingOpen, forgetOpen, isQuiet, popUp } from '../lib/now-open'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
+import { nowOpen, somethingOpen, forgetOpen, isQuiet, onTheList, popUp } from '../lib/now-open'; // v55.83-ALP: what the person opened stays alone; the other boxes wait and are counted
 import WaitStrip, { useHeld, useWaits, useQuiet } from './WaitStrip';
 import WaitingMessages from './WaitingMessages'; // v55.83-ALW: what still waits for me, on top of the list and on Home
 import { TicketForm, TicketCard } from './ChatTicket'; // a ticket made from a message (Max 27 Dec 2026)
@@ -161,8 +161,8 @@ export function askInFront(nowMs) {
   if (!box.ready || !box.asks.length || (box.off && nowMs < Number(box.off.until))) { box.askUp = null; return null; }
   // v55.83-ALP: while the person is in something they opened, only the one they ask for is there. One that came by itself, and lay under the
   // box they opened something from, waits like all others.
-  var held = somethingOpen(nowMs, 'agreement') || isQuiet(); // v55.83-ALX: with the one list it stands there
-  var due = asksDue(nowMs).filter(function (a) { return !held || a.id === box.askFront; });
+  var held = somethingOpen(nowMs, 'agreement') || isQuiet(); // v55.83-AMQ: while the one list is there, and when it stands on it already, it does not come by itself
+  var due = asksDue(nowMs).filter(function (a) { return a.id === box.askFront || !(held || onTheList(a.ended ? a.endedAt : a.at)); });
   var a = due.filter(function (x) { return x.id === box.askUp; })[0] || due.filter(function (x) { return x.id === box.askFront; })[0] || due[0] || null;
   if (a && !box.askUp && box.askFront !== a.id && nowMs - box.typedAt < CHAT_BOX_TYPING_MS) { return null; }
   box.askUp = a ? a.id : null;
@@ -470,8 +470,8 @@ export function MessageBoxes({ me, nameOf, fmtWhen }) {
   // v55.83-ALP: the person is in something they opened: only the conversation they ask for comes (its alert was tapped, or NEXT)
   var held = useHeld('message-box'); var asked = box.front && due.some(function (b) { return b.chat === box.front; }) ? box.front : null;
   useEffect(function () { if (s.ready && box.front && !asked) { box.front = null; } });
-  var quiet = useQuiet(); // v55.83-ALX: with the one list only a problem this person is responsible for comes by itself
-  if (held) { due = due.filter(function (b) { return b.chat === asked; }); } else if (quiet) { due = due.filter(function (b) { return b.chat === asked || b.problem === 'mine'; }); }
+  var quiet = useQuiet(); // v55.83-AMQ: not while the one list is there, and what stands on it already does not come once more
+  due = due.filter(function (b) { return b.chat === asked || !(held || quiet || onTheList(b.at)); });
   var wait = !up.current && due.length ? CHAT_BOX_TYPING_MS - (now - box.typedAt) : 0;
   if (wait > 0) { due = []; }
   var front = (box.front && due.filter(function (b) { return b.chat === box.front; })[0]) || due.filter(function (b) { return b.id === frontId; })[0] || due[0] || null;
@@ -996,13 +996,13 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   }, [s.wantN, s.panel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v55.83-ALP: the side that opened by itself, and that nobody touched, goes when the person opens something; it comes again when they are finished
-  var quietHere = useQuiet(); var heldHere = useHeld('messages') || quietHere; // v55.83-ALX: with the one list nothing opens by itself over the work
+  var quietHere = useQuiet(); var heldHere = useHeld('messages') || quietHere; // v55.83-AMQ: nothing opens by itself over the one list
   useEffect(function () { if (heldHere && s.panel && box.bySelf) { closeChatsPanel(); box.sideUp = box.sideWas || 0; } }, [heldHere, s.panel]);
   // v55.83-AJF: something new came: the side opens by itself, on the list, where it blinks (never inside the conversation: that would count
   // as opened). Not while the person types, and not on a phone, where the side would cover everything: there the Messages tab blinks.
   var [sideN, setSideN] = useState(0);
   useEffect(function () {
-    var top = newsTop(s.list, { nowMs: Date.now(), off: box.off, showing: box.showing });
+    var top = newsTop((s.list || []).filter(function (r) { return !onTheList(r.last_line_at); }), { nowMs: Date.now(), off: box.off, showing: box.showing }); // v55.83-AMQ: what the one list had already does not open the side
     if (!signedIn || !s.ready || !(top > box.sideUp)) { return undefined; }
     if (s.panel) { box.sideUp = top; return undefined; }
     if (heldHere) { return undefined; } // v55.83-ALP: never over what the person opened; it comes when they are finished there

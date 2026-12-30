@@ -111,8 +111,9 @@ export var TICKETS_LINK = new RegExp('^/\\?tickets=(soon|today|late|closed)(?:&o
 // v55.83-AKZ — the daily lists of work that is still open (lib/open-lists.js): <hub>/?list=egypt | bills | own_<the owner's own alert>.
 // v55.83-ALI — and messages: the messages that wait for an answer of the person who opens it.
 // In the history: DAILY:<list>, and OWN:<alert>:list for an own alert, one entry, always the newest.
-export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills', messages_wait: 'messages' };
-export var OPEN_LINK = /^\/\?list=(egypt|bills|messages|own_[a-z0-9]{6,12})$/i;
+// v55.83-AMQ — mine: everything that is open for the person who opens it, in one list (lib/one-list.js); bills_old: the older bills that are not validated.
+export var OPEN_LISTS = { egypt_invoices: 'egypt', bills_new: 'bills', messages_wait: 'messages', my_items: 'mine' };
+export var OPEN_LINK = /^\/\?list=(egypt|bills_old|bills|messages|mine|own_[a-z0-9]{6,12})$/i;
 // v55.83-AKN — a person whose phone or computer does not get alerts yet (Max 26 Dec 2026: "gets alerts and instructions until he has
 // downloaded in both places, and reminders to those who have not done in both places"): <hub>/?setup=both opens the steps.
 export var SETUP_LINK = /^\/\?setup=both$/i;
@@ -536,6 +537,7 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
       ring: ring, started: started, what: String(p.kind || '').substring(0, 40), title: String(p.title || 'KTC Hub').substring(0, 120),
       body: String(p.body || '').substring(0, ALERT_BODY_MAX), url: link.substring(0, 300), devices: tried.length,
       delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } };
+    if (p.inlist === true) { rang.data.inlist = true; } // v55.83-AMQ: no phone rang for it, it stands in the list of the morning: it does not come up by itself
     // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
     if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
     if (p.event) { rang.data.event = String(p.event).substring(0, 40); } // v55.83-AIJ — rung in two parts (the people of a ticket, and the added names): the same event in both
@@ -595,7 +597,7 @@ export function myAlertList(events, personId) {
       body: String(d.body || '').substring(0, 300), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
-      opened_at: opened ? opened.at : null,
+      opened_at: opened ? opened.at : null, inlist: d.inlist === true || undefined,
       // v55.83-AJK: put to sleep, it is completed only by the Hub's own line (opening it from Home no longer completes it)
       done_at: alertCloses(d.what) === 'now' ? top.at : woke ? woke.at : (alertCloses(d.what) === 'open' && opened && !slept ? opened.at : null),
       done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : woke ? ALERT_DONE.task_done : (alertCloses(d.what) === 'open' && opened && !slept ? ALERT_DONE.opened : '') });
@@ -620,7 +622,7 @@ export function alertToOpen(list, f) {
   var done = x.done || {};
   var pick = null;
   (list || []).forEach(function (a) {
-    if (!a || a.opened_at || a.slept_at || !alertOpens(a.url) || done[a.id]) { return; }
+    if (!a || a.opened_at || a.slept_at || a.inlist === true || a.what === 'my_items' || !alertOpens(a.url) || done[a.id]) { return; }
     var at = new Date(a.at).getTime();
     if (!Number.isFinite(at)) { return; }
     var age = now - at;
@@ -814,7 +816,7 @@ export function alertsToPop(list, f) {
   return (list || []).filter(function (a) {
     if (!a || a.done_at || a.slept_at || (a.opened_at && again[a.id] !== true)) { return false; } // v55.83-AJK: a sleeping alert never pops up
     var w = String(a.what || '');
-    if (w === 'team_message' || w === 'test' || (x.chats === true && w === 'chat_line')) { return false; }
+    if (w === 'team_message' || w === 'test' || w === 'my_items' || a.inlist === true || (x.chats === true && w === 'chat_line')) { return false; } // v55.83-AMQ: the one list comes itself (OneList.jsx)
     return !(Number(later[a.id]) > now);
   }).sort(function (a, b) { return Number(b.id) - Number(a.id); });
 }

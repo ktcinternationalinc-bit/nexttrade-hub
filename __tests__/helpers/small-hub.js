@@ -30,7 +30,7 @@ function source(page) {
     cut('        <WaitStrip place="page" />', '\n      </div>'),
     '    </div>',
     '    <main id="main" style={{ padding: 16, color: \'#e4e4e7\', fontFamily: "Inter, \'Segoe UI\', system-ui, sans-serif" }}>',
-    "      {tab === 'dashboard' ? " + cut('<OneListHome ackCall', '</OneListHome>').replace(/<PhoneAlertsFeed[^\n]*/, '<p data-old-feed="1">Phone alerts</p>').replace(/\{\/\*[^\n]*\*\/\}/, '') + "</OneListHome> : null}",
+    "      {tab === 'dashboard' ? " + cut('<OneListHome>', '</OneListHome>').replace(/<PhoneAlertsFeed[^\n]*/, '<p data-old-feed="1">Phone alerts</p>').replace(/\{\/\*[^\n]*\*\/\}/, '') + "</OneListHome> : null}",
     "      {tab === 'dashboard' ? <h1 data-screen=\"home\" style={{ fontSize: 21, fontWeight: 700 }}>Home</h1>",
     "        : tab === 'tickets' ? <div data-screen=\"ticket\" data-what={ticket || ''}><Back onClick={() => { setTicket(null); ticketClosed(); }}>← Back</Back><h1 style={{ fontSize: 21, fontWeight: 700 }}>{ticket ? 'Ticket T-0142' : 'Tickets'}</h1><Lines /></div>",
     "        : tab === 'accounting' ? <div data-screen=\"accounting\" data-what={JSON.stringify(acctDeepLink)}>{acctReturn ? <Back onClick={returnFromAccounting}>← Back to {acctReturn.label}</Back> : null}<h1 style={{ fontSize: 21, fontWeight: 700 }}>{acctDeepLink && acctDeepLink.sub === 'orders' ? 'Order 1899' : 'Accounting'}</h1><Lines /></div>",
@@ -70,14 +70,15 @@ function pretendHub(now) {
   hub.read = {}; hub.lines = hub.boxes.map(lineOf);
   hub.say = function (id, chat, from, words) { var b = { id: id, chat: chat, from: from, at: iso(now()), start: words }; hub.boxes = [b].concat(hub.boxes); hub.lines.push(lineOf(b)); };
   var due = function () { return hub.boxes.filter(function (b) { return !(hub.read[b.chat] >= b.id); }); };
-  // v55.83-ALX — /api/one-list: off for everybody, unless the check gives hub.facts (what thingsOf of one-list.js wants); hub.list = the switch
-  hub.list = { state: 'off', later: 0 };
+  // v55.83-AMQ — /api/one-list: off, unless the check gives hub.facts (what thingsOf of one-list.js wants) and switches hub.list on. rang = when the alert
+  // of the morning rang, seen = when the list was on the screen last
+  hub.list = { on: false, rang: 0, later: 0, seen: 0 };
   var oneList = function (b) {
-    if (b.action === 'old' || b.action === 'new') { hub.list.state = b.action === 'old' ? 'may' : 'on'; return { ok: true, state: hub.list.state }; }
     if (b.action === 'later') { hub.list.later = now() + 1800000; return { ok: true, later: hub.list.later, now: now() }; }
-    if (b.action === 'people' || b.action === 'give') { if (b.action === 'give') { hub.given = (hub.given || {}); hub.given[b.person] = b.on; } return { ok: true, people: hub.users.map(function (u) { return { id: u.id, name: u.name, state: (hub.given || {})[u.id] ? 'on' : 'off' }; }) }; }
-    var j = { ok: true, state: hub.list.state, later: hub.list.later, now: now() };
-    if (b.action === 'list' && j.state === 'on') { if (hub.listFault) { return { ok: false, error: 'This could not be read right now. Try again.' }; } var t = require('../../src/lib/one-list.js').thingsOf(hub.facts(), now()); j.things = t.items; j.asleep = t.asleep; j.lost = t.lost; }
+    if (b.action === 'shown') { hub.list.seen = now(); return { ok: true, later: 0, now: now() }; }
+    var l = hub.list; var waits = l.later > l.seen && l.later > l.rang; // in 30 minutes
+    var j = { ok: true, on: l.on, now: now(), rang: l.rang, seen: l.seen, later: waits && l.later > now() ? l.later : 0, due: waits ? now() >= l.later : l.rang > l.seen };
+    if (b.action === 'list' && j.on) { if (hub.listFault) { return { ok: false, error: 'This could not be read right now. Try again.' }; } var t = require('../../src/lib/one-list.js').thingsOf(hub.facts(), now()); j.things = t.items; j.asleep = t.asleep; j.lost = t.lost; }
     return j;
   };
   hub.answer = function (url, b) {

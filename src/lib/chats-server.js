@@ -385,7 +385,7 @@ export async function myChats(db, me, fates, nowMs, asked, hotToo) {
   var rows = chatRows(chats, mine, lastLines, fresh, me);
   if (extra[0]) { rows.forEach(function (r) { r.news = extra[0].news[r.id] || null; }); }
   if (extra[1]) { rows.forEach(function (r) { r.fate = extra[1][r.id] || null; }); }
-  if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; r.resp = r.problem ? responsibleIds(p) : [];
+  if (extra[2]) { rows.forEach(function (r) { var p = problemNow(extra[2].filter(function (e) { return String(e.subject) === 'CHAT:' + String(r.id).toLowerCase(); })); r.problem = !!p && !p.solved; r.wasSolved = !!p && !!p.solved; r.resp = r.problem ? responsibleIds(p) : [];
     r.solved = !p || !p.solved ? '' : p.solved.how === 'waiting' ? (p.by === String(me).toLowerCase() ? 'confirm' : '') : (Number(nowMs) || Date.now()) - Date.parse(p.solved.at) < 2 * 86400000 ? 'yes' : ''; }); } // v55.83-AKO; AKP: what waits for my yes, and what was solved in the last two days
   // gone (v55.83-AMF) = the number of the newest line of the record about anything deleted or brought back: then what waits is looked up again
   return { ok: true, ready: true, list: rows, urgent: urgent ? urgent.list : hotToo === true ? null : undefined, boxes: extra[0] ? extra[0].boxes : null, waiting: extra[0] ? extra[0].waiting : 0, unseen: extra[0] ? extra[0].unseen : null, gone: Object.keys(removed.last).reduce(function (t, k) { return Math.max(t, removed.last[k]); }, 0) };

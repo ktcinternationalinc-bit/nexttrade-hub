@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AMQ', date: '2026-12-30', label: 'My open items: one alert and one list every morning', items: [
+    { type: 'new', text: 'Every morning at 8 AM New York (3 PM Egypt) you get ONE alert instead of several: “You have 12 open items”. It opens one list with everything that is open for you: reminders and meetings of today, messages, agreements, tickets, bills, orders and invoices. Everybody gets it, from today.' },
+    { type: 'new', text: 'Press a line and that record opens. On top of it are “Back to my list” and “Next”, so you go through your work one by one. On the computer the list comes by itself. “My open items” on Home opens it again all day.' },
+    { type: 'improvement', text: 'A line stays on your list until the work is done and it is marked closed. For a message you are responsible for, a reply or Acknowledge is not enough: it has to be solved or the conversation closed.' },
+    { type: 'new', text: 'Bills are two separate lists: the new bills entered yesterday, and the old bills that are still not validated.' },
+    { type: 'new', text: 'An order that loads within 24 hours with nothing in the order queue now rings at once, also when the load date was typed on the same day.' },
+    'كل يوم الساعة 8 الصبح بتوقيت نيويورك (3 العصر بتوقيت مصر) هيوصلك تنبيه واحد بدل كذا تنبيه، وبيفتح قايمة واحدة فيها كل الحاجات المفتوحة عندك. كل حاجة بتفضل في القايمة لحد ما الشغل يخلص وتتقفل. الرد على الرسالة أو الضغط على Acknowledge مش بيقفلها. ولو طلبية هتتحمل خلال 24 ساعة ومفيش order queue، هييجي تنبيه على طول.',
+    { superAdminOnly: true, text: 'It takes the place of the separate 8 AM alerts (tickets, bills, Egypt invoices, messages, alerts not on yet, the lists of your own alerts). The switch is in Alerts & messages, “My open items”; OFF brings the separate alerts back. If nobody opens the list in 2 hours, the next person of late tickets and of your own alerts still hears about it. The 24-hour alert goes to the people of your order queue alert. No SQL.' },
+  ] },
   { version: 'v55.83-AMP', date: '2026-12-30', label: 'Warehouse sign-in on iPhone and iPad', items: [
     { type: 'improvement', text: 'On iPhone and iPad, use “Open NT Warehouse in a new tab” to sign in and work there. We removed the second option that could lead to “419 Page Expired”.' },
     'على الآيفون والآيباد، افتح المخزن في علامة تبويب جديدة وسجّل الدخول وكمل شغلك فيها. شلنا الاختيار اللي كان ممكن يسبب خطأ 419.',

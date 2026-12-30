@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, AR, LBL } from './chat-look';
 import { onNowOpen, somethingOpen, isOpenNow, touched, lookAgain, waitsHere, allWaiting, showNext, moreWords, moreArabic, isQuiet, listBar } from '../lib/now-open';
+import { RESPONSIBLE } from '../lib/one-list';
 import { useSay } from './CalendarSay'; // v55.83-ALV: English, or Arabic from right to left
 
 function useStore() {
@@ -13,7 +14,7 @@ function useStore() {
 }
 // For a box that comes by itself: is the person in something now? Then it does not come.
 export function useHeld(except) { useStore(); return somethingOpen(Date.now(), except); }
-// v55.83-ALX: this person has the one list: a box does not come by itself, except what cannot wait
+// v55.83-AMQ: the one list is on the screen, or the person goes through it: a box does not come by itself, except what cannot wait
 export function useQuiet() { useStore(); return isQuiet(); }
 // The same box says how many of its kind wait, and how the next one is put in front.
 export function useWaits(kind, n, first, hot, show) {
@@ -61,8 +62,8 @@ export default function WaitStrip({ place }) {
     </div>
   );
 }
-// v55.83-ALX — the same strip for a person who has the one list: LIST, where they are in it, and NEXT. When the thing is finished it says so and
-// stays: nothing jumps, the person presses NEXT. Red = something that cannot wait (a problem, a meeting) is the next one.
+// v55.83-AMQ — the same strip while a person goes through the one list: BACK TO MY LIST, where they are in it, and NEXT. When the thing is finished it
+// says so and stays: nothing jumps, the person presses NEXT. Under it, on a message the person is responsible for: what ends that. Red = something that cannot wait (a problem, a meeting) is the next one.
 function ListBar({ place, bar, w }) {
   var dark = place === 'panel' && !w.hot && !bar.done; // in Messages it stands right under the gold heading
   var ground = w.hot ? C.red : bar.done ? C.green : dark ? '#2b2203' : C.gold;
@@ -74,23 +75,30 @@ function ListBar({ place, bar, w }) {
       </button>
     );
   };
-  return (
+  return (<>
     <div data-wait-strip={place} data-one-list="bar" data-done={bar.done ? '1' : '0'} role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 52, boxSizing: 'border-box', padding: '4px 6px', background: ground, color: dark ? C.gold : '#000000', fontFamily: SANS, flex: '0 0 auto' }}>
-      {press('list', '‹ LIST', 'القائمة', bar.list)}
+      {press('list', '‹ BACK TO MY LIST', 'ارجع لقايمتي', bar.list)}
       <span style={{ flex: '1 1 auto', minWidth: 0, textAlign: 'center' }}>
         <span data-wait-strip="count" dir="auto" style={{ display: 'block', font: '700 13.5px/1.3 ' + SANS, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{w.hot && w.first ? w.first : bar.words}</span>
-        <span dir="rtl" lang="ar" style={{ display: 'block', font: '600 12px ' + AR }}>{bar.ar}</span>
+        <span data-wait-strip="title" dir="auto" style={{ display: 'block', font: '600 12px/1.35 ' + SANS, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{bar.title || <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{bar.ar}</span>}</span>
       </span>
       {w.n > 0 || w.hot ? press('next', 'NEXT ›', 'التالي', showNext) : null}
     </div>
-  );
+    {place === 'panel' && bar.resp && !bar.done ? <div data-one-list="responsible" style={{ flex: '0 0 auto', border: '2px solid ' + C.red, background: '#000000', color: C.body, padding: '7px 12px', font: '400 13px/1.4 ' + SANS }}>
+      <span style={Object.assign({}, LBL, { display: 'block', color: C.red, letterSpacing: '.08em' })}>{RESPONSIBLE.en}</span>
+      {RESPONSIBLE.words}
+      <span dir="rtl" lang="ar" style={{ display: 'block', font: '600 12px/1.5 ' + AR, color: C.sub }}>{RESPONSIBLE.ar}</span>
+    </div> : null}
+  </>);
 }
 // Inside a box that lies over the screen (a list, a meeting, an agreement): how many wait behind it. asked = only when the person opened it.
 export function WaitLine({ of }) {
   var say = useSay();
   useStore();
-  var w = allWaiting(); var bar = listBar(); if (bar) { w.n = bar.more; } // v55.83-ALX: what is open here is one of the list, not one more
-  if (!w.n || !isOpenNow(of)) { return null; }
+  var w = allWaiting(); var bar = listBar(); if (!isOpenNow(of)) { return null; }
+  // v55.83-AMQ: it was opened from the one list: closing it brings the list back
+  if (bar && !w.hot) { return say(<div data-wait-strip="line" style={{ font: '600 13px/1.45 ' + SANS, color: bar.done ? C.green : C.gold, marginTop: 10 }}>{bar.words}{/^\d+ of/.test(bar.words) ? ' on your list' : ''}. Close this and your list comes back. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>اقفل ده وقايمتك هترجع.</span></div>); }
+  if (!w.n) { return null; }
   return say(
     <div data-wait-strip="line" style={{ font: '600 13px/1.45 ' + SANS, color: w.hot ? C.red : C.gold, marginTop: 10 }}>
       {moreWords(w.n)}{w.hot && w.first ? ': ' + w.first : ''}. {w.n === 1 ? 'It comes' : 'They come'} when you close this. <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{moreArabic(w.n)}</span>

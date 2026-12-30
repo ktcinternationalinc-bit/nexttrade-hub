@@ -204,7 +204,7 @@ const BREAKS=[
   ['new bills on Sunday','open-lists-server',"&& !(k === 'bills_new' && isSunday(today))",""],
   ['it rings after noon','open-lists-server',"|| hour >= MORNING_TO_HOUR",""],
   ['it rings to people without the right','open-lists-server',"base.filter(function (id) { return may[id] === true; })","base"],
-  ['it rings when who has the job is not known','open-lists-server',"if (!jobs && !rule.people) { continue; }","if (!jobs) { jobs = { invoice_bank: rule.people || '"+PAT+"' }; }"],
+  ['it rings when who has the job is not known','open-lists-server',"if (!jobs && !rule.people) { return null; }","if (!jobs) { jobs = { invoice_bank: rule.people || '"+PAT+"' }; }"],
   ['the job does not matter: everybody with the right','open-lists-server',"var base = jobs && jobs[row.job] ? [jobs[row.job]] : [];","var base = ['"+REX+"','"+PAT+"','"+KIM+"'];"],
 ];
 // the same files with one thing wrong in them
