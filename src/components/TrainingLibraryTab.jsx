@@ -10,7 +10,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { supabase } from '../lib/supabase';
 import { uploadTrainingFile } from '../lib/training-upload';
-import { AUDIENCES, LEVELS, LEVEL_LABEL, KIND_ICON, fileKindOf, topCategories, childCategories, categoryCounts, formatBytes, cleanList } from '../lib/training-library';
+import { AUDIENCES, LEVELS, LEVEL_LABEL, KIND_ICON, fileKindOf, topCategories, childCategories, categoryCounts, formatBytes, cleanList,
+  KIND_FILTERS, SORTS, kindCounts, byKind, sortItems, sameFolder, videoWarning, minutesLabel, storageLine } from '../lib/training-library';
+import { checkVideoInBrowser } from '../lib/training-video-check';
 
 var API = '/api/training';
 function getJson(url) { return hubFetch(url).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server answered ' + r.status + '.' }; }); }); }
@@ -111,9 +113,32 @@ function FilingEditor(props) {
 }
 
 // ---------- add training ----------
+// props.folder (Training videos, Max 30 Dec: "Add a video here"): { category_id, subcategory_id, label } — new items go straight into it.
+// props.checkVideo: the browser check before upload (tests pass their own).
 function AddPanel(props) {
+  var folder = props.folder || null;
+  var checkVideo = props.checkVideo || checkVideoInBrowser;
   var [mode, setMode] = useState('file');
   var [files, setFiles] = useState([]);
+  var [checks, setChecks] = useState({}); // file name → { busy, warning, seconds }
+  var boxRef = useRef(null);
+  useEffect(function () { if (folder && boxRef.current && boxRef.current.scrollIntoView) { boxRef.current.scrollIntoView({ block: 'nearest' }); } }, [folder && (folder.subcategory_id || folder.category_id)]); // eslint-disable-line react-hooks/exhaustive-deps
+  var extra = folder ? { folder_category_id: folder.category_id, folder_subcategory_id: folder.subcategory_id || null } : null;
+  function pick(list) {
+    setFiles(list); setErr(''); setProgress([]);
+    var start = {};
+    list.forEach(function (f) {
+      if (fileKindOf(f.type, f.name) !== 'video') { return; }
+      var direct = videoWarning(f.name, f.type, null);
+      start[f.name] = { busy: !direct, warning: direct, seconds: null };
+      if (direct) { return; }
+      checkVideo(f).then(function (probe) {
+        setChecks(function (c) { var o = Object.assign({}, c); o[f.name] = { busy: false, warning: videoWarning(f.name, f.type, probe), seconds: probe && probe.seconds }; return o; });
+      }, function () { setChecks(function (c) { var o = Object.assign({}, c); o[f.name] = { busy: false, warning: null, seconds: null }; return o; }); });
+    });
+    setChecks(start);
+  }
+  var warnings = files.map(function (f) { return checks[f.name] && checks[f.name].warning; }).filter(Boolean);
   var [url, setUrl] = useState('');
   var [linkTitle, setLinkTitle] = useState('');
   var [note, setNote] = useState('');
@@ -130,7 +155,7 @@ function AddPanel(props) {
     setErr('');
     if (mode === 'link') {
       setBusy(true);
-      postJson({ action: 'add_link', url: url, title: linkTitle, note: note }).then(function (r) {
+      postJson(Object.assign({}, extra || {}, { action: 'add_link', url: url, title: linkTitle, note: note })).then(function (r) {
         setBusy(false);
         if (!r.ok) { setErr(r.error || 'Not added.'); return; }
         setUrl(''); setLinkTitle(''); setNote(''); props.onAdded([r.item]);
@@ -155,7 +180,7 @@ function AddPanel(props) {
         setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'uploading', percent: percent }) : x; }); });
       }
       report(0);
-      uploadTrainingFile(file, note, transfer, postJson, put, report).then(function (item) {
+      uploadTrainingFile(file, note, transfer, postJson, put, report, extra).then(function (item) {
         done.push(item);
         setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'done' }) : x; }); });
         step(i + 1);
@@ -168,9 +193,9 @@ function AddPanel(props) {
     step(0);
   }
   return (
-    <div className="rounded-xl border border-slate-300 bg-white p-4 mt-3">
+    <div ref={boxRef} className="rounded-xl border border-slate-300 bg-white p-4 mt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-bold">➕ Add training material</h4>
+        <h4 className="font-bold">➕ Add training material{folder ? ' here' : ''}</h4>
         <button className={BTN} onClick={props.onClose} disabled={busy}>Close</button>
       </div>
       <div className="flex gap-1 mt-2" role="tablist">
@@ -178,7 +203,13 @@ function AddPanel(props) {
           return <button key={m[0]} role="tab" disabled={busy} aria-selected={mode === m[0]} onClick={function () { setMode(m[0]); setErr(''); }} className={'rounded border px-3 py-1 text-sm ' + (mode === m[0] ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300')}>{m[1]}</button>;
         })}
       </div>
-      {mode === 'file' && <input ref={inputRef} type="file" multiple disabled={busy} className="mt-3 block text-sm" onChange={function (e) { setFiles(Array.prototype.slice.call(e.target.files || [])); setErr(''); setProgress([]); }} />}
+      {folder && <p className="mt-2 text-sm">📂 Goes into: <strong>{folder.label}</strong> (the AI fills in the title, summary and tags; the folder stays).</p>}
+      {mode === 'file' && <input ref={inputRef} type="file" multiple disabled={busy} className="mt-3 block text-sm" onChange={function (e) { pick(Array.prototype.slice.call(e.target.files || [])); }} />}
+      {mode === 'file' && files.length > 0 && progress.length === 0 && <ul className="mt-2 text-sm">{files.map(function (f, i) {
+        var c = checks[f.name];
+        return <li key={i}>{KIND_ICON[fileKindOf(f.type, f.name)]} {f.name} · {formatBytes(f.size)}{c && c.seconds ? ' · ' + minutesLabel(c.seconds) : ''}{c && c.busy ? ' · checking that it plays…' : ''}{c && !c.busy && c.warning ? ' · ⚠ will not play in the Hub' : ''}</li>;
+      })}</ul>}
+      {mode === 'file' && warnings.length > 0 && <div role="alert" className="mt-2 rounded border border-amber-500 bg-amber-50 p-2 text-sm text-amber-900">{warnings.map(function (w, i) { return <p key={i} className={i ? 'mt-1' : ''}>⚠ {w}</p>; })}</div>}
       {mode === 'link' && <div className="grid gap-2 mt-3 md:grid-cols-2">
         <input className={INPUT} placeholder="https://…" value={url} onChange={function (e) { setUrl(e.target.value); }} />
         <input className={INPUT} placeholder="Title (optional — the AI suggests one)" value={linkTitle} onChange={function (e) { setLinkTitle(e.target.value); }} />
@@ -192,6 +223,43 @@ function AddPanel(props) {
         <button className={BTN_MAIN} onClick={go} disabled={busy}>{busy ? 'Uploading…' : mode === 'link' ? 'Add the link' : progress.some(function (p) { return p.state === 'failed'; }) ? 'Retry failed uploads' : 'Upload'}</button>
         <span className="text-xs text-slate-500">{mode === 'file' && (busy || progress.some(p => p.state === 'failed')) ? 'Keep this panel open so you can resume an interrupted upload.' : 'After upload, review the suggested filing and save it.'}</span>
       </div>
+    </div>
+  );
+}
+
+// ---------- video / sound player that carries on (Training videos, Max 30 Dec: "play to the end") ----------
+// If the player stops on an error (the link ran out, the connection dropped), it asks the server for a fresh link — the server checks
+// again that this person may still see it — and carries on from the same second, playing if it was playing. At most 3 tries in a row.
+function MediaPlayer(props) {
+  var ref = useRef(null);
+  var [src, setSrc] = useState(props.url);
+  var [msg, setMsg] = useState('');
+  var tries = useRef(0); var playing = useRef(false); var resume = useRef(null);
+  function onError() {
+    var el = ref.current;
+    if (!el || typeof props.onRefresh !== 'function' || tries.current >= 3) { setMsg('The video stopped and could not carry on. Close it and press Open again.'); return; }
+    tries.current++;
+    resume.current = { at: el.currentTime || 0, play: playing.current };
+    setMsg('Reconnecting…');
+    props.onRefresh().then(function (url) {
+      if (!url) { setMsg('You can no longer open this training item. Close it and open the library again.'); return; }
+      setSrc(url);
+    }, function () { setMsg('The server could not be reached. Close it and press Open again.'); });
+  }
+  function onLoaded() {
+    var el = ref.current; var r = resume.current;
+    if (!el || !r) { return; }
+    resume.current = null;
+    try { el.currentTime = r.at; } catch (e) { /* the player will start from the beginning */ }
+    if (r.play && el.play) { var pr = el.play(); if (pr && pr.catch) { pr.catch(function () {}); } }
+    setMsg('');
+  }
+  var common = { ref: ref, src: src, controls: true, preload: 'metadata', onError: onError, onLoadedMetadata: onLoaded,
+    onPlay: function () { playing.current = true; }, onPause: function () { playing.current = false; }, onPlaying: function () { tries.current = 0; setMsg(''); } };
+  return (
+    <div>
+      {props.kind === 'audio' ? <audio {...common} className="w-full mt-6" /> : <video {...common} playsInline className="mx-auto max-h-[75vh] w-full" />}
+      {msg && <p className="mt-2 text-sm" role="status">{msg}</p>}
     </div>
   );
 }
@@ -213,8 +281,7 @@ function Preview(props) {
         <div className="mt-2 flex-1 overflow-auto">
           {k === 'pdf' && <iframe title={p.title} src={p.url} className="h-full w-full border-0" />}
           {k === 'image' && <img src={p.url} alt={p.title} className="mx-auto max-h-full" />}
-          {k === 'video' && <video src={p.url} controls className="mx-auto max-h-full w-full" />}
-          {k === 'audio' && <audio src={p.url} controls className="w-full mt-6" />}
+          {(k === 'video' || k === 'audio') && <MediaPlayer kind={k} url={p.url} onRefresh={props.onRefresh} />}
           {(k === 'text') && <iframe title={p.title} src={p.url} className="h-full w-full border-0" />}
           {['pdf', 'image', 'video', 'audio', 'text'].indexOf(k) < 0 && <p className="mt-6 text-sm">This kind of file ({p.file_name}) cannot be shown inside the Hub — use <strong>Download</strong> or <strong>Open in a new tab</strong>. The link works for 10 minutes.</p>}
         </div>
@@ -329,6 +396,9 @@ export default function TrainingLibraryTab() {
   var [open, setOpen] = useState(null);
   var [counts, setCounts] = useState({ all: 0, none: 0 });
   var [note, setNote] = useState('');
+  var [kindF, setKindF] = useState('all'); // Training videos (Max 30 Dec): All / Videos / Documents / Links
+  var [sortBy, setSortBy] = useState('newest');
+  var [addFolder, setAddFolder] = useState(null); // "Add a video here": the folder new items go into
 
   useEffect(function () { var t = setTimeout(function () { setQLive(q.trim()); }, 350); return function () { clearTimeout(t); }; }, [q]);
   function load() {
@@ -352,6 +422,12 @@ export default function TrainingLibraryTab() {
   var cats = (data && data.categories) || [];
   var items = (data && data.items) || [];
   var toReview = items.filter(function (it) { return !it.reviewed_at && it.can_edit && !it.archived_at; });
+  var kc = kindCounts(items);
+  var shown = sortItems(byKind(items, kindF), sortBy);
+  var folderItems = (data && data.folder_items) || [];
+  var roomLine = storageLine(data && data.storage);
+  function refreshLink(it) { return postJson({ action: 'open', id: it.id, resume: true }).then(function (r) { return r && r.ok ? r.url : null; }); }
+  function addHere(it) { setAddFolder({ category_id: it.category_id, subcategory_id: it.subcategory_id || null, label: it.category_path || 'this folder' }); setPanel('add'); }
 
   function askAI(item) {
     setEditing({ item: item, suggestion: null, aiBusy: true, aiError: '' });
@@ -403,7 +479,7 @@ export default function TrainingLibraryTab() {
             <p className="text-xs text-slate-500">Company training in one place. Add a file or a link — the AI reads it and files it; you check it. Nothing is ever deleted (archived only).</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {access.upload && <button className={BTN_MAIN} onClick={function () { setPanel(panel === 'add' ? '' : 'add'); }}>➕ Add training</button>}
+            {access.upload && <button className={BTN_MAIN} onClick={function () { setAddFolder(null); setPanel(panel === 'add' && !addFolder ? '' : 'add'); }}>➕ Add training</button>}
             {access.manage && <button className={BTN} onClick={function () { setPanel(panel === 'categories' ? '' : 'categories'); }}>🗂️ Categories</button>}
             <button className={BTN} onClick={function () { setPanel(panel === 'record' ? '' : 'record'); }}>🎓 {access.manage ? 'Training record' : 'My training record'}</button>
           </div>
@@ -420,11 +496,24 @@ export default function TrainingLibraryTab() {
           </select>
           {access.manage && <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={archived} onChange={function (e) { setArchived(e.target.checked); }} /> Archived</label>}
         </div>
+        <div className="flex flex-wrap items-center gap-2 mt-2">
+          {KIND_FILTERS.map(function (f) {
+            var on = kindF === f[0];
+            return <button key={f[0]} aria-pressed={on} onClick={function () { setKindF(f[0]); }} className={'rounded border px-3 py-1 text-sm ' + (on ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300 hover:bg-slate-50')}>{f[0] === 'video' ? '🎬 ' : f[0] === 'doc' ? '📄 ' : f[0] === 'link' ? '🔗 ' : ''}{f[1]} <span className={on ? 'text-white' : 'text-slate-500'}>{kc[f[0]]}</span></button>;
+          })}
+          <span className="flex-1" />
+          <label className="flex items-center gap-1 text-sm">Sort
+            <select className={INPUT} value={sortBy} onChange={function (e) { setSortBy(e.target.value); }} aria-label="Sort">
+              {SORTS.map(function (o) { return <option key={o[0]} value={o[0]}>{o[1]}</option>; })}
+            </select>
+          </label>
+        </div>
+        {roomLine && <p className="mt-2 text-xs text-slate-600">💾 {roomLine}</p>}
       </div>
 
       {err && <div role="alert" className="rounded border border-rose-400 bg-rose-50 p-3 text-sm text-rose-800">{err}</div>}
       {note && <div role="status" className="rounded border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">{note}</div>}
-      {panel === 'add' && <AddPanel onClose={function () { setPanel(''); }} onAdded={onAdded} />}
+      {panel === 'add' && <AddPanel key={addFolder ? (addFolder.subcategory_id || addFolder.category_id) : 'any'} folder={addFolder} onClose={function () { setPanel(''); setAddFolder(null); }} onAdded={onAdded} />}
       {panel === 'categories' && <CategoriesPanel categories={cats} counts={counts} onClose={function () { setPanel(''); }} onChanged={load} />}
       {panel === 'record' && <RecordPanel manage={access.manage} onClose={function () { setPanel(''); }} />}
       {editing && <FilingEditor key={editing.item.id + (editing.suggestion ? '-s' : '') + (editing.aiBusy ? '-b' : '')} item={editing.item} suggestion={editing.suggestion} aiBusy={editing.aiBusy} aiError={editing.aiError}
@@ -452,10 +541,12 @@ export default function TrainingLibraryTab() {
 
         <div className="space-y-2">
           {loading && !data && <p className="text-sm">Loading…</p>}
+          {data && items.length > 0 && !shown.length && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">No {kindF === 'video' ? 'videos' : kindF === 'doc' ? 'documents' : 'links'} here — press <strong>All</strong> to see everything.</div>}
           {data && !items.length && <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">{qLive ? 'Nothing found for "' + qLive + '".' : archived ? 'No archived items.' : 'No training here yet.'}{access.upload && !qLive && !archived ? ' Press ➕ Add training to upload the first one.' : ''}</div>}
           {data && data.searched && data.searched.length > 0 && items.length > 0 && <p className="text-xs text-slate-500">{items.length} found for "{qLive}"</p>}
-          {items.map(function (it) {
+          {shown.map(function (it) {
             var k = kindOf(it);
+            var near = it.archived_at ? [] : sameFolder(it, folderItems);
             return (
               <div key={it.id} className="rounded-xl border border-slate-200 bg-white p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -477,15 +568,24 @@ export default function TrainingLibraryTab() {
                   {(it.audience || []).map(function (a) { return <button key={'a' + a} onClick={function () { setAudience(a); }} className="rounded-full border border-emerald-600 px-2 py-0.5 text-xs text-emerald-800">👥 {a}</button>; })}
                   {(it.tags || []).map(function (t) { return <button key={'t' + t} onClick={function () { setQ(t); }} className="rounded-full border border-slate-300 px-2 py-0.5 text-xs">#{t}</button>; })}
                 </div>}
+                {it.category_id && !it.archived_at && (near.length > 0 || access.upload) && <div className="mt-2 border-t border-slate-100 pt-2 text-sm">
+                  {near.length > 0 && <details>
+                    <summary className="cursor-pointer text-slate-700">📂 In the same folder: {near.length} more{near.some(function (x) { return fileKindOf(x.mime_type, x.file_name) === 'video'; }) ? ' (with videos)' : ''}</summary>
+                    <ul className="mt-1">{near.slice(0, 25).map(function (x) {
+                      return <li key={x.id} className="py-0.5"><button className="text-left hover:underline" onClick={function () { openItem(x); }}>{KIND_ICON[kindOf(x)]} {x.title}</button>{x.size_bytes ? <span className="text-xs text-slate-500"> · {formatBytes(x.size_bytes)}</span> : null}</li>;
+                    })}{near.length > 25 ? <li className="text-xs text-slate-500">… and {near.length - 25} more — press the folder on the left to see them all.</li> : null}</ul>
+                  </details>}
+                  {access.upload && <button className="mt-1 text-xs underline" onClick={function () { addHere(it); }}>➕ Add a video here</button>}
+                </div>}
               </div>
             );
           })}
         </div>
       </div>
-      {open && <Preview open={open} onClose={function () { setOpen(null); }} onDownload={open.item && open.item.kind === 'file' ? function () { openItem(open.item, true); } : null} />}
+      {open && <Preview open={open} onClose={function () { setOpen(null); }} onRefresh={open.item ? function () { return refreshLink(open.item); } : null} onDownload={open.item && open.item.kind === 'file' ? function () { openItem(open.item, true); } : null} />}
     </div>
   );
 }
 
 // tests only: the panels, so each can be drawn with sample data
-export var TRAINING_PANELS_FOR_TESTS = { FilingEditor: FilingEditor, AddPanel: AddPanel, Preview: Preview, CategoriesPanel: CategoriesPanel, RecordPanel: RecordPanel };
+export var TRAINING_PANELS_FOR_TESTS = { FilingEditor: FilingEditor, AddPanel: AddPanel, Preview: Preview, CategoriesPanel: CategoriesPanel, RecordPanel: RecordPanel, MediaPlayer: MediaPlayer };

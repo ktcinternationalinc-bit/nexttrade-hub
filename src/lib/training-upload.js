@@ -18,7 +18,8 @@ async function uploadPart(target, bytes, put) {
   }
 }
 
-export async function uploadTrainingFile(file, note, state, post, put, progress) {
+// extra: more fields for upload_finish (Training videos, Max 30 Dec: the folder picked with "Add a video here")
+export async function uploadTrainingFile(file, note, state, post, put, progress, extra) {
   var meta = { file_name: file.name, mime_type: file.type, size_bytes: file.size };
   if (file.size > TRAINING_PART_BYTES) {
     while (state.next * TRAINING_PART_BYTES < file.size) {
@@ -42,7 +43,7 @@ export async function uploadTrainingFile(file, note, state, post, put, progress)
     if (r.error) { throw new Error('The file did not upload (' + r.error.message + ').'); }
     state.path = target.path;
   }
-  var saved = await post(Object.assign({ action: 'upload_finish', path: state.path, note: note }, meta));
+  var saved = await post(Object.assign({}, extra || {}, { action: 'upload_finish', path: state.path, note: note }, meta));
   if (saved.restart) { state.path = null; state.next = 0; }
   if (!saved.ok) { throw new Error(saved.error || 'The upload could not be saved.'); }
   return saved.item;

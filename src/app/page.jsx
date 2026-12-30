@@ -6157,7 +6157,8 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AMZ — newest build (work grades: orders inside Canada, the Canada invoice alert and the cost of a problem; what happened, in a customer note, for everybody; on AMX). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-ANA — newest build (Training library: videos play to the end, Videos / Documents / Links filter and sort, "In the same folder"; on AMZ). The badge reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AMZ — (work grades: orders inside Canada, the Canada invoice alert and the cost of a problem; what happened, in a customer note, for everybody; on AMX). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMX — (every phone alert at the highest priority; a test alert is confirmed by the device; on AMY). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMY — (a message about an invoice, and the bank line behind each payment; on AMW). The badge reads BUILD_HISTORY[0]. */}
               {/* v55.83-AMW — (invoices: release number, how the shipping was broken down, Settled waits for the super admin; on AMT). The badge reads BUILD_HISTORY[0]. */}
@@ -15567,7 +15568,7 @@ function HubApp() {
 
         {/* Document Vault (Max 6 Dec 2026) — private vaults and folders; who sees what is decided by /api/vault from the sign-in. */}
         {tab === 'vault' && (
-          <SafeSection label="Vault"><VaultTab toast={toast} /></SafeSection>
+          <SafeSection label="Vault"><VaultTab toast={toast} onOpenTraining={() => setTab('training')} /></SafeSection>
         )}
 
         {/* v55.83-AIJ — Alerts & messages: who gets which alert, and every message sent in the Hub. Only the owner's own sign-in; the server checks it again on every call. */}

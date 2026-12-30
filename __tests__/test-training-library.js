@@ -22,7 +22,7 @@ var sdkStub = path.join(stubDir, '.training-sdk-stub.js');
 var storeStub = path.join(stubDir, '.training-store-stub.js');
 fs.writeFileSync(storeStub, 'module.exports = { createClient: function () { return global.__TL_DB; } };');
 fs.writeFileSync(bvStub, 'module.exports = { authorizeBankVisibility: function () { var w = global.__TL_WHO; if (!w) { var e = new Error("Sign in"); e.status = 401; return Promise.reject(e); } return Promise.resolve({ db: global.__TL_DB, profileId: w.id, isVerifiedSuperAdmin: w.super === true }); } };');
-fs.writeFileSync(spStub, 'module.exports = { loadUserPermissions: function (db, id) { var w = global.__TL_WHO; if (w.readError) { return Promise.resolve({ readError: "x", mp: {}, deny: {} }); } return Promise.resolve({ role: w.role || "employee", isSuperAdmin: w.role === "super_admin", mp: w.on || {}, deny: w.off || {} }); } };');
+fs.writeFileSync(spStub, 'module.exports = { loadUserPermissions: function (db, id) { var c = global.__TL_WHO; var w = (c && c.id === id) ? c : ((global.__TL_BY_ID && global.__TL_BY_ID[id]) || c); if (w.readError) { return Promise.resolve({ readError: "x", mp: {}, deny: {} }); } return Promise.resolve({ role: w.role || "employee", isSuperAdmin: w.role === "super_admin", mp: w.on || {}, deny: w.off || {} }); } };');
 fs.writeFileSync(sdkStub, 'function A() { throw new Error("the real SDK must not be called in tests"); } A.BadRequestError = function () {}; module.exports = A; module.exports.default = A;');
 Module._resolveFilename = function (req, parent) {
   if (req === '@supabase/supabase-js') { return storeStub; }
@@ -186,6 +186,7 @@ function zip(parts) {
     var MAX = { id: db.tables.users[0].id, super: true, role: 'super_admin' };
     var SAM = { id: db.tables.users[1].id, role: 'employee' };
     var HID = { id: db.tables.users[2].id, role: 'employee', on: { 'training.hidden': true } };
+    global.__TL_BY_ID = {}; [MAX, SAM, HID].forEach(function (p) { global.__TL_BY_ID[p.id] = p; }); // the permission stub answers for the person asked about (a player link re-checks its own viewer)
     var warehouseId = crypto.randomUUID(), safetyId = crypto.randomUUID();
     db.tables.training_categories.push({ id: warehouseId, name: 'Warehouse & logistics', parent_id: null, sort_order: 20, archived_at: null }, { id: safetyId, name: 'Safety', parent_id: null, sort_order: 80, archived_at: null });
 
@@ -379,11 +380,15 @@ function zip(parts) {
     function readStream(url, range, method) {
       return route.GET(new Request(new URL(url, 'https://hub.test'), { method: method || 'GET', headers: range ? { Range: range } : {} }));
     }
-    check('only visible items can get signed player links', cap.inline && cap.expires_in === 600 && (await post(HID, { action: 'open', id: big.id })).__status === 403);
+    // Training videos (Max 30 Dec 2026: videos play to the end): a player link is made for one person and lasts 4 hours (was 10 minutes),
+    // every piece is checked again on the server (test-training-videos.js proves the re-check)
+    check('only visible items can get signed player links', cap.inline && cap.expires_in === 4 * 3600 && (await post(HID, { action: 'open', id: big.id })).__status === 403);
     check('tampered open links are refused', (await readStream(cap.url + 'x')).status === 403);
     var now = Date.now;
     try {
       Date.now = function () { return now() + 601000; };
+      check('a player link still plays after 10 minutes (a long or paused video carries on)', (await readStream(cap.url, 'bytes=0-1')).status === 206);
+      Date.now = function () { return now() + 4 * 3600 * 1000 + 1000; };
       check('signed multipart links expire', (await readStream(cap.url)).status === 403);
     } finally { Date.now = now; }
     var seek = await readStream(cap.url, 'bytes=' + (width - 2) + '-' + (width + 1));

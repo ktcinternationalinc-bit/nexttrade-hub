@@ -48,6 +48,8 @@ export default function VaultTab(props) {
   var s15 = useState(null); var events = s15[0]; var setEvents = s15[1];
   var s16 = useState(''); var upNote = s16[0]; var setUpNote = s16[1];
   var s17 = useState({}); var openNodes = s17[0]; var setOpenNodes = s17[1];
+  // Training videos (Max 30 Dec 2026): the Vault holds files up to 50 MB; a bigger video belongs in the Training library
+  var s18 = useState(false); var bigVideo = s18[0]; var setBigVideo = s18[1];
 
   function loadTree(keepSel) {
     setErr('');
@@ -87,12 +89,17 @@ export default function VaultTab(props) {
     var list = Array.prototype.slice.call(fileList || []);
     if (!list.length || !sel) { return; }
     var node = sel; var n = 0; var bad = [];
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setBigVideo(false);
     var chain = Promise.resolve();
     list.forEach(function (f) {
       chain = chain.then(function () {
         setUpNote('Uploading ' + f.name + ' (' + (n + 1) + ' of ' + list.length + ')…');
-        if (f.size > MAX_FILE_BYTES) { bad.push(f.name + ': bigger than 50 MB'); return null; }
+        if (f.size > MAX_FILE_BYTES) {
+          var isVideo = /^video\//i.test(f.type || '') || /\.(mp4|mov|m4v|webm|avi|mkv|wmv)$/i.test(f.name || '');
+          if (isVideo) { setBigVideo(true); }
+          bad.push(f.name + ': bigger than 50 MB' + (isVideo ? ' — training videos go in the Training library, which takes big videos' : ''));
+          return null;
+        }
         return api({ action: 'upload_start', node_id: node, file_name: f.name, size: f.size, content_type: f.type || '' }).then(function (st) {
           return supabase.storage.from(st.bucket).uploadToSignedUrl(st.path, st.token, f, { contentType: f.type || 'application/octet-stream' }).then(function (u) {
             if (u && u.error) { throw new Error(u.error.message || 'the upload did not go through'); }
@@ -152,7 +159,8 @@ export default function VaultTab(props) {
       {canCreate && <Btn onClick={function () { setAsk({ kind: 'new_vault' }); setTyped(''); }} disabled={busy}>+ New vault</Btn>}
     </div>
 
-    {err && <div className="rounded-lg px-3 py-2 mb-3 text-[13px] font-bold" style={{ background: '#fef2f2', color: '#7f1d1d', border: '1px solid #fca5a5' }}>{err}</div>}
+    {err && <div className="rounded-lg px-3 py-2 mb-3 text-[13px] font-bold" style={{ background: '#fef2f2', color: '#7f1d1d', border: '1px solid #fca5a5' }}>{err}
+      {bigVideo && typeof props.onOpenTraining === 'function' && <div className="mt-2"><button type="button" onClick={props.onOpenTraining} className="px-3 py-1.5 text-[13px] font-bold" style={{ background: '#000', color: '#fff', border: '1px solid #000' }}>📚 Open the Training library to upload the video</button></div>}</div>}
 
     {canCreate && ask && ask.kind === 'new_vault' && <div className="rounded-lg p-3 mb-3 flex gap-2 flex-wrap items-center" style={panel}>
       <div className="w-full text-[13px]" style={{ color: SUB }}>{superAdmin ? 'Only you can open this vault until you share it.' : 'You and the super admin can open this vault. Use Access to share it with others.'}</div>

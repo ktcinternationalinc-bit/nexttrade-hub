@@ -5,6 +5,12 @@ import { TRAINING_BUCKET, TRAINING_PART_BYTES as PART_BYTES, opensInline } from 
 import { OPEN_LINK_SECONDS, readFileBytes, safeFileName, signedUploadTarget } from './private-files-server';
 
 var SIGN_BATCH = 8;
+// Training videos (Max, 30 Dec 2026: videos must play to the end, paused or not). A player keeps asking for the next piece while
+// it plays, so a link that dies after 10 minutes stopped every longer video. A link made for ONE person now lasts PLAY_LINK_SECONDS,
+// and EVERY piece re-checks on the server that this person may still see the library and the item is not archived. One answer
+// carries at most RANGE_PIECE_PARTS parts (12 MB), so no single answer runs into the server's time limit.
+export var PLAY_LINK_SECONDS = 4 * 60 * 60;
+export var RANGE_PIECE_PARTS = 2;
 var PREFIX = 'parts-v1/';
 var PARTS_PATH = /^parts-v1\/([a-f0-9-]{36})\/[a-f0-9-]{36}\/([1-9][0-9]*)$/i;
 
@@ -80,16 +86,18 @@ export async function readTrainingPartsForAI(db, path, limit) {
 function signature(payload) {
   return createHmac('sha256', process.env.SUPABASE_SERVICE_ROLE_KEY).update('training-parts-v1:' + payload).digest('base64url');
 }
-export function trainingPartsLink(item, inline) {
+// viewerId: the verified person the link is made for. With it the link lasts PLAY_LINK_SECONDS and every piece is checked again
+// (streamTrainingParts → stillAllowed); without it (old links) it lasts 10 minutes as before.
+export function trainingPartsLink(item, inline, viewerId) {
   var size = partsSize(item.storage_path, item.created_by);
   if (item.storage_bucket !== TRAINING_BUCKET || !size || size !== Number(item.size_bytes)) {
     return { ok: false, error: 'The training file could not be opened.' };
   }
-  var payload = Buffer.from(JSON.stringify({
-    path: item.storage_path, name: item.file_name, mime: inline ? item.mime_type : null,
-    expires: Date.now() + OPEN_LINK_SECONDS * 1000
-  })).toString('base64url');
-  return { ok: true, url: '/api/training?view=file&ticket=' + payload + '.' + signature(payload) };
+  var seconds = viewerId ? PLAY_LINK_SECONDS : OPEN_LINK_SECONDS;
+  var ticket = { path: item.storage_path, name: item.file_name, mime: inline ? item.mime_type : null, expires: Date.now() + seconds * 1000 };
+  if (viewerId) { ticket.id = item.id; ticket.uid = viewerId; }
+  var payload = Buffer.from(JSON.stringify(ticket)).toString('base64url');
+  return { ok: true, url: '/api/training?view=file&ticket=' + payload + '.' + signature(payload), expires_in: seconds };
 }
 
 function byteRange(header, size) {
@@ -101,19 +109,31 @@ function byteRange(header, size) {
   return start <= end ? { start: start, end: end } : null;
 }
 
-export function streamTrainingParts(req, ticket, createClient) {
+// stillAllowed(db, itemId, userId, path) → true/false: asked for EVERY piece of a link made for one person (the route passes
+// trainingViewerStillAllowed). A person switched off, made inactive or an accountant, or an item archived, stops at the next piece.
+export async function streamTrainingParts(req, ticket, createClient, stillAllowed) {
   var pieces = String(ticket || '').split('.');
   var denied = new Response('Open this file again from the Training Library.', { status: 403, headers: { 'Cache-Control': 'no-store' } });
   if (pieces.length !== 2 || !process.env.SUPABASE_SERVICE_ROLE_KEY) { return denied; }
   var expected = Buffer.from(signature(pieces[0]));
   var received = Buffer.from(pieces[1] || '');
   if (expected.length !== received.length || !timingSafeEqual(expected, received)) { return denied; }
-  var file = JSON.parse(Buffer.from(pieces[0], 'base64url').toString());
-  var size = partsSize(file.path);
+  var file;
+  try { file = JSON.parse(Buffer.from(pieces[0], 'base64url').toString()); } catch (e) { return denied; }
+  var size = partsSize(file && file.path);
   if (!size || !(file.expires > Date.now())) { return denied; }
   var range = req.headers.get('range');
   var span = byteRange(range, size);
   if (!span) { return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + size, 'Cache-Control': 'no-store' } }); }
+  // a player's range answer stops at the end of the next part: short answers, each one checked again
+  if (range) { span.end = Math.min(span.end, (Math.floor(span.start / PART_BYTES) + RANGE_PIECE_PARTS) * PART_BYTES - 1); }
+  var db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } });
+  if (file.uid) {
+    var allowed = false;
+    try { allowed = typeof stillAllowed === 'function' && (await stillAllowed(db, file.id, file.uid, file.path)) === true; } catch (e) { allowed = false; }
+    if (!allowed) { return new Response('You can no longer open this training item. Open the Training Library again.', { status: 403, headers: { 'Cache-Control': 'no-store' } }); }
+  }
   var inline = opensInline(file.mime);
   var name = file.name || 'training-file';
   var headers = {
@@ -126,8 +146,6 @@ export function streamTrainingParts(req, ticket, createClient) {
   if (range) { headers['Content-Range'] = 'bytes ' + span.start + '-' + span.end + '/' + size; }
   var options = { status: range ? 206 : 200, headers: headers };
   if (req.method === 'HEAD') { return new Response(null, options); }
-  var db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY,
-    { auth: { persistSession: false, autoRefreshToken: false } });
   var pos = span.start;
   var stream = new ReadableStream({
     pull: async function (controller) {

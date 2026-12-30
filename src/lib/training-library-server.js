@@ -37,6 +37,27 @@ export async function trainingCaller(req, createClient, verify) {
   return { db: who.db, profileId: who.profileId, superAdmin: ctx && ctx.isSuperAdmin === true, access: access };
 }
 
+// Training videos (Max, 30 Dec 2026): asked for EVERY piece of a long-lived play link. True only while the person still has an
+// active Hub profile, is not an accountant, still sees the library (training.* switches, same rule as trainingCaller), and the item
+// is still the same file and not archived (an archived item: Training: Manage only, as in "open"). Any read error = false.
+export async function trainingViewerStillAllowed(db, itemId, userId, path) {
+  if (!itemId || !userId) { return false; }
+  var ir = await db.from('training_items').select('id, storage_path, archived_at').eq('id', itemId).maybeSingle();
+  if (!ir || ir.error || !ir.data || ir.data.storage_path !== path) { return false; }
+  var ur = await db.from('users').select('id, active').eq('id', userId).maybeSingle();
+  if (!ur || ur.error || !ur.data || ur.data.active === false) { return false; }
+  var ctx = await loadUserPermissions(db, userId);
+  if (!ctx || ctx.readError) { return false; }
+  var access = trainingAccessFrom({
+    isSuperAdmin: ctx.isSuperAdmin === true,
+    isAccountant: String(ctx.role || '').toLowerCase() === 'accountant',
+    switchOf: function (perm) { return effectiveSwitch(ctx.mp, ctx.deny, perm); }
+  });
+  if (!access.view) { return false; }
+  if (ir.data.archived_at && !access.manage) { return false; }
+  return true;
+}
+
 // Builds what the AI reads for one item. → { blocks:[content blocks], meta, contentText }
 export async function materialForAI(db, item) {
   var kind = item.kind === 'link' ? 'link' : fileKindOf(item.mime_type, item.file_name);

@@ -258,3 +258,87 @@ export function formatBytes(n) {
   if (b < 1024 * 1024 * 1024) { return (b / 1024 / 1024).toFixed(1) + ' MB'; }
   return (b / 1024 / 1024 / 1024).toFixed(2) + ' GB';
 }
+
+// ---------- Training videos (Max, 30 Dec 2026: "videos ... sorted and filtered out and organized ... enough capacity") ----------
+// All / Videos / Documents / Links. Audio counts with the videos (something to watch or listen to); every other file is a document.
+export var KIND_FILTERS = [['all', 'All'], ['video', 'Videos'], ['doc', 'Documents'], ['link', 'Links']];
+export function kindGroup(it) {
+  if (!it) { return 'doc'; }
+  if (it.kind === 'link') { return 'link'; }
+  var k = fileKindOf(it.mime_type, it.file_name);
+  return k === 'video' || k === 'audio' ? 'video' : 'doc';
+}
+export function kindCounts(items) {
+  var out = { all: 0, video: 0, doc: 0, link: 0 };
+  (items || []).forEach(function (it) { out.all++; out[kindGroup(it)]++; });
+  return out;
+}
+export function byKind(items, kind) {
+  if (!kind || kind === 'all') { return (items || []).slice(); }
+  return (items || []).filter(function (it) { return kindGroup(it) === kind; });
+}
+export var SORTS = [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['name', 'Name A to Z'], ['biggest', 'Biggest first']];
+export function sortItems(items, how) {
+  var list = (items || []).slice();
+  function t(it) { var x = Date.parse(it.created_at || ''); return isFinite(x) ? x : 0; }
+  function nm(it) { return String(it.title || it.file_name || '').toLowerCase(); }
+  list.sort(function (a, b) {
+    if (how === 'oldest') { return t(a) - t(b) || nm(a).localeCompare(nm(b)); }
+    if (how === 'name') { return nm(a).localeCompare(nm(b)) || t(b) - t(a); }
+    if (how === 'biggest') { return (Number(b.size_bytes) || 0) - (Number(a.size_bytes) || 0) || nm(a).localeCompare(nm(b)); }
+    return t(b) - t(a) || nm(a).localeCompare(nm(b));
+  });
+  return list;
+}
+// The folder of an item = its subcategory, or its category when it has no subcategory. Unfiled items have none.
+export function folderOf(it) {
+  if (!it || !it.category_id) { return null; }
+  return { category_id: it.category_id, subcategory_id: it.subcategory_id || null };
+}
+// The other live items in the same folder (a training file and its videos), videos first, then by name.
+export function sameFolder(it, all) {
+  var f = folderOf(it);
+  if (!f) { return []; }
+  var list = (all || []).filter(function (x) {
+    return x && x.id !== it.id && x.category_id === f.category_id && (x.subcategory_id || null) === f.subcategory_id;
+  });
+  var rank = { video: 0, doc: 1, link: 2 };
+  list.sort(function (a, b) { return rank[kindGroup(a)] - rank[kindGroup(b)] || String(a.title || '').toLowerCase().localeCompare(String(b.title || '').toLowerCase()); });
+  return list;
+}
+// Before an upload: will this video play in a browser on Windows computers? probe = what the browser found when it tried
+// ({ playable: true|false|null, seconds }), null = not tried. → a plain warning, or null when nothing is wrong.
+export var VIDEO_FIX = 'Convert it to MP4 first (for example with the free HandBrake, preset "Fast 1080p30").';
+export var IPHONE_FIX = 'Next time, on the iPhone: Settings → Camera → Formats → Most Compatible, and its videos play everywhere.';
+export var STILL_UPLOAD = 'You can still upload it; whoever cannot play it can press Download.';
+export function videoWarning(fileName, mime, probe) {
+  var ext = (String(fileName || '').match(/\.([A-Za-z0-9]{1,5})$/) || [])[1];
+  ext = ext ? ext.toLowerCase() : '';
+  var m = String(mime || '').toLowerCase();
+  if (fileKindOf(m, fileName) !== 'video') { return null; }
+  if (/^(avi|mkv|wmv|flv|mpg|mpeg|3gp)$/.test(ext) || /x-msvideo|x-matroska|x-ms-wmv|x-flv/.test(m)) {
+    return fileName + ' (' + ext.toUpperCase() + ') will not play inside the Hub on most computers and phones. ' + VIDEO_FIX + ' ' + STILL_UPLOAD;
+  }
+  if (probe && probe.playable === false) {
+    var iphone = ext === 'mov' || ext === 'hevc';
+    return fileName + (iphone ? ' looks like an iPhone video (HEVC), which' : ', which') + ' does not play in this browser — it will not play for many people on Windows computers either. ' + VIDEO_FIX + (iphone ? ' ' + IPHONE_FIX : '') + ' ' + STILL_UPLOAD;
+  }
+  return null;
+}
+export function minutesLabel(seconds) {
+  var s = Number(seconds);
+  if (!isFinite(s) || s <= 0) { return ''; }
+  if (s < 60) { return Math.round(s) + ' sec'; }
+  var m = Math.round(s / 60);
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+}
+// For the super admin: how much room the files take. storage = the server's numbers (null when they could not be read).
+export function storageLine(storage) {
+  if (!storage || storage.training_bytes == null) { return ''; }
+  var gb = function (b) { return formatBytes(b) || '0 MB'; };
+  var used = Number(storage.training_bytes || 0) + Number(storage.vault_bytes || 0);
+  return 'Room for files: Training library ' + gb(storage.training_bytes) + ' (' + (storage.training_files || 0) + ' files)'
+    + (storage.vault_bytes != null ? ' · Vault ' + gb(storage.vault_bytes) : '')
+    + ' · together ' + gb(used) + ' of the ' + Math.round(Number(storage.plan_bytes || 0) / 1024 / 1024 / 1024) + ' GB your Supabase plan includes'
+    + ' (bills, bank statements and ticket files come on top; Supabase → Usage shows the exact total).';
+}

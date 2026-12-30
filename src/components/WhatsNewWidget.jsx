@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ANA', date: '2026-12-30', label: 'Training library: videos play to the end, filter Videos / Documents / Links, and a file sits with its videos', items: [
+    { type: 'improvement', text: 'Training videos play to the end, also long ones, also after a pause, on a computer and on a phone. Pause and jump ahead as you like. If the connection drops, the video carries on from the same second by itself.' },
+    { type: 'new', text: 'At the top of the Training library: All / Videos / Documents / Links, each with how many there are, and Sort: newest, oldest, name A to Z or biggest. They work together with the category, team and level filters.' },
+    { type: 'new', text: 'Under each item: “In the same folder” shows the videos and files that belong with it. Press “Add a video here” to upload a video straight into that folder; the AI fills in the title and summary and keeps the folder.' },
+    { type: 'new', text: 'Before you upload a video, the Hub tries it in your browser. A video that will not play for others (often an iPhone .mov, an .avi or an .mkv) gets a plain warning and how to fix it. You can still upload it.' },
+    { type: 'improvement', text: 'In the Vault, a video bigger than 50 MB now shows a button that opens the Training library, which takes big videos.' },
+    'فيديوهات التدريب بقت تشتغل لآخرها حتى لو طويلة أو وقفتها، على الكمبيوتر والموبايل. فوق في مكتبة التدريب اختار الكل / فيديوهات / مستندات / لينكات ورتّب بالأحدث أو الاسم أو الحجم. وتحت كل ملف «In the same folder» بيوريك الفيديوهات اللي معاه، و«Add a video here» يرفع فيديو في نفس المكان.',
+    { superAdminOnly: true, text: 'No SQL. The super admin sees how much room the Training library and the Vault use of the 100 GB the Supabase plan includes. A video link is made for one person; every piece of the video checks again that the person may still see the library and the item is not archived.' },
+  ] },
   { version: 'v55.83-AMZ', date: '2026-12-30', label: 'CRM: say what happened in a customer note', items: [
     { type: 'new', text: 'When you write a note about a customer in the CRM, you can press what happened: “Spoke with the customer”, “Sent something”, “No answer” or “Only a plan”. It stands in front of your words, so everybody sees it at once. If you press nothing, the note is saved as before.' },
     'في الـ CRM، وانت بتكتب ملاحظة عن عميل، تقدر تختار حصل إيه: «اتكلمت مع العميل» أو «بعتله حاجة» أو «مردش» أو «لسه خطة». الاختيار بيظهر قبل كلامك. ولو مش عايز تختار، الملاحظة بتتحفظ عادي.',
