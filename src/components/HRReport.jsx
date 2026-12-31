@@ -42,7 +42,8 @@ export default function HRReport({ user, userProfile, users, customers }) {
 
   const myId = userProfile?.id || user?.id;
   const isSuperAdmin = userProfile?.role === 'super_admin';
-  // v55.83-AND — Max 31 Dec 2026: only he sees scores. A manager sees what each person did, without the score made of it.
+  // v55.83-AND — Max 31 Dec 2026: only he sees scores. A manager sees what each person did, without the score made of it,
+  // and the hours of the own team on the attendance screen (Logins), which knows whose they are. So no hours here either.
   const scored = isSuperAdmin;
 
   // Visibility filter: super admin sees all, privileged sees all except self
@@ -204,7 +205,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
           <div className="text-xs text-slate-500">
             {isSuperAdmin
               ? 'Analytical view of every team member, including yourself.'
-              : 'What each person of your team did in the chosen time. Your own numbers are under My Performance on your dashboard.'}
+              : 'What each person did in the chosen time. The hours of your team are under Logins. Your own numbers are under My Performance on your dashboard.'}
           </div>
         </div>
         <div className="text-xs text-slate-500">
@@ -403,8 +404,8 @@ function PersonRow({ row, scored, showSubScores, expanded, onToggle, onRequestRe
           {m.lateEdits > 0 && <Pill label="late edits" value={m.lateEdits} tone="amber" />}
           <Pill label="log fill" value={m.manualFillRatePct + '%'} />
           {/* v55.80 — Presence pills: present-day rate + avg hours/day */}
-          {m.presenceRatePct != null && m.workingDays > 0 && <Pill label="present" value={m.presenceRatePct + '%'} />}
-          {m.avgHoursPerDay != null && m.avgHoursPerDay > 0 && <Pill label="hrs/day" value={m.avgHoursPerDay + 'h'} />}
+          {scored && m.presenceRatePct != null && m.workingDays > 0 && <Pill label="present" value={m.presenceRatePct + '%'} />}
+          {scored && m.avgHoursPerDay != null && m.avgHoursPerDay > 0 && <Pill label="hrs/day" value={m.avgHoursPerDay + 'h'} />}
         </div>
       </div>
 
@@ -507,7 +508,7 @@ function PersonRow({ row, scored, showSubScores, expanded, onToggle, onRequestRe
               ['Active days', m.activeDays + ' / ' + m.workingDays + ' working'],
               ['Manual day rate', m.manualFillRatePct + '%'],
             ]} />
-            <DetailBlock title="Presence" rows={[
+            <DetailBlock title="Presence" rows={!scored ? [] : [
               ['Working days', m.workingDays || 0],
               ['Days logged in', (m.presentDays != null ? m.presentDays : 0) + ' / ' + (m.workingDays || 0)],
               ['Presence rate', (m.presenceRatePct != null ? m.presenceRatePct : 0) + '%'],

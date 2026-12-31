@@ -21,7 +21,7 @@ export async function POST(req) {
     var periodCode = body.period || '30d';
     var metrics = body.metrics || {};
     var deltas = body.deltas || {};
-    // v55.83-AND — Max 31 Dec 2026: only he sees scores. Whoever else has this report gets the review from the counts alone.
+    // v55.83-AND — Max 31 Dec 2026: only he sees scores. Whoever else has this report gets the review from the counts alone, without the hours (those of the own team are on the attendance screen).
     var scored = who.superAdmin === true;
     var score = scored && body.score ? body.score : {};
     var teamAvg = body.teamAverage || null;
@@ -81,12 +81,14 @@ export async function POST(req) {
     lines.push('Manual entries: ' + (metrics.manualEntries || 0) + ' on ' + (metrics.manualDays || 0) + ' / ' + (metrics.workingDays || 0) + ' working days (' + (metrics.manualFillRatePct || 0) + '%)');
     lines.push('Auto entries: ' + (metrics.autoEntries || 0));
     lines.push('');
+    if (scored) {
     lines.push('=== PRESENCE (time on system) ===');
     lines.push('Showed up on: ' + (metrics.presentDays != null ? metrics.presentDays : 0) + ' / ' + (metrics.workingDays || 0) + ' expected working days (' + (metrics.presenceRatePct != null ? metrics.presenceRatePct : 0) + '%)');
     lines.push('Login frequency: ' + (metrics.loginCount != null ? metrics.loginCount : 0) + ' / ' + (metrics.expectedLogins || 0) + ' expected (' + (metrics.loginRatePct != null ? metrics.loginRatePct : 0) + '%)');
     lines.push('Avg hours/day on system: ' + (metrics.avgHoursPerDay != null ? metrics.avgHoursPerDay : 0));
     lines.push('NOTE: Working week = 6 days, ANY 6 of 7 calendar days. Min target = 6 logins per week.');
     lines.push('');
+    }
     lines.push('=== CALENDAR ===');
     lines.push('Owned events: ' + (metrics.assignedEvents || 0) + ' (completed: ' + (metrics.completedEvents || 0) + ')');
     lines.push('Attended (any role): ' + (metrics.attendedEvents || 0) + ' (declined: ' + (metrics.declinedEvents || 0) + ')');
