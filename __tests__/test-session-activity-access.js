@@ -3,6 +3,8 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { test } = require('node:test');
+require('sucrase/register');
+const { attendanceSummary, pressedAt } = require('../src/lib/attendance-summary');
 
 const source = readFileSync(resolve(__dirname, '../src/app/api/session-activity/route.js'), 'utf8');
 const url = 'https://hub.example.test/api/session-activity';
@@ -43,7 +45,7 @@ function routeFor({ role = 'team', hasAdminModule = false, supervisesStaff = fal
   };
   const script = source.replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '');
   const GET = runInNewContext(script + '\nGET', {
-    createClient: () => db, Request, Response, URL, Buffer, console,
+    createClient: () => db, attendanceSummary, pressedAt, Request, Response, URL, Buffer, console,
     process: { env: { NEXT_PUBLIC_SUPABASE_URL: 'https://db.example.test', SUPABASE_SERVICE_ROLE_KEY: 'fixture' } },
   });
   function request(query, authenticated = true) {

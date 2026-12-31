@@ -6,6 +6,7 @@ import { todayET } from './et-time';
 import { qualityFacts } from './work-quality-server';
 import { rolloutDate, trackedDates } from './supervisor-time';
 import { ownerCheck } from './alert-rules-server';
+import { attendanceSummary } from './attendance-summary';
 
 function addressKey(email) {
   return email && createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
@@ -72,7 +73,7 @@ export async function qualityRows(db,from,to,env=process.env,fetchImpl=fetch) {
 
 // Only call after verified authentication and activity-history authorization.
 // Derive scope server-side and never return an address, hash or underlying record.
-export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
+export async function workDays(db,profile,env=process.env,fetchImpl=fetch,since=0) {
   const {data:people,error}=await db.from('users').select('id,email,reports_to,role').eq('active',true);
   if(error || !Array.isArray(people) || people.length>=1000) throw Error('Team scope unavailable');
   const allowed=people.filter(u=>profile.role==='super_admin' || (u.reports_to===profile.id && u.id!==profile.id));
@@ -89,7 +90,7 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
     readDifficulty(db,profile.role==='super_admin'),
     hubDays(db,from,to,[...team]).catch(()=>null),
     warehouse(env,from,to,fetchImpl).catch(()=>null),
-    Promise.resolve(db.rpc('session_supervisor_summary_30',{p_reporter:null})).catch(()=>null)
+    attendanceSummary(db,null,{since}).catch(()=>null)
   ]);
   const incomplete=people.filter(u=>{
     const key=addressKey(u.email);
@@ -109,10 +110,10 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
     const id=mapping.get(r.emailHash);
     if(id && !w.ambiguous.includes(r.emailHash)) add(id,r.date,r.kind,r.n,'warehouse');
   }
-  const historyReady=!history?.error && Array.isArray(history?.data);
-  const benchmarks=historyReady ? peerBenchmarks(history.data,rows,incomplete,ids) : [];
-  return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids,incomplete),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
-    ...(historyReady && profile.role!=='super_admin' ? {tracked:[...trackedDates(history.data)].filter(d=>d>=rolloutDate)} : {}),
+  const historyReady=!!history;
+  const benchmarks=historyReady ? peerBenchmarks(history,rows,incomplete,ids) : [];
+  return {...await qualityScope(db,profile,h && historyReady ? history : null,rows,ids,incomplete),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
+    ...(historyReady && profile.role!=='super_admin' ? {tracked:[...trackedDates(history)].filter(d=>d>=rolloutDate)} : {}),
     ...(profile.role==='super_admin'?{team:people.filter(u=>u.role!=='super_admin' && u.role!=='accountant').map(u=>u.id)}:{}),
     history:ratings,means:teamMeans(rows,incomplete,ratings,ids),
     warehouse:!!w,hub:!!h,historyReady,benchmarks,fullTeam:profile.role==='super_admin'};

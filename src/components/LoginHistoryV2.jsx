@@ -22,6 +22,7 @@ import { fmtET, todayET } from '../lib/et-time';
 import { supabase } from '../lib/supabase';
 import { useTeamPresence } from './TeamPresence';
 import SupervisorTime from './SupervisorTime';
+import { inTurn } from '../lib/steady-read';
 
 function TeamStatus({ snapshot, id }) {
   const member = snapshot?.find(person => person.id === id);
@@ -204,11 +205,12 @@ function useActivityDays(from, to, today, sessionsOnly) {
         if (!token) throw new Error('Missing session');
         const params = new URLSearchParams({ from, to });
         if (sessionsOnly) params.set('sessions', '1');
-        const response = await fetch(`/api/session-activity?${params}`, {
+        // A long reading: after the one that is running, never beside it.
+        const response = await inTurn(() => fetch(`/api/session-activity?${params}`, {
           headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
-          signal: controller.signal,
-        });
+        }), { gone: () => controller.signal.aborted });
+        if (controller.signal.aborted) return;
         if (!response.ok) throw new Error('Request failed');
         const payload = await response.json();
         const days = sessionsOnly ? payload.sessions : payload.days;

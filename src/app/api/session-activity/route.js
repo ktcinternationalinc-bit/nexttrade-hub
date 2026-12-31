@@ -2,6 +2,7 @@ import { updateDifficulty } from '../../../lib/work-difficulty';
 import { workDays } from '../../../lib/work-grade-server';
 import { loadSessionTimes } from '../../../lib/attendance-times';
 import { loadLastInput } from '../../../lib/attendance-input';
+import { attendanceSummary, pressedAt } from '../../../lib/attendance-summary';
 import { monday } from '../../../lib/supervisor-time';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -193,7 +194,7 @@ export async function GET(request) {
       return reply({ error: 'Admin or manager access required' }, 403);
     }
     if (params.get('work') === '1') {
-      const work=await workDays(db,profile);
+      const work=await workDays(db,profile,undefined,undefined,pressedAt(params.get('newer')));
       return work.scope.length ? reply(work) : reply({error:'Supervisor access required'},403);
     }
     if (params.get('report') === '1') {
@@ -201,16 +202,15 @@ export async function GET(request) {
       if((from!==null || to!==null) && (!calendarDate(from) || !calendarDate(to) || from>to))
         return reply({error:'Select a valid date range'},400);
       const reporter = profile.role === 'super_admin' ? null : profile.id;
-      const report = await db.rpc('session_supervisor_summary_30', { p_reporter: reporter });
-      if (report.error) throw report.error;
+      const team = await attendanceSummary(db, reporter, { since: pressedAt(params.get('newer')) });
       const prefs=await db.from('work_grade_profiles_20').select('person,overall_manager').limit(500);
       if(prefs.error || !Array.isArray(prefs.data)) throw Error('Schedule settings unavailable');
       const settings=new Map(prefs.data.map(p=>[p.person,p]));
       const [timesReady,inputReady] = from ? await Promise.all([
-        loadSessionTimes(db,report.data,reporter,from,to),
-        loadLastInput(db,report.data,reporter,from,to)
+        loadSessionTimes(db,team,reporter,from,to),
+        loadLastInput(db,team,reporter,from,to)
       ]) : [];
-      return reply({ timesReady,inputReady,canEditCalendar:profile.role==='super_admin',members:report.data.map(m=>{
+      return reply({ timesReady,inputReady,canEditCalendar:profile.role==='super_admin',members:team.map(m=>{
         const config=settings.get(m.id);
         return {...m,
           ...(config?.overall_manager && profile.role==='super_admin'?{overallManager:true}:{})};

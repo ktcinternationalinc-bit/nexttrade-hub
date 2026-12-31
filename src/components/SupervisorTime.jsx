@@ -7,8 +7,9 @@ import AttendanceComparison, { saveAttendance } from './AttendanceComparison';
 import { dailyLines, individualCsv } from '../lib/individual-attendance';
 import { qualityStart, qualityWeights } from '../lib/work-quality';
 import { gradeWhy } from '../lib/grade-why';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { LIVE, SLOW, inTurn, keepReading, latestOf } from '../lib/steady-read';
 import { todayET, fmtET } from '../lib/et-time';
 import { memberTime, periods, periodRange, trackedDates, targetSeconds, percentage, activityShares, rolloutDate, monday, shift, offDate } from '../lib/supervisor-time';
 
@@ -37,51 +38,52 @@ const small = { fontSize: 11, fontWeight: 400, color: '#b7c6d9', marginTop: 3 };
 const table = { width: '100%', borderCollapse: 'collapse' };
 const button = { background: '#1c293c', color: '#e2e8f0', border: '1px solid #46556b', padding: '7px 11px', borderRadius: 5, fontSize: 13, fontWeight: 650, cursor: 'pointer' };
 
-async function reportData(params, signal) {
+async function reportData(params) {
   const { data } = await supabase.auth.getSession();
   if (!data?.session?.access_token) throw new Error('Session required');
   const r = await fetch('/api/session-activity?' + params, {
-    headers: { Authorization: 'Bearer ' + data.session.access_token }, cache: 'no-store', signal
+    headers: { Authorization: 'Bearer ' + data.session.access_token }, cache: 'no-store'
   });
-  if (!r.ok) throw new Error('Report unavailable');
-  return r.json();
+  if (!r.ok) throw Object.assign(new Error('Report unavailable'),{status:r.status});
+  const answer = await r.json();
+  if (!Array.isArray(params.startsWith('report=1') ? answer.members : params.startsWith('work=1') ? answer.rows : answer.sessions)) throw new Error('Invalid report');
+  return answer;
 }
+const clock = at => at.toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})+' ET';
 
-function useReport(params, live, retry = 0) {
+// every = how often it is read again after an answer, null = closed days, read once. rank = its place in the line of long readings, null = a short one.
+// A failed reading never takes the numbers off the screen. retry = Refresh was pressed or something was saved: everything is asked again.
+function useReport(params, every, retry = 0, rank = null) {
   const [result,setResult] = useState(null);
+  const seen = useRef({retry,answers:new Map()}), {answers} = seen.current;
   useEffect(() => {
-    const ctrl = new AbortController();
-    let busy = false;
-    async function refresh() {
-      if (busy || document.hidden || ctrl.signal.aborted) return;
-      busy = true;
-      try {
-        const data = await reportData(params,ctrl.signal);
-        if (!Array.isArray(params.startsWith('report=1') ? data.members : params === 'work=1' ? data.rows : data.sessions)) throw new Error('Invalid report');
-        if (!ctrl.signal.aborted) setResult({ ...data, params, at: new Date() });
-      } catch {
-        if (!ctrl.signal.aborted) setResult({ params, failed:true });
-      } finally { busy = false; }
-    }
-    refresh();
-    const timer = setInterval(refresh,live ? 5000 : 60000);
-    document.addEventListener('visibilitychange',refresh);
-    return () => {
-      ctrl.abort();
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange',refresh);
-    };
-  }, [params,live,retry]);
-  return result?.params === params ? result : null;
+    const again = seen.current.retry !== retry, pressed = Date.now();
+    if (again) { seen.current.retry = retry; for (const key of answers.keys()) if (key !== params) answers.delete(key); }
+    const put = value => { answers.delete(params); answers.set(params,value); if (answers.size > 12) answers.delete(answers.keys().next().value); setResult(value); };
+    let newer = again;
+    const read = () => reportData(params + (newer ? '&newer=' + (Date.now()-pressed) : ''));
+    return keepReading({ every, at: again ? 0 : +(answers.get(params)?.at ?? 0),
+      read: gone => rank == null ? read() : inTurn(read,{rank,gone}),
+      onData: (data,at) => { newer = false; put({ ...data, params, at:new Date(at) }); },
+      onFail: (error,fails) => put(latestOf(answers.get(params),params,error,fails)) });
+  }, [params,every,retry,rank]); // eslint-disable-line react-hooks/exhaustive-deps
+  return result?.params === params ? result : answers.get(params) ?? null;
 }
+// One small line instead of a red fault, as long as there are numbers to look at.
+const Behind = ({at,what='numbers'}) => <p role="status" style={{fontSize:13,color:'#fcd34d',margin:'0 0 8px'}}>These {what} are from {clock(at)}. A newer reading did not come through. The Hub tries again by itself.</p>;
+const Waiting = ({result,what}) => result?.refused ? <p role="alert">{what} can only be read by a supervisor. Sign in again or ask for access.</p> :
+  !result?.failed ? <p role="status">Loading {what.toLowerCase()}…</p> :
+  result.fails < 3 ? <p role="status">Loading {what.toLowerCase()} takes longer than usual. The Hub keeps trying by itself.</p> :
+  <p role="alert" style={{color:'#fcd34d'}}>{what} could not be read just now. Nothing is lost. The Hub tries again every minute.</p>;
 
 function DayAudit({ member, date, row, score }) {
-  const result = useReport('sessions=1&combined=1&from=' + date + '&to=' + date, date===todayET());
+  const result = useReport('sessions=1&combined=1&from=' + date + '&to=' + date, date===todayET() ? LIVE : null);
   const rows = result?.failed ? false : result?.sessions.filter(s=>s.user_id===member) ?? null;
   if (rows === null) return 'Loading session history…';
-  if (!rows) return 'Unable to load session history. Close and reopen this day to retry.';
+  if (!rows) return result.refused ? 'The sign-ins of this day can only be read by a supervisor.' : 'The sign-ins of this day could not be read yet. The Hub tries again by itself.';
   const periods = result.combined?.find(item=>item.user_id===member)?.idle_periods;
   return <div style={{ lineHeight: 1.8 }}>
+    {result.behind && <Behind at={result.at} what="sign-ins"/>}
     {score?.missed ? <strong>Scheduled day with no recorded login · 0/100</strong> :
       score?.checks && <div style={{marginBottom:8}}>
         <strong>How this day adds up · {score.points}/100</strong>
@@ -332,11 +334,11 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
   const [from,to] = periodRange(period,today);
   const live = to===today;
   const single=!!to && from===to;
-  const result = useReport(to?'report=1&from='+(from||'2000-01-01')+'&to='+to:'report=1',live,retry);
-  const work = useReport('work=1',false,retry);
+  const result = useReport(to?'report=1&from='+(from||'2000-01-01')+'&to='+to:'report=1',live ? LIVE : null,retry,1);
+  const work = useReport('work=1',SLOW,retry,3);
   const [selected,setSelected]=useState('');
   const [newGrade,setNewGrade] = useState(false); // the new grade, 0 to 10, is what people see now: the older one is folded away
-  const report = result?.members, failed = result?.failed;
+  const report = result?.members;
   // A manager sees only their own reports. The days somebody in the company was tracked come from the server, so both see the same grade.
   const coverage = new Set([...trackedDates(report || []),...(work?.tracked || [])]);
   const members = (to && report || []).map(p => memberTime(p,period,today,coverage));
@@ -363,10 +365,11 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
     </div>}
     {!to ? <p role="alert" style={{color:'#fcd34d'}}>Choose both dates in order, through today or earlier.</p> : <>
     <p style={{ fontSize:13, marginBottom:6, color:live?'#6ee7b7':'#fcd34d' }}>
-      {live ? 'Includes ongoing idle time · Refreshes every 5 seconds' : 'Completed days only · Select Today to see current idle totals'}
+      {live ? 'Includes ongoing idle time · Refreshes every '+LIVE/1000+' seconds' : 'Completed days only · Select Today to see current idle totals'}
       {result?.at && ' · Updated ' + result.at.toLocaleTimeString('en-US',{timeZone:'America/New_York'}) + ' ET'}
     </p>
     <p style={{ fontSize:13, marginBottom:10 }}>Weeks run Monday through Sunday. Current periods run through today. Last activity is the latest recorded sign-in or input in Hub or Warehouse. Automatic logout can be 45 minutes later. Meeting credit and idle allowances affect active hours only. A dash means no record is available.</p>
+    {result?.behind && <Behind at={result.at}/>}
     {result?.inputReady===false && <p role="alert" style={{color:'#fcd34d'}}>Last activity is unavailable. A blank in that column does not mean someone stopped working. Login, logout and attendance reports are still available.</p>}
     {result?.timesReady===false && <p role="alert" style={{color:'#fcd34d'}}>Some login and logout times are unavailable. Refresh to retry.</p>}
     {report && <WeeklyCalendar key={to} initial={to} report={report} canEdit={result.canEditCalendar} refresh={()=>setRetry(x=>x+1)}/>}
@@ -391,7 +394,7 @@ export default function SupervisorTime({ snapshot, onOpenLink }) {
       {members.some(p=>p.weeklyTarget===2) && <p>On the flexible schedule, each counted day has an 8-hour target. In each calendar week, we use up to two of the highest measured daily scores in the selected range. A missing day adds a zero only when the range includes the closed Sunday, tracking covered at least two dates, the person was eligible all week and there are no unmeasured logins that week. Week progress includes earlier days in that week, even outside this range.</p>}
       <p>Attendance counts scheduled days with a login. Target hours count up to 8 hours per scheduled day. Active and idle percentages divide the measured login time, including activity on days off. Estimated login time is excluded from these two percentages. This measures Hub and Warehouse activity. Calls and offline work without a meeting check-in can appear idle.</p>
     </details>
-    {failed ? <p role="alert">Supervisor report unavailable. Check your access or press Refresh.</p> : !report ? <p role="status">Loading attendance…</p> :
+    {!report ? <Waiting result={result} what="Attendance"/> :
       <WideTable label="Attendance and activity"><table style={table}>
         <thead style={{ background:'#1d2b3d',color:'#c5d6ec' }}><tr>
           {['Team member',...(single?['First login','Last activity','Final logout']:[]),'Activity score','Attendance','8h target','Active','Idle','Logged in','Idle logouts','Avg login / day','Longest day','Avg idle / day'].map((title,i) =>

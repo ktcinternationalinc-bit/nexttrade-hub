@@ -11,6 +11,7 @@ import { answerHours, gradeTeam, lengthOf, union } from './grade5-people';
 import { hoursWords } from './calendar-time';
 import { goneNow } from './chat-removed-server';
 import { chatGone, lineGone } from './chat-removed';
+import { attendanceSummary } from './attendance-summary';
 
 const time=value=>{ const ms=Date.parse(value||''); return Number.isFinite(ms) ? ms : null; };
 const iso=ms=>new Date(ms).toISOString();
@@ -173,9 +174,8 @@ const readHours=(db,keep=(name,read)=>read())=>keep('hours',()=>Promise.all([hou
 // ── everything the grade of one month needs ──
 export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=fetch}) {
   const team=new Set([...set.team,set.manager].filter(Boolean)), ids=[...team], today=etDay(now), first=firstDay(from), back=shift(from,-8), since=iso(dayStart(back)), start=iso(dayStart(qualityStart)), keep=(name,read)=>once('grade5 '+name+' '+back,read);
-  const summary=()=>db.rpc('session_supervisor_summary_30',{p_reporter:null}).then(({data,error})=>{ if(error || !Array.isArray(data)) throw error||Error('Attendance unavailable'); return data; });
   const [people,log,old,counted,order,disputes,hours]=await Promise.all([
-    summary(),keep('log',()=>readAll(()=>db.rpc('session_activity_log',{p_from:back<rolloutDate ? rolloutDate : back,p_to:today,p_reporter:null}).select('user_id,source,login_at,logout_at,logout_reason,idle_periods').order('login_at').order('user_id'))),
+    attendanceSummary(db),keep('log',()=>readAll(()=>db.rpc('session_activity_log',{p_from:back<rolloutDate ? rolloutDate : back,p_to:today,p_reporter:null}).select('user_id,source,login_at,logout_at,logout_reason,idle_periods').order('login_at').order('user_id'))),
     from<=rolloutDate ? keep('older sign-ins',()=>readAll(()=>db.from('user_sessions').select('user_id,date,login_at,logout_at').gte('date',qualityStart).lt('date',rolloutDate).order('id'))) : [],
     qualityRows(db,first,today,env,fetchImpl),orderFacts(db),
     keep('disputes',()=>Promise.all([

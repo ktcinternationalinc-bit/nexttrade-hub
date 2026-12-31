@@ -70,7 +70,7 @@ assert.ok(losses.includes('Left early · −1.25 pt'));
 assert.match(render('7'),/First login/);
 assert.ok(page.includes('/100 so far'));
 assert.ok(!page.includes('/100 · F'));
-for (const s of ['Idle now','Total idle','42 min 05s','0 min 00s','Not tracked','No login','Daily breakdown','Refreshes every 5 seconds']) assert.ok(page.includes(s),s);
+for (const s of ['Idle now','Total idle','42 min 05s','0 min 00s','Not tracked','No login','Daily breakdown','Refreshes every 30 seconds']) assert.ok(page.includes(s),s);
 assert.ok(!page.includes('10 min 00s'));
 const previous=render('7');
 assert.ok(previous.includes('10 min 00s') && previous.includes('Completed days only'));

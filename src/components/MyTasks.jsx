@@ -2,7 +2,8 @@
 
 // "My tasks" (My day → My work → My tasks): one employee's own page. What is open, what waits for my yes, my report cards and, when the owner allows it, my Quality list.
 // It reads /api/my-work, which only ever answers about the person who is signed in.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { inTurn, keepReading } from '../lib/steady-read';
 import { dueShown, qualityPeriod, qualityStart, qualityWeights } from '../lib/work-quality';
 import { monday, shift } from '../lib/supervisor-time';
 import { qualityWithout } from '../lib/work-grades';
@@ -28,7 +29,7 @@ export async function myWork(body) {
   if(!data?.session?.access_token) throw Error('Sign in again.');
   const res=await fetch('/api/my-work',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+data.session.access_token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const result=await res.json().catch(()=>({}));
-  if(!res.ok) throw Error(result.error||'This could not be confirmed. Try again.');
+  if(!res.ok) throw Object.assign(Error(result.error||'This could not be confirmed. Try again.'),{status:res.status});
   return result;
 }
 
@@ -90,10 +91,17 @@ export default function MyTasks({onOpen=()=>{}}) {
   const [open,setOpen]=useState(null);
   const [period,setPeriod]=useState('week');
   const [newGrade,setNewGrade]=useState(false);
-  const load=()=>myWork().then(d=>{ setData(d); setError(''); },e=>setError(e.message));
-  useEffect(()=>{ load(); },[]);
+  const stop=useRef(null);
+  // One long reading at a time, and a failed one is tried again by itself. What is already here stays.
+  const load=()=>new Promise(settled=>{
+    stop.current?.();
+    const halt=keepReading({read:gone=>inTurn(()=>myWork(),{gone}),onData:d=>{ setData(d); setError(''); settled(); },
+      onFail:e=>{ setError([401,403].includes(e.status) ? e.message : 'The newest reading did not come through. The Hub tries again by itself.'); settled(); }});
+    stop.current=()=>{ halt(); settled(); };
+  });
+  useEffect(()=>{ load(); return ()=>stop.current?.(); },[]);
   const save=async body=>{ await myWork(body); await load(); };
-  if(!data) return <div style={{background:'#000',color:C.text,padding:18}}>{error ? <><div role="alert" style={{color:C.red,marginBottom:10}}>{error}</div><button type="button" style={button} onClick={load}>Try again</button></> : <span role="status">Loading…</span>}</div>;
+  if(!data) return <div style={{background:'#000',color:C.text,padding:18}}>{error ? <><div role="status" style={{color:C.amber,marginBottom:10}}>{error}</div><button type="button" style={button} onClick={load}>Try now</button></> : <span role="status">Loading…</span>}</div>;
   const {today}=data, week=monday(today);
   const range={week:[week,today],last:[shift(week,-7),shift(week,-1)],month:[today.slice(0,8)+'01',today]}[period].map(d=>d<qualityStart?qualityStart:d);
   const within=days=>(days||[]).filter(d=>d>=range[0] && d<=range[1]).length;
@@ -104,7 +112,7 @@ export default function MyTasks({onOpen=()=>{}}) {
     <style>{'.nt-my-tasks :is(input,textarea):not(article *){background:#000 !important;color:#fff !important}.nt-my-tasks input::placeholder{color:#c9d2dc !important;opacity:1 !important}.nt-my-tasks :focus-visible{outline:2px solid #f5b800 !important;outline-offset:2px}'}</style>
     <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:12,marginBottom:14}}><h2 style={{fontSize:24,fontWeight:750,margin:0,color:C.text}}>My tasks</h2><span lang="ar" dir="rtl" style={{color:C.sub}}>مهامي</span>
       <button type="button" style={{...button,marginLeft:'auto'}} onClick={load}>Refresh</button></div>
-    {error && <div role="alert" style={{color:C.red,marginBottom:10}}>{error}</div>}
+    {error && <div role="status" style={{color:C.amber,marginBottom:10}}>{error}</div>}
     {data.confirm.length>0 && <section aria-label="Waiting for your yes" style={{...box,borderColor:C.gold}}><h3 style={title}>Waiting for your yes · {data.confirm.length}</h3><ul style={list}>{data.confirm.map(w=><Confirming key={w.task+w.day+w.version} w={w} onSave={save}/>)}</ul></section>}
     <section aria-label="What to do today" style={box}><h3 style={title}>What to do today{data.open.length?' · '+data.open.length:''}</h3>
       <p style={{color:C.sub,margin:'0 0 10px'}}>{data.open.length ? (late ? late+' late. ' : '')+'The most urgent is first. Times are Eastern. Finished work leaves this list within 15 minutes.' : 'Nothing is open for you right now.'}</p>

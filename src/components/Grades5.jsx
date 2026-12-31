@@ -2,7 +2,8 @@
 
 // The new work grade of a month, 0 to 10. The owner sees everybody from the best to the worst grade, a manager the own people by name, everybody else only themselves.
 // All numbers come from /api/grades, which decides who may see what. This page only shows them and sends the answers.
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { inTurn, keepReading } from '../lib/steady-read';
 import { WEIGHTS, WORDS, QUALITY, UPDATES, BONUS, FEW, FULL, PART, MEETING, MOST, STRIKE, DAY_SCORE, oldDayScore, updatesScore } from '../lib/grade5-rules';
 import { DUTIES, LACKS, said, monthDays } from '../lib/grade5-jobs';
 import { labels } from '../lib/work-grades';
@@ -54,7 +55,7 @@ export async function askGrades(body,query='') {
   if(!data?.session?.access_token) throw Error('Sign in again.');
   const res=await fetch('/api/grades'+query,{method:body ? 'POST' : 'GET',cache:'no-store',headers:{Authorization:'Bearer '+data.session.access_token,...(body ? {'Content-Type':'application/json'} : {})},...(body ? {body:JSON.stringify(body)} : {})});
   const result=await res.json().catch(()=>({}));
-  if(!res.ok) throw Error(result.error||'This could not be confirmed. Try again.');
+  if(!res.ok) throw Object.assign(Error(result.error||'This could not be confirmed. Try again.'),{status:res.status});
   return result;
 }
 
@@ -287,16 +288,20 @@ export function Settings({data,save}) {
 
 // self = only my own grade (My tasks). onShown tells the page around it whether the new grade is what people see now.
 export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
-  const [data,setData]=useState(first??null), [error,setError]=useState(''), [month,setMonth]=useState(''), [open,setOpen]=useState(null), [loading,setLoading]=useState(false);
-  const load=async m=>{
+  const [data,setData]=useState(first??null), [error,setError]=useState(null), [month,setMonth]=useState(''), [open,setOpen]=useState(null), [loading,setLoading]=useState(false), [at,setAt]=useState(null), stop=useRef(null);
+  // One long reading at a time. When one fails, the grades already here stay, and it is tried again by itself.
+  const load=m=>new Promise(settled=>{
+    stop.current?.();
     setLoading(true);
-    try { const d=await askGrades(null,'?month='+(m||'')+(self ? '&me=1' : '')); setData(d); setError(''); onShown?.(!!d.sees && !!d.ready && (self || d.settings ? d.settings?.show!=='owner' : true)); }
-    catch(e) { setError(e.message); }
-    setLoading(false);
-  };
-  useEffect(()=>{ load(''); },[]); // eslint-disable-line react-hooks/exhaustive-deps
+    const halt=keepReading({read:gone=>inTurn(()=>askGrades(null,'?month='+(m||'')+(self ? '&me=1' : '')),{rank:2,gone}),
+      onData:(d,read)=>{ setData(d); setAt(read); setError(null); setLoading(false); onShown?.(!!d.sees && !!d.ready && (self || d.settings ? d.settings?.show!=='owner' : true)); settled(); },
+      onFail:(e,fails)=>{ setError({text:e.message,fails,refused:[401,403].includes(e.status)}); setLoading(false); settled(); }});
+    stop.current=()=>{ halt(); settled(); };
+  });
+  useEffect(()=>{ load(''); return ()=>stop.current?.(); },[]); // eslint-disable-line react-hooks/exhaustive-deps
   const save=async body=>{ await askGrades(body); await load(month); };
-  if(!data) return error && !self ? <div style={{...box,color:C.red}} role="alert">{error} <button type="button" style={small} onClick={()=>load(month)}>Try again</button></div> : null;
+  if(!data) return error && !self ? error.refused ? <div style={{...box,color:C.sub}} role="alert">{error.text}</div> :
+    <div style={{...box,color:error.fails>2 ? C.amber : C.sub}} role="status">{error.fails>2 ? 'The grades could not be read just now. Nothing is lost. The Hub tries again every minute.' : 'The grades take longer than usual. The Hub keeps trying by itself.'} <button type="button" disabled={loading} style={small} onClick={()=>load(month)}>{loading ? 'Reading…' : 'Try now'}</button></div> : null;
   if(!data.sees) return null;
   if(!data.ready) return <div style={{...box,color:C.sub}}>The new work grade, 0 to 10, is built. It starts when its tables are there.</div>;
   const {owner,people}=data, all=owner && !self, me=people[0], workdays=monthDays(data.from), ctx={data,save,onOpen,self,workdays};
@@ -313,7 +318,7 @@ export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
       <button type="button" disabled={loading} style={{...small,marginLeft:'auto'}} onClick={()=>load(month)}>{loading ? 'Reading…' : 'Refresh'}</button></div>
     <div style={{display:'flex',flexWrap:'wrap',gap:8,margin:'8px 0'}}>{data.months.map(m=><button key={m} type="button" aria-pressed={m===data.month} style={m===data.month ? {...button,...primary} : button} onClick={()=>{ setMonth(m); load(m); }}>{monthName(m)}</button>)}</div>
     <p style={{margin:'0 0 12px',color:C.sub}}>{data.last>=data.from ? day(data.from)+' to '+day(data.last)+'. ' : ''}{data.official ? '' : 'December is practice: it counts for nobody, January is the first official month. '}{all && data.lacks?.length ? 'The Hub could not read '+andOf(data.lacks.map(k=>LACKS[k]))+' right now: nobody has a place until then. ' : ''}{data.closed ? 'Closed on '+day(data.closed.at.slice(0,10))+(data.closed.note ? ', calculated again: “'+data.closed.note+'”' : '')+'.' : data.last>=data.to ? 'Late entries still count until '+when(data.close)+'.' : 'Today counts when it is over.'}</p>
-    {error && <p role="alert" style={{color:C.red}}>{error}</p>}
+    {error && <p role="status" style={{color:C.amber,margin:'0 0 12px'}}>These are the grades of {monthName(data.month)}{at ? ' from '+moment.format(at) : ''}. A newer reading did not come through. {error.refused ? error.text : 'The Hub tries again by itself.'}</p>}
     {!people.length ? <p style={{color:C.sub}}>Nothing yet. The first day counts when it is over.</p> : self ? <>
       <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:14,marginBottom:14}}><span style={{fontSize:46,fontWeight:750,lineHeight:1,fontVariantNumeric:'tabular-nums'}}>{one(me.shown)}</span><Word p={me}/><span style={{color:C.sub}}>{data.last<data.to ? 'so far, out of 10' : 'out of 10'}</span></div>
       <Person p={me} ctx={ctx}/></> : <Ranking data={data} open={open} setOpen={setOpen} ctx={ctx}/>}

@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ANC', date: '2026-12-31', label: 'Attendance: the numbers stay on the screen and refresh by themselves', items: [
+    { type: 'fix', text: 'Attendance & idle time (Set-up → Admin & HR → Logins): the message “Supervisor report unavailable” kept coming back and the numbers went away. The Hub asked for the whole list again before the last answer was there. Now it asks for one thing at a time and waits for the answer.' },
+    { type: 'improvement', text: 'If a refresh does not come through, the numbers you see stay. One small yellow line says from what time they are, and the Hub tries again by itself. You do not have to press anything.' },
+    { type: 'improvement', text: 'Today refreshes every 30 seconds instead of every 5. Days that are over are read once. If you go back to a period you already looked at, it is there at once. Refresh still reads everything again.' },
+    'شاشة الحضور: الأرقام بتفضل قدامك ومش بتختفي. لو التحديث اتأخر هتلاقي سطر أصفر صغير بيقولك الأرقام دي من الساعة كام، والـ Hub بيحاول تاني لوحده. مش محتاج تدوس على حاجة.',
+    { superAdminOnly: true, text: 'The same reading fed the work grades, so “The grades could not be read right now” came from the same place and is gone with it. No rule, no hour and no grade was changed. One SQL script (attendance-speed.sql) makes the reading itself fast, from about 5 seconds to under 1. It waits for your yes. Without it the screen already keeps its numbers, it is only slower to open.' },
+  ] },
   { version: 'v55.83-ANB', date: '2026-12-31', label: 'New message: press “Choose people” and all the names come forward', items: [
     { type: 'fix', text: 'New message, on a phone or a small window: the names to tick could not be seen when the message was long. Now there is one big button on top, “Choose people”. Press it and the whole list of names opens in front. Tick one person or several, press Done, then Start.' },
     { type: 'improvement', text: 'Who the message is for always stays at the top and Start always stays at the bottom. Only the part between them moves. If Start is grey, the line above it says what is still missing.' },

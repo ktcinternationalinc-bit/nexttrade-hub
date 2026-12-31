@@ -6,6 +6,7 @@ import { workReport } from '../lib/work-grades';
 import { addManagement } from '../lib/work-management';
 import { memberTime, trackedDates } from '../lib/supervisor-time';
 import { buildCard, cardLines, cardPeriods } from '../lib/work-cards';
+import { inTurn } from '../lib/steady-read';
 import ReportCard from './ReportCard';
 import { saveWork, box, button, field, muted, primary, row } from './WorkTasks';
 
@@ -19,7 +20,7 @@ async function attendance(from,to) {
   const {supabase}=await import('../lib/supabase');
   const {data}=await supabase.auth.getSession();
   if(!data?.session?.access_token) throw Error('Sign in again.');
-  const res=await fetch('/api/session-activity?report=1&from='+from+'&to='+to,{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
+  const res=await inTurn(()=>fetch('/api/session-activity?report=1&from='+from+'&to='+to,{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'}));
   const body=await res.json().catch(()=>({}));
   if(!res.ok || !Array.isArray(body.members) || body.timesReady===false) throw Error('The attendance of this period could not be read. Try again.');
   return body.members;
