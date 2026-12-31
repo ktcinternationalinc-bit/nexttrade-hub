@@ -21,7 +21,9 @@ export async function POST(req) {
     var periodCode = body.period || '30d';
     var metrics = body.metrics || {};
     var deltas = body.deltas || {};
-    var score = body.score || {};
+    // v55.83-AND — Max 31 Dec 2026: only he sees scores. Whoever else has this report gets the review from the counts alone.
+    var scored = who.superAdmin === true;
+    var score = scored && body.score ? body.score : {};
     var teamAvg = body.teamAverage || null;
 
     var apiKey = process.env.ANTHROPIC_API_KEY;
@@ -42,6 +44,7 @@ export async function POST(req) {
     lines.push('Subject: ' + name);
     lines.push('Period: ' + periodLabel);
     lines.push('');
+    if (scored) {
     lines.push('=== SCORES (0-100, mostly absolute thresholds) ===');
     lines.push('Overall: ' + (score.score != null ? score.score : 'n/a'));
     lines.push('Activity (35%): ' + (score.activity != null ? score.activity : 'n/a'));
@@ -53,6 +56,7 @@ export async function POST(req) {
     lines.push('');
     lines.push('NOTE: Score philosophy is ABSOLUTE — graded against personal targets (logins per week, daily-log entries per week, etc.), not against teammates. Productivity is the only relative input and is intentionally weighted at just 5% so specialists who do other things aren\'t punished. Working week = 6 days, ANY 6 of 7 calendar days.');
     lines.push('');
+    }
     lines.push('=== TICKET ACTIVITY ===');
     lines.push('Created: ' + (metrics.ticketsCreated || 0));
     lines.push('Closed: ' + (metrics.ticketsClosed || 0) + ' (on time: ' + (metrics.ticketsClosedOnTime || 0) + ', late: ' + (metrics.ticketsClosedLate || 0) + ')');
@@ -96,7 +100,7 @@ export async function POST(req) {
       lines.push('Quotes created: team avg ' + teamAvg.quotesCreated);
       lines.push('Daily log fill: team avg ' + teamAvg.manualFillRatePct + '%');
       lines.push('Comments per period: team avg ' + teamAvg.ticketComments);
-      lines.push('Score: team avg ' + teamAvg.score + ' (productivity ' + teamAvg.productivity + ', timeliness ' + teamAvg.timeliness + ', engagement ' + teamAvg.engagement + ')');
+      if (scored) lines.push('Score: team avg ' + teamAvg.score + ' (productivity ' + teamAvg.productivity + ', timeliness ' + teamAvg.timeliness + ', engagement ' + teamAvg.engagement + ')');
     }
 
     if (deltas && Object.keys(deltas).length) {

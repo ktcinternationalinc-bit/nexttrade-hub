@@ -42,6 +42,8 @@ export default function HRReport({ user, userProfile, users, customers }) {
 
   const myId = userProfile?.id || user?.id;
   const isSuperAdmin = userProfile?.role === 'super_admin';
+  // v55.83-AND — Max 31 Dec 2026: only he sees scores. A manager sees what each person did, without the score made of it.
+  const scored = isSuperAdmin;
 
   // Visibility filter: super admin sees all, privileged sees all except self
   const visibleUsers = useMemo(() => {
@@ -108,16 +110,16 @@ export default function HRReport({ user, userProfile, users, customers }) {
     }));
     const currentMetrics = allCurrent.map(r => r.current);
     return allCurrent.map(r => {
-      const score = calcScore(r.current, currentMetrics);
+      const score = scored ? calcScore(r.current, currentMetrics) : null;
       const deltas = computeDeltas(r.current, r.prior);
       return { ...r, score, deltas };
     });
-  }, [data, visibleUsers, period]);
+  }, [data, visibleUsers, period, scored]);
 
   // Sort
   const sortedReport = useMemo(() => {
     const sorted = [...teamReport];
-    if (sort === 'name') sorted.sort((a, b) => (a.user.name || '').localeCompare(b.user.name || ''));
+    if (sort === 'name' || !scored) sorted.sort((a, b) => (a.user.name || '').localeCompare(b.user.name || ''));
     else if (sort === 'activity') sorted.sort((a, b) => (b.score?.activity || 0) - (a.score?.activity || 0));
     else if (sort === 'timeliness') sorted.sort((a, b) => (b.score?.timeliness || 0) - (a.score?.timeliness || 0));
     else if (sort === 'productivity') sorted.sort((a, b) => (b.score?.productivity || 0) - (a.score?.productivity || 0));
@@ -135,7 +137,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
     });
     else sorted.sort((a, b) => (b.score?.score || 0) - (a.score?.score || 0));
     return sorted;
-  }, [teamReport, sort]);
+  }, [teamReport, sort, scored]);
 
   // Team averages for comparison
   const teamAvg = useMemo(() => {
@@ -202,7 +204,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
           <div className="text-xs text-slate-500">
             {isSuperAdmin
               ? 'Analytical view of every team member, including yourself.'
-              : 'Analytical view of team members. Your own scorecard is hidden here — you can see it under My Performance on your dashboard.'}
+              : 'What each person of your team did in the chosen time. Your own numbers are under My Performance on your dashboard.'}
           </div>
         </div>
         <div className="text-xs text-slate-500">
@@ -224,8 +226,8 @@ export default function HRReport({ user, userProfile, users, customers }) {
         ))}
       </div>
 
-      {/* Sort + sub-score toggle */}
-      <div className="flex flex-wrap gap-2 mb-4 items-center">
+      {/* Sort + sub-score toggle: by scores only, so for whoever sees them */}
+      {scored && <div className="flex flex-wrap gap-2 mb-4 items-center">
         <span className="text-xs text-slate-500">Sort by:</span>
         {[['score', 'Overall'], ['activity', 'Activity'], ['timeliness', 'Timeliness'], ['presence', 'Presence'], ['productivity', 'Productivity'], ['name', 'Name']].map(([v, l]) => (
           <button
@@ -240,7 +242,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
           <input type="checkbox" checked={showSubScores} onChange={e => setShowSubScores(e.target.checked)} className="w-3.5 h-3.5" />
           Show sub-scores
         </label>
-      </div>
+      </div>}
 
       {loading && (
         <div className="text-center py-12 text-slate-400 text-sm">Loading team activity…</div>
@@ -253,7 +255,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
       {!loading && sortedReport.length > 0 && (
         <div className="space-y-3">
           {/* Team summary banner */}
-          {teamAvg && (
+          {scored && teamAvg && (
             <div className="bg-slate-50 rounded-lg p-3 border border-slate-200 grid grid-cols-2 md:grid-cols-6 gap-3 text-center">
               <div>
                 <div className="text-[10px] text-slate-500 uppercase font-semibold">Team Avg Score</div>
@@ -287,6 +289,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
             <PersonRow
               key={row.user.id}
               row={row}
+              scored={scored}
               showSubScores={showSubScores}
               expanded={selectedUser === row.user.id}
               onToggle={() => setSelectedUser(selectedUser === row.user.id ? null : row.user.id)}
@@ -303,7 +306,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
 }
 
 // --- Per-person row component ---
-function PersonRow({ row, showSubScores, expanded, onToggle, onRequestReview, reviewState, teamAvg, isSelf }) {
+function PersonRow({ row, scored, showSubScores, expanded, onToggle, onRequestReview, reviewState, teamAvg, isSelf }) {
   const m = row.current;
   const s = row.score;
   const d = row.deltas;
@@ -343,9 +346,9 @@ function PersonRow({ row, showSubScores, expanded, onToggle, onRequestReview, re
       <div onClick={onToggle} className="cursor-pointer">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            <div className={'text-3xl font-extrabold ' + scoreColor(s?.score)}>
+            {scored && <div className={'text-3xl font-extrabold ' + scoreColor(s?.score)}>
               {s?.score != null ? s.score : '—'}
-            </div>
+            </div>}
             <div>
               <div className="font-bold text-slate-800 flex items-center gap-2">
                 {row.user.name || row.user.email}
@@ -375,7 +378,7 @@ function PersonRow({ row, showSubScores, expanded, onToggle, onRequestReview, re
             </div>
           )}
 
-          <div className="text-xs text-slate-400">{expanded ? '▴ Hide' : '▾ Why this score?'}</div>
+          <div className="text-xs text-slate-400">{expanded ? '▴ Hide' : scored ? '▾ Why this score?' : '▾ Show more'}</div>
         </div>
 
         {/* v55.80 (Phase B / Section 4) — One-line explanation under the score
