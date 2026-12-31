@@ -1,8 +1,7 @@
 import { updateDifficulty } from '../../../lib/work-difficulty';
 import { workDays } from '../../../lib/work-grade-server';
-import { loadSessionTimes } from '../../../lib/attendance-times';
-import { loadLastInput } from '../../../lib/attendance-input';
-import { attendanceSummary, pressedAt } from '../../../lib/attendance-summary';
+import { attendanceTable, inScope, scopeOf } from '../../../lib/attendance-table';
+import { pressedAt } from '../../../lib/attendance-summary';
 import { monday } from '../../../lib/supervisor-time';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -193,35 +192,24 @@ export async function GET(request) {
     if (!(await canViewActivityHistory(db, profile))) {
       return reply({ error: 'Admin or manager access required' }, 403);
     }
+    // The counts and the older grade behind them: for the tools of a super admin, never for a manager.
     if (params.get('work') === '1') {
-      const work=await workDays(db,profile,undefined,undefined,pressedAt(params.get('newer')));
-      return work.scope.length ? reply(work) : reply({error:'Supervisor access required'},403);
+      if(profile.role!=='super_admin') return reply({error:'Super admin access required'},403);
+      return reply(await workDays(db,profile,undefined,undefined,pressedAt(params.get('newer'))));
     }
     if (params.get('report') === '1') {
       const from=params.get('from'),to=params.get('to');
-      if((from!==null || to!==null) && (!calendarDate(from) || !calendarDate(to) || from>to))
-        return reply({error:'Select a valid date range'},400);
-      const reporter = profile.role === 'super_admin' ? null : profile.id;
-      const team = await attendanceSummary(db, reporter, { since: pressedAt(params.get('newer')) });
-      const prefs=await db.from('work_grade_profiles_20').select('person,overall_manager').limit(500);
-      if(prefs.error || !Array.isArray(prefs.data)) throw Error('Schedule settings unavailable');
-      const settings=new Map(prefs.data.map(p=>[p.person,p]));
-      const [timesReady,inputReady] = from ? await Promise.all([
-        loadSessionTimes(db,team,reporter,from,to),
-        loadLastInput(db,team,reporter,from,to)
-      ]) : [];
-      return reply({ timesReady,inputReady,canEditCalendar:profile.role==='super_admin',members:team.map(m=>{
-        const config=settings.get(m.id);
-        return {...m,
-          ...(config?.overall_manager && profile.role==='super_admin'?{overallManager:true}:{})};
-      }) });
+      if(!calendarDate(from) || !calendarDate(to) || from>to) return reply({error:'Select a valid date range'},400);
+      return reply(await attendanceTable(db,profile,{from,to,since:pressedAt(params.get('newer'))}));
     }
     const from = params.get('from');
     const to = params.get('to');
     if (!calendarDate(from) || !calendarDate(to) || from > to) {
       return reply({ error: 'Select a valid date range' }, 400);
     }
-    const args = { p_from: from, p_to: to, p_reporter: profile.role === 'super_admin' ? null : profile.id };
+    // The same people as in the attendance table.
+    const scope = await scopeOf(db,profile);
+    const args = { p_from: from, p_to: to, p_reporter: null };
     const sessions = params.get('sessions') === '1';
     const days = [];
     const pageSize = 1000;
@@ -235,13 +223,14 @@ export async function GET(request) {
       const [detail,meetings] = await Promise.all([db.rpc('session_activity_day_details',args),db.rpc('meeting_audit_31',args)]);
       if (detail.error || meetings.error) throw detail.error || meetings.error;
       return reply({
-        sessions: days.map(({user_id,source,login_at,logout_at,logout_reason}) =>
+        sessions: inScope(scope,days).map(({user_id,source,login_at,logout_at,logout_reason}) =>
           ({user_id,source,login_at,logout_at,logout_reason})),
-        meetings: meetings.data,
-        combined: detail.data.map(({user_id,idle_periods})=>({user_id,idle_periods}))
+        meetings: inScope(scope,meetings.data),
+        combined: inScope(scope,detail.data).map(({user_id,idle_periods})=>({user_id,idle_periods}))
       });
     }
-    return reply(sessions ? { sessions: days } : { days });
+    const seen = inScope(scope,days), people = scope.ids ? { scope: [...scope.ids] } : {};
+    return reply(sessions ? { sessions: seen, ...people } : { days: seen, ...people });
   } catch (error) {
     console.error('Session activity report failed', error?.code ?? error?.name);
     return reply({ error: 'Session activity is unavailable' }, 503);

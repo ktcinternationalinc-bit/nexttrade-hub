@@ -128,18 +128,10 @@ test('a manager and the owner count the same days',async()=>{
   const out=await workDays(db,{id:'boss',role:'admin'},{},async()=>{throw Error('no feed')}); console.warn=warn;
   assert.deepEqual([...out.tracked].sort(),work); assert.equal(trackedDates([ben()]).size,0,'the own reports alone would hide the missed days');
 });
-test('My tasks reads the same missed days from the server',async()=>{
-  const server=require('./test-work-quality-server-32.cjs'), {ownPage}=require('../src/lib/work-cards-server'), {qualityPeriod}=require('../src/lib/work-quality');
-  const {BEN,ADA}=server, w=server.world(), members=[{...ben(work.slice(2).map(d=>day(d))),id:BEN},{...ada,id:ADA}], sent=work.slice(2).map(d=>({person:BEN,day:d,kind:'bill_created',n:2}));
-  w.users=[BEN,ADA].map((id,i)=>({id,email:'p'+i+'@example.org',active:true})); w.work_settings_32=[{version:1,own_view:true}]; w.work_report_cards_32=[]; w.work_card_replies_32=[]; w.work_excused_32=[]; w.work_done_32=[]; w.module_permissions=[];
-  const db=server.database(w,{rpc:{session_supervisor_summary_30:()=>({data:structuredClone(members)}),work_grade_days_31:()=>({order(){return this},range:()=>({data:sent})})}}), before={fetch:global.fetch,env:{...process.env}}, warn=console.warn;
-  Object.assign(process.env,{NEXTRADE_FEED_URL:'https://nextradeindustries.com/api/hub-feed/shipping',NEXTRADE_FEED_TOKEN:'test',NEXTRADE_FEED_ALLOW_LIVE:'yes'}); console.warn=()=>{};
-  const read=async ok=>{ global.fetch=async()=>({ok,json:async()=>({version:'16',source:'nextrade-live',ok:true,skipped:[],ambiguous:[],days:[]})}); return (await ownPage(db,BEN,Date.parse('2026-12-25T15:00:00Z'))).quality; };
-  try {
-    const good=await read(true), blind=await read(false); assert.deepEqual([[...good.missed].sort(),good.scheduled.length],[work.slice(0,2),9]); assert.deepEqual(blind.missed,[],'the Warehouse could not be read: nobody loses for it');
-    const screen=workReport(members[0],memberTime(members[0],{from:FROM,to:TODAY},TODAY,trackedDates(members)),sent.map(r=>({...r,date:r.day,source:'hub'})),FROM,TODAY,TODAY,true,[],{quality:good});
-    near(qualityWithout(qualityPeriod(good,FROM,TODAY),good.missed.length,good.scheduled.length).score,screen.scores.quality);
-  } finally { global.fetch=before.fetch; console.warn=warn; for(const k of ['NEXTRADE_FEED_URL','NEXTRADE_FEED_TOKEN','NEXTRADE_FEED_ALLOW_LIVE']) if(before.env[k]===undefined) delete process.env[k]; else process.env[k]=before.env[k]; }
+// v55.83-AND: the older Quality left My tasks, for everybody and with every switch.
+test('My tasks has no older grade any more',()=>{
+  const read=f=>require('node:fs').readFileSync(require('node:path').join(__dirname,'..',f),'utf8'), page=read('src/components/MyTasks.jsx'), server=read('src/lib/work-cards-server.js');
+  assert.ok(!/What lowered my grade|How Quality is counted|QualityGrade|qualityPeriod/.test(page)); assert.ok(!/qualityFacts|quality:/.test(server));
 });
 
 (async()=>{ for(const [name,run] of tests) { try { await run(); } catch(e) { console.error('FAIL '+name); throw e; } } console.log('PASS '+tests.length+' groups: no login, no recorded work, idle time once, untouched tickets, not known, the same figure and the reason line'); })().catch(e=>{ console.error(e); process.exitCode=1; });

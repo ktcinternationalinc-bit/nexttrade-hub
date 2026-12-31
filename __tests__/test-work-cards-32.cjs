@@ -5,7 +5,6 @@ const {database,world,people,rows,now,et,base,share,ADA,BEN,CAM,BOSS}=require('.
 const {cardPeriods,buildCard,cleanCard,cardLines}=require('../src/lib/work-cards');
 const {asksForRate,answers,firstAnswer,openTimes}=require('../src/lib/work-rates');
 const {checkRule,taskList}=require('../src/lib/work-tasks');
-const {qualityPeriod}=require('../src/lib/work-quality');
 const {dueDays,qualityFacts,openWork}=require('../src/lib/work-quality-server');
 const cards=require('../src/lib/work-cards-server');
 const {workReport}=require('../src/lib/work-grades');
@@ -159,7 +158,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   const summary={session_supervisor_summary_30:()=>({data:people}),work_grade_days_31:()=>({order(){return this},range:()=>({data:rows.filter(r=>r.date>='2026-12-14').map(r=>({...r,day:r.date}))})})};
   const realWarn=console.warn; global.fetch=async()=>{throw Error('no feed')};
   const page=async (tables,who)=>cards.ownPage(database(tables,{rpc:summary}),who,now);
-  let own=await page(T,ADA); assert.equal(own.quality,null,'the owner did not switch it on'); assert.equal(own.cards.length,2); assert.ok(own.open.some(i=>i.task==='own_photos' && i.state===undefined));
+  let own=await page(T,ADA); assert.ok(!('quality' in own),'no older grade, whatever the owner switched on'); assert.equal(own.cards.length,2); assert.ok(own.open.some(i=>i.task==='own_photos' && i.state===undefined));
   assert.ok(!/Ben|Cam|private words|never shown/.test(JSON.stringify(own))); assert.ok(!JSON.stringify(own).includes(BEN) && !JSON.stringify(own).includes(CAM),'no other person at all');
   assert.equal((await page(T,BEN)).cards.length,0); assert.equal((await page(T,BEN)).confirm.length,0);
   T.work_done_32.push({id:1,task:'own_photos',day:'2027-01-01',version:1,state:'done',person:ADA,note:'ok'}); assert.equal((await page(T,BEN)).confirm.length,1); assert.equal((await page(T,CAM)).confirm.length,0);
@@ -174,8 +173,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   assert.deepEqual(await sees(only()),[false,0]); assert.deepEqual(await sees(only(on)),[true,3]);
   assert.deepEqual((await page(only(on),CAM)).open.map(i=>i.url),[undefined,undefined,undefined],'no button to a screen this person cannot open');
   assert.deepEqual((await page(only({...on,module_permissions:['accounting.view','orders.monitor'].map(module_name=>({user_id:CAM,module_name,has_access:true}))}),CAM)).open.map(i=>i.url),['/?order=71','/?order=72','/?order=73']);
-  own=await page(T,ADA); assert.ok(own.quality.items.length && own.quality.ratings.length===0); assert.ok(!JSON.stringify(own).includes(BEN));
-  assert.ok(qualityPeriod(own.quality,'2026-12-14','2026-12-29').score>0);
+  own=await page(T,ADA); assert.ok(own.ownView && own.open.length); assert.ok(!('quality' in own) && !/"(score|points|ratings|minus|good|bad)"/.test(JSON.stringify({...own,cards:[]})) && !JSON.stringify(own).includes(BEN),'the switch opens the open tasks, never the older grade');
   const {work_task_rules_32,work_settings_32,work_report_cards_32,...none}=world(); assert.equal(await cards.hasOwnPage(database(none),ADA,'team'),false,'before the tables exist there is no menu line');
   console.warn=realWarn;
 

@@ -65,8 +65,15 @@ const loadAt=text=>text ? momentOf(text.slice(0,10),text.length>10 ? text.slice(
 const dayClose=text=>dayEnd(text.slice(0,10))-60000;                       // 11:59 PM of that day
 const known=(at,t)=>at!=null && at<=t ? at : null;
 
-// A job that waited for somebody else ("waiting"): its clock stood still. pauses = [[from,until or null]].
-export const paused=(pauses,until)=>(pauses||[]).reduce((sum,[from,to])=>sum+Math.max(0,Math.min(to??Infinity,until)-from),0);
+// A job that waited for somebody else ("waiting"): its clock stood still. pauses = [[from,until or null]]. Two of them at the same time stop it once.
+export function paused(pauses,until) {
+  let sum=0, over=-Infinity;
+  for(const [from,to] of [...(pauses||[])].sort((a,b)=>a[0]-b[0])) {
+    const begin=Math.max(from,over), end=Math.min(to??Infinity,until);
+    if(end>begin) { sum+=end-begin; over=end; }
+  }
+  return sum;
+}
 export const isPaused=(pauses,t)=>(pauses||[]).some(([from,to])=>from<=t && (to==null || to>t));
 
 // The points of one line, as things stood at the moment t. null = its time is not up yet, so it is no job so far.

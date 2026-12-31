@@ -109,7 +109,7 @@ if(require.main!==module) return;
   assert.deepEqual(cam.items.filter(i=>i.task==='crm').map(i=>[i.label.slice(5),i.days[0][1]]),[...['14','15','16','17','18','19','21','22'].map(d=>['12-'+d,0]),['12-23',0],['12-24',100],['12-25',0],['12-28',0],['12-29',100]]);
   assert.deepEqual(ben.items.filter(i=>i.task==='wire_final').map(i=>i.days[0].slice(0,2)),[['2026-12-24',100],['2026-12-28',0]]);
   // mistakes: the person who validated it, only answered invoices, never the days before
-  assert.deepEqual(ben.bad.map(b=>b.kind).sort(),['bill_reopened','check_failed','ticket_reopened']);
+  assert.deepEqual(ben.bad.map(b=>b.kind).sort(),['bill_reopened','check_failed','ticket_reopened']); const opened=ben.bad.find(b=>b.kind==='bill_reopened'); assert.ok(opened.bill && opened.key!=='bill '+opened.bill,'the bill itself opens, not the line of the log');
   assert.deepEqual(ada.bad,[{date:'2026-12-24',kind:'invoice_reopened',label:'Invoice INV 7'}]);
   assert.deepEqual(facts.events.map(e=>[e.event,e.answer]),[['71','ours'],['72','undecided']]);
   assert.deepEqual(cam.ratings,[{date:'2026-12-24',points:5,note:'private words',version:2,was:[{points:10,note:'first',at:'2026-12-24T15:00:00Z'}]}]);
@@ -224,19 +224,19 @@ if(require.main!==module) return;
   assert.equal(await qualityFacts(database(before),people,rows,now),null,'before the tables exist the grade stays as it was');
   await assert.rejects(qualityFacts(database(world(),{fail:['bank_transactions']}),people,rows,now),'an unreadable record is never a miss');
 
-  // a manager gets only the own team, without the notes, the rules or the reopened list
+  // only the owner gets the older grade, the notes, the rules and the reopened list
   const summary={session_supervisor_summary_30:()=>({data:people}),work_grade_days_31:()=>({order(){return this},range:()=>({data:rows.filter(r=>r.date<='2026-12-14').map(r=>({...r,day:r.date}))})})};
   const Real=Date; global.Date=class extends Real{constructor(...a){super(...(a.length?a:[now]))} static now(){return now}};
   try {
     const db=database({...world(),users:world().users.map(u=>u.id===CAM?{...u,reports_to:BEN}:u)},{rpc:summary});
     const quiet=async()=>{throw Error('no feed')};
     const mine=await workDays(db,{id:BEN,role:'admin'},{},quiet);
-    assert.deepEqual(Object.keys(mine.quality.people),[CAM]); assert.ok(!mine.quality.tasks && !mine.quality.events && !mine.quality.people[CAM].ratings[0].was && !/private words/.test(JSON.stringify(mine)));
+    assert.ok(!('quality' in mine) && !/private words/.test(JSON.stringify(mine)),'a manager is sent nothing of the older grade');
     const all=await workDays(db,{id:BOSS,role:'super_admin'},{},quiet);
     assert.equal(all.quality.tasks.length,14); assert.ok(/private words/.test(JSON.stringify(all)));
-    // another super admin sees every grade, but not the rules, the notes or the owner's lists
+    // another super admin neither: the grades are for the owner alone
     const second=await workDays(database({...world(),hub_owner:[{person_id:CAM}]},{rpc:summary}),{id:BOSS,role:'super_admin'},{},quiet);
-    assert.ok(!second.quality.tasks && !second.quality.events && !second.quality.excused && !second.quality.settings && !/private words/.test(JSON.stringify(second)));
+    assert.ok(!('quality' in second) && second.scope.length && !/private words/.test(JSON.stringify(second)));
     const broken=await workDays(database(world(),{rpc:summary,fail:['tickets']}),{id:BOSS,role:'super_admin'},{},quiet);
     assert.equal(broken.qualityFailed,true); assert.ok(!broken.quality && broken.scope.length);
   } finally { global.Date=Real; }

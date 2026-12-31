@@ -48,6 +48,7 @@ const page=()=>({hidden:false,on:[],addEventListener(k,f){ this.on.push(f); },re
   same(latestOf(good,'a',Error('x'),1),{...good,behind:true},'the numbers stay, marked as not the newest');
   same(latestOf({...good,behind:true},'a',Error('x'),2),{...good,behind:true}); same(latestOf(good,'b',Error('x'),2),{params:'b',failed:true,fails:2,refused:false,reason:'x'},'numbers of other days are not shown for these days');
   same(latestOf(null,'b',Object.assign(Error('x'),{status:403}),1).refused,true);
+  for(const status of [401,403]) same(latestOf(good,'a',Object.assign(Error('no'),{status}),1),{params:'a',failed:true,fails:1,refused:true,reason:'no'},'the access is gone: the numbers leave the screen, also for the same days');
 
   // ── one reading for everybody on the server ──
   const people=()=>[{id:'dana',days:[{date:'2026-12-31',logged:60}]},{id:'sam',days:[]}];
@@ -68,22 +69,22 @@ const page=()=>({hidden:false,on:[],addEventListener(k,f){ this.on.push(f); },re
   // ── the screens ──
   const React=global.React=require('react'), {renderToStaticMarkup}=require('react-dom/server'), {transform}=require('sucrase');
   const {todayET}=require('../src/lib/et-time'), day=todayET(), at=new Date('2026-12-31T15:05:00Z');
-  const members=[{id:'dana',name:'Dana',since:'2026-12-15',days:[{date:day,logged:3900,active:1300,idle:2600,timeouts:0}]}];
+  const members=[{id:'dana',name:'Dana',since:'2026-12-15',calendar:{},judged:true,live:true,total:{days:1,owed:1,hours:28800,signed:3900,active:1300,activeOf:28800,visits:0,late:0,unmeasured:0,extra:0,extraDays:0},days:[{date:day,kind:'work',signed:3900,active:1300,visits:0,idle:2600,waited:0,first:null,move:null,out:null}]}], more={owner:true,from:day,to:day,last:day,today:day,blank:[]};
   const load=file=>{ const mod={}; new Function('require','exports',transform(fs.readFileSync('src/components/'+file+'.jsx','utf8'),{transforms:['jsx','imports'],jsxRuntime:'automatic'}).code)(name=>name==='../lib/supabase' ? {} : name.startsWith('./') ? require('../src/components/'+name.slice(2)) : name.startsWith('../lib') ? require('../src/'+name.slice(3)) : require(name),mod); return mod.default; };
   const draw=(what,props,states)=>{ const real=React.useState; let i=0; React.useState=v=>real(states[i++] ?? v); try { return renderToStaticMarkup(React.createElement(what,props)); } finally { React.useState=real; } };
-  const Attendance=load('SupervisorTime'), params='report=1&from='+day+'&to='+day, screen=result=>draw(Attendance,{snapshot:[]},['today',null,0,result]);
-  const older=screen({params,members,at,behind:true}), plain=screen({params,members,at});
-  yes(older.includes('These numbers are from 10:05 AM ET. A newer reading did not come through. The Hub tries again by itself.') && older.includes('Dana') && older.includes('43 min 20s'),'a failed refresh leaves the numbers and says since when');
-  yes(!plain.includes('A newer reading') && plain.includes('Refreshes every 30 seconds')); yes(older.replace(/<p role="status"[^>]*>These numbers are from.*?<\/p>/,'')===plain,'nothing else on the page changes');
+  const Attendance=load('SupervisorTime'), params='report=1&from='+day+'&to='+day, screen=result=>draw(Attendance,{snapshot:[]},['today',0,result]);
+  const older=screen({params,members,...more,at,behind:true}), plain=screen({params,members,...more,at});
+  yes(older.includes('These numbers are from 10:05 AM ET. A newer reading did not come through. The Hub tries again by itself.') && older.includes('Dana') && older.includes('1h 5m of 8h'),'a failed refresh leaves the numbers and says since when');
+  yes(!plain.includes('A newer reading')); yes(older.replace(/<p role="status"[^>]*>These numbers are from.*?<\/p>/,'')===plain,'nothing else on the page changes');
   const waits=fails=>screen({params,failed:true,fails,refused:false});
-  yes(waits(1).includes('takes longer than usual') && !waits(1).includes('role="alert"'),'the first failure is no alarm'); yes(waits(3).includes('Nothing is lost. The Hub tries again every minute.')); yes(screen({params,failed:true,fails:1,refused:true}).includes('can only be read by a supervisor')); yes(screen(null).includes('Loading attendance'));
+  yes(waits(1).includes('takes longer than usual') && !waits(1).includes('role="alert"'),'the first failure is no alarm'); yes(waits(3).includes('Nothing is lost. The Hub tries again every minute.')); const shut=screen({params,failed:true,fails:1,refused:true}); yes(shut.includes('can only be read by a supervisor') && !shut.includes('Dana'),'no access any more: no name and no number stays'); yes(screen(null).includes('Loading attendance'));
   const Grades=load('Grades5'), first=(error,data=null)=>draw(Grades,{},[data,error]);
   yes(first({text:'x',fails:1}).includes('The grades take longer than usual') && first({text:'x',fails:3}).includes('Nothing is lost') && first(null)===''); yes(first({text:'This page is for the team.',fails:1,refused:true}).includes('This page is for the team.'));
   yes(draw(Grades,{self:true},[null,{text:'x',fails:3}])==='','the own page stays quiet, as before');
   // no reading in these screens runs on a fixed clock any more, whatever the answer takes
   for(const f of ['SupervisorTime','Grades5','MyTasks']) yes(!/setInterval/.test(fs.readFileSync('src/components/'+f+'.jsx','utf8')),f);
   // every long reading of the days goes through the shared one. Team Activity asks for one person only
-  for(const f of ['src/app/api/session-activity/route.js','src/lib/grade5-server.js','src/lib/work-cards-server.js','src/lib/work-grade-server.js']) { const code=fs.readFileSync(f,'utf8'); yes(!code.includes('session_supervisor_summary_30') && code.includes('attendanceSummary('),f); }
+  for(const f of ['src/lib/attendance-table.js','src/lib/grade5-server.js','src/lib/work-cards-server.js','src/lib/work-grade-server.js']) { const code=fs.readFileSync(f,'utf8'); yes(!code.includes('session_supervisor_summary_30') && code.includes('attendanceSummary('),f); }
   same([LIVE,SLOW],[30000,60000]);
   console.log('PASS test-steady-read: '+n+' checks');
 })().catch(e=>{ console.error('FAIL',e); process.exit(1); });

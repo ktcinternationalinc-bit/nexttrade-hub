@@ -25,8 +25,8 @@ const track=css.match(/\.clear-bars ::-webkit-scrollbar-track \{ background: (#[
 check('the bar stands out from its track, at least 4.5 to 1',track && thumb && (light(thumb)+.05)/(light(track)+.05)>=4.5,[track,thumb]);
 check('the bar is 14 pixels with a mouse',/\.clear-bars ::-webkit-scrollbar \{ width: 14px; height: 14px; \}/.test(css));
 
-const sup=rd('src/components/SupervisorTime.jsx'),comp=rd('src/components/AttendanceComparison.jsx'),work=rd('src/components/WorkGrades.jsx');
-check('every wide table of Logins stands in it, none scrolls by itself any more',sup.split('<WideTable').length===4 && comp.split('<WideTable').length===2 && work.split('<WideTable').length===2 && ![sup,comp,work].some(s=>/overflowX:'auto'/.test(s)));
-check('the names stay on the left',/<th scope="row" style=\{\{ \.\.\.td, textAlign:'left', \.\.\.pinned/.test(sup) && /const pinned = \{ position: 'sticky', left: 0/.test(sup));
+const sup=rd('src/components/SupervisorTime.jsx'),comp=rd('src/components/AttendanceComparison.jsx'),work=rd('src/components/WorkGrades.jsx'),hours=rd('src/components/AttendanceTable.jsx');
+check('every wide table of Logins stands in it, none scrolls by itself any more',sup.split('<WideTable').length===2 && comp.split('<WideTable').length===2 && work.split('<WideTable').length===2 && ![sup,comp,work].some(s=>/overflowX:'auto'/.test(s)));
+check('the attendance never needs a bar: one card per person below 860 pixels, columns that fit from there on',/@container \(min-width:860px\)/.test(hours) && /minmax\(0,1fr\)/.test(hours) && !/overflow|<table/.test(hours));
 check('the rest of Admin & HR has the clear bars too',/return \(<div className="clear-bars">/.test(rd('src/components/AdminTab.jsx')));
 console.log('\n'+pass+' passed, '+fail+' failed');if(fail)process.exit(1);

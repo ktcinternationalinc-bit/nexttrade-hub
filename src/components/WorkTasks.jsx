@@ -136,7 +136,7 @@ function Editor({task,members,names,today,onSave,onClose}) {
   </div>;
 }
 
-export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
+export function TaskList({rules=true,tasks,members,names,today,hidden=0,onSaved}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState('');
   const save=task=>async (rule,from)=>{
@@ -151,10 +151,10 @@ export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
       <button type="button" style={primary} onClick={()=>{setOpen(open==='new'?null:'new');setSaved('');}}>+ Add a task</button>
       <span role="status" style={fine}>{saved}</span></div>
     <p style={{...muted,margin:'6px 0 10px'}}>Add activities to Responsibilities or select one to change its people, deadlines and penalties. For work outside the Hub, choose a calendar schedule and a second person to confirm completion.</p>
-    <details style={{background:'#192d44',padding:12,borderRadius:6,fontSize:13,lineHeight:1.6}}>
+    {rules && <details style={{background:'#192d44',padding:12,borderRadius:6,fontSize:13,lineHeight:1.6}}>
       <summary style={{color:'#bae1ff',fontWeight:700,cursor:'pointer'}}>All quality rules · tickets, deadlines, accounting, alerts and messages</summary>
       <QualityRules/>
-    </details>
+    </details>}
     {hidden>0 && tasks.some(t=>t.rule.on && t.rule.done==='orange') && <p style={{color:'#fcd34d',margin:'0 0 10px'}}>The Hub cannot see the orange boxes of {plural(hidden,'shipped order')}. Those orders are not graded on this task.</p>}
     {open==='new' && editor(null)}
     {Object.entries(lists).map(([list,title])=>{
@@ -270,7 +270,7 @@ function Excused({list,onSaved}) {
     try { await saveWork({action:'excuse',line:e.line,name:e.name,counts:true,note:'',version:e.version}); onSaved(); } catch(x) { setError(x.message); }
   }
   return <section aria-label="Does not count" style={box}><b style={{fontSize:16}}>Does not count</b>
-    <p style={{...muted,margin:'6px 0'}}>You took these lines off the grades. To take one off, open a person’s Quality grade and press “Does not count” on the line.</p>
+    <p style={{...muted,margin:'6px 0'}}>You took these lines off the grades. To take one off, open the person in the grades and press “Does not count” on the line.</p>
     {error && <div role="alert" style={bad}>{error}</div>}
     {!list.length && <div>Nothing is taken off right now.</div>}
     {list.map(e=><div key={e.line} style={{...row,padding:'8px 0',borderBottom:'1px solid #2e4259'}}><span style={{flex:'1 1 280px'}}><b>{e.name}</b><br/><span style={muted}>{e.note}</span></span>
@@ -285,12 +285,12 @@ function OwnView({settings,onSaved}) {
   }
   return <div style={{...row,...box,padding:'10px 14px'}}>
     <button type="button" role="switch" aria-checked={settings.ownView} style={{...button,minWidth:58,textAlign:'center',...(settings.ownView?{background:'#0f7a48',borderColor:'#0f7a48',color:'#fff'}:{})}} onClick={change}>{settings.ownView?'On':'Off'}</button>
-    <span style={{flex:'1 1 300px'}}><b>Everybody sees their own list</b><br/><span style={muted}>{settings.ownView?'Each person can open My tasks (My day → My work) and see their own open tasks and what lowered their Quality grade. Never another name, and never your scores for the day.':'My tasks shows only for a person with a report card or a task with a Done button.'}</span></span>
+    <span style={{flex:'1 1 300px'}}><b>Everybody sees their own list</b><br/><span style={muted}>{settings.ownView?'Each person can open My tasks (My day → My work) and see their own open tasks. Never another name, and never a grade.':'My tasks shows only for a person with a task with a Done button.'}</span></span>
     {error && <span role="alert" style={bad}>{error}</span>}</div>;
 }
 
 // The owner's bar above the grades: one panel open at a time.
-// rate = the scores for a day are given here. With the new grade they are given there (Grades5.jsx), on its own scale.
+// rate = the older grade is shown: the scores for a day are given here and its rules stand in the list. With the new grade both are there (Grades5.jsx).
 export default function WorkTasks({quality,members,today,refresh,data,history,means,rate=true}) {
   const [open,setOpen]=useState('');
   const [local,setLocal]=useState({});
@@ -328,7 +328,7 @@ export default function WorkTasks({quality,members,today,refresh,data,history,me
     {open==='confirm' && <section aria-label="Done, to confirm" style={box}><b style={{fontSize:16}}>Done, to confirm</b><p style={{...muted,margin:'6px 0'}}>{confirm.length ? 'Until somebody answers, nobody gains or loses points.' : 'Nothing waits for an answer.'}</p>
       <Confirm list={confirm} names={names} onAnswer={(w,yes,note)=>saveWork({action:'confirm',task:w.task,day:w.day,yes,note,version:w.version}).then(()=>refresh?.())}/></section>}
     {open==='excused' && <Excused list={excused} onSaved={()=>refresh?.()}/>}
-    {open==='tasks' && <TaskList tasks={tasks} members={team} names={names} today={today} hidden={quality.watched?.hidden} onSaved={list=>{setLocal({...local,tasks:list});refresh?.();}}/>}
+    {open==='tasks' && <TaskList rules={rate} tasks={tasks} members={team} names={names} today={today} hidden={quality.watched?.hidden} onSaved={list=>{setLocal({...local,tasks:list});refresh?.();}}/>}
     {open==='rate' && <DayRating people={people} members={team} today={today} onSaved={(id,rating)=>{
       setLocal({...local,ratings:{...local.ratings,[id]:[...(local.ratings?.[id]||[]).filter(r=>r.date!==rating.date),rating]}});refresh?.();}}/>}
     {open==='reopened' && <Reopened events={events} names={names} onSaved={a=>{setLocal({...local,answers:{...local.answers,[a.event]:a}});refresh?.();}}/>}

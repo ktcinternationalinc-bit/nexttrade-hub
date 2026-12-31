@@ -70,7 +70,8 @@ function individualOwners(assignments) {
   return Object.fromEntries(Object.entries(assignments).filter(([kind])=>!teamActivities.includes(kind)));
 }
 
-export default function ActivityDifficulty({ratings={},owners={},coOwners={},members=[],version,onSave,counts}) {
+// effort = the numbers from 1 to 10 for the older grade. It is no longer shown, so its screen only sets who does what. A save keeps the numbers as they are.
+export default function ActivityDifficulty({effort=true,ratings={},owners={},coOwners={},members=[],version,onSave,counts}) {
   const panelId=useId();
   const [open,setOpen]=useState(false);
   const [search,setSearch]=useState('');
@@ -145,7 +146,7 @@ export default function ActivityDifficulty({ratings={},owners={},coOwners={},mem
     try {
       await onSave(values,draft.version,selectedOwners,selectedCoOwners);
       setDraft(null);
-      setStatus(showOwners?'Ratings and owners saved for the team, starting today.':'Ratings saved for the whole team, starting today.');
+      setStatus(!effort?'Saved. It counts from today.':showOwners?'Ratings and owners saved for the team, starting today.':'Ratings saved for the whole team, starting today.');
     } catch(e) {
       setError(e?.message || 'Save failed. Your changes are still here.');
     } finally {
@@ -164,25 +165,26 @@ export default function ActivityDifficulty({ratings={},owners={},coOwners={},mem
     `}</style>
     <div style={row}>
       <button type="button" style={primary} aria-expanded={open} aria-controls={panelId}
-        onClick={()=>setOpen(!open)}>Rate activity difficulty <span aria-hidden="true">{open?'▴':'▾'}</span></button>
-      <span style={{fontWeight:650}}>{rated} of {kinds.length} rated</span>
+        onClick={()=>setOpen(!open)}>{effort?'Rate activity difficulty':'Who does what'} <span aria-hidden="true">{open?'▴':'▾'}</span></button>
+      {effort && <><span style={{fontWeight:650}}>{rated} of {kinds.length} rated</span>
       <progress aria-label="Activities rated" value={rated} max={kinds.length} style={{height:9,width:112,accentColor:'#6ee7b7'}}/>
-      <span style={muted}>1 easy · 5 standard · 10 very difficult</span>
+      <span style={muted}>1 easy · 5 standard · 10 very difficult</span></>}
       {showOwners && <span style={muted}>{kinds.filter(k=>selectedOwners[k]).length} with a primary owner · {kinds.filter(k=>selectedCoOwners[k]).length} shared · {teamActivities.length} for the whole team</span>}
       {dirty && <span style={{color:'#fcd34d'}}>{saving?'Saving…':changes.length+' unsaved'}</span>}
       <span role="status" style={{color:'#86efca'}}>{status}</span>
     </div>
     <div id={panelId} hidden={!open}>
-      <p style={{margin:'12px 0 4px'}}>Rate the effort for one typical step. An unrated activity counts as 5. Changes apply to everyone from today (Eastern time), including work already completed today. Earlier dates keep their original ratings.</p>
-      {showOwners && <p style={{marginBottom:6}}><b>Everyone can earn credit for tickets, tasks and approvals.</b> Assign each ticket’s primary owner on the ticket itself. For other activities, you can choose a primary owner and a second person to share responsibility. Clearing the primary owner clears both. Work Feed routing stays the same.</p>}
+      {effort ? <p style={{margin:'12px 0 4px'}}>Rate the effort for one typical step. An unrated activity counts as 5. Changes apply to everyone from today (Eastern time), including work already completed today. Earlier dates keep their original ratings.</p> :
+        <p style={{margin:'12px 0 4px'}}>Choose for each activity the main person and, if you like, a second one. Without a main person there is no second one. Tickets, tasks and approvals belong to the whole team.</p>}
+      {effort && <>{showOwners && <p style={{marginBottom:6}}><b>Everyone can earn credit for tickets, tasks and approvals.</b> Assign each ticket’s primary owner on the ticket itself. For other activities, you can choose a primary owner and a second person to share responsibility. Clearing the primary owner clears both. Work Feed routing stays the same.</p>}
       <p style={{margin:'8px 0',padding:'7px 10px',borderLeft:'3px solid #fbbf24',background:'#182b42'}}><b style={{color:'#fcd34d'}}>New · Deadlines and signoffs</b><br/>
         The primary owner for Order stages is responsible for verified future shipping deadlines. Two different people must complete the first and second wire signoffs. Wire timeliness uses the signer’s planned send date.
       </p>
-      <p style={muted}>For imports and reconciliations, rate one run. Successive items up to two minutes apart by the same person count together within a day. Reconciliations also group by account.</p>
+      <p style={muted}>For imports and reconciliations, rate one run. Successive items up to two minutes apart by the same person count together within a day. Reconciliations also group by account.</p></>}
       <div style={{...row,margin:'12px 0'}}>
         <input type="search" aria-label="Search activities" placeholder={showOwners?'Search activities, groups or owners':'Search activities or groups'} value={search}
           onChange={e=>setSearch(e.target.value)} style={{...field,flex:'1 1 210px',maxWidth:390,minWidth:0}}/>
-        <button type="button" aria-pressed={unrated} style={unrated?primary:button} onClick={()=>setUnrated(!unrated)}>Unrated only</button>
+        {effort && <button type="button" aria-pressed={unrated} style={unrated?primary:button} onClick={()=>setUnrated(!unrated)}>Unrated only</button>}
         {(query || unrated) && <button type="button" style={button} onClick={()=>{setSearch('');setUnrated(false);}}>Clear filters</button>}
         {counts && <span style={muted}>Counts show team steps in the selected period.</span>}
       </div>
@@ -190,25 +192,25 @@ export default function ActivityDifficulty({ratings={},owners={},coOwners={},mem
         {!visible.length && <p style={{padding:'8px 0'}}>{unrated && !query?'All activities are rated.':'No activities match those filters.'}</p>}
         {visible.map(([title,keys])=><fieldset key={title} style={{marginBottom:12,minWidth:0}}>
           <legend style={{color:'#a6daff',fontWeight:700,marginBottom:6}}>{title}</legend>
-          {teamActivities.includes(keys[0]) && <p style={{...muted,marginBottom:8}}>
+          {effort && teamActivities.includes(keys[0]) && <p style={{...muted,marginBottom:8}}>
             Each person earns credit for the tickets they create, work on or close, the Work Feed tasks they resolve and the approvals they complete.
             From December 14, only the primary assignee is graded on public ticket deadlines and updates.
             Anyone can close the ticket on time. While it stays open, the assignee must comment or make a substantive change at least every two workdays, even without a due date. Workdays run Monday through Saturday, Eastern time.
           </p>}
           <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,325px),1fr))',gap:6}}>
             {keys.map(k=><div key={k} style={{...row,justifyContent:'space-between',padding:'8px 10px',background:'#182b42',borderRadius:6,
-              borderLeft:'3px solid '+(changes.includes(k)?'#fcd34d':values[k]!=null?'#6ee7b7':'#48607b')}}>
+              borderLeft:'3px solid '+(changes.includes(k)?'#fcd34d':(effort?values[k]!=null:selectedOwners[k] || teamActivities.includes(k))?'#6ee7b7':'#48607b')}}>
               <span style={{flex:'1 1 140px'}}>
                 <b>{labels[k]}</b>
                 {counts && <span style={muted}> · {counts[k]||0}</span>}
                 {changes.includes(k) && <span style={{color:'#fcd34d',fontSize:12}}> · Edited</span>}
-                {units[k] && <span style={{...muted,display:'block'}}>{units[k]}</span>}
+                {effort && units[k] && <span style={{...muted,display:'block'}}>{units[k]}</span>}
               </span>
-              <select aria-label={labels[k]+' difficulty'} style={{...field,maxWidth:'100%',width:130,fontWeight:650}}
+              {effort && <select aria-label={labels[k]+' difficulty'} style={{...field,maxWidth:'100%',width:130,fontWeight:650}}
                 disabled={saving || !!stale} value={values[k]??''} onChange={e=>edit(k,e.target.value)}>
                 <option value="">Unrated (5)</option>
                 {scale.map(n=><option key={n} value={n}>{n}{n===1?' · Easy':n===5?' · Standard':n===10?' · Very hard':''}</option>)}
-              </select>
+              </select>}
               {teamActivities.includes(k) ? <div style={{flex:'1 0 100%',color:'#86efca',fontWeight:650}}>Whole team</div> :
               showOwners && <div style={{...row,flex:'1 0 100%',minWidth:0,gap:8}}>
                 <label style={{flex:'1 1 140px',minWidth:0}}>

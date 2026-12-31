@@ -40,14 +40,12 @@ export async function hubDays(db,from,to,ids) {
 // Before its tables exist nothing is added here and every grade works as before.
 async function qualityScope(db,profile,members,rows,ids,blind) {
   try {
+    // The rules, the notes, the scores of a day and the report cards are for the owner's own sign-in, not for every super admin.
+    if(profile.role!=='super_admin' || !(await ownerCheck(db,profile.id)).ok) return {};
     if(!members) throw Error('Counts or calendar unavailable');
     const all=await qualityFacts(db,members,rows,Date.now(),new Set(blind));
     if(!all) return {};
-    // The rules, the notes and the report cards are for the owner's own sign-in, not for every super admin.
-    const owner=profile.role==='super_admin' && (await ownerCheck(db,profile.id)).ok;
-    const people=Object.fromEntries(Object.entries(all.people).filter(([id])=>ids.has(id)).map(([id,q])=>[id,
-      owner ? q : {...q,ratings:q.ratings.map(({date,points})=>({date,points}))}]));
-    return {quality:{people,...(owner ? {tasks:all.tasks,events:all.events,watched:all.watched,waiting:all.waiting,excused:all.excused,settings:all.settings} : {})}};
+    return {quality:{people:Object.fromEntries(Object.entries(all.people).filter(([id])=>ids.has(id))),tasks:all.tasks,events:all.events,watched:all.watched,waiting:all.waiting,excused:all.excused,settings:all.settings}};
   } catch(error) {
     console.warn('Quality facts unavailable',error?.code ?? error?.name);
     return {qualityFailed:true};

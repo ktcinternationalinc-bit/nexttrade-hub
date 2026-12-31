@@ -1723,6 +1723,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
               - Bilingual EN + AR throughout. */}
           <LoginHistoryV2
             users={visibleUsers}
+            everybody={users}
             sessions={sessions}
             sessionsWide={sessionsLast30d}
             loginSummary={loginSummary}

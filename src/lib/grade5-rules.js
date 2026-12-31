@@ -28,6 +28,10 @@ export const VISIT={on:2,late:-2,never:-4};                                // en
 export const jobPoints=late=>late<=0 ? JOB.on : late<=1 ? JOB.day : late<=7 ? JOB.week : late<=30 ? JOB.month : JOB.old;
 export const EVEN=40;                                                       // plus and minus in balance = 40 of 100
 export const FEW=5;                                                         // a responsibility with 1 job counts one fifth, from 5 jobs on in full; the same for checked work
+// 31 December 2026: the first official day. The week of the first January Saturday begins here, because the days before it were practice, and the owner's
+// day scores follow the approved scale from here on.
+export const OFFICIAL='2027-01-01';
+export const SETTLING=10;                                                   // the first workdays of a month: the number still moves a lot, so nobody has a place
 export function jobScore(list) {
   if(!list.length) return null;
   const mean=(total(list)+JOB.on)/(list.length+1);                         // one good result is built in
@@ -173,9 +177,9 @@ export function quality(f,days) {
   const updates=f.updates?.length ? average(f.updates.map(updatesScore)) : null, share=updates==null ? 0 : UPDATES.share/100*Math.min(1,(f.owed??f.updates.length)/days.length), four=weight ? sum/weight : null;
   const base=updates==null ? four : four==null ? updates : four*(1-share)+updates*share, there=mean(days,presence), extra=mean(days,extraDay);
   const lost=days.length ? Math.min(100,((f.struck??(f.problems||0)*STRIKE.problem)+(f.unopened||0)*STRIKE.unopened+(f.unanswered||0)*STRIKE.unanswered)/days.length) : 0;
-  // Customer updates or a few checks alone say too little about a month: such a grade is shown and is not final.
-  const thin=parts.jobs==null && parts.tickets==null && parts.answers==null && checks<FEW;
-  return {parts:{...parts,updates},checks,weights,share,own,base,there,extra,lost,nothing:base==null,thin,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
+  // Customer updates alone, or fewer than FEW jobs, tickets, answers and checks together, say too little about a month: such a grade is shown and is not final.
+  const checked=(f.jobs||[]).length+(f.ticketCount??(parts.tickets==null ? 0 : 1))+(f.answers||[]).length+checks, thin=checked<FEW;
+  return {parts:{...parts,updates},checks,checked,weights,share,own,base,there,extra,lost,nothing:base==null,thin,score:base==null ? null : clamp(base*there+extra-lost,0,100+EXTRA.log+EXTRA.planned+EXTRA.fast)};
 }
 
 // ── ignored jobs ──
@@ -230,8 +234,9 @@ export const LOWEST=1;
 export const HIGHEST=107;
 // The owner's own score for one day, 0 to 10. No score, 6 or 7 changes nothing. A 10 helps exactly as much as a 0 hurts.
 export const DAY_SCORE=[-125,-100,-80,-60,-40,-20,0,0,40,80,125];
-// Scores given before the new grade was switched on keep their meaning: 5 is the middle, every step is 25 points.
+// The scores for the days of December 2026 keep their meaning: 5 is the middle, every step is 25 points. The day decides, not who sees the grades.
 export const oldDayScore=score=>(score-5)*25;
+export const dayScore=(date,score)=>date>=OFFICIAL ? DAY_SCORE[score] : oldDayScore(score);
 export const shown=grade=>grade<=0 ? 0 : Math.min(10,Math.max(1,Math.round(grade))/10);
 export const WORDS=[[10,'Far above standards'],[8,'Above standards'],[6,'Meets standards'],[5,'Below standards'],[0,'Far below standards']];
 export const word=grade=>WORDS.find(([from])=>shown(grade)>=from)[1];
@@ -268,8 +273,9 @@ export function owedDays(days,need,weeks) {
   const take=fits=>{ const i=short.findIndex(fits); out.push(i<0 ? {missed:true,part:true} : short.splice(i,1)[0]); };
   for(const w of weeks) if(!full.some(d=>w.includes(d.date))) take(d=>w.includes(d.date));
   while(out.length<need) take(()=>true);
-  const value=d=>attendanceDay({...d,part:true})+productivityDay({...d,part:true}), weekOf=d=>weeks.findIndex(w=>w.includes(d.date));
-  const list=[...out].sort((a,b)=>value(a)-value(b));
+  // By the hours alone: the work of a day above the owed ones counts just as much, and the attendance screen, which knows no work, picks the same days.
+  const value=d=>attendanceDay({...d,part:true}), weekOf=d=>weeks.findIndex(w=>w.includes(d.date));
+  const list=[...out].sort((a,b)=>value(a)-value(b) || (a.signed||0)-(b.signed||0) || (a.date<b.date ? -1 : 1));
   while(list.length>need) {
     const i=list.findIndex(d=>!d.missed && list.some(e=>e!==d && weekOf(e)===weekOf(d)));
     if(i<0) break;

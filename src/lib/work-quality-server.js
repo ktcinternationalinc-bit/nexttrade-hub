@@ -380,7 +380,7 @@ async function mistakeFacts(db) {
   for(const b of bills) {
     const day=etDay(Date.parse(b.at)), before=checked.get(b.entity_id);
     if(b.action==='bill_validated') { if(b.actor_id) checked.set(b.entity_id,{person:b.actor_id,day}); continue; }
-    if(before && day>=qualityStart) bad.push([before.person,{date:day,kind:'bill_reopened',label:'Bill validated '+before.day,key:'bill '+b.id}]);
+    if(before && day>=qualityStart) bad.push([before.person,{date:day,kind:'bill_reopened',label:'Bill validated '+before.day,key:'bill '+b.id,bill:b.entity_id}]);   // key = the event, for what the owner took off. bill = what the screen opens
     checked.delete(b.entity_id);
   }
   for(const c of checked.values()) if(c.day>=qualityStart) good.push([c.person,c.day]);

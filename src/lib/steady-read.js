@@ -50,4 +50,6 @@ export function keepReading({read,every=null,at=0,onData,onFail,page=globalThis.
 }
 
 // What the screen holds after a reading failed: the numbers from before with the word that they are not the newest. Without any = failed.
-export const latestOf=(before,params,error,fails)=>before?.params===params && before.at ? {...before,behind:true} : {params,failed:true,fails,refused:[401,403].includes(error?.status),reason:error?.message};
+// No sign-in or no access any more (401, 403): the numbers from before leave the screen.
+export const refusedBy=error=>[401,403].includes(error?.status);
+export const latestOf=(before,params,error,fails)=>before?.params===params && before.at && !refusedBy(error) ? {...before,behind:true} : {params,failed:true,fails,refused:refusedBy(error),reason:error?.message};

@@ -5,9 +5,9 @@ import { dayOff, shift, rolloutDate } from './supervisor-time';
 import { etDay, dayStart, dayEnd, isSunday, qualityStart } from './work-quality';
 import { qualityFacts, orderFacts, readAll, readIn, readExcused, once, wireRecords, wireDay, saveRating, addLine, refuse } from './work-quality-server';
 import { qualityRows } from './work-grade-server';
-import { BONUS, DAY, MEETINGS, MOST_OFF, attendanceDay, dayOffPoints, extraHours, productivityDay, weeksOf } from './grade5-rules';
-import { DUTIES, LACKS, OLD_TICKETS, disputedOn, disputesOf, excuseKey, firstDay, nameOf, quoteNeeds, tells, updatesOf } from './grade5-jobs';
-import { answerHours, gradeTeam, lengthOf, union } from './grade5-people';
+import { BONUS, DAY, MEETINGS, MOST_OFF, OFFICIAL, SETTLING, attendanceDay, dayOffPoints, extraHours, productivityDay, weeksOf } from './grade5-rules';
+import { DUTIES, LACKS, OLD_TICKETS, disputedOn, disputesOf, excuseKey, firstDay, nameOf, quoteNeeds, tells, updatesOf, workdaysIn } from './grade5-jobs';
+import { answerHours, blankDays, freeOn, gradeTeam, lengthOf, ownersOn, piecesOf, proofOf } from './grade5-people';
 import { hoursWords } from './calendar-time';
 import { goneNow } from './chat-removed-server';
 import { chatGone, lineGone } from './chat-removed';
@@ -19,7 +19,7 @@ const missing=error=>['42P01','PGRST205'].includes(error?.code);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const number=x=>Number(x)||0;
 export const CLOSES=7;                                                      // a month is closed at the end of the 7th of the next one
-export const FIRST_OFFICIAL='2027-01';                                      // December 2026 is practice
+export const FIRST_OFFICIAL=OFFICIAL.slice(0,7);                            // December 2026 is practice
 
 // ── months ──
 export const monthOf=date=>date.slice(0,7);
@@ -65,7 +65,7 @@ export async function startingSet(db,saved) {
   const unread=saved.manager==null && !profiles, manager=saved.manager??(profiles||[]).find(p=>p.overall_manager && here.has(p.person))?.person??null, busy=new Set(duties.flatMap(v=>Object.values(v.of).flat()));
   // Graded = everybody who answers for something. Somebody without any responsibility has nothing that could be graded.
   const team=(saved.team??people.map(u=>u.id).filter(id=>busy.has(id))).filter(id=>here.has(id));
-  return {users,set:{seven:[],weekly:MEETINGS,bank:[],since:{},later:[],no:[],stock:[],times:{},show:'owner',switched:null,...saved,duties,manager,unread,team,managed:(saved.managed??team.filter(id=>id!==manager)).filter(id=>here.has(id))}};
+  return {users,set:{seven:[],weekly:MEETINGS,bank:[],since:{},later:[],no:[],stock:[],times:{},counted:[],show:'owner',switched:null,...saved,duties,manager,unread,team,managed:(saved.managed??team.filter(id=>id!==manager)).filter(id=>here.has(id))}};
 }
 
 // ── actions ── what a line of the Hub's record is called in the daily counts. own = the daily count does not have it yet.
@@ -167,15 +167,28 @@ export function hoursHistory(rows,log=[]) {
   return out;
 }
 // null = they could not be read. A table that is not there yet is no fault: nobody has own hours then.
-const readHours=(db,keep=(name,read)=>read())=>keep('hours',()=>Promise.all([hoursNow(db),
+export const readHours=(db,keep=(name,read)=>read())=>keep('hours',()=>Promise.all([hoursNow(db),
   readAll(()=>db.from('audit_log').select('id,record_id,created_at,old_values,new_values').eq('table_name','calendar_hours').order('created_at').order('id'))]))
   .then(([rows,log])=>hoursHistory(rows,log),error=>missing(error) ? {} : null);
+
+// ── sign-ins and calendar ── the attendance screen reads them the same way
+export const readLog=(db,from,to)=>readAll(()=>db.rpc('session_activity_log',{p_from:from<rolloutDate ? rolloutDate : from,p_to:to,p_reporter:null}).select('user_id,source,login_at,logout_at,logout_reason,idle_periods').order('login_at').order('user_id'));
+// → [the entries, the notes about them, who said that one took place, who checked in]
+export const readCalendar=(db,from,to,since=iso(dayStart(from)))=>Promise.all([
+  readAll(()=>db.from('calendar_events').select('*').gte('event_date',from).lte('event_date',to).order('id')),
+  readAll(()=>db.from('meeting_notes').select('id,event_id,author_id,created_at,note_text').gte('created_at',since).order('id')),
+  // who said that a meeting or a visit took place, and when
+  readAll(()=>db.from('audit_log').select('id,record_id,changed_by,created_at').eq('table_name','calendar_events').eq('action','update').eq('new_values->>completed','true').gte('created_at',since).order('created_at').order('id')),
+  // who checked in at a meeting or a visit, and until when it was set there: the function has no number of the entry, the moment of the check-in is the same
+  Promise.all([readAll(()=>db.from('meeting_checkins_21').select('event_id,person,checked_at').gte('checked_at',since).order('checked_at').order('event_id').order('person')),
+    db.rpc('meeting_audit_31',{p_from:from,p_to:to,p_reporter:null}).then(({data,error})=>{ if(error || !Array.isArray(data)) throw error||Error('The check-ins could not be read'); return data; })])
+    .then(([list,ends])=>list.map(c=>({...c,ends_at:ends.find(e=>e.user_id===c.person && time(e.checked_at)===time(c.checked_at))?.ends_at??null})))]);
 
 // ── everything the grade of one month needs ──
 export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=fetch}) {
   const team=new Set([...set.team,set.manager].filter(Boolean)), ids=[...team], today=etDay(now), first=firstDay(from), back=shift(from,-8), since=iso(dayStart(back)), start=iso(dayStart(qualityStart)), keep=(name,read)=>once('grade5 '+name+' '+back,read);
-  const [people,log,old,counted,order,disputes,hours]=await Promise.all([
-    attendanceSummary(db),keep('log',()=>readAll(()=>db.rpc('session_activity_log',{p_from:back<rolloutDate ? rolloutDate : back,p_to:today,p_reporter:null}).select('user_id,source,login_at,logout_at,logout_reason,idle_periods').order('login_at').order('user_id'))),
+  const [everybody,log,old,counted,order,disputes,hours]=await Promise.all([
+    attendanceSummary(db),keep('log',()=>readLog(db,back,today)),
     from<=rolloutDate ? keep('older sign-ins',()=>readAll(()=>db.from('user_sessions').select('user_id,date,login_at,logout_at').gte('date',qualityStart).lt('date',rolloutDate).order('id'))) : [],
     qualityRows(db,first,today,env,fetchImpl),orderFacts(db),
     keep('disputes',()=>Promise.all([
@@ -184,18 +197,8 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     ])).then(([bills,events])=>disputesOf(bills.map(b=>({id:b.id,disputed:b.disputed===true,active:b.record_status==='active',changed:time(b.updated_at)})),events.map(e=>({bill:e.bill_id,kind:e.kind,at:time(e.created_at),ticket:e.ticket})))),
     readHours(db,keep)
   ]);
-  // sign-ins and the active time in them
-  const signs={}, active={}, warehouse={}, push=(map,id,piece)=>(map[id]??=[]).push(piece);
-  for(const s of log) {
-    const a=time(s.login_at), b=time(s.logout_at)??now;
-    if(!team.has(s.user_id) || s.logout_reason==='presence_duplicate' || a==null || b<=a) continue;
-    push(signs,s.user_id,[a,b]);
-    let at=a;
-    for(const idle of s.idle_periods||[]) { const i=time(idle.idle_at), r=time(idle.returned_at)??b; if(i>at) { push(active,s.user_id,[at,i]); if(s.source==='warehouse') push(warehouse,s.user_id,[at,i]); } at=Math.max(at,r); }
-    if(b>at) { push(active,s.user_id,[at,b]); if(s.source==='warehouse') push(warehouse,s.user_id,[at,b]); }
-  }
-  for(const s of old) { const a=time(s.login_at), b=time(s.logout_at); if(team.has(s.user_id) && b>a) push(signs,s.user_id,[a,b]); }
-  for(const map of [signs,active,warehouse]) for(const id of Object.keys(map)) map[id]=union(map[id]);
+  const {signs,active,warehouse}=piecesOf(log,old,new Set([...team,...everybody.map(p=>p.id)]),now);
+  const blank=blankDays(everybody,back<qualityStart ? qualityStart : back,today,set.counted,{signs,active}), people=freeOn(everybody,blank);
   // Somebody who does not owe every workday: tickets only on the days there, messages on the hours signed in. After 7 days without coming a message counts as not answered.
   const seven=new Set(set.seven), on=(id,a,b)=>lengthOf((signs[id]||[]).map(([x,y])=>[Math.max(x,a),Math.min(y,b)]).filter(([x,y])=>y>x));
   const here=(id,date)=>!seven.has(id) || on(id,dayStart(date),dayEnd(date))>0;
@@ -206,7 +209,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     const n=on(id,Math.max(a,dayStart(date)),Math.min(b,dayEnd(date)))/60000, limit=a+7*DAY;
     return n || (date===etDay(limit) && b>=limit && !on(id,a,limit) ? 480 : 0);
   };
-  const [quality,shipping,bills,wires,egypt,calendar,acts,customers,loops,marks,excused,notes]=await Promise.all([
+  const [quality,shipping,bills,wires,egypt,calendar,plans,acts,customers,loops,marks,excused,notes]=await Promise.all([
     qualityFacts(db,people,counted.rows,now,counted.blind,{here,clock,tickets:{later:OLD_TICKETS,rests:(number,date)=>disputedOn(disputes.get(number),date)}}),
     keep('shipping',()=>Promise.all([
       readAll(()=>db.from('pl_warehouse_shipping').select('id,order_id,release_number,status,country,customer_name,shipped_date,load_date,arrival_date,freight_estimate,freight_kind,trucking_estimate,trucking_kind,invoice_matches,detail')
@@ -227,20 +230,13 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
       readAll(()=>db.from('egypt_bank_transactions').select('id,date,amount,created_at,matched_at,matched_invoice_id,matched_treasury_id,hidden,deleted_at,is_owner_deposit').gte('date',qualityStart.slice(0,8)+'01').order('id')),
       readAll(()=>db.from('inventory_shipment_headers').select('id,receipt_number,shipment_reference,container_number,created_at').is('cancelled_at',null).gte('created_at','2026-10-01').order('id')),
       readAll(()=>db.from('inventory_stock_receipts').select('id,receipt_number,created_at').is('cancelled_at',null).gte('created_at','2026-10-01').order('id'))])),
-    keep('calendar',()=>Promise.all([
-      readAll(()=>db.from('calendar_events').select('*').gte('event_date',back).lte('event_date',today).order('id')),
-      readAll(()=>db.from('meeting_notes').select('id,event_id,author_id,created_at,note_text').gte('created_at',since).order('id')),
+    keep('calendar',()=>readCalendar(db,back,today,since)),
+    keep('plans',()=>Promise.all([
       readAll(()=>db.from('follow_ups').select('id,due_date,assigned_to,customer_id,completed,completed_at,created_at').gte('due_date','2026-11-25').lte('due_date',today).order('id')).then(async list=>{
         const names=await customerNames(db,list.filter(f=>team.has(f.assigned_to)).map(f=>f.customer_id));
         return list.map(f=>({...f,customer:names.get(f.customer_id)||''}));
       }),
-      readAll(()=>db.from('daily_log').select('id,user_id,log_date,created_at,auto_generated,entry_text').gte('log_date',back).order('id')).then(list=>list.map(({entry_text,...l})=>({...l,long:String(entry_text||'').trim().length>=20}))),
-      // who said that a meeting or a visit took place, and when
-      readAll(()=>db.from('audit_log').select('id,record_id,changed_by,created_at').eq('table_name','calendar_events').eq('action','update').eq('new_values->>completed','true').gte('created_at',since).order('created_at').order('id')),
-      // who checked in at a meeting or a visit, and until when it was set there: the function has no number of the entry, the moment of the check-in is the same
-      Promise.all([readAll(()=>db.from('meeting_checkins_21').select('event_id,person,checked_at').gte('checked_at',since).order('checked_at').order('event_id').order('person')),
-        db.rpc('meeting_audit_31',{p_from:back,p_to:today,p_reporter:null}).then(({data,error})=>{ if(error || !Array.isArray(data)) throw error||Error('The check-ins could not be read'); return data; })])
-        .then(([list,ends])=>list.map(c=>({...c,ends_at:ends.find(e=>e.user_id===c.person && time(e.checked_at)===time(c.checked_at))?.ends_at??null})))])),
+      readAll(()=>db.from('daily_log').select('id,user_id,log_date,created_at,auto_generated,entry_text').gte('log_date',back).order('id')).then(list=>list.map(({entry_text,...l})=>({...l,long:String(entry_text||'').trim().length>=20})))])),
     keep('acts',()=>Promise.all([
       readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',[...Object.keys(HUB),...Object.keys(HUB_OWN)]).gte('at',since).order('at').order('id')),
       readAll(()=>db.from('audit_log').select('id,created_at,changed_by,table_name,action,record_id').in('table_name',[...new Set(Object.keys(RECORDS).map(k=>k.split(':')[0]))]).in('action',['create','update']).gte('created_at',since).order('created_at').order('id'))])),
@@ -257,19 +253,18 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
     readExcused(db),readNotes(db)
   ]);
   if(!quality) throw Error('The Quality tables are not there');
-  const [rows,history,terms]=shipping, orders=ordersOf(rows,history,terms,order.facts,order.since), [sales,treasury,bank,receipts,receiptLines]=egypt, [events,remarks,follow,logs,presses,came]=calendar;
+  const [rows,history,terms]=shipping, orders=ordersOf(rows,history,terms,order.facts,order.since), [sales,treasury,bank,receipts,receiptLines]=egypt, [events,remarks,presses,came]=calendar, [follow,logs]=plans;
   const domestic=new Set(orders.filter(o=>o.canadaDomestic).map(o=>o.id));
-  const owner=k=>set.duties.at(-1).of[k]||[], done=[];
+  const done=[];
   for(const a of acts[0]) if(team.has(a.actor_id)) done.push({who:a.actor_id,at:time(a.at),kind:HUB[a.action]??HUB_OWN[a.action],ref:a.entity_id,own:!!HUB_OWN[a.action]});
   for(const a of acts[1]) if(team.has(a.changed_by)) for(const kind of RECORDS[a.table_name+':'+a.action]||[]) done.push({who:a.changed_by,at:time(a.created_at),kind,ref:a.table_name+a.record_id});
-  // The Warehouse does not say who answered a deposit or marked the papers as sent. They count for the person who answers for them.
+  // The Warehouse does not say who answered a deposit or marked the papers as sent. They count for the person who answered for them on that day.
   for(const o of order.orders) {
-    (o.deposit||[]).forEach((s,i)=>{ if(s.value && Math.abs(s.at-order.since)>60000 && (i || o.load)) for(const who of owner('deposits')) done.push({who,at:s.at,kind:'deposit',ref:o.id,own:true}); });
-    if(o.papers!=null && Math.abs(o.papers-order.since)>60000) for(const who of owner('papers')) done.push({who,at:o.papers,kind:'papers_sent',ref:o.id,own:true});
+    (o.deposit||[]).forEach((s,i)=>{ if(s.value && Math.abs(s.at-order.since)>60000 && (i || o.load)) for(const who of ownersOn(set,'deposits',etDay(s.at))) done.push({who,at:s.at,kind:'deposit',ref:o.id,own:true}); });
+    if(o.papers!=null && Math.abs(o.papers-order.since)>60000) for(const who of ownersOn(set,'papers',etDay(o.papers))) done.push({who,at:o.papers,kind:'papers_sent',ref:o.id,own:true});
   }
-  const both=stamp=>[etDay(time(stamp)),onClock(time(stamp),CAIRO).date], dayOf=new Map(events.map(e=>[e.id,e.event_date])), noted=new Set(), wrote=new Set(remarks.filter(n=>tells(n.note_text)).map(n=>n.event_id+'|'+n.author_id)), held=new Map(), noteDays=remarks.filter(n=>!dayOf.has(n.event_id) || both(n.created_at).includes(dayOf.get(n.event_id)));
-  for(const p of presses) { if(!held.has(p.record_id)) held.set(p.record_id,[]); held.get(p.record_id).push([p.changed_by,p.created_at]); }
-  for(const n of noteDays) { noted.add(n.event_id+'|'+n.author_id); if(team.has(n.author_id)) done.push({who:n.author_id,at:time(n.created_at),kind:'meeting_note',ref:n.id}); }
+  const both=stamp=>[etDay(time(stamp)),onClock(time(stamp),CAIRO).date], {noteDays,...proof}=proofOf(events,remarks,presses);
+  for(const n of noteDays) if(team.has(n.author_id)) done.push({who:n.author_id,at:time(n.created_at),kind:'meeting_note',ref:n.id});
   // Who wrote about which customer. Until 24 December 2026 a note did not say who wrote it, the record of changes does.
   const writers=new Map(acts[1].filter(a=>a.table_name==='client_notes' && a.action==='create').map(a=>[a.record_id,a.changed_by]));
   const told=updatesOf({notes:customers[0],contacts:customers[1],remarks,events},writers).filter(u=>team.has(u.who)), called=await customerNames(db,told.map(u=>u.customer));
@@ -282,7 +277,7 @@ export async function readRaw(db,set,users,{from,now,env=process.env,fetchImpl=f
   for(const n of notes.filter(n=>n.kind==='waiting')) { const end=notes.find(e=>e.kind==='ended' && e.answers===n.id); if(!waiting.has(n.line)) waiting.set(n.line,[]); waiting.get(n.line).push([time(n.created_at),end ? time(end.created_at) : null]); }
   // What could not be read, for each person. Somebody who works in the Warehouse while its counts cannot be read: the grade waits, it does not get lower.
   const lacks=id=>[quality.people[id]?.responseFailed && 'messages',!hours && 'hours',set.unread && 'manager',counted.blind.has(id) && warehouse[id]?.length && 'warehouse'].filter(Boolean);
-  return {lacks,people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,proof:{noted,wrote,held},came,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,answered,waiting,notes,
+  return {lacks,blank,people:people.filter(p=>team.has(p.id)),signs,active,warehouse,rows:counted.rows,blind:counted.blind,quality,orders,bills,acts:done,events,proof,came,updates:told.map(u=>({...u,name:called.get(u.customer)||''})),follow,logs:written,loops:mine,answered,waiting,notes,
     hours:hours??{},seen:order.look,firstLook:order.since,orderById:new Map(order.orders.map(o=>[o.id,domestic.has(o.id) ? {...o,canadaDomestic:true} : o])),excused:new Set(excused.filter(e=>!e.counts).map(e=>e.line)),
     wires:wires[0].filter(w=>!w.cancelled_at && !w.reversed_at && w.after_the_fact!==true && time(w.signoff1_at)>=dayStart(qualityStart)).map(w=>({ref:'w'+w.id,label:'Wire WP-'+String(w.seq||0).padStart(4,'0'),url:'/?wire='+w.id,signed:time(w.signoff1_at),done:time(w.signoff2_at),day:wireDay(w,moves.get(String(w.id))||[])})),
     egypt:{sales:sales.map(s=>({id:s.id,date:s.invoice_date||etDay(time(s.created_at)),at:time(s.created_at)})),
@@ -303,21 +298,21 @@ const NUMBERS=['total','earned','minus','stays','up','down','missed','missedDays
 const jobOf=l=>({line:excuseKey(l.line),label:l.label,url:l.url,due:l.due,done:l.done??null,...(l.half!=null ? {half:true} : {}),...(l.skip ? {skip:true} : {})});
 const updateDay=u=>({date:u.date,line:u.line,n:u.list.length,score:u.score,...(u.missed ? {missed:true} : {}),list:u.list.map(c=>({name:c.name||'',at:c.at,...(c.name ? {url:'/?crm='+c.customer} : {}),...(c.same ? {same:c.same} : {})}))});
 // One person, small enough to send: every minus with the order or bill behind it. What was done in time is only counted.
-// before = the same person as things stood a week ago, for the number underneath the quarter that always stays.
-export function pack(p,{name,before}) {
-  const g=p.grade, n=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='number' ? tenth(v) : v]));
-  return {id:p.id,name,hours:hoursWords(p.hours),shown:p.shown,word:p.word,total:tenth(p.total),own:tenth(g.total),team:p.team==null ? undefined : tenth(p.team),final:p.final,...(p.lacks.length ? {lacks:p.lacks} : {}),...(p.teamOpen ? {teamOpen:true} : {}),
+// before = the same person as things stood a week ago, for the number underneath the quarter that always stays. moving = the first workdays of a month.
+export function pack(p,{name,before,moving,nameOf:called=()=>''}) {
+  const soon=list=>list.map(x=>({...x,later:true})), extra=d=>d.off || d.more, g=p.grade, n=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='number' ? tenth(v) : v]));
+  return {id:p.id,name,hours:hoursWords(p.hours),shown:p.shown,word:p.word,total:tenth(p.total),own:tenth(g.total),team:p.team==null ? undefined : tenth(p.team),final:p.final,...(p.lacks.length ? {lacks:p.lacks} : {}),...(p.teamOpen ? {teamOpen:true,teamWaits:p.teamWaits.map(called).filter(Boolean)} : {}),...(moving ? {moving:true} : {}),...(g.q.thin ? {few:g.q.checked} : {}),
     ...(g.hidden>.05 ? {under:{now:tenth(g.under),...(before ? {before:tenth(before.grade.under)} : {})}} : {}),
     numbers:n(Object.fromEntries(NUMBERS.map(k=>[k,g[k]]))),parts:n(g.parts),quality:{...n(g.q.parts),base:tenth(g.q.base),there:Math.round(g.q.there*100),extra:tenth(g.q.extra),lost:tenth(g.q.lost),good:p.f.good,cost:p.f.cost,free:tenth(g.q.free),share:tenth(100*g.q.share),checks:g.q.checks,correctWeight:tenth(g.q.weights.correct)},
     ...(p.updates.length || p.updatesToday ? {updates:{days:p.updates.map(updateDay),today:p.updatesToday ? updateDay(p.updatesToday) : null}} : {}),
     duties:g.q.own.map(o=>({k:o.k,name:nameOf(o.k),w:o.w,n:o.n,plus:o.plus,score:tenth(o.score),lines:p.lines.filter(l=>l.k===o.k && l.p<=0).map(l=>({...jobOf(l),p:l.p}))})),
-    groups:p.groups,days:[...p.days.filter(d=>d.date),...p.extra].sort((a,b)=>a.date<b.date ? -1 : 1).map(d=>({date:d.date,...(d.off ? {off:true} : {}),...(d.vacation ? {vacation:true} : {}),...(d.part ? {part:true} : {}),missed:!!d.missed,signed:tenth(d.signed),worked:tenth(d.worked),away:tenth(d.away),first:d.first??null,onTime:d.missed ? null : Math.round((d.onTime??1)*100),
-      a:tenth(d.off ? dayOffPoints(Math.min(MOST_OFF,d.signed+d.away),(d.worked||0)+d.awayActive) : attendanceDay(d)),bonus:tenth(d.off ? 0 : BONUS*extraHours(d)),...(d.beyond>0 ? {beyond:tenth(d.beyond),covered:tenth(d.covered)} : {}),p:tenth(productivityDay(d)),kept:tenth(d.kept),blocks:d.blocks??0,counts:d.counts,log:!!d.log,planned:!!d.planned,fast:d.fast??null,slots:(d.slots||[]).map(s=>({at:s.at,raw:tenth(s.raw),kept:tenth(s.kept),what:s.what}))})),
+    groups:p.groups,days:[...p.days.filter(d=>d.date),...p.extra].sort((a,b)=>a.date<b.date ? -1 : 1).map(d=>({date:d.date,...(extra(d) ? {off:true} : {}),...(d.more ? {more:true} : {}),...(d.vacation ? {vacation:true} : {}),...(d.part ? {part:true} : {}),missed:!!d.missed,signed:tenth(d.signed),worked:tenth(d.worked),away:tenth(d.away),first:d.first??null,onTime:d.missed ? null : Math.round((d.onTime??1)*100),
+      a:tenth(extra(d) ? dayOffPoints(Math.min(MOST_OFF,d.signed+d.away),(d.worked||0)+d.awayActive) : attendanceDay(d)),bonus:tenth(extra(d) ? 0 : BONUS*extraHours(d)),...(d.beyond>0 ? {beyond:tenth(d.beyond),covered:tenth(d.covered)} : {}),p:tenth(productivityDay(d)),kept:tenth(d.kept),blocks:d.blocks??0,counts:d.counts,log:!!d.log,planned:!!d.planned,fast:d.fast??null,slots:(d.slots||[]).map(s=>({at:s.at,raw:tenth(s.raw),kept:tenth(s.kept),what:s.what}))})),
     owed:p.days.filter(d=>!d.date).length,free:p.free,over:tenth(p.f.over),more:tenth(p.f.more),
     ignored:{points:tenth(p.ignored.points),waiting:tenth(p.ignored.waiting),weeks:p.ignored.lines.map(l=>({k:l.k,name:nameOf(l.k),week:l.week,bad:tenth(l.bad),n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)})),
       soon:(p.ignored.wait||[]).map(l=>({k:l.k,name:nameOf(l.k),week:l.week,n:l.n,points:tenth(l.points),jobs:l.jobs.map(jobOf)}))},
     weeks:p.weeks,tickets:p.tickets.map(t=>({...t,score:Math.round(t.score)})),messages:p.messages.filter(m=>m.score<100).map(m=>({...m,score:Math.round(m.score)})),answered:p.messages.length,strikes:{problems:p.f.problems,unopened:p.f.unopened,unanswered:p.f.unanswered},
-    bad:p.bad,problems:p.problems,ratings:p.ratings.map(({score,worth,date,note,version,later,open})=>({date,score,note:note||'',version,worth:tenth(worth),...(later ? {later:true} : {}),...(open ? {open:true} : {})}))};
+    bad:[...p.bad,...soon(p.soon.bad)],problems:[...p.problems,...soon(p.soon.problems)],ratings:p.ratings.map(({score,worth,date,note,version,later,open})=>({date,score,note:note||'',version,worth:tenth(worth),...(later ? {later:true} : {}),...(open ? {open:true} : {})}))};
 }
 export const LATE_ENTRY=30;                                                  // days between the date of a bill and the day it was entered
 export const lateBills=(bills,from,to)=>bills.map(b=>({line:'b'+b.id,label:'Bill '+(b.no||'without a number')+' · '+(b.vendor||''),vendor:b.vendor||'',date:b.date,made:etDay(b.made),days:Math.round((dayStart(etDay(b.made))-dayStart(b.date))/DAY)}))
@@ -331,10 +326,10 @@ export async function gradeMonth(db,month,{now=Date.now(),kept,env,fetchImpl}={}
   const out=gradeTeam(raw,set,{...range,now}), names=new Map(users.map(u=>[u.id,u.name.trim()]));
   // Where the quarter that always stays hides the number underneath: how it stood a week ago, so it shows whether somebody gets better.
   const ago=out.people.some(p=>p.grade.hidden>.05) && shift(etDay(Math.min(now,dayEnd(range.to))),-7)>range.from ? new Map(gradeTeam(raw,set,{...range,now:Math.min(now,dayEnd(range.to))-7*DAY}).people.map(p=>[p.id,p])) : new Map();
-  const lacks=[...new Set(set.team.concat(set.manager).filter(Boolean).flatMap(raw.lacks))], saturday=weeksOf(range.from,range.to).at(-1)[5], first=firstDay(range.from);
-  return {month,from:range.from,to:range.to,last:out.last,official:range.official,close:range.close,seen:raw.seen,complete:!lacks.length,lacks,set,
+  const lacks=[...new Set(set.team.concat(set.manager).filter(Boolean).flatMap(raw.lacks))], saturday=weeksOf(range.from,range.to).at(-1)[5], first=firstDay(range.from), moving=workdaysIn(range.from,out.last).length<=SETTLING;
+  return {month,from:range.from,to:range.to,last:out.last,official:range.official,close:range.close,seen:raw.seen,complete:!lacks.length,lacks,set,moving,blank:raw.blank.filter(d=>d>=range.from && d<=range.to),
     weeks:{...(first<range.from ? {from:first} : {}),...(saturday<range.to ? {next:shift(saturday,1)} : {})},
-    people:out.people.map(p=>pack(p,{name:names.get(p.id)??'',before:ago.get(p.id)})),late:lateBills(raw.bills,range.from,range.to),afterwards:afterwards(out.people,names),notes:raw.notes};
+    people:out.people.map(p=>pack(p,{name:names.get(p.id)??'',before:ago.get(p.id),moving,nameOf:id=>names.get(id)})),late:lateBills(raw.bills,range.from,range.to),afterwards:afterwards(out.people,names),notes:raw.notes};
 }
 
 // ── closed months ──
@@ -377,9 +372,9 @@ const forSelf=p=>({...p,...plainUpdates(p),ratings:p.ratings.map(r=>r.open ? r :
 const forManager=p=>({...p,...plainUpdates(p),ratings:p.ratings.map(({note,...r})=>r)});
 const byName=(a,b)=>a.name.localeCompare(b.name);
 // Best to worst. Equal grades share a place. A grade that is not final has none and stands below: the others are ranked among themselves.
-// While something could not be read nobody has a place: the lowest grade could stand first.
-export function placed(people) {
-  const list=[...people].sort((a,b)=>b.total-a.total || byName(a,b)), open=list.some(p=>p.lacks?.length), sure=list.filter(p=>p.final);
+// While something could not be read nobody has a place: the lowest grade could stand first. Neither in the first workdays of a month: one day moves the number a lot.
+export function placed(people,moving=false) {
+  const list=[...people].sort((a,b)=>b.total-a.total || byName(a,b)), open=moving || list.some(p=>p.lacks?.length), sure=list.filter(p=>p.final);
   return (open ? list : [...sure,...list.filter(p=>!p.final)]).map(p=>({...p,place:open || !p.final ? null : sure.findIndex(x=>x.shown===p.shown)+1}));
 }
 export async function gradesFor(db,{id,owner},{month,self=false,now=Date.now(),...more}={}) {
@@ -389,11 +384,11 @@ export async function gradesFor(db,{id,owner},{month,self=false,now=Date.now(),.
   if(alone && !maySeeSelf(set,id)) return {status:200,ready:true,sees:false};
   month=months.includes(month) ? month : months[0];
   const closed=await readClosed(db,month), result=closed ? {...closed.snapshot,notes:await readNotes(db)} : await gradeMonth(db,month,{...more,now,kept});
-  const all=result.people, people=alone ? all.filter(p=>p.id===id).map(forSelf) : owner ? placed(all) : all.filter(p=>p.id===id || set.managed.includes(p.id)).map(p=>p.id===id ? forSelf(p) : forManager(p)).sort(byName);
+  const all=result.people, people=alone ? all.filter(p=>p.id===id).map(forSelf) : owner ? placed(all,result.moving) : all.filter(p=>p.id===id || set.managed.includes(p.id)).map(p=>p.id===id ? forSelf(p) : forManager(p)).sort(byName);
   const shown=new Set(people.map(p=>p.id)), notes=(result.notes||[]).filter(n=>n.month===month && shown.has(n.person) && (owner || n.person===id));
   return {status:200,ready:true,sees:true,month,months,from:result.from,to:result.to,last:result.last,official:result.official,close:result.close,closed:closed ? {at:closed.created_at,version:closed.version,note:closed.note} : null,
-    seen:result.seen,complete:result.complete,lacks:result.lacks,weeks:result.weeks,today,me:id,owner,people,notes,
-    ...(owner && !alone ? {late:result.late,afterwards:result.afterwards,excused:(await readExcused(db)).filter(e=>!e.counts).map(({line,name,note})=>({line,name,note})),names:users.filter(u=>u.role!=='accountant').map(u=>({id:u.id,name:u.name.trim()})),
+    seen:result.seen,complete:result.complete,lacks:result.lacks,weeks:result.weeks,...(result.moving ? {moving:true} : {}),today,me:id,owner,people,notes,
+    ...(owner && !alone ? {blank:result.blank||[],counted:set.counted.filter(d=>d>=result.from && d<=result.to),late:result.late,afterwards:result.afterwards,excused:(await readExcused(db)).filter(e=>!e.counts).map(({line,name,note})=>({line,name,note})),names:users.filter(u=>u.role!=='accountant').map(u=>({id:u.id,name:u.name.trim()})),
       settings:{version:kept.version,show:set.show,switched:set.switched,manager:set.manager,team:set.team,managed:set.managed,weekly:set.weekly,duties:set.duties.at(-1).of,since:set.duties.at(-1).from,next:nextStart(today),nextUpdates:nextUpdates(today),
         ...await hoursSheet(db,today)}} : {})};
 }
@@ -476,9 +471,17 @@ export async function saveSet5(db,owner,body,now=Date.now()) {
   if(body.show!==undefined) {
     if(!SHOWS.includes(body.show)) return refuse(400,'Choose who sees the grades.');
     next.show=body.show;
-    if(body.show!=='owner' && !set.switched) next.switched=iso(now);          // scores of days given from now on use the new scale
+    if(body.show!=='owner' && !set.switched) next.switched=iso(now);          // what the owner writes about a day from now on can be read by that person
   }
   if(body.managed!==undefined) { if(!list(body.managed) || body.managed.includes(set.manager)) return refuse(400,'Choose the people of the team.'); next.managed=body.managed; }
+  // A day the Hub recorded nobody at all: it counts for nobody until the owner says that it was a workday.
+  if(body.counted!==undefined) {
+    const {day,counts}=body.counted||{};
+    if(typeof day!=='string' || !/^\d{4}-\d\d-\d\d$/.test(day) || day<qualityStart || day>=today || typeof counts!=='boolean') return refuse(400,'Choose a day from the list.');
+    const no=await shut(db,monthOf(day));
+    if(no) return no;
+    next.counted=[...new Set([...set.counted.filter(d=>d!==day),...(counts ? [day] : [])])].sort();
+  }
   if(body.weekly!==undefined) { if(!Number.isSafeInteger(body.weekly) || body.weekly<0 || body.weekly>10) return refuse(400,'Choose 0 to 10 meetings a week.'); next.weekly=body.weekly; }
   if(body.duty!==undefined) {
     if(!Object.hasOwn(DUTIES,body.duty) || !list(body.people)) return refuse(400,'Choose a responsibility and a person.');

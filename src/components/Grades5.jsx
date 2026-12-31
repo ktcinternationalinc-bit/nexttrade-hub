@@ -4,7 +4,7 @@
 // All numbers come from /api/grades, which decides who may see what. This page only shows them and sends the answers.
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { inTurn, keepReading } from '../lib/steady-read';
-import { WEIGHTS, WORDS, QUALITY, UPDATES, BONUS, FEW, FULL, PART, MEETING, MOST, STRIKE, DAY_SCORE, oldDayScore, updatesScore } from '../lib/grade5-rules';
+import { WEIGHTS, WORDS, QUALITY, UPDATES, BONUS, FEW, FULL, PART, MEETING, MOST, STRIKE, OFFICIAL, SETTLING, DAY_SCORE, dayScore, updatesScore } from '../lib/grade5-rules';
 import { DUTIES, LACKS, said, monthDays } from '../lib/grade5-jobs';
 import { labels } from '../lib/work-grades';
 import { CAIRO, NEW_YORK, clockName, clockTime, onClock } from '../lib/meeting-clock';
@@ -31,7 +31,7 @@ const toneOf=word=>TONES[WORDS.findIndex(([,w])=>w===word)]??C.grey;
 
 // A word only stands for a grade that can be trusted.
 const MISSING={messages:'Messages not read',hours:'Normal hours not read',manager:'Manager list not read',warehouse:'Warehouse numbers missing'};
-const Word=({p})=>p.lacks ? <span style={block(C.amber)}>{p.lacks.length>1 ? 'Numbers missing' : MISSING[p.lacks[0]]}</span> : p.teamOpen ? <span style={block(C.blue)}>Waits for the team</span> : !p.final ? <span style={block(C.grey)}>Not enough to grade yet</span> : <span style={block(toneOf(p.word))}>{p.word}</span>;
+const Word=({p})=>p.lacks ? <span style={block(C.amber)}>{p.lacks.length>1 ? 'Numbers missing' : MISSING[p.lacks[0]]}</span> : p.few!=null || (!p.final && !p.teamOpen) ? <span style={block(C.grey)}>Too little yet</span> : p.moving ? <span style={block(C.blue)}>First days, still moving</span> : p.teamOpen ? <span style={block(C.blue)}>Waits for the team</span> : <span style={block(toneOf(p.word))}>{p.word}</span>;
 // The number underneath the quarter that always stays, and how it moved in a week: whether somebody gets better, also when the grade cannot show it yet.
 const Under=({p})=>p.under ? <div style={{color:C.sub,fontSize:13,marginTop:5}}>Underneath <span style={{whiteSpace:'nowrap'}}>{one(p.under.now)}{p.under.before!=null && <b style={{color:p.under.now>p.under.before ? C.green : p.under.now<p.under.before ? C.red : C.sub}}> {plus(p.under.now-p.under.before)} in a week</b>}</span></div> : null;
 const andOf=list=>list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list.join('');
@@ -188,10 +188,9 @@ const lateDays=t=>[t.late>0 && times(t.late,'workday')+' late',t.silent>0 && !t.
 function Tickets({p,ctx}) {
   return <Lines items={p.tickets.map(t=>({...t,due:0,done:t.closed ? 1 : null}))} ctx={ctx} person={p.id} right={t=>t.score+' of 100'} sub={t=>(t.due ? 'Due '+said(t.due)+' · ' : '')+lateDays(t)}/>;
 }
-const dayLine={bill:/^bill (.+)$/};
 function Right({p,ctx}) {
-  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',url:dayLine.bill.test(b.key||'') ? '/?bill='+b.key.slice(5) : undefined}))]
-    .map((b,i)=><Line key={b.line+i} l={b} right={b.cost==null ? 'Mistake' : '−'+Math.round(b.cost*10)/10} sub={b.what+' · '+day(b.date)} ctx={ctx} person={p.id}/>)}</ul>;
+  return <ul style={list}>{[...p.problems.map(x=>({line:x.line,label:x.label,date:x.date,what:'A problem the owner wrote about'+(x.back || x.waits ? ' · '+problemState(x) : ''),cost:x.cost,later:x.later})),...p.bad.map(b=>({line:b.key ? 'mistake|'+b.key : '',label:b.label,date:b.date,what:mistakes[b.kind]??'Not right',later:b.later,url:b.bill ? '/?bill='+b.bill : undefined}))]
+    .map((b,i)=><Line key={b.line+i} l={b} right={b.later ? '–' : b.cost==null ? 'Mistake' : '−'+Math.round(b.cost*10)/10} sub={b.what+' · '+day(b.date)+(b.later ? ' · counts when the day is over' : '')} ctx={ctx} person={p.id}/>)}</ul>;
 }
 const fullDay=d=>(d.part ? PART : FULL).signed;
 // Why the hours outside count only in part: the normal hours of that day were not all worked.
@@ -201,17 +200,17 @@ function Days({p}) {
   return <div className="g5-daybox" style={{overflowX:'auto'}}>{p.owed>0 && <p style={{margin:'0 0 8px'}}><span style={block(C.red)}>{times(p.owed,'day')} of 5 hours missing so far</span></p>}<table className="g5-days" style={table}><thead><tr>{['Day','Hours','Attendance','Productivity','Extra'].map((h,i)=><th key={h} className={i===4 ? 'g5-word' : undefined} style={{...head,...(i ? {} : left)}}>{h}</th>)}</tr></thead><tbody>
     {[...p.days].reverse().map(d=>d.vacation ? <tr key={d.date}><td style={{...cell,...left}}>{day(d.date)}</td><td colSpan={4} style={{...cell,...left,color:C.sub}}>Vacation</td></tr> :
       d.missed ? <tr key={d.date}><td style={{...cell,...left}}>{day(d.date)}</td><td colSpan={4} style={{...cell,...left}}><span style={block(C.red)}>Missed, no excuse</span></td></tr> :
-      <Fragment key={d.date}><tr><td style={{...cell,...left}}><button type="button" aria-expanded={open===d.date} style={{...plain,fontWeight:700,whiteSpace:'nowrap'}} onClick={()=>setOpen(open===d.date ? '' : d.date)}>{open===d.date ? '− ' : '+ '}{day(d.date)}</button>{d.off && <div style={{color:C.green,fontSize:13}}>Day off, extra</div>}{!d.off && d.onTime<100 && <div style={{color:C.amber,fontSize:13}}>Late{d.first ? ' · '+begun(p.hours,d.first) : ''}</div>}</td>
+      <Fragment key={d.date}><tr><td style={{...cell,...left}}><button type="button" aria-expanded={open===d.date} style={{...plain,fontWeight:700,whiteSpace:'nowrap'}} onClick={()=>setOpen(open===d.date ? '' : d.date)}>{open===d.date ? '− ' : '+ '}{day(d.date)}</button>{d.off && <div style={{color:C.green,fontSize:13}}>{d.more ? 'More than the days owed, extra' : 'Day off, extra'}</div>}{!d.off && d.onTime<100 && <div style={{color:C.amber,fontSize:13}}>Late{d.first ? ' · '+begun(p.hours,d.first) : ''}</div>}</td>
         <td style={cell}>{one(d.signed)} h{d.away>0 && ' + '+one(d.away)+' away'}{d.worked!=null && <div style={{color:C.sub,fontSize:13}}>{one(d.worked)} active</div>}{d.beyond>0 && <div style={{color:C.green,fontSize:13}}>{one(d.beyond)} outside</div>}</td><td style={cell}>{d.off ? plus(d.a) : one(d.a)}{d.bonus>0 && <div style={{color:C.green,fontSize:13}}>+{one(d.bonus)} extra</div>}</td><td style={cell}>{d.off ? plus(d.p) : one(d.p)}</td><td className="g5-word" style={{...cell,color:C.sub,fontSize:13}}>{[d.log && 'Log',d.planned && 'Planned',d.fast?.early>0 && d.fast.early+' early'].filter(Boolean).join(' · ')||'–'}</td></tr>
-      {open===d.date && <tr><td colSpan={5} style={{...cell,...left,paddingLeft:18}}>{(d.bonus>0 || d.beyond>0) && <p style={{margin:'0 0 6px'}}><b style={{color:C.green}}>+{one(d.bonus)}</b> for this day: {one(d.bonus/BONUS)} extra hours, above 8 or outside the normal hours.{d.beyond>0 && ' Active outside the normal hours'+(p.hours ? ', '+p.hours : '')+': '+one(d.beyond)+' h.'}{coveredWords(d)} An hour gives {BONUS} and counts once, at most {MOST} a day.</p>}{d.slots.length ? <><div style={{color:C.sub,fontSize:13}}>New York time</div>{d.slots.map(s=><div key={s.at} style={{display:'grid',gridTemplateColumns:'84px minmax(0,1fr) 92px',gap:8,padding:'3px 0'}}><span style={{color:C.sub}}>{clock.format(s.at)}</span><span>{Object.entries(s.what).map(([k,n])=>n+' '+(more[k]??labels[k]??k)).join(', ')||'At a visit or a meeting'}</span><span style={{textAlign:'right'}}>{one(s.kept)}{s.raw>s.kept && <span style={{color:C.sub}}> of {one(s.raw)}</span>}</span></div>)}
-        <p style={{color:C.sub,margin:'6px 0 0'}}>{one(d.kept)} points of {d.part ? 12.5 : 20} for a full day, spread over {times(d.blocks,'different hour')}. At most 5 points count in any 60 minutes. Work without a recorded minute stands at a time the person was active.{d.off ? ' Work on a day off only adds: it is shared over the workdays so far.' : ''}</p></> : <span style={{color:C.sub}}>No recorded work.</span>}</td></tr>}</Fragment>)}
+      {open===d.date && <tr><td colSpan={5} style={{...cell,...left,paddingLeft:18}}>{(d.bonus>0 || d.beyond>0) && <p style={{margin:'0 0 6px'}}><b style={{color:C.green}}>+{one(d.bonus)}</b> for this day: {one(d.bonus/BONUS)} extra hours, above {fullDay(d)} or outside the normal hours.{d.beyond>0 && ' Active outside the normal hours'+(p.hours ? ', '+p.hours : '')+': '+one(d.beyond)+' h.'}{coveredWords(d)} An hour gives {BONUS} and counts once, at most {MOST} a day.</p>}{d.slots.length ? <><div style={{color:C.sub,fontSize:13}}>New York time</div>{d.slots.map(s=><div key={s.at} style={{display:'grid',gridTemplateColumns:'84px minmax(0,1fr) 92px',gap:8,padding:'3px 0'}}><span style={{color:C.sub}}>{clock.format(s.at)}</span><span>{Object.entries(s.what).map(([k,n])=>n+' '+(more[k]??labels[k]??k)).join(', ')||'At a visit or a meeting'}</span><span style={{textAlign:'right'}}>{one(s.kept)}{s.raw>s.kept && <span style={{color:C.sub}}> of {one(s.raw)}</span>}</span></div>)}
+        <p style={{color:C.sub,margin:'6px 0 0'}}>{one(d.kept)} points of {(d.part ? PART : FULL).points} for a full day, spread over {times(d.blocks,'different hour')}. At most 5 points count in any 60 minutes. Work without a recorded minute stands at a time the person was active.{d.off ? (d.more ? ' Work on days above the ones owed only adds' : ' Work on a day off only adds')+': it is shared over the workdays so far.' : ''}</p></> : <span style={{color:C.sub}}>No recorded work.</span>}</td></tr>}</Fragment>)}
   </tbody></table></div>;
 }
 // The owner's own score for one day. It needs a reason, and the person reads it.
 function Score({p,ctx}) {
-  const {data,save}=ctx, last=data.today<data.to ? data.today : data.to, [date,setDate]=useState(last), [score,setScore]=useState(''), was=p.ratings.find(r=>r.date===date), switched=data.settings.switched;
-  const worth=score==='' ? 0 : (switched ? DAY_SCORE[score] : oldDayScore(Number(score)))/ctx.workdays/10;
-  return <><p style={{margin:'0 0 8px',color:C.sub}}>{switched ? '6 and 7 change nothing. 10 helps as much as 0 hurts.' : 'Until the new grade is switched on, 5 is the middle: it changes nothing.'} No score changes nothing.</p>
+  const {data,save}=ctx, last=data.today<data.to ? data.today : data.to, [date,setDate]=useState(last), [score,setScore]=useState(''), was=p.ratings.find(r=>r.date===date), switched=data.settings.switched, middle=date<OFFICIAL;   // the day decides the scale
+  const worth=score==='' ? 0 : dayScore(date,Number(score))/ctx.workdays/10;
+  return <><p style={{margin:'0 0 8px',color:C.sub}}>{middle ? 'For a day in December 5 is the middle: it changes nothing.' : '6 and 7 change nothing. 10 helps as much as 0 hurts.'} No score changes nothing.</p>
     <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}><input type="date" aria-label="Day" min={data.from} max={last} value={date} style={{...field,colorScheme:'dark'}} onChange={e=>setDate(e.target.value)}/>
       <select aria-label={'Score for '+p.name} value={score} style={field} onChange={e=>setScore(e.target.value)}><option value="">Score</option>{DAY_SCORE.map((x,i)=><option key={i} value={i}>{i}</option>)}</select>
       {score!=='' && <Say label={switched ? 'Reason, '+p.name+' reads it' : 'Reason, only you read it'} send={was ? 'Change the score' : 'Save the score'} go={note=>save({action:'score',person:p.id,day:date,score:Number(score),note,version:was?.version??0})} onDone={()=>setScore('')}/>}</div>
@@ -226,8 +225,9 @@ export function Person({p,ctx}) {
   const waiting=data.notes.filter(n=>n.person===p.id && n.kind==='waiting' && !data.notes.some(x=>x.answers===n.id));
   return <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)'}}>
     {p.lacks && <p style={{margin:'0 0 12px'}}><span style={block(C.amber)}>Not final</span><span style={{color:C.sub}}> The Hub could not read {andOf(p.lacks.map(k=>LACKS[k]))} right now, so {p.lacks.length>1 ? 'they are' : 'that is'} missing here. This grade has no place until then, and the month cannot close without it.</span></p>}
-    {!p.lacks && p.teamOpen && <p style={{margin:'0 0 12px'}}><span style={block(C.blue)}>Waits for the team</span><span style={{color:C.sub}}> This is the own work alone. The average of the team is 20% of a manager’s grade, and one grade of the team is not final yet. Until then it has no place.</span></p>}
-    {!p.lacks && !p.teamOpen && !p.final && <p style={{margin:'0 0 12px'}}><span style={block(C.grey)}>Not enough to grade yet</span><span style={{color:C.sub}}> Too little can be measured so far. The number is shown, but it has no place.</span></p>}
+    {!p.lacks && p.few==null && p.moving && <p style={{margin:'0 0 12px'}}><span style={block(C.blue)}>First days, still moving</span><span style={{color:C.sub}}> In the first {SETTLING} workdays of a month one single day moves the number a lot. Nobody has a place until then.</span></p>}
+    {!p.lacks && p.teamOpen && <p style={{margin:'0 0 12px'}}><span style={block(C.blue)}>Waits for the team</span><span style={{color:C.sub}}> This is the own work alone. The average of the team is 20% of a manager’s grade, and {p.teamWaits?.length ? andOf(p.teamWaits)+(p.teamWaits.length>1 ? ' have' : ' has')+' no final grade yet' : 'one grade of the team is not final yet'}. Until then it has no place.</span></p>}
+    {!p.lacks && (p.few!=null || (!p.teamOpen && !p.final)) && <p style={{margin:'0 0 12px'}}><span style={block(C.grey)}>Too little yet</span><span style={{color:C.sub}}> {p.few!=null ? 'A grade needs at least '+FEW+' checked jobs, tickets and messages, so far there '+(p.few===1 ? 'is 1' : 'are '+p.few)+'.' : 'Too little can be measured so far.'} The number is shown, but it has no place.</span></p>}
     <div style={wide}><h4 style={title}>How this grade is made</h4><Sum p={p} self={self}/></div>
     {waiting.length>0 && <div style={wide}><h4 style={title}>Waiting for somebody else</h4>{waiting.map(n=><Waiting key={n.id} n={n} name={n.name} ctx={ctx}/>)}</div>}
     {part('Quality',one(p.parts.quality),<QualityPart p={p} ctx={ctx}/>)}
@@ -236,10 +236,10 @@ export function Person({p,ctx}) {
     {p.weeks.length>0 && part('Meetings and visits, week by week',plus(p.numbers.meetings+p.numbers.meetingPlus),<Week p={p} ctx={ctx}/>)}
     {p.tickets.length>0 && part('Tickets',p.quality.tickets==null ? '–' : one(p.quality.tickets),<Tickets p={p} ctx={ctx}/>)}
     {p.messages.length>0 && part('Messages and alerts answered late',p.messages.length+' of '+p.answered,<Answers p={p} ctx={ctx}/>)}
-    {(p.bad.length>0 || p.problems.length>0) && part('Not right',p.bad.length+p.problems.length,<Right p={p} ctx={ctx}/>)}
+    {(p.bad.length>0 || p.problems.length>0) && part('Not right',[...p.bad,...p.problems].filter(x=>!x.later).length,<Right p={p} ctx={ctx}/>)}
     {part('Day by day: attendance and productivity',one(p.parts.attendance)+' and '+one(p.parts.productivity),<Days p={p}/>)}
     {p.ratings.length>0 && part('Scores for single days',p.ratings.length,<Ratings p={p}/>)}
-    {data.owner && !self && !data.closed && <div style={wide}><h4 style={title}>Give a score for one day</h4><Score p={p} ctx={ctx}/></div>}
+    {data.owner && !self && !data.closed && <div style={wide}><h4 style={title}>Give a score for one day</h4><Score key={data.month} p={p} ctx={ctx}/></div>}
     {self && !data.closed && !whole.length && <div><button type="button" aria-expanded={ask} style={button} onClick={()=>setAsk(!ask)}>Something else is not right</button>{ask && <div style={{marginTop:8}}><Say label="What is wrong?" send="Send" onDone={()=>setAsk(false)} go={words=>ctx.save({action:'wrong',month:data.month,line:'',name:'The whole grade',words})}/></div>}</div>}
     {whole.map(n=><Wrong key={n.id} n={n} answer={data.notes.find(x=>x.answers===n.id)} ctx={ctx}/>)}
   </div>;
@@ -257,7 +257,7 @@ function Ranking({data,open,setOpen,ctx}) {
         {owner && <div role="cell" style={{color:C.gold,fontWeight:750,fontSize:17}}>{p.place??'–'}</div>}
         <div role="cell"><button type="button" aria-expanded={open===p.id} style={{...plain,fontWeight:750,fontSize:15}} onClick={()=>setOpen(open===p.id ? null : p.id)}>{open===p.id ? '− ' : '+ '}{p.name}</button><div className="g5-under"><Word p={p}/><Under p={p}/></div>
           {asked(p)>0 && <div style={{marginTop:4}}><span style={block(C.gold)}>{times(asked(p),'question')}</span></div>}</div>
-        <div role="cell" className="g5-right" style={{fontSize:26,lineHeight:1,fontWeight:750,color:p.final ? C.text : C.grey}}>{one(p.shown)}</div><div role="cell" className="g5-word"><Word p={p}/><Under p={p}/></div>
+        <div role="cell" className="g5-right" style={{fontSize:26,lineHeight:1,fontWeight:750,color:p.final && !p.moving ? C.text : C.grey}}>{one(p.shown)}</div><div role="cell" className="g5-word"><Word p={p}/><Under p={p}/></div>
         {number(p.parts.quality)}{number(p.parts.productivity)}{number(p.parts.attendance)}{number(-p.numbers.missed,true)}{number(p.numbers.ignored,true)}{number(p.numbers.meetings+p.numbers.meetingPlus,true)}{number(p.numbers.up-p.numbers.meetingPlus-p.numbers.down,true)}
       </div>
       {open===p.id && <div style={{padding:'12px 0 2px'}}><Person p={p} ctx={ctx}/></div>}</div>)}
@@ -267,7 +267,7 @@ function Ranking({data,open,setOpen,ctx}) {
 export function Settings({data,save}) {
   const s=data.settings, [state,setState]=useState(''), [managed,setManaged]=useState(s.managed), [callers,setCallers]=useState(s.duties.crm||[]), [pick,setPick]=useState(''), nameOf=id=>data.names.find(n=>n.id===id)?.name??'Somebody', people=data.names.filter(n=>s.team.includes(n.id) || n.id===s.manager);
   const go=async body=>{ setState('busy'); try { await save({action:'settings',version:s.version,...body}); setState(''); } catch(e) { setState(e.message); } }, busy=state==='busy';
-  const shows=[['owner','Only me','A trial. Everybody else still sees the old grade.'],['managers','Me and the manager','The manager sees the own people by name, without places and without your reasons.'],['all','Everybody sees the own grade','Each person sees only themselves, with every line behind the number. Your day scores are part of it. Notes you wrote before the switch stay hidden.']];
+  const shows=[['owner','Only me','A trial. Nobody else sees any grade.'],['managers','Me and the manager','The manager sees the own people by name, without places and without your reasons.'],['all','Everybody sees the own grade','Each person sees only themselves, with every line behind the number. Your day scores are part of it. Notes you wrote before the switch stay hidden.']];
   return <><h4 style={title}>Who sees the new grade</h4><div style={{display:'grid',gap:8,marginBottom:16}}>{shows.map(([k,name,what])=><label key={k} style={{display:'flex',gap:10,alignItems:'flex-start',cursor:'pointer'}}><input type="radio" name="g5-show" checked={(pick||s.show)===k} disabled={busy} onChange={()=>setPick(k)}/><span><b>{name}</b><br/><span style={{color:C.sub}}>{what}</span></span></label>)}
       {pick && pick!==s.show && <div><button type="button" disabled={busy} style={{...button,...primary}} onClick={()=>go({show:pick})}>Save: {shows.find(([k])=>k===pick)[1]}</button></div>}</div>
     <h4 style={title}>The team of {nameOf(s.manager)}</h4><p style={{margin:'0 0 8px',color:C.sub}}>Their average is 20% of the manager’s grade.</p>
@@ -288,18 +288,19 @@ export function Settings({data,save}) {
 
 // self = only my own grade (My tasks). onShown tells the page around it whether the new grade is what people see now.
 export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
-  const [data,setData]=useState(first??null), [error,setError]=useState(null), [month,setMonth]=useState(''), [open,setOpen]=useState(null), [loading,setLoading]=useState(false), [at,setAt]=useState(null), stop=useRef(null);
+  const [data,setData]=useState(first??null), [error,setError]=useState(null), [month,setMonth]=useState(''), [open,setOpen]=useState(null), [loading,setLoading]=useState(false), [at,setAt]=useState(null), stop=useRef(null), wanted=useRef('');
   // One long reading at a time. When one fails, the grades already here stay, and it is tried again by itself.
   const load=m=>new Promise(settled=>{
+    wanted.current=m;
     stop.current?.();
     setLoading(true);
     const halt=keepReading({read:gone=>inTurn(()=>askGrades(null,'?month='+(m||'')+(self ? '&me=1' : '')),{rank:2,gone}),
       onData:(d,read)=>{ setData(d); setAt(read); setError(null); setLoading(false); onShown?.(!!d.sees && !!d.ready && (self || d.settings ? d.settings?.show!=='owner' : true)); settled(); },
-      onFail:(e,fails)=>{ setError({text:e.message,fails,refused:[401,403].includes(e.status)}); setLoading(false); settled(); }});
+      onFail:(e,fails)=>{ const refused=[401,403].includes(e.status); if(refused) setData(null); setError({text:e.message,fails,refused}); setLoading(false); settled(); }}); // no access any more: no grade stays on the screen
     stop.current=()=>{ halt(); settled(); };
   });
   useEffect(()=>{ load(''); return ()=>stop.current?.(); },[]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save=async body=>{ await askGrades(body); await load(month); };
+  const save=async body=>{ await askGrades(body); await load(wanted.current); };   // the month that is open when the save is through
   if(!data) return error && !self ? error.refused ? <div style={{...box,color:C.sub}} role="alert">{error.text}</div> :
     <div style={{...box,color:error.fails>2 ? C.amber : C.sub}} role="status">{error.fails>2 ? 'The grades could not be read just now. Nothing is lost. The Hub tries again every minute.' : 'The grades take longer than usual. The Hub keeps trying by itself.'} <button type="button" disabled={loading} style={small} onClick={()=>load(month)}>{loading ? 'Reading…' : 'Try now'}</button></div> : null;
   if(!data.sees) return null;
@@ -317,11 +318,12 @@ export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
       {all && <span style={block(C.gold)}>Only you see this order</span>}
       <button type="button" disabled={loading} style={{...small,marginLeft:'auto'}} onClick={()=>load(month)}>{loading ? 'Reading…' : 'Refresh'}</button></div>
     <div style={{display:'flex',flexWrap:'wrap',gap:8,margin:'8px 0'}}>{data.months.map(m=><button key={m} type="button" aria-pressed={m===data.month} style={m===data.month ? {...button,...primary} : button} onClick={()=>{ setMonth(m); load(m); }}>{monthName(m)}</button>)}</div>
-    <p style={{margin:'0 0 12px',color:C.sub}}>{data.last>=data.from ? day(data.from)+' to '+day(data.last)+'. ' : ''}{data.official ? '' : 'December is practice: it counts for nobody, January is the first official month. '}{all && data.lacks?.length ? 'The Hub could not read '+andOf(data.lacks.map(k=>LACKS[k]))+' right now: nobody has a place until then. ' : ''}{data.closed ? 'Closed on '+day(data.closed.at.slice(0,10))+(data.closed.note ? ', calculated again: “'+data.closed.note+'”' : '')+'.' : data.last>=data.to ? 'Late entries still count until '+when(data.close)+'.' : 'Today counts when it is over.'}</p>
-    {error && <p role="status" style={{color:C.amber,margin:'0 0 12px'}}>These are the grades of {monthName(data.month)}{at ? ' from '+moment.format(at) : ''}. A newer reading did not come through. {error.refused ? error.text : 'The Hub tries again by itself.'}</p>}
+    <p style={{margin:'0 0 12px',color:C.sub}}>{data.last>=data.from ? day(data.from)+' to '+day(data.last)+'. ' : ''}{data.official ? '' : 'December is practice: it counts for nobody, January is the first official month. '}{data.moving && !data.closed ? 'These are the first days of the month: the numbers still move a lot, so nobody has a place before the '+(SETTLING+1)+'th workday. ' : ''}{all && data.lacks?.length ? 'The Hub could not read '+andOf(data.lacks.map(k=>LACKS[k]))+' right now: nobody has a place until then. ' : ''}{data.closed ? 'Closed on '+day(data.closed.at.slice(0,10))+(data.closed.note ? ', calculated again: “'+data.closed.note+'”' : '')+'.' : data.last>=data.to ? 'Late entries still count until '+when(data.close)+'.' : 'Today counts when it is over.'}</p>
+    {error && <p role="status" style={{color:C.amber,margin:'0 0 12px'}}>These are the grades of {monthName(data.month)}{at ? ' from '+moment.format(at) : ''}. A newer reading did not come through. The Hub tries again by itself.</p>}
     {!people.length ? <p style={{color:C.sub}}>Nothing yet. The first day counts when it is over.</p> : self ? <>
       <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:14,marginBottom:14}}><span style={{fontSize:46,fontWeight:750,lineHeight:1,fontVariantNumeric:'tabular-nums'}}>{one(me.shown)}</span><Word p={me}/><span style={{color:C.sub}}>{data.last<data.to ? 'so far, out of 10' : 'out of 10'}</span></div>
       <Person p={me} ctx={ctx}/></> : <Ranking data={data} open={open} setOpen={setOpen} ctx={ctx}/>}
+    {all && (data.blank?.length>0 || data.counted?.length>0) && <Nobody data={data} save={save}/>}
     {questions.length>0 && <div style={{...box,borderColor:C.gold,marginTop:14}}><h4 style={title}>Your answer is needed · {questions.length}</h4>{questions.map(n=><Wrong key={n.id} n={n} name={nameOf(n.person)+' · '+(n.name||'The whole grade')} ctx={ctx}/>)}</div>}
     <div style={{marginTop:14}}>
       {all && data.late.length>0 && <Fold label={'Bills entered long after their date · '+data.late.length}><p style={{margin:'0 0 8px',color:C.sub}}>Dated more than 30 days before somebody entered them. Nobody loses points for this. It shows which vendors or people sit on bills.</p><ul style={list}>{data.late.map(b=><li key={b.line} style={{borderTop:'1px solid '+C.line,padding:'8px 0',display:'flex',flexWrap:'wrap',gap:'4px 12px',alignItems:'center'}}><b style={{flex:'1 1 200px'}}>{b.label}</b><span style={{color:C.sub}}>dated {said(b.date)}, entered {said(b.made)}</span><b>{b.days} days</b><button type="button" style={small} onClick={()=>onOpen('/?bill='+b.line.slice(1))}>Open</button></li>)}</ul></Fold>}
@@ -332,6 +334,12 @@ export default function Grades5({self=false,onOpen=()=>{},onShown,first}) {
       <Fold label="How the grade is counted"><Rules5/></Fold>
     </div>
   </section>;
+}
+// Workdays the Hub recorded nobody at all. It cannot tell whether the company was closed or the Hub was down, so the owner says it.
+function Nobody({data,save}) {
+  const [state,setState]=useState(''), go=async (day,counts)=>{ setState('busy'); try { await save({action:'settings',version:data.settings.version,counted:{day,counts}}); setState(''); } catch(e) { setState(e.message); } };
+  const row=(d,counts)=><li key={d} style={{borderTop:'1px solid '+C.line,padding:'8px 0',display:'flex',flexWrap:'wrap',gap:'6px 12px',alignItems:'center'}}><b style={{flex:'1 1 220px'}}>{day(d)}<span style={{color:C.sub,fontWeight:400}}> · {counts ? 'counts for nobody' : 'you said it was a workday, it counts'}</span></b>{!data.closed && <button type="button" disabled={state==='busy'} style={small} onClick={()=>go(d,counts)}>{counts ? 'It was a workday: count it' : 'It was no workday'}</button>}</li>;
+  return <div style={{...box,marginTop:14}}><h4 style={title}>Days the Hub recorded nobody</h4><p style={{margin:'0 0 8px',color:C.sub}}>Nobody of the company signed in on these workdays. The company was closed, or the Hub did not record. They cost nobody anything until you say that it was a workday.</p><ul style={list}>{data.blank.map(d=>row(d,true))}{data.counted.map(d=>row(d,false))}</ul>{state && state!=='busy' && <p role="alert" style={{color:C.red,margin:'8px 0 0'}}>{state}</p>}</div>;
 }
 function Excused({e,save}) {
   const [state,setState]=useState('');

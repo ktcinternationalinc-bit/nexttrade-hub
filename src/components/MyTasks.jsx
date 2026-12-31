@@ -1,13 +1,10 @@
 'use client';
 
-// "My tasks" (My day → My work → My tasks): one employee's own page. What is open, what waits for my yes, my report cards and, when the owner allows it, my Quality list.
+// "My tasks" (My day → My work → My tasks): one employee's own page. What is open, what waits for my yes and my report cards.
 // It reads /api/my-work, which only ever answers about the person who is signed in.
 import { useEffect, useRef, useState } from 'react';
-import { inTurn, keepReading } from '../lib/steady-read';
-import { dueShown, qualityPeriod, qualityStart, qualityWeights } from '../lib/work-quality';
-import { monday, shift } from '../lib/supervisor-time';
-import { qualityWithout } from '../lib/work-grades';
-import QualityGrade, { QualityRules } from './QualityGrade';
+import { inTurn, keepReading, refusedBy } from '../lib/steady-read';
+import { dueShown } from '../lib/work-quality';
 import ReportCard, { cardButton } from './ReportCard';
 import Grades5 from './Grades5';
 
@@ -89,24 +86,18 @@ export default function MyTasks({onOpen=()=>{}}) {
   const [data,setData]=useState(null);
   const [error,setError]=useState('');
   const [open,setOpen]=useState(null);
-  const [period,setPeriod]=useState('week');
-  const [newGrade,setNewGrade]=useState(false);
   const stop=useRef(null);
-  // One long reading at a time, and a failed one is tried again by itself. What is already here stays.
+  // One long reading at a time, and a failed one is tried again by itself. What is already here stays, except when the access is refused.
   const load=()=>new Promise(settled=>{
     stop.current?.();
     const halt=keepReading({read:gone=>inTurn(()=>myWork(),{gone}),onData:d=>{ setData(d); setError(''); settled(); },
-      onFail:e=>{ setError([401,403].includes(e.status) ? e.message : 'The newest reading did not come through. The Hub tries again by itself.'); settled(); }});
+      onFail:e=>{ if(refusedBy(e)) setData(null); setError(refusedBy(e) ? e.message : 'The newest reading did not come through. The Hub tries again by itself.'); settled(); }});
     stop.current=()=>{ halt(); settled(); };
   });
   useEffect(()=>{ load(); return ()=>stop.current?.(); },[]);
   const save=async body=>{ await myWork(body); await load(); };
   if(!data) return <div style={{background:'#000',color:C.text,padding:18}}>{error ? <><div role="status" style={{color:C.amber,marginBottom:10}}>{error}</div><button type="button" style={button} onClick={load}>Try now</button></> : <span role="status">Loading…</span>}</div>;
-  const {today}=data, week=monday(today);
-  const range={week:[week,today],last:[shift(week,-7),shift(week,-1)],month:[today.slice(0,8)+'01',today]}[period].map(d=>d<qualityStart?qualityStart:d);
-  const within=days=>(days||[]).filter(d=>d>=range[0] && d<=range[1]).length;
-  const quality=data.quality && range[1]>=range[0] ? qualityWithout(qualityPeriod(data.quality,range[0],range[1],within(data.quality.scheduled)),within(data.quality.missed),within(data.quality.scheduled)) : null;
-  const late=data.open.filter(i=>i.late).length;
+  const {today}=data, late=data.open.filter(i=>i.late).length;
   const list={listStyle:'none',margin:0,padding:0};
   return <div className="nt-my-tasks" style={{background:'#000',color:C.text,fontSize:14,lineHeight:1.5,padding:'4px 0'}}>
     <style>{'.nt-my-tasks :is(input,textarea):not(article *){background:#000 !important;color:#fff !important}.nt-my-tasks input::placeholder{color:#c9d2dc !important;opacity:1 !important}.nt-my-tasks :focus-visible{outline:2px solid #f5b800 !important;outline-offset:2px}'}</style>
@@ -119,10 +110,6 @@ export default function MyTasks({onOpen=()=>{}}) {
       <ul style={list}>{data.open.map(i=><Task key={i.task+i.label+i.by+(i.version||0)} i={i} today={today} onOpen={onOpen} onSave={save}/>)}</ul></section>
     {data.cards.length>0 && <section aria-label="My report cards" style={box}><h3 style={title}>My report cards</h3><p style={{color:C.sub,margin:'0 0 10px'}}>Only you and the owner can see them.</p>
       <ul style={list}>{data.cards.map(c=><Card key={c.id} c={c} open={open===c.id} onToggle={()=>setOpen(open===c.id?null:c.id)} onSave={save}/>)}</ul></section>}
-    <Grades5 self onOpen={onOpen} onShown={setNewGrade}/>
-    {data.quality && !newGrade && <section aria-label="What lowered my grade" style={box}><h3 style={title}>What lowered my grade</h3>
-      <div style={{display:'flex',flexWrap:'wrap',gap:8,margin:'8px 0 12px'}}>{[['week','This week'],['last','Last week'],['month','This month']].map(([k,label])=><button key={k} type="button" aria-pressed={period===k} style={period===k?primary:button} onClick={()=>setPeriod(k)}>{label}</button>)}</div>
-      {quality ? <QualityGrade p={{name:'You',weights:qualityWeights,sample:{quality}}}/> : <p style={{color:C.sub,margin:0}}>These rules count from {day(qualityStart)}. There is nothing before that day.</p>}
-      <details style={{marginTop:12}}><summary style={{cursor:'pointer',color:C.gold,fontWeight:650}}>How Quality is counted</summary><div style={{display:'grid',gap:10,marginTop:10,color:'#e8edf2'}}><QualityRules/></div></details></section>}
+    <Grades5 self onOpen={onOpen}/>
   </div>;
 }

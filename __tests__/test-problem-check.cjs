@@ -120,6 +120,6 @@ const state=(key,o)=>K.issueNow(key,o,NOW).state;
     assert.ok(route.includes("look: lookAtOrders")); assert.ok(route.includes("order-monitor?job=look")); assert.ok(/problem_still/.test(route) && /maxDuration = 60/.test(route));
     const look=mon.slice(mon.indexOf("job === 'look'"),mon.indexOf("job === 'problems'")); assert.ok(look.includes('observeOrderFacts(db, now)')); assert.ok(!/runDeadline|sendAlertEmail|closeTracked/.test(look),'a look sends and closes nothing'); assert.ok(mon.indexOf('CRON_SECRET')<mon.indexOf("job === 'look'"),'only the Hub itself');
     assert.deepEqual(crons.filter(c=>/job=problems/.test(c.path)).map(c=>c.schedule),['20 */3 * * *']);
-    assert.ok(rd('src/components/SupervisorTime.jsx').includes('${qualityWeights.attendance}% attendance')); assert.ok(rd('src/components/MyTasks.jsx').includes('range[1],within(data.quality.scheduled))')); assert.ok(rd('scripts/run-accounting-bank-regression.js').includes('test-problem-check.cjs')); });
+    assert.ok(!/qualityWeights|qualityPeriod/.test(rd('src/components/SupervisorTime.jsx')+rd('src/components/MyTasks.jsx')),'the older grade is on neither screen'); assert.ok(rd('scripts/run-accounting-bank-regression.js').includes('test-problem-check.cjs')); });
   console.log(n+' groups passed, 0 failed');
 })().catch(e=>{ console.error(e); process.exit(1); });

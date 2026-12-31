@@ -1,14 +1,13 @@
 // Saving and reading for the report cards, the Done button, "this does not count" and the employees' own page. Server only.
 // Every save adds a line and changes none. A person reads only their own card and their own list: never another name or grade.
-import { addLine, dueDays, openWork, qualityFacts, readDone, readIn, readSettings, readTasks, refuse } from './work-quality-server';
+import { addLine, dueDays, openWork, readDone, readIn, readSettings, readTasks, refuse } from './work-quality-server';
 import { etDay, qualityStart } from './work-quality';
 import { doorOf, ruleOn } from './work-tasks';
 import { canGet } from './alert-rules-server';
 import { loadUserPermissions } from './server-permissions';
 import { cardLines, cardPeriods, cleanCard } from './work-cards';
 import { qualityRows } from './work-grade-server';
-import { memberTime, shift, trackedDates } from './supervisor-time';
-import { idleDays, labels } from './work-grades';
+import { shift } from './supervisor-time';
 import { attendanceSummary } from './attendance-summary';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -145,22 +144,16 @@ export async function hasOwnPage(db,person,role) {
 export async function ownPage(db,person,now=Date.now()) {
   const today=etDay(now), settings=await readSettings(db);
   const from=settings.ownView ? qualityStart : [shift(today,-40),qualityStart].sort().at(-1);
-  const [{rows:counts,blind},team,cards,rights]=await Promise.all([
+  const [{rows:counts},team,cards,rights]=await Promise.all([
     qualityRows(db,from,today),
     attendanceSummary(db),
     rows(db.from('work_report_cards_32').select(cardFields).eq('person',person).order('id',{ascending:false}).limit(60)),
     loadUserPermissions(db,person).catch(()=>null)
   ]);
-  const facts=settings.ownView ? await qualityFacts(db,team,counts,now,blind) : null;
-  const work=facts ?? await openWork(db,team,counts,now);
-  const own=facts?.people[person];
-  // The workdays without a login, with the same rule as the grade screen, so the person reads the same Quality number.
-  const member=own && team.find(m=>m.id===person), worked=new Set(counts.filter(r=>r.person===person && Object.hasOwn(labels,r.kind)).map(r=>r.date));
-  const idle=member && idleDays(memberTime(member,{from:qualityStart,to:today},today,trackedDates(team)),d=>worked.has(d),!blind.has(person));
+  const work=await openWork(db,team,counts,now);
   return {status:200,today,ownView:settings.ownView,
     open:(work?.open||[]).filter(i=>i.people.includes(person) && (settings.ownView || i.done==='pressed'))
       .map(({task,label,name,done,by,state,version,url,late})=>({task,label,name,done,by,state,version,url:canGet(doorOf(url),rights) ? url : undefined,late})),
     confirm:(work?.waiting||[]).filter(w=>w.checker===person && w.person!==person).map(({task,day,version,note,name})=>({task,day,version,note,name})),
-    cards:withReplies(cards,await repliesOf(db,cards.map(c=>c.id))).map(({person:_,...c})=>c),
-    quality:own ? {...own,ratings:[],...(idle ? {missed:idle.missed,scheduled:idle.scheduled} : {})} : null};
+    cards:withReplies(cards,await repliesOf(db,cards.map(c=>c.id))).map(({person:_,...c})=>c)};      // no grade: the older one is no longer shown to anybody
 }

@@ -211,14 +211,15 @@ function useActivityDays(from, to, today, sessionsOnly) {
           cache: 'no-store',
         }), { gone: () => controller.signal.aborted });
         if (controller.signal.aborted) return;
-        if (!response.ok) throw new Error('Request failed');
+        if (!response.ok) throw Object.assign(new Error('Request failed'), { refused: [401, 403].includes(response.status) });
         const payload = await response.json();
         const days = sessionsOnly ? payload.sessions : payload.days;
         if (!Array.isArray(days)) throw new Error('Missing daily data');
-        if (!controller.signal.aborted) setResult({ range, days, error: false });
-      } catch {
+        if (!controller.signal.aborted) setResult({ range, days, scope: payload.scope, error: false });
+      } catch (error) {
         if (!controller.signal.aborted) {
-          setResult(previous => ({ range, days: previous.range === range ? previous.days : EMPTY_ACTIVITY_DAYS, error: true }));
+          // A failed reading keeps the times on the screen. A refused one takes them away.
+          setResult(previous => previous.range === range && !error?.refused ? { ...previous, error: true } : { range, days: EMPTY_ACTIVITY_DAYS, scope: error?.refused ? [] : undefined, error: true });
         }
       } finally {
         loading = false;
@@ -336,7 +337,7 @@ const QUICK_PERIOD_LABELS = {
   thirtyD: 'Last 30 Days / آخر 30 يوم',
 };
 
-export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSummary, loginSummaryWarning, dateFrom, dateTo, isSuperAdmin, onOpenLink }) {
+export default function LoginHistoryV2({ users: listed, everybody, sessions, sessionsWide, loginSummary, loginSummaryWarning, dateFrom, dateTo, isSuperAdmin, onOpenLink }) {
   // v55.83-A.6.13 (Max May 13 2026) — three view modes:
   //   'quick'   = 4 fixed buckets (today / yesterday / 7d / 30d) for at-a-glance
   //   'detail'  = HR-grade per-user stats over the custom date range
@@ -370,6 +371,8 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
     viewMode === 'quick' ? etToday : dateTo,
     etToday, viewMode === 'sessions',
   );
+  // The server says whose hours somebody who is no super admin may see. The list shows the same people as the attendance table.
+  var users = useMemo(() => activity.scope ? (everybody || listed || []).filter(u => u && u.active && activity.scope.includes(u.id)) : listed, [activity.scope, everybody, listed]);
   var activityByUser = useMemo(() => {
     const grouped = new Map();
     for (const day of activity.days) {
