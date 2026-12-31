@@ -334,8 +334,8 @@ Q.prototype.run = function () {
     check('Vault: a video over 50 MB names the Training library and offers a button that opens it', /training videos go in the Training library/.test(vault) && /Open the Training library to upload the video/.test(vault) && /onOpenTraining=\{\(\) => setTab\('training'\)\}/.test(page));
     check('Vault: still 50 MB for everything else (unchanged)', /MAX_FILE_BYTES = 52428800/.test(fs.readFileSync(path.join(root, 'src/lib/vault-access.js'), 'utf8')));
     var wn = fs.readFileSync(path.join(root, 'src/components/WhatsNewWidget.jsx'), 'utf8');
-    var top = wn.substring(wn.indexOf('BUILD_HISTORY = ['), wn.indexOf('] },', wn.indexOf('BUILD_HISTORY = [')));
-    check('What\'s New: the newest entry is this build, with an Arabic line, no SQL', /Training library: videos play to the end/.test(top) && /[\u0600-\u06FF]/.test(top) && /No SQL/.test(top));
+    var mine = wn.indexOf("version: 'v55.83-ANA'"); var top = wn.substring(mine, wn.indexOf('] },', mine)); // its own entry: a later build stands above it
+    check('What\'s New: the entry of this build, with an Arabic line, no SQL', /Training library: videos play to the end/.test(top) && /[\u0600-\u06FF]/.test(top) && /No SQL/.test(top));
     var runner = fs.readFileSync(path.join(root, 'scripts/run-accounting-bank-regression.js'), 'utf8');
     check('this test is on the whole test list', /test-training-videos\.js/.test(runner));
     var routeSrc = fs.readFileSync(path.join(root, 'src/app/api/training/route.js'), 'utf8');

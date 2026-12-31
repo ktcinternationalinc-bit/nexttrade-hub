@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ANB', date: '2026-12-31', label: 'New message: press “Choose people” and all the names come forward', items: [
+    { type: 'fix', text: 'New message, on a phone or a small window: the names to tick could not be seen when the message was long. Now there is one big button on top, “Choose people”. Press it and the whole list of names opens in front. Tick one person or several, press Done, then Start.' },
+    { type: 'improvement', text: 'Who the message is for always stays at the top and Start always stays at the bottom. Only the part between them moves. If Start is grey, the line above it says what is still missing.' },
+    { type: 'improvement', text: 'رسالة جديدة: اضغط “اختار الأشخاص” وهتفتح قايمة الأسماء كلها قدامك. علّم على شخص أو أكتر، اضغط تمام، وبعدين ابدأ.' },
+  ] },
   { version: 'v55.83-ANA', date: '2026-12-30', label: 'Training library: videos play to the end, filter Videos / Documents / Links, and a file sits with its videos', items: [
     { type: 'improvement', text: 'Training videos play to the end, also long ones, also after a pause, on a computer and on a phone. Pause and jump ahead as you like. If the connection drops, the video carries on from the same second by itself.' },
     { type: 'new', text: 'At the top of the Training library: All / Videos / Documents / Links, each with how many there are, and Sort: newest, oldest, name A to Z or biggest. They work together with the category, team and level filters.' },

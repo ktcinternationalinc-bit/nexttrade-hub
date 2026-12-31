@@ -45,6 +45,7 @@ import { eventsOf, eventWords, mayMakeEvent, firstPeople, FIRST_TIME } from '../
 import { hereClock } from '../lib/meeting-clock';
 import { firstFor, firstTitle, ticketOf, mayMake, ticketWords } from '../lib/chat-tickets';
 import { LineFates, RECEIPTS_CSS } from './ChatReceipts'; // v55.83-ALK: under my own message, one line that opens
+import ChatPeople from './ChatPeople'; // v55.83-ANB: who a new conversation is for: one big button, and the names come forward (Max 31 Dec 2026)
 import { ReplyBtn, ReplyBar, LineQuote, QuoteWords, REPLY_CSS } from './ChatReply'; // v55.83-AMD: answer one message of the conversation (Max 29 Dec 2026)
 import { UrgentTick, UrgentBadge, UrgentStates, UrgentHost, takeUrgent, forgetUrgent, showUrgent, foldUrgent, urgentOver, urgentLinesOf, urgentIsOver } from './ChatUrgent'; // v55.83-AMG: a message that must be answered (Max 29 Dec 2026)
 import { urgentLine, stillToAnswer, isAnswer, URGENT_BY } from '../lib/chat-urgent';
@@ -357,25 +358,26 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
   var ticked = Object.keys(picked || {}).filter(function (k) { return picked[k]; }); var n = ticked.length;
   // v55.83-AKO: "This is about a problem" is for the owner, and for a manager once somebody of that manager is ticked (mayMark). It is not shown to others
   var about = onProblem ? ticked.filter(function (id) { return !mayMark || mayMark(id); }) : []; var asksProblem = !!onProblem && (!!owner || about.length > 0);
+  // v55.83-ANB: what is still missing before Start works, said beside Start: the place itself may be out of sight
+  var miss = busy ? '' : n === 0 ? 'who' : onSubject && !cleanSubject(subject) ? 'subject' : !cleanLine(text) && !tail && !(files || []).length ? 'text' : asksProblem && problem.on && !whoIsResponsible(about, problem.who).length ? 'problem' : '';
   var can = n > 0 && (!!cleanLine(text) || !!tail || (files || []).length > 0) && canFiles !== false && (!onSubject || !!cleanSubject(subject)) && !busy && (!asksProblem || !problem.on || whoIsResponsible(about, problem.who).length > 0); // a problem has somebody who is responsible
   return (
-    <div data-hub-chats="new-view" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px 6px' }}><span style={Object.assign({}, LBL, { color: C.gold })}>Who is it for? Tick one person or several</span>
-        {theirs.length > 1 && left.length ? <MiniBtn mark="tick-all" onClick={function () { left.forEach(function (p) { onToggle(p.id); }); }}>Tick everybody on the {word} ({theirs.length})</MiniBtn> : null}</div>
-      <div style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 auto', borderTop: '1px solid ' + C.line, borderBottom: '1px solid ' + C.line }}>
+    <div data-hub-chats="new-view" style={{ position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+      <ChatPeople names={(list || []).filter(function (p) { return (picked || {})[p.id]; }).map(function (p) { return p.name; })}
+        extra={theirs.length > 1 && left.length ? <MiniBtn mark="tick-all" onClick={function () { left.forEach(function (p) { onToggle(p.id); }); }}>Tick everybody on the {word} ({theirs.length})</MiniBtn> : null}>
         {(list || []).length ? list.map(function (p) {
           var on = !!(picked || {})[p.id];
           return (
-            <label key={p.id} data-hub-chats="pick" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderTop: '1px solid ' + C.line, cursor: 'pointer', background: on ? C.mine : C.panel }}>
-              <input type="checkbox" checked={on} onChange={function () { onToggle(p.id); }} style={{ width: 18, height: 18, accentColor: C.gold }} />
-              <span dir="auto" style={{ font: (on ? '700' : '500') + ' 14px ' + SANS, color: C.text }}>{p.name}</span>
+            <label key={p.id} data-hub-chats="pick" style={{ display: 'flex', alignItems: 'center', gap: 14, minHeight: 52, boxSizing: 'border-box', padding: '8px 14px', borderBottom: '1px solid ' + C.line, cursor: 'pointer', background: on ? C.mine : C.panel }}>
+              <input type="checkbox" checked={on} onChange={function () { onToggle(p.id); }} style={{ width: 22, height: 22, flex: '0 0 auto', accentColor: C.gold }} />
+              <span dir="auto" style={{ font: (on ? '700' : '500') + ' 16px ' + SANS, color: C.text }}>{p.name}</span>
               {isOn(p) ? <span data-hub-chats="on-it" style={{ font: '600 12.5px ' + SANS, color: C.gold, marginLeft: 'auto', whiteSpace: 'nowrap' }}>on the {word}</span> : null}
             </label>
           );
         }) : <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, padding: '12px 14px' }}>No other active person was found.</div>}
-      </div>
-      <div style={{ padding: '10px 14px 14px' }}>
-        {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
+      </ChatPeople>
+      {/* v55.83-ANB: the form scrolls as a whole; who it is for stays on top and Start stays at the bottom, however long the message is */}
+      <div data-hub-chats="new-form" style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '12px 14px 14px' }}>
         {onSubject ? (
           <div style={{ marginBottom: 10 }}>
             <Label ar="الموضوع" note="shows in the phone alert">Subject</Label>
@@ -392,7 +394,13 @@ export function ChatNewView({ people, picked, text, subject, busy, error, onTogg
         {onAddFiles ? <div style={{ marginTop: 8 }}><FileTray files={files} onRemove={onRemoveFile} onAgain={onAgainFile} /><AddFiles onAdd={onAddFiles} disabled={busy} /></div> : null}
         {asksProblem ? <ProblemChoice check={issuesIn(text)} on={problem.on} who={problem.who} manager={!owner} people={(people || []).filter(function (x) { return about.indexOf(x.id) !== -1; })} onChange={onProblem} /> : null}
         {urgentTick || null}
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+      </div>
+      <div style={{ flex: '0 0 auto', padding: '10px 14px 14px', borderTop: '1px solid ' + C.line }}>
+        {error ? <div data-hub-chats="error" role="alert" style={{ background: C.red, color: '#000000', font: '600 13px/1.4 ' + SANS, padding: '8px 10px', borderRadius: 2, marginBottom: 8 }}>{error}</div> : null}
+        {miss === 'problem' ? <button type="button" data-hub-chats="still-problem" onClick={function (e) { var v = e.currentTarget.closest('[data-hub-chats="new-view"]'); var b = v && v.querySelector('[data-hub-chats="problem-choice"]'); if (b) { b.scrollIntoView({ block: 'end' }); } }}
+          style={{ display: 'block', width: '100%', textAlign: 'left', background: 'transparent', color: C.amber, border: 0, padding: 0, minHeight: 36, font: '700 13.5px/1.4 ' + SANS, textDecoration: 'underline', cursor: 'pointer', marginBottom: 4 }}>Tick who is responsible for the problem: show me ↓ <span dir="rtl" lang="ar" style={{ fontFamily: AR, display: 'inline-block' }}>حدد مين المسؤول.</span></button>
+          : miss ? <div data-hub-chats={'still-' + miss} style={{ font: '600 13px/1.4 ' + SANS, color: C.amber, marginBottom: 8 }}>{miss === 'who' ? 'First press “Choose people”.' : miss === 'subject' ? 'Type a subject.' : 'Type a message.'} <span dir="rtl" lang="ar" style={{ fontFamily: AR }}>{miss === 'who' ? 'اختار الأشخاص الأول.' : miss === 'subject' ? 'اكتب الموضوع.' : 'اكتب الرسالة.'}</span></div> : null}
+        <div style={{ display: 'flex', gap: 8 }}>
           <Btn mark="start" gold disabled={!can} onClick={onStart} ar="ابدأ" flex="1 1 auto">{busy ? 'Sending…' : n > 1 ? 'Start with ' + n + ' people' : 'Start'}</Btn>
           <Btn mark="back" onClick={onBack} ar="رجوع">Back</Btn>
         </div>
@@ -1419,7 +1427,7 @@ export default function HubChats({ call, signedIn, myId, teamUsers, fmtWhen, onS
   if (s.panel) {
     var bodyView;
     if (view === 'new') {
-      bodyView = <ChatNewView people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss} with_={auto.current[slot]}
+      bodyView = <ChatNewView key={slot} people={people} picked={picked} text={newText} subject={newSubject} onSubject={s.more ? setNewSubject : null} busy={busy} error={error} problem={prob} onProblem={setProb} mayMark={mayMark} owner={s.boss} with_={auto.current[slot]}
         urgentTick={<UrgentTick on={!!hurry[slot]} onChange={function (v) { hurryOn(slot, v); }} who={people.filter(function (u) { return picked[u.id] && mayAsk(u.id); }).map(function (u) { return u.id; })} others={people.filter(function (u) { return picked[u.id] && !mayAsk(u.id); }).length} nameOf={nameOf} />}
         onToggle={function (id) { setPicked(function (p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }} onText={setNewText} onStart={start} onBack={toList}
         files={tray.of(slot)} canFiles={!!tray.ready(slot)} onAddFiles={function (l) { tray.add(slot, l); }} onRemoveFile={function (f) { tray.remove(slot, f); }} onAgainFile={function (f) { tray.again(slot, f); }} />;
